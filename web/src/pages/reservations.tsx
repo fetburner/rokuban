@@ -48,7 +48,7 @@ import {
 
 export function ReservationsPage() {
   const search = useRouteSearch({ from: '/reservations' })
-  const navigate = useNavigate()
+  const navigate = useNavigate({ from: '/reservations' })
   const [grouping, setGrouping] = useState(loadReservationGrouping)
   const query = useListReservations()
   const rulesQuery = useListRules()
@@ -149,7 +149,7 @@ export function ReservationsPage() {
   const selectSearch = (patch: Partial<ReservationsPageSearch>) => {
     void navigate({
       to: '/reservations',
-      search: (previous) => ({ ...(previous as ReservationsPageSearch), ...patch }),
+      search: (previous) => ({ ...previous, ...patch }),
       replace: true,
     })
   }
