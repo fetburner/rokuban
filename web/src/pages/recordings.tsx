@@ -93,7 +93,7 @@ export function RecordingsPage() {
   // 検索条件は直交させる」）。タブは条件と直交する別の軸なので `tab` として
   // 別に持ち、既定のライブラリは URL に書かない（履歴を汚さない・共有 URL を短く）。
   const search = useRouteSearch({ from: '/recordings' })
-  const navigate = useNavigate()
+  const navigate = useNavigate({ from: '/recordings' })
   const trash = search.tab === 'trash'
 
   const sitesQuery = useListSites()
@@ -102,13 +102,9 @@ export function RecordingsPage() {
   const updateSearch = (updater: (prev: RecordingsPageSearch) => RecordingsPageSearch) => {
     // debounce（キーワード）・チップの個別解除のどちらも history を汚さないよう
     // 常に replace で書く（docs/frontend.md「debounce と URL 同期で履歴を汚さない」）。
-    //
-    // updater の引数を絞る理由は `pages/programs.tsx` の `updateSearch` と同じ
-    // （`/live` が同じ名前の `service` を単数で持つため合成型が `number |
-    // number[]` になる）。
     void navigate({
       to: '/recordings',
-      search: (prev) => updater(prev as RecordingsPageSearch),
+      search: updater,
       replace: true,
     })
   }

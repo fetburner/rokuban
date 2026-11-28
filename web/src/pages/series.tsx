@@ -55,12 +55,12 @@ export function SeriesPage() {
   useSearchShortcut('input[aria-label="番組名・説明で検索"]')
 
   const search = useSearch({ from: '/series' })
-  const navigate = useNavigate()
+  const navigate = useNavigate({ from: '/series' })
   const updateSearch = (updater: (prev: RecordingsPageSearch) => RecordingsPageSearch) => {
     // 録画一覧の updateSearch と同じく、debounce・チップの解除で履歴を汚さない。
     void navigate({
       to: '/series',
-      search: (prev) => updater(prev as RecordingsPageSearch),
+      search: updater,
       replace: true,
     })
   }

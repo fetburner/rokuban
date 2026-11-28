@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { recordingMedia } from '@/test/recording-media'
@@ -372,11 +372,11 @@ function createFakeRecordingsServer(options: {
  * （`validateSearch` を含む）を使う必要がある --- 検索条件の URL 往復を
  * 検証したいので、検証ロジックそのものを持たないルートでは意味がない。
  */
-function renderPage(path = '/recordings') {
+function renderPage(path: string | string[] = '/recordings') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const router = createRouter({
     routeTree,
-    history: createMemoryHistory({ initialEntries: [path] }),
+    history: createMemoryHistory({ initialEntries: typeof path === 'string' ? [path] : path }),
   })
   render(
     <QueryClientProvider client={queryClient}>
@@ -445,14 +445,14 @@ describe('RecordingsPage タブ', () => {
     expect(trashCalls.length).toBeGreaterThan(0)
   })
 
-  it('タブ切替を URL に replace し、検索条件を保ったまま既定のライブラリは省略する', async () => {
+  it('タブ切替を replace し、戻ると前の直リンクへ戻る', async () => {
     const user = userEvent.setup()
     createFakeRecordingsServer({
       library: [sampleRecording({ title: 'マッチする録画' })],
       trash: [sampleRecording({ id: 9, title: 'マッチする録画', deletedAt: '2026-01-02T00:00:00Z' })],
     })
 
-    const { router } = renderPage('/recordings?q=マッチ')
+    const { router } = renderPage(['/recordings?genre=7', '/recordings?q=マッチ'])
     await screen.findByText('マッチする録画')
     const initialHistoryLength = router.history.length
 
@@ -466,6 +466,13 @@ describe('RecordingsPage タブ', () => {
     await waitFor(() => {
       expect(router.state.location.search.q).toBe('マッチ')
       expect(router.state.location.search.tab).toBeUndefined()
+    })
+    expect(router.history.length).toBe(initialHistoryLength)
+
+    await act(async () => router.history.back())
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/recordings')
+      expect(router.state.location.search).toEqual({ genre: 7 })
     })
     expect(router.history.length).toBe(initialHistoryLength)
   })
@@ -900,18 +907,33 @@ describe('RecordingsPage 検索条件', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-      createFakeRecordingsServer({
+      const server = createFakeRecordingsServer({
         library: [sampleRecording({ title: 'ニュース7', status: 'finished' })],
       })
 
-      const { router } = renderPage()
+      const { router } = renderPage('/recordings?genre=7&status=finished')
       await screen.findByText('ニュース7')
       const lengthAfterInitialLoad = router.history.length
 
       const input = screen.getByRole('searchbox', { name: '番組名・説明で検索' })
       await user.type(input, 'ニ')
+      await act(async () => {
+        await user.click(screen.getByText('状態: 完了'))
+      })
+      expect(router.state.location.search).toEqual({ genre: [7] })
+
+      // 条件を外したあとに発火する debounce が、外す前の search snapshot を
+      // 書き戻さないことも確認する。
       await vi.advanceTimersByTimeAsync(300)
-      await waitFor(() => expect(router.state.location.search).toMatchObject({ q: 'ニ' }))
+      await waitFor(() =>
+        expect(router.state.location.search).toEqual({ genre: [7], q: 'ニ' }),
+      )
+      await waitFor(() => {
+        const params = recordingsRequests(server.fetchMock).at(-1)?.searchParams
+        expect(params?.get('genre')).toBe('7')
+        expect(params?.get('status')).toBeNull()
+        expect(params?.get('q')).toBe('ニ')
+      })
       expect(router.history.length).toBe(lengthAfterInitialLoad)
 
       // 続けて別のキーワードに確定させる（debounce をもう 1 サイクル回す）。
@@ -919,16 +941,8 @@ describe('RecordingsPage 検索条件', () => {
       await user.clear(input)
       await user.type(input, 'ドラマ')
       await vi.advanceTimersByTimeAsync(300)
-      await waitFor(() => expect(router.state.location.search).toMatchObject({ q: 'ドラマ' }))
-      expect(router.history.length).toBe(lengthAfterInitialLoad)
-
-      // チップ操作（絞り込みパネルの状態チップ）も同様。
-      await user.click(screen.getByRole('button', { name: /絞り込み/ }))
-      const panel = await screen.findByRole('dialog', { name: '絞り込み' })
-      const statusGroup = within(panel).getByRole('group', { name: '状態' })
-      await user.click(within(statusGroup).getByRole('button', { name: '完了' }))
       await waitFor(() =>
-        expect(router.state.location.search).toMatchObject({ status: 'finished' }),
+        expect(router.state.location.search).toEqual({ genre: [7], q: 'ドラマ' }),
       )
       expect(router.history.length).toBe(lengthAfterInitialLoad)
     } finally {
