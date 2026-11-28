@@ -5,6 +5,9 @@ import (
 	"testing"
 )
 
+// TestPlanTransferProgressLease は、ロックした転送進捗の行から lease の引き継ぎを決める判断の表。
+// 期待値はリテラルで書く。入力はスキーマの CHECK（upload_pair・verifying_exclusive）が許す組み合わせにし、
+// 例外はその行のコメントに理由を書く。
 func TestPlanTransferProgressLease(t *testing.T) {
 	uploadStore := "archive"
 	emptyUploadStore := ""
@@ -25,7 +28,7 @@ func TestPlanTransferProgressLease(t *testing.T) {
 			acquired:  false,
 		},
 		{
-			name: "handed off progress resumes and keeps upload state",
+			name: "clean handoff resumes the saved upload state",
 			input: TransferProgressLeaseInput{
 				WriterGeneration: 4,
 				HandedOff:        true,
@@ -33,7 +36,6 @@ func TestPlanTransferProgressLease(t *testing.T) {
 				HashState:        []byte("saved-hash"),
 				UploadStore:      &uploadStore,
 				UploadState:      []byte("saved-upload"),
-				VerifyingSource:  true,
 			},
 			acquired: true,
 			want: TransferProgress{
@@ -44,6 +46,24 @@ func TestPlanTransferProgressLease(t *testing.T) {
 				HashState:            []byte("saved-hash"),
 				UploadStore:          "archive",
 				UploadState:          []byte("saved-upload"),
+			},
+		},
+		{
+			name: "clean handoff during source verification resumes the saved position",
+			input: TransferProgressLeaseInput{
+				WriterGeneration: 5,
+				HandedOff:        true,
+				Offset:           4096,
+				HashState:        []byte("verify-hash"),
+				VerifyingSource:  true,
+			},
+			acquired: true,
+			want: TransferProgress{
+				WriterGeneration:     5,
+				PrevWriterGeneration: 5,
+				Resumed:              true,
+				Offset:               4096,
+				HashState:            []byte("verify-hash"),
 				VerifyingSource:      true,
 			},
 		},
@@ -79,7 +99,7 @@ func TestPlanTransferProgressLease(t *testing.T) {
 				UploadState:          []byte("saved-upload"),
 			},
 		},
-		// Both DB schemas reject this paired-NULL violation; keep it here to check the pure helper's nil branch.
+		// この組み合わせは両 DB の CHECK（upload_pair）が拒むので DB からは作れない。純関数の nil の分岐を固定するためだけに置く。
 		{
 			name: "null upload store drops upload state",
 			input: TransferProgressLeaseInput{
@@ -95,19 +115,32 @@ func TestPlanTransferProgressLease(t *testing.T) {
 			},
 		},
 		{
-			name: "expired lease starts a new generation and keeps verification",
+			name: "expired lease drops the saved upload state",
 			input: TransferProgressLeaseInput{
 				WriterGeneration: 9,
 				Offset:           100,
 				HashState:        []byte("old-hash"),
 				UploadStore:      &uploadStore,
 				UploadState:      []byte("old-upload"),
-				VerifyingSource:  true,
 			},
 			acquired: true,
 			want: TransferProgress{
 				WriterGeneration:     10,
 				PrevWriterGeneration: 9,
+			},
+		},
+		{
+			name: "expired lease during source verification restarts from the beginning",
+			input: TransferProgressLeaseInput{
+				WriterGeneration: 11,
+				Offset:           200,
+				HashState:        []byte("verify-hash"),
+				VerifyingSource:  true,
+			},
+			acquired: true,
+			want: TransferProgress{
+				WriterGeneration:     12,
+				PrevWriterGeneration: 11,
 				VerifyingSource:      true,
 			},
 		},

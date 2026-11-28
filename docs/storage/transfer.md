@@ -237,15 +237,15 @@ desired の置き場から外れた配置は、削除 reconcile の腕の 1 つ�
 - S3 の派生物の pending 予約を、FS だけを見る掃除が消さない: `TestStorageTransferS3PendingReservationIsNotObsolete`
 - FS 1 つ + S3 の派生物で、転送の後に旧い FS のコピーを配置の削除が消す: `TestStorageTransferS3CopyLetsDeleteReconcileRetireFSCopy`。宛先の集合: `TestTransferDestinationStoreNamesIncludesS3Derived`
 - 宛先キーの照合は、Head の SHA-256 があれば中身を読まず、無ければ読んで測る: `TestExistingTransferredObjectUsesHeadSHA256`
-- 保存した位置から照合を再開する: `TestStorageTransferWorkerResumesSourceVerificationAfterHandoff`
+- きれいな引き継ぎは保存した位置から照合を再開し、保存前に lease が切れた引き継ぎは先頭から読み直す: `TestStorageTransferWorkerResumesSourceVerificationAfterHandoff`
 - 世代が変わった後の SHA-256 の観測を書かない: `TestStorageTransferWorkerDoesNotRecordSHA256AfterGenerationChanges`
-- 保存した offset と hash state を引き継ぐ。送信先が NULL の場合は送信状態を返さない。検査は `TestStorageTransferStoreContract/TransferProgressCleanHandoffResumesSavedState` で行う。
+- きれいな引き継ぎは保存した offset と hash state を引き継ぐ: `TestStorageTransferStoreContract/TransferProgressCleanHandoffResumesSavedState`
 - 送信状態を次の試行へ返すのは、きれいな引き継ぎのときだけ: `TestStorageTransferStoreContract/TransferUploadSavedStateReturnsOnlyOnCleanHandoff`
 - 置き換えと行の削除で古い送信状態が掃除待ちに移る。置き換えの検査は `TestStorageTransferStoreContract/TransferUploadReplaceAbandonsPreviousState`。行の削除の検査は `TestStorageTransferStoreContract/TransferUploadRowDeletionAbandonsState`
 - 掃除待ちは置き場で絞り、ID 順に返す: `TestStorageTransferStoreContract/TransferUploadAbandonedListFiltersByStoreInIDOrder`
 - 送信状態の表は、置き場と状態の両方か、どちらも無いかだけを表現する: `TestTransferUploadPairCheckRejectsHalfState`
 - 観測値は NULL の行で、現在の世代のものだけ書く。検査は `TestStorageTransferStoreContract/RecordObservedMediaAssetSHA256WritesOnlyUnknownCurrentGeneration`
-- 照合中の引き継ぎで照合を続ける位置を確かめる。検査は `TestStorageTransferStoreContract/TransferSourceVerificationSurvivesHandoffs`
+- 照合中の印は残り、offset と hash state はきれいな引き継ぎでだけ残る: `TestStorageTransferStoreContract/TransferSourceVerificationSurvivesHandoffs`
 - 照合の状態は送信状態と同じ行に共存しない: `TestTransferSourceVerificationExcludesUploadState`
 
 </details>

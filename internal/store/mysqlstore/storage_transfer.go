@@ -1143,7 +1143,7 @@ VALUES (?, ?, ?, 1, FALSE, 0, NULL)`, copyID, owner[:], now.Add(ttl)); err != ni
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE media_asset_copy_transfer_progress
 SET lease_owner = ?, lease_expires_at = ?, writer_generation = ?, handed_off = FALSE,
-	    offset_bytes = ?, hash_state = ? WHERE copy_id = ?`, owner[:], now.Add(ttl), planned.WriterGeneration,
+    offset_bytes = ?, hash_state = ? WHERE copy_id = ?`, owner[:], now.Add(ttl), planned.WriterGeneration,
 			planned.Offset, nullBytes(planned.HashState), copyID); err != nil {
 			return fmt.Errorf("claiming transfer progress for copy %d: %w", copyID, err)
 		}

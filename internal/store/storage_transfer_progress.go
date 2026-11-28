@@ -19,6 +19,7 @@ type TransferProgressLeaseInput struct {
 }
 
 // PlanTransferProgressLease はロック済みの転送進捗行から lease の引き継ぎを決める。
+// handed_off でない行の lease が生きていれば、取れないので false を返す。
 // leaseLive は方言の実装が DB の時計で計算する。
 func PlanTransferProgressLease(input TransferProgressLeaseInput, leaseLive bool) (TransferProgress, bool) {
 	if !input.HandedOff && leaseLive {
