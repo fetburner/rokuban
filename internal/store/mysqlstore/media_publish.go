@@ -769,17 +769,11 @@ func generationFromRelPath(relPath string) int64 {
 // 一意違反の後に先に作られた行を読み直す。
 // pending は現行のコピーではない。置き換えは新しい世代の行を足すだけで、現行の active と世代を書き換えない。
 func (s *Media) PreparePendingMediaAssetCopy(ctx context.Context, in store.PendingMediaAssetCopy) error {
-	if in.Kind != store.AssetKindEncoded && in.Kind != store.AssetKindThumbnail && in.Kind != store.AssetKindSeekTiles {
-		return fmt.Errorf("pending copy kind %q is not a derived media asset", in.Kind)
-	}
-	if in.RecordingID <= 0 || in.SizeBytes < 0 || in.DerivedGeneration < 0 {
-		return errors.New("pending copy requires a positive recording ID and non-negative size and generation")
+	if err := in.Validate(); err != nil {
+		return err
 	}
 	if _, err := mediapath.Resolve("/rokuban-pending-copy", in.RelPath); err != nil {
 		return fmt.Errorf("validating pending media asset path: %w", err)
-	}
-	if (in.Kind == store.AssetKindEncoded) != (in.Profile != nil && *in.Profile != "") {
-		return errors.New("encoded pending copy requires a profile; other derived kinds must not have one")
 	}
 	return runTx(ctx, s.db, func(tx *sql.Tx) error {
 		profileKey := ""
@@ -823,9 +817,8 @@ VALUES (?, ?, ?, ?, ?, ?)`, in.RecordingID, in.Kind, optionalValue(in.Profile), 
 SELECT COALESCE(MAX(generation), -1) FROM media_asset_copies WHERE media_asset_id = ?`, assetID).Scan(&maxGeneration); err != nil {
 			return fmt.Errorf("checking previously used generations: %w", err)
 		}
-		if in.DerivedGeneration < maxGeneration || (in.ReserveNewGeneration && in.DerivedGeneration == maxGeneration) {
-			return fmt.Errorf("generation %d is not newer than used generation %d: %w",
-				in.DerivedGeneration, maxGeneration, store.ErrGenerationAdvanced)
+		if err := store.CheckPendingMediaAssetCopyGeneration(in.DerivedGeneration, maxGeneration, in.ReserveNewGeneration); err != nil {
+			return err
 		}
 
 		var existingAsset, existingGeneration int64

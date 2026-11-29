@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -189,10 +190,39 @@ type PendingMediaAssetCopy struct {
 	ReserveNewGeneration bool
 }
 
+// Validate は Kind が encoded、thumbnail、seek_tiles のいずれかであることを検証する。
+// RecordingID > 0、SizeBytes >= 0、DerivedGeneration >= 0 であることも検証する。
+// encoded では空でない Profile を求め、他の kind では Profile が nil または空文字であることを求める。
+// 複数が不正な場合は、Kind、RecordingID・SizeBytes・DerivedGeneration、Profile の順で最初の検査エラーを返す。
+func (in PendingMediaAssetCopy) Validate() error {
+	if in.Kind != AssetKindEncoded && in.Kind != AssetKindThumbnail && in.Kind != AssetKindSeekTiles {
+		return fmt.Errorf("pending copy kind %q is not a derived media asset", in.Kind)
+	}
+	if in.RecordingID <= 0 || in.SizeBytes < 0 || in.DerivedGeneration < 0 {
+		return errors.New("pending copy requires a positive recording ID and non-negative size and generation")
+	}
+	if (in.Kind == AssetKindEncoded) != (in.Profile != nil && *in.Profile != "") {
+		return errors.New("encoded pending copy requires a profile; other derived kinds must not have one")
+	}
+	return nil
+}
+
+// CheckPendingMediaAssetCopyGeneration は予約する世代が maxGeneration より小さければ ErrGenerationAdvanced を返す。
+// reserveNewGeneration が true の場合は maxGeneration と同じ世代も拒否する。
+// maxGeneration には既存コピーの世代の最大値を渡す。既存コピーがなければ -1 を渡す。
+func CheckPendingMediaAssetCopyGeneration(derivedGeneration, maxGeneration int64, reserveNewGeneration bool) error {
+	if derivedGeneration < maxGeneration || (reserveNewGeneration && derivedGeneration == maxGeneration) {
+		return fmt.Errorf("generation %d is not newer than used generation %d: %w",
+			derivedGeneration, maxGeneration, ErrGenerationAdvanced)
+	}
+	return nil
+}
+
 // DerivedMediaPublisher は encoded・サムネイル・シークタイルを派生物置き場へ公開する契約である。
 type DerivedMediaPublisher interface {
 	// PreparePendingMediaAssetCopy は Store.Put の前に pending のコピー行を commit する。
-	// 世代がすでに使われていれば ErrGenerationAdvanced を返す。
+	// 入力検証の詳細は [PendingMediaAssetCopy.Validate]、世代の拒否条件は [CheckPendingMediaAssetCopyGeneration] にある。
+	// 複数の入力が不正な場合は、Kind、RecordingID・SizeBytes・DerivedGeneration、Profile、RelPath の順で最初のエラーを返す。
 	PreparePendingMediaAssetCopy(ctx context.Context, input PendingMediaAssetCopy) error
 	// HasLiveMediaAssetCopy は置き場に未削除のコピー行があるかを返す。
 	HasLiveMediaAssetCopy(ctx context.Context, relPath string) (bool, error)

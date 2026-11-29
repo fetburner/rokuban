@@ -26,17 +26,11 @@ var (
 // ReserveNewGeneration のときは、回収済みを含む既存のどのコピーより大きい世代だけを予約できる。
 // 初回の公開で論理行が無いときだけ、予約する世代で論理行を作る。
 func (s *Media) PreparePendingMediaAssetCopy(ctx context.Context, in store.PendingMediaAssetCopy) error {
-	if in.Kind != store.AssetKindEncoded && in.Kind != store.AssetKindThumbnail && in.Kind != store.AssetKindSeekTiles {
-		return fmt.Errorf("pending copy kind %q is not a derived media asset", in.Kind)
-	}
-	if in.RecordingID <= 0 || in.SizeBytes < 0 || in.DerivedGeneration < 0 {
-		return errors.New("pending copy requires a positive recording ID and non-negative size and generation")
+	if err := in.Validate(); err != nil {
+		return err
 	}
 	if _, err := mediapath.Resolve("/rokuban-pending-copy", in.RelPath); err != nil {
 		return fmt.Errorf("validating pending media asset path: %w", err)
-	}
-	if (in.Kind == store.AssetKindEncoded) != (in.Profile != nil && *in.Profile != "") {
-		return errors.New("encoded pending copy requires a profile; other derived kinds must not have one")
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -66,9 +60,8 @@ func (s *Media) PreparePendingMediaAssetCopy(ctx context.Context, in store.Pendi
 	if err != nil {
 		return fmt.Errorf("checking previously used generations: %w", err)
 	}
-	if in.DerivedGeneration < maxGeneration || (in.ReserveNewGeneration && in.DerivedGeneration == maxGeneration) {
-		return fmt.Errorf("generation %d is not newer than used generation %d: %w",
-			in.DerivedGeneration, maxGeneration, store.ErrGenerationAdvanced)
+	if err := store.CheckPendingMediaAssetCopyGeneration(in.DerivedGeneration, maxGeneration, in.ReserveNewGeneration); err != nil {
+		return err
 	}
 	inserted, err := q.InsertPendingMediaAssetCopy(ctx, sqlcgen.InsertPendingMediaAssetCopyParams{
 		MediaAssetID: assetID, Store: s.storeName, RelPath: in.RelPath, Generation: in.DerivedGeneration,
