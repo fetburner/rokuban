@@ -25,7 +25,7 @@ denpa の遅延・バッファ表示に相当するものを持つ。中断予�
 
 - 遅延: `hls.latency`
 - 先読み: `hls.mainForwardBufferInfo.len`
-- 計器の更新: `live-player.test.tsx`「計器」
+- 計器の更新と通知先の変更: `live-player.test.tsx`「計器: コールバック未設定時は値を読まず、追加や差し替え後は最新のコールバックに通知する」
 
 </details>
 
@@ -53,7 +53,7 @@ hls.js は、同期点が決まる前の遅延として 0 を返す。NaN は返
 - 前提にしてはならない値: `NaN`。実際に返る値: `0`
 - 欠損として弾く読み取り: `readHlsDiagnostics`（`components/live-player.tsx`）
 - 欠損値と `NaN` の丸め: `lib/live.test.ts`
-- `hls.latency=0` の欠損扱い: `live-player.test.tsx`「計器」
+- `hls.latency=0` の欠損扱い: `live-player.test.tsx`「計器: コールバック未設定時は値を読まず、追加や差し替え後は最新のコールバックに通知する」
 
 </details>
 
@@ -71,7 +71,7 @@ hls.js の fatal エラーで破棄した後は、計器のポーリングを止
 
 <details><summary>根拠</summary>
 
-- fatal エラー後の停止: `live-player.test.tsx`「計器」
+- fatal エラー後の停止: `live-player.test.tsx`「fatal エラー後は診断 polling を停止する」
 - 破棄の呼び出し: `hls.destroy()`、`latency` / `mainForwardBufferInfo` を読んでも例外が出ないこと
 - 参照だけを外す実装: `LatencyController.destroy()`、`destroy()`、内部の `hls` 参照、`_latency`
 

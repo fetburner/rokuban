@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   type MutableRefObject,
@@ -187,6 +188,10 @@ type LivePlayerCommonProps = {
    * onDiagnostics は遅延・バッファの計器（issue #476）の値を 1 秒ごとに
    * 呼び出し側へ渡す。表示位置は ON AIR バッジと同じ情報欄（`pages/live.tsx`）
    * なので、値そのものは `LivePlayer` の内部に閉じず親へ渡す。
+   *
+   * 再生の停止・張り直し・アンマウントでは、その時点のコールバックへ `null` を渡す
+   * （`live-player.test.tsx`「再生の張り直しとアンマウントでは、その時点の onDiagnostics に null を届ける」）。
+   * コールバックを外す commit の cleanup で `null` が届くとは限らないので、外す側が手元の値を自分で捨てる。
    */
   onDiagnostics?: (diagnostics: LiveDiagnostics | null) => void
   /**
@@ -198,9 +203,6 @@ type LivePlayerCommonProps = {
    * 一覧と明示選択（`?profile=`）を持っているのがあちらで、こちらは
    * 「進んでいない」という観測しか持たない --- ここでプロファイルを選ぶと、
    * `LivePlayer` が URL の意味（明示選択かどうか）を知ることになる。
-   *
-   * `onDiagnostics` と同じく ref 越しに読む（依存配列に入れると、呼び出し側が
-   * 毎レンダー新しい関数を渡したときにプレイリストの再取得が起きる）。
    *
    * **`live.captions: true` のデプロイでは呼ばない**（probe が読んだ本文が
    * 全プロファイルを束ねた master かどうかで判断する。`lib/live.ts` の `bundlesProfiles`）。
@@ -656,18 +658,20 @@ export function LivePlayer(props: LivePlayerProps) {
     subtitleState: recordingSubtitlesEnabled,
   })
   const { setMediaPlaying } = frame
-  // onDiagnostics は ref 越しに読む。probe / hls.js のセットアップを担う
-  // メイン effect の依存配列に関数 prop をそのまま入れると、呼び出し側が
-  // 毎レンダー新しい関数を渡した場合にプレイリストの再取得・hls インスタンスの
-  // 再生成が起きてしまう --- ref なら常に最新の関数を呼びつつ、メイン effect の
-  // 再実行条件からは切り離せる。
-  const onDiagnosticsRef = useRef(onDiagnostics)
-  // onStalled も同じ理由で ref 越しに読む（issue #871）。加えて、こちらは
-  // **依存配列に置くと意味が壊れる** --- 呼び出し側は下げた後 `autoProfile` を
-  // 変えるので、依存させると「下げた結果」が effect を張り直す経路が 2 本になる
-  const onStalledRef = useRef(onStalled)
-  // 親へ委ねるコールバックも ref 越しに読む（依存に入れるとセッションを張り直す）。
-  const onRecordingPlaybackErrorRef = useRef(onRecordingPlaybackError)
+  // 再生 Effect からの通知は、その時点で最新のコールバックに渡す。
+  // コールバックが変わってもプレイリストは再取得しない。
+  const reportDiagnostics = useEffectEvent((read?: () => LiveDiagnostics) => {
+    if (!onDiagnostics) return
+    onDiagnostics(read ? read() : null)
+  })
+  // 呼び出し側は画質を下げた後に `autoProfile` を変える。`onStalled` を再生 Effect の
+  // 依存に入れると、「下げた結果」が Effect を張り直す経路が 2 本になる。
+  const notifyStalled = useEffectEvent(() => onStalled?.())
+  const reportRecordingPlaybackError = useEffectEvent((
+    positionSeconds: number | undefined,
+    wasPlaying: boolean,
+    allowSameSourceRetry?: boolean,
+  ) => onRecordingPlaybackError?.(positionSeconds, wasPlaying, allowSameSourceRetry))
 
   useEffect(() => {
     clearChapterPlayback()
@@ -690,18 +694,6 @@ export function LivePlayer(props: LivePlayerProps) {
   useEffect(() => {
     clearLegacyPlaybackPositions()
   }, [])
-
-  useEffect(() => {
-    onDiagnosticsRef.current = onDiagnostics
-  }, [onDiagnostics])
-
-  useEffect(() => {
-    onStalledRef.current = onStalled
-  }, [onStalled])
-
-  useEffect(() => {
-    onRecordingPlaybackErrorRef.current = onRecordingPlaybackError
-  }, [onRecordingPlaybackError])
 
   // 音声トラックの選択（issue #870）。**メイン effect の依存に入れない** ---
   // 入れると切替のたびにプレイリストを取り直し、hls.js を作り直す。ここは今ある
@@ -784,7 +776,7 @@ export function LivePlayer(props: LivePlayerProps) {
     // oxlint-disable-next-line react/set-state-in-effect -- 別ソースの読込状態を setup ごとに初期化する
     setLoading(true)
     setError(null)
-    onDiagnosticsRef.current?.(null)
+    reportDiagnostics()
 
     const url = mode === 'recording-hls'
       ? recordingHlsUrl
@@ -824,7 +816,7 @@ export function LivePlayer(props: LivePlayerProps) {
         }
         return handled
       }
-      const handedOff = onRecordingPlaybackErrorRef.current?.(position, wasPlaying, allowSameSourceRetry) ?? false
+      const handedOff = reportRecordingPlaybackError(position, wasPlaying, allowSameSourceRetry) ?? false
       if (typeof handedOff === 'boolean') {
         const handled = clearUnclaimedRecovery(handedOff)
         recordingHandoffRef.current = {
@@ -918,14 +910,14 @@ export function LivePlayer(props: LivePlayerProps) {
     function watchLiveDiagnostics(read: () => LiveDiagnostics, onTick?: () => void): () => void {
       const tick = () => {
         if (cancelled) return
-        onDiagnosticsRef.current?.(read())
+        reportDiagnostics(read)
         onTick?.()
       }
       tick()
       const timer = setInterval(tick, 1000)
       const stop = () => {
         clearInterval(timer)
-        onDiagnosticsRef.current?.(null)
+        reportDiagnostics()
       }
       teardown.push(stop)
       return stop
@@ -1087,7 +1079,7 @@ export function LivePlayer(props: LivePlayerProps) {
           // 変わる**（`docs/frontend/live.md` §フロントエンド実装）。
           // 一覧がまだ届いていないときだけ `wait` で観測を初期化し、一覧到着後の
           // 次の刻みで再判定できるようにする。
-          if (onStalledRef.current?.() === 'wait') tracker = createStallTracker()
+          if (notifyStalled() === 'wait') tracker = createStallTracker()
         },
       )
       if (isRecordingHLS) {
