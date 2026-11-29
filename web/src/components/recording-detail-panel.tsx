@@ -51,13 +51,19 @@ import {
 import { cmDetectStageMessage, isStationFixableCMStage } from '@/lib/cm-detect-stage'
 import { ingestDisplay, type IngestDisplay } from '@/lib/ingest'
 import { useNow } from '@/lib/use-now'
-import { PLAYBACK_POSITION_MINIMUM_MS } from '@/lib/playback-position'
 import { recordingDetailQueryKey, seedRecordingDetail } from '@/lib/recording-detail-cache'
+import { isRecordingHlsGenerationGap } from '@/lib/recording-playback-source'
 import {
-  isRecordingHlsGenerationGap,
-  selectRecordingPlaybackSource,
-  type RecordingPlaybackSource,
-} from '@/lib/recording-playback-source'
+  createPlaybackState,
+  playbackResumePositionMs,
+  reconcilePlaybackState,
+  recordingHlsStartSeconds,
+  selectPlaybackSource,
+  startPlayback as startPlaybackTransition,
+  startPlaybackFromBeginning as startPlaybackFromBeginningTransition,
+  transitionPlaybackSourceError,
+  type PlaybackState,
+} from '@/lib/recording-playback-state'
 import { type LiveAudioChoice, validLiveProfile } from '@/lib/live'
 import { recordingPlaybackDurationMs, recordingTimeline } from '@/lib/recording-timeline'
 import { ruleDisambiguator } from '@/lib/rule-label'
@@ -114,21 +120,6 @@ function cmDetectionLabel(state: Recording['cmDetection']['state']): string {
     case 'detected': return '検出済み'
     case 'failed': return '検出失敗'
   }
-}
-
-/** 再生の塊の状態。再生元・開始済みか・開始の意図（保存位置 / 先頭から / 持ち越した位置）を持つ。 */
-type PlaybackState = {
-  source: RecordingPlaybackSource
-  /** 版タブで利用者が明示的に選んだ再生元。範囲外シークでは維持する。 */
-  pinned: boolean
-  started: boolean
-  /** プレイヤーが最初の読み込みを終えたら再生を始めるか（シリーズから次の録画へ進んだ場合）。 */
-  autoPlay: boolean
-  startFromBeginning: boolean
-  /** 再選択で持ち越した録画先頭からの秒。 */
-  positionSeconds: number | undefined
-  /** プレイヤーの key。替えるとプレイヤーを作り直す。 */
-  generation: number
 }
 
 /**
@@ -209,29 +200,15 @@ export function RecordingDetail({
     }
   }
   const playbackSelection = playbackSelectionFor(recording, trash)
-  const initialPlaybackState = (autoPlayOnOpen = false): PlaybackState => {
-    const source = selectRecordingPlaybackSource(playbackSelection)
-    const autoPlay = autoPlayOnOpen
-    return {
-      source,
-      pinned: false,
-      // HLS はポスターの ▶ を押してから要求する。
-      started: autoPlay || source === 'encoded',
-      autoPlay,
-      startFromBeginning: startAtBeginning,
-      // HLS の初期位置は再生セッションの入力として固定する。録画中の詳細 API は
-      // 保存位置と ingest 進捗の両方で更新されるため、保存位置を render ごとに読み直すと
-      // 継続中の HLS effect を張り直してしまう。
-      positionSeconds: source === 'recording-hls' && autoPlay && !startAtBeginning
-        ? recording.resumePositionMs !== undefined && recording.resumePositionMs >= PLAYBACK_POSITION_MINIMUM_MS
-          ? recording.resumePositionMs / 1000
-          : 0
-        : undefined,
-      generation: 0,
-    }
-  }
+  const initialPlaybackState = (autoPlay = false): PlaybackState => createPlaybackState(playbackSelection, {
+    autoPlay,
+    startAtBeginning,
+    resumePositionMs: recording.resumePositionMs,
+  })
   const [playbackState, setPlaybackState] = useState(initialPlaybackState)
+  // 録画遷移をまたぐ自動再生要求は移動先 id に結び、移動先の初期化で一度だけ消費する。
   const [autoPlayNextRecordingId, setAutoPlayNextRecordingId] = useState<number | null>(null)
+  // REST の再生元再選択では id/source/generation を照合する。操作ハンドラはこの ref も同期更新する。
   const playbackStateRef = useRef(playbackState)
   const currentRecordingIdRef = useRef(recording.id)
   useLayoutEffect(() => {
@@ -240,6 +217,7 @@ export function RecordingDetail({
   useLayoutEffect(() => {
     currentRecordingIdRef.current = recording.id
   }, [recording.id])
+  // 再生位置は高頻度に変わるので state にせず、同期的な error callback で最新値を読む。
   const recordingPositionSecondsRef = useRef<number | undefined>(undefined)
   // 同じ再生元を張り直して続ける回数の上限管理（idle GC で消えたセッションの再試行が続かないように）。
   const sourceRetryRef = useRef({ count: 0, position: 0 })
@@ -248,6 +226,7 @@ export function RecordingDetail({
     sourceRetryRef.current = { count: 0, position: 0 }
   }, [recording.id])
   const [selectedPlaybackProfile, setSelectedPlaybackProfile] = useState<string | undefined>(undefined)
+  // player の key が替わっても全画面要素は同じ親に残し、ブラウザの全画面対象を保つ。
   const playbackFullscreenContainerRef = useRef<HTMLElement>(null)
   // 次のエピソードへ移るときページは作り直さず（全画面を保つため）、同じ部品に別の録画が来る。
   // 録画ごとの state（タブ・再生位置・選んだ画質・説明の展開）はここで戻す。
@@ -260,30 +239,14 @@ export function RecordingDetail({
     setDescriptionExpanded(false)
     setSelectedPlaybackProfile(undefined)
     setPlaybackState(initialPlaybackState(shouldAutoPlay))
-  } else if (playbackState.source === 'encoded' && encodedAssets.length === 0) {
-    // 再生中の encoded が版タブ（他の端末も含む）の削除で全部無くなったら、残る再生元を選び直す。
-    // 残る版があるならプレイヤーが既定の版へ張り直すので、ここでは替えない。録画を切り替えた
-    // レンダーでは上の初期化が選び直すので、前の録画の state で上書きしない（else にする理由）。
-    const source = selectRecordingPlaybackSource(playbackSelection)
-    if (source !== 'encoded') {
-      setPlaybackState({
-        ...playbackState,
-        source,
-        pinned: false,
-        started: false,
-        autoPlay: false,
-        generation: playbackState.generation + 1,
-      })
-    }
-  } else if (!playbackState.started || playbackState.source === 'none') {
-    // プレイヤーを載せる前の選択だけ、録画 API の更新に追従する。
-    const source = selectRecordingPlaybackSource(playbackSelection)
-    if (source !== playbackState.source) {
-      setPlaybackState({
-        ...initialPlaybackState(playbackState.autoPlay),
-        generation: playbackState.generation + 1,
-      })
-    }
+  } else {
+    // プレイヤーを載せる前の選択は録画 API の更新に追従する。接続後は版削除と
+    // エラー回復だけが再生元を替える。HLS の一時 gap 中は最後の URL を別に保つ。
+    const next = reconcilePlaybackState(playbackState, playbackSelection, {
+      startAtBeginning,
+      resumePositionMs: recording.resumePositionMs,
+    })
+    if (next !== playbackState) setPlaybackState(next)
   }
   const [lastRecordingHls, setLastRecordingHls] = useState({ recordingId: recording.id, entries: recording.hlsPlayback })
   if (
@@ -296,56 +259,30 @@ export function RecordingDetail({
   const showRecordingHLS = playbackState.source === 'recording-hls'
   const showEncoded = playbackState.source === 'encoded'
   const showLiveSource = showRecordingHLS
+  const playbackStarted = playbackState.kind === 'player'
   const updatePlaybackState = (next: PlaybackState) => {
     playbackStateRef.current = next
     setPlaybackState(next)
   }
-  const savedRecordingHlsStartSeconds = (state: PlaybackState): number => {
-    if (state.positionSeconds !== undefined) return state.positionSeconds
-    if (state.startFromBeginning) return 0
-    const positionMs = recording.resumePositionMs
-    return positionMs !== undefined && positionMs >= PLAYBACK_POSITION_MINIMUM_MS
-      ? positionMs / 1000
-      : 0
-  }
   const startPlayback = () => {
     const current = playbackStateRef.current
-    updatePlaybackState({
-      ...current,
-      started: true,
-      autoPlay: true,
-      positionSeconds: current.source === 'recording-hls' && !current.startFromBeginning
-        ? savedRecordingHlsStartSeconds(current)
-        : current.positionSeconds,
-    })
+    if (current.kind !== 'poster') return
+    updatePlaybackState(startPlaybackTransition(current, recording.resumePositionMs))
   }
   const startPlaybackFromBeginning = () => {
-    updatePlaybackState({
-      ...playbackStateRef.current,
-      started: true,
-      autoPlay: true,
-      startFromBeginning: true,
-      positionSeconds: undefined,
-      generation: playbackStateRef.current.generation + 1,
-    })
+    const current = playbackStateRef.current
+    if (current.kind !== 'poster') return
+    updatePlaybackState(startPlaybackFromBeginningTransition(current))
   }
   const startPlaybackSource = (source: 'encoded' | 'recording-hls', profile?: string) => {
     const current = playbackStateRef.current
-    const position = recordingPositionSecondsRef.current ?? current.positionSeconds ?? (
-      source === 'recording-hls' && !current.startFromBeginning
-        ? savedRecordingHlsStartSeconds(current)
-        : undefined
-    )
     if (source === 'encoded' && profile !== undefined) setSelectedPlaybackProfile(profile)
-    updatePlaybackState({
+    updatePlaybackState(selectPlaybackSource(
+      current,
       source,
-      pinned: true,
-      started: true,
-      autoPlay: true,
-      startFromBeginning: position === undefined ? current.startFromBeginning : false,
-      positionSeconds: position,
-      generation: current.generation + 1,
-    })
+      recordingPositionSecondsRef.current,
+      recording.resumePositionMs,
+    ))
   }
   // 録画中の HLS 時間軸を 1 秒ごとに進める。
   const now = useNow({ intervalMs: 1000, active: showRecordingHLS && recording.status === 'recording' })
@@ -353,20 +290,10 @@ export function RecordingDetail({
   const timeline = recordingTimeline(recording, recording.status === 'recording' ? { nowMs: now } : {})
   const recordingHlsDurationMs = recordingPlaybackDurationMs(recording, now)
   /**
-   * reselectPlaybackSource は範囲外のシーク・エラーのときだけ呼ばれ、そのときの録画の状態で
-   * 再生元を選び直す。版タブで選んだ再生元は範囲外シークでは選び直さず、プレイヤーに張り直しを任せる。
-   * エラーで再生元を作り直すときは版タブの選択を解除し、以後は自動選択に従う（作り直さずに false を返す
-   * 経路では選択が残る）。終端では呼ばない。どの再生元の終端も録画ファイルの終端で、移った先に見る続きが無いため。
-   * true を返したら親が再生元を替えた（プレイヤーは何もしない）。
-   * 再生元が今と同じなら false を返し、プレイヤー自身が張り直す（範囲外のシークは中の張り直しが
-   * 再生と全画面を保つ）。通常のエラーは同じ再生元でも上限つきで作り直すが、
-   * 録画 HLS の再取得待ち中は、最新状態が同じ再生元なら作り直さない。
-   *
-   * 位置は録画先頭からの秒。一度も再生していないセッションのエラーでは undefined で、
-   * 保存位置・先頭から・シークで選んだ offset といった開始の意図をそのまま持ち越す。
+   * source-error の REST 応答からだけ再生元を切り替える。video の実際の再生状態は
+   * LivePlayer が持ち、この遷移にはエラー時点の `wasPlaying` を入力する。
    */
-  const applyPlaybackSourceReselection = (
-    trigger: 'source-range-exit' | 'source-error',
+  const applyPlaybackSourceError = (
     positionSeconds: number | undefined,
     wasPlaying: boolean,
     selection: ReturnType<typeof playbackSelectionFor>,
@@ -374,64 +301,28 @@ export function RecordingDetail({
     resumePositionMs = recording.resumePositionMs,
   ) => {
     const current = playbackStateRef.current
-    if (trigger === 'source-range-exit' && current.pinned) return false
-    const position = positionSeconds ?? recordingPositionSecondsRef.current
-    // 世代を替える間の空の hlsPlayback では、encoded や none へ逸れない（上の lastRecordingHls）。
-    const selected = selectRecordingPlaybackSource({
-      ...selection,
-      hasHlsPlayback: selection.hasHlsPlayback ||
-        (current.source === 'recording-hls' && isRecordingHlsGenerationGap(selection)),
+    if (current.kind !== 'player') return false
+    const result = transitionPlaybackSourceError(current, {
+      selection,
+      positionSeconds: positionSeconds ?? recordingPositionSecondsRef.current,
+      wasPlaying,
+      allowSameSourceRetry,
+      retry: sourceRetryRef.current,
+      resumePositionMs,
     })
-    if (selected !== current.source) {
-      if (selected === 'none') return false
-    } else if (trigger !== 'source-error' || !allowSameSourceRetry || current.source === 'encoded') {
-      return false
-    } else {
-      const retry = sourceRetryRef.current
-      if (retry.count >= 2) return false
-      sourceRetryRef.current = { count: retry.count + 1, position: position ?? 0 }
-    }
-    // 再生前エラーから初めて HLS に移ると、イベント位置と current state が両方 undefined になりうる。
-    // recording-detail.test.tsx の「初回再生前に録画 HLS へ移るとき」で見るとおり、
-    // この時点の保存位置を state に固定して、後の進捗更新で playback effect を張り直さない。
-    const hlsStartPosition = selected === 'recording-hls' && !current.startFromBeginning
-      ? resumePositionMs !== undefined && resumePositionMs >= PLAYBACK_POSITION_MINIMUM_MS
-        ? resumePositionMs / 1000
-        : 0
-      : undefined
-    updatePlaybackState({
-      source: selected,
-      pinned: false,
-      started: true,
-      autoPlay: wasPlaying,
-      startFromBeginning: position === undefined ? current.startFromBeginning : false,
-      positionSeconds: position ?? current.positionSeconds ?? hlsStartPosition,
-      generation: current.generation + 1,
-    })
+    if (result.retry !== undefined) sourceRetryRef.current = result.retry
+    if (result.state === current) return false
+    updatePlaybackState(result.state)
     return true
   }
-  function reselectPlaybackSource(
-    trigger: 'source-range-exit',
-    positionSeconds: number | undefined,
-    wasPlaying: boolean,
-  ): boolean
-  function reselectPlaybackSource(
-    trigger: 'source-error',
-    positionSeconds: number | undefined,
-    wasPlaying: boolean,
-    allowSameSourceRetry?: boolean,
-  ): boolean | Promise<boolean>
-  function reselectPlaybackSource(
-    trigger: 'source-range-exit' | 'source-error',
+  const reselectPlaybackSource = (
     positionSeconds: number | undefined,
     wasPlaying: boolean,
     allowSameSourceRetry = true,
-  ): boolean | Promise<boolean> {
-    if (trigger === 'source-range-exit') {
-      return applyPlaybackSourceReselection(trigger, positionSeconds, wasPlaying, playbackSelection, true)
-    }
+  ): boolean | Promise<boolean> => {
     const requestedRecordingId = recording.id
     const requestedPlayback = playbackStateRef.current
+    if (requestedPlayback.kind !== 'player') return false
     // SSE/NOTIFY はヒントなので、purge 後の再生元選択は必ず REST の最新状態で行う。
     // `getRecording` は query cache を使わず要求し、その応答を通常の詳細 cache に反映する。
     return getRecording(requestedRecordingId)
@@ -445,8 +336,7 @@ export function RecordingDetail({
           playbackStateRef.current.generation !== requestedPlayback.generation ||
           playbackStateRef.current.source !== requestedPlayback.source
         ) return false
-        return applyPlaybackSourceReselection(
-          trigger,
+        return applyPlaybackSourceError(
           positionSeconds,
           wasPlaying,
           playbackSelectionFor(latest),
@@ -461,18 +351,8 @@ export function RecordingDetail({
     const retry = sourceRetryRef.current
     if (retry.count > 0 && seconds - retry.position > 5) sourceRetryRef.current = { count: 0, position: 0 }
   }
-  const resumePositionMs = playbackState.positionSeconds !== undefined
-    ? Math.max(0, Math.round(playbackState.positionSeconds * 1000))
-    : playbackState.startFromBeginning
-      ? undefined
-      : recording.resumePositionMs
-  const recordingHlsStartSeconds = playbackState.positionSeconds ?? (
-    playbackState.startFromBeginning
-      ? 0
-      : resumePositionMs !== undefined && resumePositionMs >= PLAYBACK_POSITION_MINIMUM_MS
-        ? resumePositionMs / 1000
-        : 0
-  )
+  const resumePosition = playbackResumePositionMs(playbackState.target, recording.resumePositionMs)
+  const recordingHlsPositionSeconds = recordingHlsStartSeconds(playbackState.target, recording.resumePositionMs)
   // 世代を替える間（temp を捨てて取り込みをやり直す間）は hlsPlayback が空になり、進捗行の削除が
   // recordings SSE を送る（`TestRecordingIngestProgressNotify`）。
   // 空の間は最後の URL を持ち続ける。持たずに LivePlayer を外すと、次の世代で作り直したときに
@@ -701,7 +581,7 @@ export function RecordingDetail({
           data-testid="recording-playback-group"
           className="recording-playback-fullscreen-container col-span-full flex flex-col gap-3"
         >
-          {showLiveSource && !playbackState.started && (
+          {showLiveSource && playbackState.kind === 'poster' && (
             <RecordingPlaybackPoster
               thumbnailUrl={recording.media.thumbnailUrl}
               resumeSeconds={recording.resumePositionMs === undefined ? undefined : recording.resumePositionMs / 1000}
@@ -717,14 +597,14 @@ export function RecordingDetail({
             />
           )}
 
-          {showRecordingHLS && playbackState.started && selectedRecordingHls && (
+          {showRecordingHLS && playbackState.kind === 'player' && selectedRecordingHls && (
             <LivePlayer
               key={`${playbackState.source}:${playbackState.generation}`}
               mode="recording-hls"
               site={recording.site}
               recordingId={recording.id}
               recordingHlsUrl={selectedRecordingHls.masterUrl}
-              recordingHlsStartSeconds={recordingHlsStartSeconds}
+              recordingHlsStartSeconds={recordingHlsPositionSeconds}
               recordingSeekTilesUrl={recording.media.seekTilesUrl}
               chapters={chapters?.spans}
               chapterSource={chapters?.source}
@@ -755,17 +635,17 @@ export function RecordingDetail({
               onAudioChange={onSelectAudio}
               onRecordingPositionChange={reportRecordingPosition}
               onRecordingPlaybackError={(seconds, playing, allowSameSourceRetry) =>
-                reselectPlaybackSource('source-error', seconds, playing, allowSameSourceRetry)
+                reselectPlaybackSource(seconds, playing, allowSameSourceRetry)
               }
             />
           )}
 
-          {showEncoded && (
+          {showEncoded && playbackState.kind === 'player' && (
             <RecordingPlayer
               key={`${playbackState.source}:${playbackState.generation}`}
               recordingId={recording.id}
               media={recording.media}
-              resumePositionMs={resumePositionMs}
+              resumePositionMs={resumePosition}
               onWatched={() => void queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] })}
               showWatched={recording.status === 'finished'}
               watched={recording.watchedAt !== undefined}
@@ -799,7 +679,7 @@ export function RecordingDetail({
               autoPlay={playbackState.autoPlay}
               onRecordingPositionChange={reportRecordingPosition}
               onRecordingPlaybackError={(seconds, playing, allowSameSourceRetry) =>
-                reselectPlaybackSource('source-error', seconds, playing, allowSameSourceRetry)
+                reselectPlaybackSource(seconds, playing, allowSameSourceRetry)
               }
             />
           )}
@@ -1039,7 +919,7 @@ export function RecordingDetail({
                     {hasOriginal ? (
                       <div role="listitem" data-testid="recording-original-row" className="flex min-h-14 flex-wrap items-center gap-3 py-2 text-sm">
                         <span className="font-medium">原本 TS</span>
-                        {showRecordingHLS && playbackState.started && <span className="rounded bg-foreground px-1.5 py-0.5 text-xs text-background">再生中</span>}
+                        {showRecordingHLS && playbackStarted && <span className="rounded bg-foreground px-1.5 py-0.5 text-xs text-background">再生中</span>}
                         <span className="ml-auto text-muted-foreground">{formatBytes(recording.sizeBytes!)}</span>
                         {recording.hlsPlayback.length > 0 && (
                           <Button

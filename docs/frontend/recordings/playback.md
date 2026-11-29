@@ -19,6 +19,25 @@
 
 `hlsPlayback` が空の応答では HLS 要求を作らない。encoded があればファイル再生を選び、無ければ再生できない状態を表示する。失敗・キャンセル・ごみ箱では、他の再生元が残っていてもプレイヤーを表示しない。
 
+## 再生状態の所有と寿命
+
+録画詳細が再生元と開始要求を持ち、video の実際の再生状態は子プレイヤーが持つ。再生状態の遷移は専用の純粋モジュールに集める。
+
+| 値 | 保存先 | 寿命 |
+|---|---|---|
+| 再生元と表示段階 | `PlaybackState` | 録画 id ごと |
+| 開始位置 | `PlaybackState.target` | 録画 id ごと |
+| 自動再生要求 | 移動先 id と `PlaybackState` | 移動先で一度適用 |
+| 現在位置と再試行回数 | `RecordingDetail` の ref | 録画 id ごと |
+
+`unavailable` は再生元待ち、`poster` は HLS の開始待ち、`player` はプレイヤーに再生を任せた段階を表す。プレイヤー表示前は API 更新に追従する。表示後は版タブの手動選択、最後のエンコード版の消失、エラー後に再取得した詳細による再選択で再生元が変わる。
+
+自動再生要求は次の録画 id に結び、録画切替のときに消費する。移動先に再生元がまだ無ければ `unavailable` が要求を保ち、再生元が届いた後の初回読み込みで `autoPlay` を使う。これは開始要求であり、実際に video が再生中かを表さない。エラー時は各プレイヤーが持つ `wasPlaying` を渡す。
+
+開始位置は `resume` / `beginning` / 秒単位の `offset` で表す。HLS の `player` は `beginning` か固定 `offset` を持つため、保存位置の更新で再生 effect を張り直さない。現在位置は callback が最新値を同期して読むため ref に置き、位置更新では再描画しない。
+
+エラー後に再取得した詳細は、取得開始時の録画 id・再生元・世代が現在も一致する場合だけ遷移に使う。手動選択や player の作り直しが先なら、古い応答で新しい状態を上書きしない。
+
 ## 世代付き録画 HLS
 
 録画中から commit 後まで同じ URL で再生する。
@@ -42,3 +61,5 @@
 ユニットテストと実ブラウザの判定で再生の切り替えを確かめる。
 
 再生元の選択と `hlsPlayback` が空のときのフォールバックは `recording-playback-source.test.ts` で固定する。世代切り替え時の位置保持は `recording-detail.test.tsx` と `web/e2e/recording-playback-timeline.mjs` で固定する。録画 HLS の固定長 segment と変換再起動境界は `web/e2e/recording-segmented-vod.mjs` で測る。
+
+再生状態の有効な段階と遷移は `recording-playback-state.test.ts` で固定する。最後のエンコード版を削除した後の表示と、遅れて届いた詳細応答の扱いは `recording-detail.test.tsx` で固定する。

@@ -171,6 +171,8 @@ function createFakeServer(options: {
   encodePolicyResponse?: () => Response | Promise<Response>
   /** playbackState は別ページをまたぐサーバー再開位置を共有するテスト用。 */
   playbackState?: { positionMs?: number }
+  /** recordingReadResponse は単体取得の REST 応答タイミングを制御する。 */
+  recordingReadResponse?: (recording: Recording) => Promise<Response>
   chapters?: RecordingChapters
   chaptersResponse?: () => Promise<Response>
   chapterReview?: RecordingChapterReview
@@ -194,6 +196,7 @@ function createFakeServer(options: {
   const encodePostResponse = options.encodePostResponse
   const chapterDeleteResponse = options.chapterDeleteResponse
   const encodePolicyResponse = options.encodePolicyResponse
+  const recordingReadResponse = options.recordingReadResponse
   const playbackState = options.playbackState ?? {}
   let currentChapters: RecordingChapters = options.chapters ?? {
     version: 'chapters-v1',
@@ -230,6 +233,7 @@ function createFakeServer(options: {
       if (!requested) {
         return Promise.resolve(jsonResponse({ error: 'not found' }, 404))
       }
+      if (recordingReadResponse) return recordingReadResponse(requested)
       return Promise.resolve(
         jsonResponse(
           playbackState.positionMs === undefined
@@ -1128,6 +1132,19 @@ describe('RecordingDetailPage', () => {
       fireEvent.canPlay(nextVideo)
       await waitFor(() => expect(playSpy).toHaveBeenCalled())
       expect(screen.getByRole('button', { name: '全画面を終了' })).toBeInTheDocument()
+
+      const playsAfterAutoplay = playSpy.mock.calls.length
+      await act(async () => {
+        await router.navigate({ to: '/recordings/$id', params: { id: '3' }, hash: '' })
+      })
+      expect(await screen.findByRole('heading', { name: '作品X 第1話' })).toBeInTheDocument()
+      await act(async () => {
+        await router.navigate({ to: '/recordings/$id', params: { id: '4' }, hash: '' })
+      })
+      expect(await screen.findByRole('heading', { name: '作品X 第2話' })).toBeInTheDocument()
+      expect(await screen.findByTestId('recording-playback-start')).toBeInTheDocument()
+      expect(document.querySelector('video')).toBeNull()
+      expect(playSpy).toHaveBeenCalledTimes(playsAfterAutoplay)
     } finally {
       if (fullscreenDescriptor) Object.defineProperty(document, 'fullscreenElement', fullscreenDescriptor)
       else Reflect.deleteProperty(document, 'fullscreenElement')
@@ -3219,6 +3236,54 @@ describe('RecordingDetailPage 録画 HLS', () => {
   })
 })
 
+describe('RecordingDetailPage 再生状態遷移', () => {
+  it('同じ再生元でも版選択後は遅れて届いた error REST 応答で上書きしない', async () => {
+    const user = userEvent.setup()
+    let delayNextRead = false
+    let releaseDelayedRead: ((response: Response) => void) | undefined
+    let markDelayedReadStarted: (() => void) | undefined
+    const delayedResponse = new Promise<Response>((resolve) => { releaseDelayedRead = resolve })
+    const delayedReadStarted = new Promise<void>((resolve) => { markDelayedReadStarted = resolve })
+    const initial = sampleRecording({
+      encodedAssets: [
+        { profile: 'hd', sizeBytes: 900_000 },
+        { profile: 'web', sizeBytes: 500_000 },
+      ],
+    })
+    const staleLatest = sampleRecording({
+      ...initial,
+      ingest: { state: 'transferring', writtenBytes: 100, observedAt: '2026-01-01T12:01:00Z' },
+      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+    })
+    const fake = createFakeServer({
+      recording: initial,
+      recordingReadResponse: (requested) => {
+        if (!delayNextRead) return Promise.resolve(jsonResponse(requested))
+        markDelayedReadStarted?.()
+        return delayedResponse
+      },
+    })
+    renderAt('/recordings/3')
+    await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/3/file?profile=hd&fixture=1'))
+
+    delayNextRead = true
+    fireEvent.error(screen.getByLabelText('録画映像'))
+    await delayedReadStarted
+    await selectDetailTab('版')
+    await user.click(await screen.findByRole('button', { name: 'webを再生' }))
+    await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/3/file?profile=web&fixture=1'))
+
+    await act(async () => {
+      releaseDelayedRead?.(jsonResponse(staleLatest))
+      await delayedResponse
+    })
+    await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/3/file?profile=web&fixture=1'))
+    expect(fake.fetchMock.mock.calls.filter(([input]) =>
+      new URL(String(input), 'http://localhost').pathname === '/api/recordings/3',
+    )).toHaveLength(2)
+  })
+})
+
 describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
   async function openRemoveDialog(user: ReturnType<typeof userEvent.setup>, label: string) {
     await selectDetailTab('版')
@@ -3420,13 +3485,27 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
     await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/3/file?profile=h265&fixture=1'))
   })
 
-  it('最後のエンコード版を消すと、HLS URL が無い場合は browser player を外す', async () => {
+  const lastEncodedRemovalCases: Array<{
+    label: string
+    hlsPlayback: Recording['hlsPlayback']
+    expected: 'poster' | 'unavailable'
+  }> = [
+    {
+      label: 'HLS が残る',
+      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+      expected: 'poster',
+    },
+    { label: 'HLS も無い', hlsPlayback: [], expected: 'unavailable' },
+  ]
+
+  it.each(lastEncodedRemovalCases)('最後のエンコード版を消すと、$label の状態へ移る', async ({ hlsPlayback, expected }) => {
     const user = userEvent.setup()
     createFakeServer({
       recording: sampleRecording({
         sizeBytes: 3_000_000,
         encodeProfiles: ['h264'],
         encodedAssets: [{ profile: 'h264', sizeBytes: 2_000_000 }],
+        hlsPlayback,
       }),
     })
     renderAt('/recordings/3')
@@ -3435,8 +3514,13 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
     const dialog = await openRemoveDialog(user, 'h264')
     await user.click(within(dialog).getByRole('button', { name: '削除する' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'h264のその他の操作' })).not.toBeInTheDocument())
-    await waitFor(() => expect(document.querySelector('video[src*="/file"]')).not.toBeInTheDocument())
-    expect(document.querySelector('video')).toBeNull()
-    expect(screen.queryByTestId('recording-playback-poster')).not.toBeInTheDocument()
+    if (expected === 'poster') {
+      expect(await screen.findByTestId('recording-playback-start')).toBeInTheDocument()
+      expect(document.querySelector('video')).toBeNull()
+    } else {
+      expect(await screen.findByText(/ブラウザ再生用のエンコードがまだありません/)).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'VLC 等で開く' })).toBeInTheDocument()
+      expect(document.querySelector('video')).toBeNull()
+    }
   })
 })
