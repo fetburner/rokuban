@@ -125,7 +125,7 @@ docker compose up -d  # 初回は公式イメージに ffmpeg を積んだ rokub
 
 ## ステータス
 
-配置保証は既定の Compose（PostgreSQL + River）と k8s の PostgreSQL + River 参照実装。PostgreSQL + asynq の k8s 配置例もある。OCI 向け MySQL + asynq は実機未検証で保証外。ハイブリッド / サーバーレス配置も未保証。範囲の詳細は [全体アーキテクチャ](docs/overview.md) を参照。
+保証する配置は PostgreSQL + River を使う構成に限る。既定の Docker Compose と k8s の参照実装がこれに当たる。asynq を使う構成は選べるが、保証しない。開発中なのはハイブリッド / サーバーレス構成、クラウドストレージなど。保証の範囲は [全体アーキテクチャ](docs/overview.md) の「保証する構成と機能の範囲」を、開発の詳細な進捗は GitHub issue を参照。
 
 ## ライセンス
 
