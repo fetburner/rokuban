@@ -3,6 +3,7 @@ import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/rea
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type Hls from 'hls.js'
 
 import type { LiveProfileSummary, ProgramListItem, Recording, Reservation, Service, Tuner } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
@@ -11,8 +12,6 @@ import type { HlsLike } from '@/lib/hls-player'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
 import { liveStallTimeoutMs } from '@/lib/live'
 import { routeTree } from '@/routes'
-
-import type Hls from 'hls.js'
 
 type HlsOptions = ConstructorParameters<typeof Hls>[0]
 type PageHlsRecord = { options: HlsOptions; sources: string[] }

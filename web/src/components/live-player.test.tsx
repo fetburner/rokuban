@@ -1,11 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { useState } from 'react'
-import { ErrorDetails, ErrorTypes, Events } from 'hls.js'
+import type Hls from 'hls.js'
+import { ErrorDetails, ErrorTypes, Events, type ErrorData, type HlsListeners } from 'hls.js'
 
 import { LivePlayer } from '@/components/live-player'
-import type { ErrorData, HlsListeners } from 'hls.js'
-import type Hls from 'hls.js'
 import type { HlsLike } from '@/lib/hls-player'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
 import { livePlaylistURL } from '@/lib/live'
@@ -52,13 +51,15 @@ function hlsErrorListener(hls: HlsMockInstance): HlsListeners[Events.ERROR] {
   return call[1] as HlsListeners[Events.ERROR]
 }
 
+// 非 fatal の 410 の例には、variant playlist の読み込み失敗を使う。master の読み込み失敗は
+// hls.js が常に fatal で出す（`node_modules/hls.js` 1.7.4 の playlist-loader）。
 function expiredHlsError(): ErrorData {
   return {
     type: ErrorTypes.NETWORK_ERROR,
-    details: ErrorDetails.MANIFEST_LOAD_ERROR,
+    details: ErrorDetails.LEVEL_LOAD_ERROR,
     error: new Error('recording HLS generation expired'),
     fatal: false,
-    response: { url: 'https://example.invalid/master.m3u8', code: 410 },
+    response: { url: '/api/media/stores/media/recordings/42/hls/v1/hd/video/index.m3u8', code: 410 },
   }
 }
 
@@ -250,6 +251,55 @@ describe('LivePlayer playback routes', () => {
     fireEvent(video, new Event('canplay'))
     await waitFor(() => expect(play).toHaveBeenCalledOnce())
     expect(paused).toBe(false)
+  })
+
+  it('does not stop recording HLS playback for a non-fatal error that is not a 410', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+    const url = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
+    const onRecordingPlaybackError = vi.fn((_positionSeconds: number | undefined, _wasPlaying: boolean) => false)
+    render(
+      <LivePlayer
+        mode="recording-hls"
+        site="default"
+        recordingId={42}
+        recordingDurationMs={60_000}
+        recordingHlsUrl={url}
+        recordingHlsStartSeconds={0}
+        recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
+        onRecordingPlaybackError={onRecordingPlaybackError}
+      />,
+    )
+    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
+
+    const error: ErrorData = {
+      type: ErrorTypes.NETWORK_ERROR,
+      details: ErrorDetails.FRAG_LOAD_ERROR,
+      error: new Error('segment load failed'),
+      fatal: false,
+      response: { url: '/api/media/stores/media/recordings/42/hls/v1/hd/video/0.ts', code: 503 },
+    }
+    hlsErrorListener(mockHls.instances[0]!)(Events.ERROR, error)
+
+    expect(mockHls.instances[0]!.destroy).not.toHaveBeenCalled()
+    expect(onRecordingPlaybackError).not.toHaveBeenCalled()
+  })
+
+  it('does not destroy live playback for a non-fatal error that is not a recording HLS 410', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+    const url = livePlaylistURL('default', 1, 2)
+    render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
+    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
+
+    const error: ErrorData = {
+      type: ErrorTypes.NETWORK_ERROR,
+      details: ErrorDetails.LEVEL_LOAD_ERROR,
+      error: new Error('live playlist expired'),
+      fatal: false,
+      response: { url, code: 410 },
+    }
+    hlsErrorListener(mockHls.instances[0]!)(Events.ERROR, error)
+
+    expect(mockHls.instances[0]!.destroy).not.toHaveBeenCalled()
   })
 })
 

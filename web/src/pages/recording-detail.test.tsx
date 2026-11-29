@@ -3,7 +3,7 @@ import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/rea
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { Events } from 'hls.js'
+import { Events, type ErrorData, type HlsListeners } from 'hls.js'
 import { recordingMedia } from '@/test/recording-media'
 
 import {
@@ -24,7 +24,6 @@ import { ToastProvider } from '@/components/toaster'
 import { recordingsQueryKeyPrefix } from '@/lib/events'
 import { cmDetectStageMessage } from '@/lib/cm-detect-stage'
 import { formatTime } from '@/lib/format'
-import type { ErrorData, HlsListeners } from 'hls.js'
 import type { HlsLike } from '@/lib/hls-player'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
 import { routeTree } from '@/routes'
@@ -46,7 +45,8 @@ vi.mock('hls.js', async (importOriginal) => {
     private errorListeners: Array<HlsListeners[Events.ERROR]> = []
     on = vi.fn<HlsLike['on']>((event, listener) => {
       if (event === Events.ERROR) {
-        // vi.fn flattens Hls.on's generic event-to-payload map, so the matched event narrows this callback.
+        // listener の型は全イベントの listener のユニオン型になり、event を比べても絞られない。
+        // 直前の比較で ERROR と確かめたので、ERROR の listener の型として扱う。
         this.errorListeners.push(listener as HlsListeners[Events.ERROR])
       }
     })
