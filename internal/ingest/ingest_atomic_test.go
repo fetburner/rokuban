@@ -32,8 +32,10 @@ import (
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
-// TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths は、同じファイル名の
-// 原本を並行 ingest しても、それぞれ別の canonical path と全バイトを保持することを確かめる。
+// TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths は、同じファイル名の原本を並行
+// ingest しても、それぞれ別の canonical path と全バイトを保持することを確かめる。各 worker に
+// 注入した公開 callback がその worker の公開で 1 回ずつ呼ばれることも確かめ、worker 間で
+// 依存を共有しないことを固定する。
 func TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SetupDB(t)
@@ -67,6 +69,11 @@ func TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths(t *testing.T) {
 		},
 		MediaDir: mediaDir,
 	}
+	var beforeACalls, beforeBCalls atomic.Int32
+	wA.deps.beforeFilePublication = func() error {
+		beforeACalls.Add(1)
+		return nil
+	}
 	wB := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("default", mirakc.NewClient(srvB.URL, nil)),
@@ -76,6 +83,10 @@ func TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths(t *testing.T) {
 			Precheck:     pgstoretest.Media(pool),
 		},
 		MediaDir: mediaDir,
+	}
+	wB.deps.beforeFilePublication = func() error {
+		beforeBCalls.Add(1)
+		return nil
 	}
 	wA.CMDetectionStore = pgstoretest.Analysis(pool)
 	wB.CMDetectionStore = pgstoretest.Analysis(pool)
@@ -120,6 +131,12 @@ func TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths(t *testing.T) {
 	}
 	if len(resultsByRecording) != 2 {
 		t.Fatalf("concurrent Work results = %d recording(s), want 2", len(resultsByRecording))
+	}
+	if got := beforeACalls.Load(); got != 1 {
+		t.Errorf("worker A publication callback calls = %d, want 1", got)
+	}
+	if got := beforeBCalls.Load(); got != 1 {
+		t.Errorf("worker B publication callback calls = %d, want 1", got)
 	}
 	if got := deleteCalls.Load(); got != 2 {
 		t.Errorf("DeleteRecord calls = %d, want one for each committed recording", got)
@@ -189,10 +206,8 @@ func newConcurrentIngestServer(t *testing.T, tsData []byte, contentPath string, 
 // 内容を保持し、失敗後はエイジング済みの孤児記録も残ることを確認する。
 func TestIngestWorker_CanonicalOrphanSurvivesPublishCallbackFailure(t *testing.T) {
 	runCanonicalOrphanSurvives(t, "sites/default/lock/callback-failure.m2ts", true,
-		func(t *testing.T, _ *pgxpool.Pool, paused func(), wait <-chan struct{}) {
-			original := afterIngestFilePublication
-			t.Cleanup(func() { afterIngestFilePublication = original })
-			afterIngestFilePublication = func() error {
+		func(t *testing.T, _ *pgxpool.Pool, w *IngestWorker, paused func(), wait <-chan struct{}) {
+			w.deps.afterFilePublication = func() error {
 				paused()
 				<-wait
 				return errors.New("injected publication callback failure")
@@ -205,10 +220,8 @@ func TestIngestWorker_CanonicalOrphanSurvivesPublishCallbackFailure(t *testing.T
 // エイジングした canonical 孤児の内容と追跡記録が削除 reconcile 後も残ることを確認する。
 func TestIngestWorker_CanonicalOrphanSurvivesDBDisconnect(t *testing.T) {
 	runCanonicalOrphanSurvives(t, "sites/default/lock/db-disconnect.m2ts", false,
-		func(t *testing.T, pool *pgxpool.Pool, paused func(), wait <-chan struct{}) {
-			original := beforeIngestFilePublication
-			t.Cleanup(func() { beforeIngestFilePublication = original })
-			beforeIngestFilePublication = func() error {
+		func(t *testing.T, pool *pgxpool.Pool, w *IngestWorker, paused func(), wait <-chan struct{}) {
+			w.deps.beforeFilePublication = func() error {
 				testutil.TerminateOpenTransactions(t, pool)
 				paused()
 				<-wait
@@ -226,7 +239,7 @@ func runCanonicalOrphanSurvives(
 	t *testing.T,
 	relPath string,
 	linkedWhilePaused bool,
-	install func(t *testing.T, pool *pgxpool.Pool, paused func(), wait <-chan struct{}),
+	install func(t *testing.T, pool *pgxpool.Pool, w *IngestWorker, paused func(), wait <-chan struct{}),
 ) {
 	pool := testutil.SetupDB(t)
 	if pool == nil {
@@ -247,9 +260,8 @@ func runCanonicalOrphanSurvives(
 	var releasePublicationOnce sync.Once
 	release := func() { releasePublicationOnce.Do(func() { close(releasePublication) }) }
 	t.Cleanup(release)
-	install(t, pool, func() { close(publicationStarted) }, releasePublication)
-
 	w := &IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
+	install(t, pool, w, func() { close(publicationStarted) }, releasePublication)
 	commitDone := make(chan error, 1)
 	go func() {
 		commitDone <- w.commit(ctx, recordingID, relPath, tempPath, fullPath,
@@ -329,24 +341,23 @@ INSERT INTO orphan_files (store, rel_path, first_seen) VALUES ($1, $2, $3)`, dbt
 // canonical が孤児として残り、temp と同じ inode になる。DB 行と mirakc の削除は公開点
 // （DB commit）まで発生せず、同じジョブを再試行できる。
 func TestIngestWorker_CommitStopPointsKeepMirakcRecord(t *testing.T) {
-	setFastIngestFollow(t)
 	tests := []struct {
 		name             string
 		canonicalOnError bool
-		installFailure   func(t *testing.T, pool *pgxpool.Pool)
+		installFailure   func(t *testing.T, pool *pgxpool.Pool, w *IngestWorker)
 	}{
 		{
 			name: "link before publication",
-			installFailure: func(t *testing.T, pool *pgxpool.Pool) {
-				linkIngestFile = func(string, string) error { return errors.New("injected link failure") }
+			installFailure: func(t *testing.T, _ *pgxpool.Pool, w *IngestWorker) {
+				w.deps.fileOps.linkFile = func(string, string) error { return errors.New("injected link failure") }
 			},
 		},
 		{
 			name:             "parent fsync after link",
 			canonicalOnError: true,
-			installFailure: func(t *testing.T, pool *pgxpool.Pool) {
-				original := syncIngestParentDir
-				syncIngestParentDir = func(path string) error {
+			installFailure: func(t *testing.T, _ *pgxpool.Pool, w *IngestWorker) {
+				original := defaultIngestFileOperations().syncParentDir
+				w.deps.fileOps.syncParentDir = func(path string) error {
 					if err := original(path); err != nil {
 						return err
 					}
@@ -357,12 +368,8 @@ func TestIngestWorker_CommitStopPointsKeepMirakcRecord(t *testing.T) {
 		{
 			name:             "database commit after link",
 			canonicalOnError: true,
-			installFailure: func(t *testing.T, pool *pgxpool.Pool) {
-				original := afterIngestFilePublication
-				afterIngestFilePublication = func() error {
-					if err := original(); err != nil {
-						return err
-					}
+			installFailure: func(t *testing.T, pool *pgxpool.Pool, w *IngestWorker) {
+				w.deps.afterFilePublication = func() error {
 					testutil.TerminateOpenTransactions(t, pool)
 					return nil
 				}
@@ -371,12 +378,8 @@ func TestIngestWorker_CommitStopPointsKeepMirakcRecord(t *testing.T) {
 		{
 			name:             "publication callback after link",
 			canonicalOnError: true,
-			installFailure: func(t *testing.T, pool *pgxpool.Pool) {
-				original := afterIngestFilePublication
-				afterIngestFilePublication = func() error {
-					if err := original(); err != nil {
-						return err
-					}
+			installFailure: func(t *testing.T, _ *pgxpool.Pool, w *IngestWorker) {
+				w.deps.afterFilePublication = func() error {
 					return errors.New("injected publication callback failure")
 				}
 			},
@@ -405,20 +408,12 @@ func TestIngestWorker_CommitStopPointsKeepMirakcRecord(t *testing.T) {
 					Precheck:     pgstoretest.Media(pool),
 				},
 				MediaDir: mediaDir,
+				deps:     fastIngestDependencies(),
 			}
 			w.CMDetectionStore = pgstoretest.Analysis(pool)
 			job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
 
-			originalRename := linkIngestFile
-			originalSync := syncIngestParentDir
-			originalAfter := afterIngestFilePublication
-			restoreHooks := func() {
-				linkIngestFile = originalRename
-				syncIngestParentDir = originalSync
-				afterIngestFilePublication = originalAfter
-			}
-			t.Cleanup(restoreHooks)
-			tt.installFailure(t, pool)
+			tt.installFailure(t, pool, w)
 
 			if err := jobqfaketest.RunWorkerOnce(context.Background(), w, job); err == nil {
 				t.Fatal("first Work() returned nil despite the injected stop point")
@@ -448,7 +443,7 @@ func TestIngestWorker_CommitStopPointsKeepMirakcRecord(t *testing.T) {
 				t.Errorf("preserved ingest temp is not linked to the orphan canonical file")
 			}
 
-			restoreHooks()
+			w.deps = fastIngestDependencies()
 			testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, job), "retry Work() error")
 			assertIngestAssetCount(t, pool, recordingID, 1)
 			if got := fake.CallCount(http.MethodDelete, "/api/recording/records/"+recordID); got != 1 {

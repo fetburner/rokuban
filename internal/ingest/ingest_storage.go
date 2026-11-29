@@ -17,10 +17,10 @@ import (
 // 動くことの証拠に過ぎず、link/fsync の意味論を信頼できないファイルシステムを
 // 設定契約が除外する判断そのものは変わらない。
 //
-// link と親ディレクトリ fsync は commit と同じ linkIngestFile /
-// syncIngestParentDir フックを経由する。権威を 1 つにすることで、probe が
-// commit と異なる経路を検査してしまう（link/fsync を落とす変異が probe の
-// テストだけをすり抜ける）事態を防ぐ。
+// link と親ディレクトリ fsync は公開処理と同じ ingestFileOperations を使う。probe が別の経路を
+// 検査すると、link や fsync が壊れていても probe だけが通り、worker が起動してしまう。
+// probe 本体が渡された操作を使うことは TestProbeIngestStorage_ReportsLinkAndFsyncFailures が、
+// 遅延 probe が worker の操作を使うことは TestIngestWorkerDeferredProbeUsesWorkerFileOperations が固定する。
 //
 // 書き込みを検査するのは media_dir の root ではなく、determineRelPath が原本を
 // 置く名前空間（mediapath.SiteRelPathPrefix）配下である。k8s では fsGroup が root
@@ -28,6 +28,10 @@ import (
 // （deploy/k8s/base/media-pvc.yaml の「未解決: マウントの所有権」）、ingest が
 // 触らない root の書き込み権限を要求すると偽陽性で worker を起動不能にする。
 func ProbeIngestStorage(mediaDir string) error {
+	return probeIngestStorage(mediaDir, defaultIngestFileOperations())
+}
+
+func probeIngestStorage(mediaDir string, fileOps ingestFileOperations) error {
 	info, err := os.Stat(mediaDir)
 	if err != nil {
 		return fmt.Errorf("stating storage.media_dir %q: %w", mediaDir, err)
@@ -60,10 +64,10 @@ func ProbeIngestStorage(mediaDir string) error {
 	if err := tempPath.Close(); err != nil {
 		return fmt.Errorf("closing ingest storage probe file: %w", err)
 	}
-	if err := linkIngestFile(tempName, finalPath); err != nil {
+	if err := fileOps.linkFile(tempName, finalPath); err != nil {
 		return fmt.Errorf("linking ingest storage probe file: %w", err)
 	}
-	if err := syncIngestParentDir(finalPath); err != nil {
+	if err := fileOps.syncParentDir(finalPath); err != nil {
 		return fmt.Errorf("fsyncing ingest storage probe parent directory: %w", err)
 	}
 	return nil

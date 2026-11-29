@@ -188,7 +188,7 @@ Job は 1 件消化して自分で終了させる。ScaledJob は Job の自己�
 - ffmpeg / JLSE を使うキューの起動時検査: `jobs.RequiresEncodeTools` / `jobs.RequiresCMDetectTools`
 - snooze で 1 件消化扱いになる: `river.JobSnooze(0)` / `attempt`、`TestRunOncePromotesDueSnoozedTask`
 - ingest の転送再開: `TestIngestWorker_SnoozesAndResumesSameJobFromCheckpoint`
-- SHA-256 待ちの上限: `ingestSHA256BytesPerSecond`
+- SHA-256 待ちの上限: `ingestSHA256BytesPerSecondDefault`
 
 </details>
 

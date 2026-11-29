@@ -241,8 +241,8 @@ func buildRokuban(t *testing.T, root, dir string) string {
 	if err != nil {
 		t.Fatalf("reading ingest source: %v", err)
 	}
-	const original = "var ingestTransferSlice = 4 * time.Minute"
-	const shortened = "var ingestTransferSlice = 2 * time.Second"
+	const original = "const ingestTransferSliceDefault = 4 * time.Minute"
+	const shortened = "const ingestTransferSliceDefault = 2 * time.Second"
 	if !bytes.Contains(source, []byte(original)) {
 		t.Fatalf("could not find slice assignment %q", original)
 	}
