@@ -2358,6 +2358,97 @@ describe('ProgramsPage の選択日の URL 化', () => {
     expect(router.state.location.search.day).toBe('2026-08-15')
     expect(router.state.location.search.at).toBe(at)
   })
+
+  it('同じルートで戻る・進むと、ジャンプ先と取得窓が URL の day に追従する', async () => {
+    const aheadOne = programAtAbsolute(501, 1024, dayOrigin(1).getTime() + 3_600_000, '1日後の番組')
+    const aheadTwo = programAtAbsolute(502, 1024, dayOrigin(2).getTime() + 3_600_000, '2日後の番組')
+    const { calls } = stubApi({
+      ...programsRoutes,
+      ...programRoutes([...allPrograms, aheadOne, aheadTwo]),
+    })
+    const { router } = renderPage('/programs?day=2026-08-15')
+    const dayGroup = await screen.findByRole('group', { name: '日付' })
+
+    expect(await screen.findByText('1日後の番組')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[1]).toHaveAttribute('aria-current', 'date'),
+    )
+
+    await act(async () => {
+      await router.navigate({ to: '/programs', search: { day: '2026-08-16' } })
+    })
+    expect(await screen.findByText('2日後の番組')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[2]).toHaveAttribute('aria-current', 'date'),
+    )
+
+    act(() => router.history.back())
+    await waitFor(() => expect(router.state.location.search.day).toBe('2026-08-15'))
+    expect(await screen.findByText('1日後の番組')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[1]).toHaveAttribute('aria-current', 'date'),
+    )
+
+    act(() => router.history.forward())
+    await waitFor(() => expect(router.state.location.search.day).toBe('2026-08-16'))
+    expect(await screen.findByText('2日後の番組')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[2]).toHaveAttribute('aria-current', 'date'),
+    )
+
+    expect(
+      calls
+        .map((call) => call.url)
+        .filter((url) => url.pathname === '/api/sites/default/programs')
+        .map((url) => url.searchParams.get('start')),
+    ).toContain(new Date(dayOrigin(2)).toISOString())
+  })
+
+  it('未取得の日へ遷移した直後、新しい日の応答を待つ間もハイライトはジャンプ先', async () => {
+    const aheadOne = programAtAbsolute(501, 1024, dayOrigin(1).getTime() + 3_600_000, '1日後の番組')
+    const aheadTwo = programAtAbsolute(502, 1024, dayOrigin(2).getTime() + 3_600_000, '2日後の番組')
+    const original = programRoutes([...allPrograms, aheadOne, aheadTwo])[
+      'GET /api/sites/default/programs'
+    ]
+    const twoDaysStart = new Date(dayOrigin(2)).toISOString()
+    const gate = deferred<void>()
+    const { calls } = stubApi({
+      ...programsRoutes,
+      'GET /api/sites/default/programs': async (request: ApiRequest) => {
+        if (request.url.searchParams.get('start') === twoDaysStart) await gate.promise
+        return original(request)
+      },
+    })
+    const { router } = renderPage('/programs?day=2026-08-15')
+    const dayGroup = await screen.findByRole('group', { name: '日付' })
+
+    expect(await screen.findByText('1日後の番組')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[1]).toHaveAttribute('aria-current', 'date'),
+    )
+
+    await act(async () => {
+      await router.navigate({ to: '/programs', search: { day: '2026-08-16' } })
+    })
+    // 2 日後の一覧要求は保留中。要求が出たことを確かめてから、待つ間の表示を見る
+    await waitFor(() =>
+      expect(
+        calls
+          .map((call) => call.url)
+          .filter((url) => url.pathname === '/api/sites/default/programs')
+          .map((url) => url.searchParams.get('start')),
+      ).toContain(twoDaysStart),
+    )
+    expect(screen.getByText('1日後の番組')).toBeInTheDocument()
+    expect(screen.queryByText('2日後の番組')).not.toBeInTheDocument()
+    expect(within(dayGroup).getAllByRole('button')[2]).toHaveAttribute('aria-current', 'date')
+
+    gate.resolve()
+    expect(await screen.findByText('2日後の番組')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[2]).toHaveAttribute('aria-current', 'date'),
+    )
+  })
 })
 
 describe('ProgramsPage の日付ジャンプ（先頭の窓に重なる前日の番組を出さない。3 回目の修正）', () => {
@@ -2524,7 +2615,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
     stubMatchMedia(true)
-    renderPage(`/programs?view=grid&at=${targetMs}`)
+    const { router } = renderPage(`/programs?view=grid&at=${targetMs}`)
 
     await screen.findByTestId('program-grid')
     expect(screen.getByText('容量バッジ導線の番組')).toBeInTheDocument()
@@ -2536,6 +2627,9 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
     await waitFor(() =>
       expect(within(dayGroup).getAllByRole('button')[0]).toHaveAttribute('aria-current', 'date'),
     )
+    // 今日を選んだので at と day の両方が URL から消える
+    expect(router.state.location.search.at).toBeUndefined()
+    expect(router.state.location.search.day).toBeUndefined()
     // day 2 専用の番組はもう見えない（軸が実際に today へ切り替わった証拠）
     expect(screen.queryByText('容量バッジ導線の番組')).not.toBeInTheDocument()
   })
@@ -2561,6 +2655,87 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
     const dayGroup = screen.getByRole('group', { name: '日付' })
     // at が落とされているので、日付ジャンプは起きず「今日」のまま
     expect(within(dayGroup).getAllByRole('button')[0]).toHaveAttribute('aria-current', 'date')
+  })
+
+  it('日付ストリップで at の日と別の日を選ぶと、day を書き換えて at を URL から消す', async () => {
+    const aheadOne = programAtAbsolute(221, 1024, dayOrigin(1).getTime() + 3_600_000, '1日後の番組')
+    stubApi({
+      ...programsRoutes,
+      ...programRoutes([...allPrograms, aheadOne, dayTwoProgram]),
+    })
+    const { router } = renderPage(`/programs?day=2026-08-17&at=${targetMs}`)
+
+    expect(await screen.findByText('容量バッジ導線の番組')).toBeInTheDocument()
+    const dayGroup = screen.getByRole('group', { name: '日付' })
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[2]).toHaveAttribute('aria-current', 'date'),
+    )
+
+    const historyLength = router.history.length
+    await userEvent.click(within(dayGroup).getAllByRole('button')[1])
+    await waitFor(() => {
+      expect(router.state.location.search.day).toBe('2026-08-15')
+      expect(router.state.location.search.at).toBeUndefined()
+      expect(within(dayGroup).getAllByRole('button')[1]).toHaveAttribute('aria-current', 'date')
+    })
+    expect(await screen.findByText('1日後の番組')).toBeInTheDocument()
+    // 履歴を積まない（同じ entry を書き換える）
+    expect(router.history.length).toBe(historyLength)
+
+    // 別の entry として、at と day が競合する URL を積む。at の日（2 日後）が勝つ
+    await act(async () => {
+      await router.navigate({ to: '/programs', search: { day: '2026-08-18', at: targetMs } })
+    })
+    expect(await screen.findByText('容量バッジ導線の番組')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[2]).toHaveAttribute('aria-current', 'date'),
+    )
+
+    act(() => router.history.back())
+    await waitFor(() => {
+      expect(router.state.location.search.day).toBe('2026-08-15')
+      expect(router.state.location.search.at).toBeUndefined()
+      expect(within(dayGroup).getAllByRole('button')[1]).toHaveAttribute('aria-current', 'date')
+    })
+    expect(await screen.findByText('1日後の番組')).toBeInTheDocument()
+  })
+
+  it('at の日を選んだときは at を URL に残す', async () => {
+    stubApi({
+      ...programsRoutes,
+      ...programRoutes([...allPrograms, dayTwoProgram]),
+    })
+    const { router } = renderPage(`/programs?at=${targetMs}`)
+
+    expect(await screen.findByText('容量バッジ導線の番組')).toBeInTheDocument()
+    const dayGroup = screen.getByRole('group', { name: '日付' })
+    await userEvent.click(within(dayGroup).getAllByRole('button')[2])
+    await waitFor(() => {
+      expect(router.state.location.search.day).toBe('2026-08-16')
+      expect(router.state.location.search.at).toBe(targetMs)
+      expect(within(dayGroup).getAllByRole('button')[2]).toHaveAttribute('aria-current', 'date')
+    })
+  })
+
+  it('今日の at は URL の競合する未来 day より優先する', async () => {
+    const atToday = dayOrigin(0).getTime() + 2 * 3_600_000
+    const { calls } = stubApi(programsRoutes)
+    const { router } = renderPage(`/programs?day=2026-08-17&at=${atToday}`)
+
+    expect(await screen.findByText('ニュース7')).toBeInTheDocument()
+    const dayGroup = screen.getByRole('group', { name: '日付' })
+    await waitFor(() =>
+      expect(within(dayGroup).getAllByRole('button')[0]).toHaveAttribute('aria-current', 'date'),
+    )
+    expect(router.state.location.search.day).toBe('2026-08-17')
+    expect(router.state.location.search.at).toBe(atToday)
+
+    const starts = calls
+      .map((call) => call.url)
+      .filter((url) => url.pathname === '/api/sites/default/programs')
+      .map((url) => url.searchParams.get('start'))
+    expect(starts).toContain(new Date(dayOrigin(0)).toISOString())
+    expect(starts).not.toContain(new Date(dayOrigin(3)).toISOString())
   })
 })
 

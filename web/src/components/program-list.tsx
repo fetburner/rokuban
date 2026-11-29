@@ -73,10 +73,10 @@ export type ReservationActions = {
  *
  * ## なぜ必要か：「既にジャンプ先になっている日」を再タップしたときの無反応
  *
- * `DayStrip` のタップは `dayOffset`（state）を書き換えるだけだと、**既に
+ * `DayStrip` のタップはジャンプ先（URL の `day`）を書き換えるだけだと、**既に
  * その日が `dayOffset` になっている**ときに何も起きない ---
- * React は同じ値での `setState` を再レンダーの理由にしないため、クエリも
- * 動かずスクロールもしない。しかしユーザーはスクロールで「いま見ている日」
+ * ジャンプ先が変わらないので、クエリの起点もスクロールも
+ * 動かない。しかしユーザーはスクロールで「いま見ている日」
  * （`visibleDay`）がその日から離れていることがあり、その状態での再タップは
  * 「その日の先頭へ戻る」ことを期待している（実機で確認した不具合）。
  *
@@ -174,9 +174,9 @@ const overscanRows = 8
  * ## `ProgramListHandle`（「既にジャンプ先の日」を再タップしたときの復帰）
  *
  * `ref` 経由で `scrollToDayOffset` を公開する。`pages/programs.tsx` の
- * `DayStrip` タップハンドラが、タップされた日が既に `dayOffset`（state）と
- * 一致するときにこれを呼ぶ（一致しない = 違う日へのジャンプなら、従来どおり
- * `dayOffset` を書き換えてクエリの起点を付け替える）。対象の番組の添字は
+ * `DayStrip` タップハンドラが、タップされた日が既に `dayOffset` と
+ * 一致するときにこれを呼ぶ（一致しない = 違う日へのジャンプなら、URL の
+ * `day` を書き換えてクエリの起点を付け替える）。対象の番組の添字は
  * `lib/program-list.ts` の `firstIndexForDayOffset`（`visibleDayOffset` と
  * 対になる向きの純関数）で引き、`virtualizer.scrollToIndex` で揃える。
  * 詳細は上記 `ProgramListHandle` の doc コメント参照。
@@ -191,7 +191,7 @@ export const ProgramList = forwardRef<
     /**
      * 可視範囲の先頭の番組が変わるたびに「いま見ている日」の dayOffset を通知する。
      * `DayStrip` のハイライトはここから来る値を表示するだけで、ジャンプ先
-     * （`dayOffset` state）とは別物 —— スクロールで日をまたいでもジャンプ先は
+     * （URL から導く `dayOffset`）とは別物 —— スクロールで日をまたいでもジャンプ先は
      * 変わらない。導出そのものは `lib/program-list.ts` の純関数に切り出してある。
      */
     onVisibleDayChange?: (dayOffset: number) => void

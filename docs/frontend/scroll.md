@@ -8,7 +8,8 @@
 
 <details><summary>根拠</summary>
 
-- 窓の管理: `pages/programs.tsx`
+- 窓の管理: `pages/programs-queries.ts`
+- 一覧と自動読み込み: `pages/programs-list-view.tsx`
 - 仮想化: `components/program-list.tsx`
 - 純関数: `lib/program-list.ts`
 
@@ -39,9 +40,9 @@ flowchart TD
 
 <details><summary>根拠</summary>
 
-- 時間窓の幅: `windowHours`
+- 時間窓の幅: `pages/programs-queries.ts` の `listWindowHours`
 - 次の窓の取得: `fetchNextPage()`
-- ページの形: `pages/programs.tsx` の `useInfiniteQuery`、`{ startMs, endMs }`（`step` のような抽象カーソルにしていない）
+- ページの形: `pages/programs-queries.ts` の `useInfiniteQuery`、`{ startMs, endMs }`（`step` のような抽象カーソルにしていない）
 
 </details>
 
