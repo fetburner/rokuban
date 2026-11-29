@@ -1,42 +1,27 @@
-import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { Link, useNavigate, useSearch as useRouteSearch } from '@tanstack/react-router'
+import { keepPreviousData } from '@tanstack/react-query'
+import { Link, useMatch, useNavigate } from '@tanstack/react-router'
 import { X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { CapacityBandLabels, CapacityBands } from '@/components/capacity-band'
 import { ChannelPicker } from '@/components/channel-picker'
 import { DayStrip } from '@/components/day-strip'
-import { EmptyState, ErrorState, ListSkeleton, PageContent, PageHeader } from '@/components/page'
-import { ProgramDialogPanel } from '@/components/program-dialog-panel'
-import { GenreLegend, ProgramGrid } from '@/components/program-grid'
-import {
-  ProgramList,
-  type ProgramListHandle,
-  type ReservationActions,
-} from '@/components/program-list'
+import { PageHeader } from '@/components/page'
+import type { ProgramListHandle } from '@/components/program-list'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
-import { Dialog, DialogClose, DialogContent } from '@/components/ui/dialog'
 import {
-  searchPrograms,
-  listPrograms,
   useListCapacityOverages,
   useListReservations,
-  type CapacityOverage,
   type ProgramSearchMatch,
   type Reservation,
 } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
-import { shouldAutoLoadNextPage, shouldShowLoadMoreButton } from '@/lib/auto-load'
 import {
   dayOffsetForMs,
   dayOrigin,
   nextHourBoundary,
 } from '@/lib/day-offset'
 import { orderServices, type TimeAxis } from '@/lib/epg-grid'
-import {
-  programsQueryKeyPrefix,
-} from '@/lib/events'
 import { domLayoutMeasurable } from '@/lib/list-virtualization'
 import { summarizeRuleConditions } from '@/components/rule-condition-summary'
 import { composeServiceId } from '@/lib/service-id'
@@ -68,18 +53,9 @@ import { lgMediaQuery, useMediaQuery } from '@/lib/use-media-query'
 import { useNow } from '@/lib/use-now'
 import { cn } from '@/lib/utils'
 import { loadProgramsView, saveProgramsView, type ProgramsView } from '@/lib/programs-view-storage'
-
-/**
- * windowHours は、進行方向（下スクロールでの自動読み込み・「さらに読み込む」）
- * の 1 回のスクロールステップで取得する時間窓の幅。
- *
- * API はページネーショントークンを持たず、時間窓そのものがカーソルになる。
- * 「次のページ」= 前回の end を start にした次の窓。
- */
-const windowHours = 6
-
-/** グリッドが一度に描く時間の幅。M2-9 の受け入れ条件が「全サービス x 24 時間」。 */
-const gridWindowHours = 24
+import { ProgramsListView } from '@/pages/programs-list-view'
+import { useProgramsConditionQuery, useProgramsQueries } from '@/pages/programs-queries'
+import { ProgramGridView } from '@/pages/program-grid-view'
 
 /**
  * ProgramsPage は番組表（`/programs`）。
@@ -122,25 +98,63 @@ export function ProgramsPage() {
   // 検証（不正値・範囲外の除去・配列の重複除去・昇順ソート）は `routes.tsx` の
   // `validateSearch`（`lib/programs-search.ts` の `parseProgramsSearch`）で済んで
   // いるので、ここでは信頼して使う。
-  const search = useRouteSearch({ from: '/programs' })
+  const { search, manualDayPick } = useMatch({
+    from: '/programs',
+    select: (match) => ({
+      search: match.search,
+      manualDayPick: match.context.programsManualDay,
+    }),
+  })
   const navigate = useNavigate({ from: '/programs' })
-  const updateSearch = (updater: (prev: ProgramsPageSearch) => ProgramsPageSearch) => {
-    // 選ぶたびに URL を書き換えるが、history は汚さない（`replace`。
-    // `lib/recording-search.ts` の絞り込み更新と同じ規律）。
+  const updateSearch = (
+    updater: (prev: ProgramsPageSearch) => ProgramsPageSearch,
+    manualDayPick = false,
+  ) => {
+    // Filter/view の replace は現在の history state を保つ。日付ストリップから
+    // 手で選んだ日だけは同じ entry に印を付け、at の初回優先を解除する。
     void navigate({
       to: '/programs',
       search: updater,
+      state: manualDayPick
+        ? (previous) => ({ ...previous, programsManualDay: true })
+        : true,
       replace: true,
     })
   }
-  // 選んだ暦日を保持し、DayStrip 用 offset は現在日に対して導出する。offset だけ
-  // を持つと 0 時を越えたとき「明日」が新しい明後日へずれる。
-  const [selectedDay, setSelectedDay] = useState(search.day)
-  const dayOffset = programsDayOffset(selectedDay, nowMs)
-  // visibleDay は「いま見ている日」（ProgramList がスクロール位置から導出して
-  // 通知する）。DayStrip のハイライトはこちらを見る。ジャンプ直後は dayOffset と
-  // 一致するが、その後リストをスクロールすればこちらだけが動く。
-  const [visibleDay, setVisibleDay] = useState(dayOffset)
+  const at = search.at
+  const atDayOffset = at === undefined ? undefined : dayOffsetForMs(at, nowMs, selectableDays)
+  // 新しい entry では at が day より優先する。日付ストリップで選んだ後は
+  // history entry の印が優先度を切り替え、at を残したまま手動日を保つ。
+  // offset を直接選ぶので、at が今日で URL 表現の undefined になっても優先順位が崩れない。
+  const dayOffset =
+    !manualDayPick && atDayOffset !== undefined
+      ? atDayOffset
+      : programsDayOffset(search.day, nowMs)
+  const selectedDay = programsDayForOffset(dayOffset, nowMs)
+  // visibleDay は暦日で保存し、現在の day intent に結び付ける。entry が切り替われば
+  // 古い観測を使わずジャンプ先を出す。暦日保存なので真夜中の offset 変更にも追従する。
+  const daySelectionKey = manualDayPick
+    ? `manual:${search.day ?? 'today'}`
+    : `route:${search.day ?? 'today'}:${search.at ?? ''}`
+  const [visibleDayState, setVisibleDayState] = useState({
+    selectionKey: daySelectionKey,
+    day: selectedDay,
+  })
+  const visibleDay =
+    visibleDayState.selectionKey === daySelectionKey
+      ? programsDayOffset(visibleDayState.day, nowMs)
+      : dayOffset
+  const setVisibleDay = useCallback(
+    (offset: number) => {
+      const day = programsDayForOffset(offset, nowMs)
+      setVisibleDayState((previous) =>
+        previous.selectionKey === daySelectionKey && previous.day === day
+          ? previous
+          : { selectionKey: daySelectionKey, day },
+      )
+    },
+    [daySelectionKey, nowMs],
+  )
   // 表示形式は URL が指定していればそれを優先し、指定が無い素の `/programs` では
   // 端末に保存した前回の選択へ戻る。`storedView` は mount 時に localStorage から
   // 読み、以後は選択のたびに `setStoredView` で自分も更新する ---
@@ -177,8 +191,7 @@ export function ProgramsPage() {
   // 見つからなければ ProgramList 側が何もしない。
   const selectDay = (offset: number) => {
     const nextSelectedDay = programsDayForOffset(offset, nowMs)
-    updateSearch((s) => ({ ...s, day: nextSelectedDay }))
-    setSelectedDay(nextSelectedDay)
+    updateSearch((s) => ({ ...s, day: nextSelectedDay }), true)
     if (offset === dayOffset) {
       setVisibleDay(offset)
       programListRef.current?.scrollToDayOffset(offset)
@@ -187,34 +200,6 @@ export function ProgramsPage() {
     setVisibleDay(offset)
   }
 
-  // at は容量不足バッジ（`components/capacity-shortfall-badge.tsx`）からの
-  // ジャンプ先の時刻（epoch ms。issue #233 M6-5、`lib/programs-search.ts` の
-  // `parseProgramsSearch` が検証済み）。グリッドの初期スクロール位置に使う
-  // （下記 `ProgramGridView` への `scrollToMs`）他に、グリッドが出ない・
-  // 選ばれていない画面でも「その時刻が属する日」だけは合わせる（次項）。
-  const at = search.at
-  // atDayOffset は at が属する日（`lib/day-offset.ts` の `dayOffsetForMs`）。
-  // `dayOffset`（いま実際に見ている日）と比較することで「at はまだ有効か」を
-  // 判定する（下記 `scrollToMs` 参照）。
-  const atDayOffset = at === undefined ? undefined : dayOffsetForMs(at, nowMs, selectableDays)
-  const atSelectedDay =
-    atDayOffset === undefined ? undefined : programsDayForOffset(atDayOffset, nowMs)
-
-  // at が指す日へ「いま見ている日」を合わせる。グリッドの有無・表示形式に
-  // 関わらず効かせる --- リスト表示中・`lg` 未満（グリッドが出ない）画面では
-  // 帯で「その時間帯」を直接見せる手段が無いため、次善として日だけ合わせる
-  // のがこの導線の唯一の反映先になる。
-  // at が指す日へ「いま見ている日」を合わせる。`day` より at を優先する
-  // （容量不足バッジは「この時間帯を見たい」という要求そのものなので、共有 URL の
-  // `day` と矛盾しても at の日を勝たせる。`day` は URL からは消さない）。
-  useEffect(() => {
-    if (atDayOffset === undefined || atSelectedDay === undefined) return
-    // URL の at を画面状態へ反映する同期。URL を正本としており、render 中に
-    // state を書くと hooks の render 更新になるため effect が必要。
-    // oxlint-disable-next-line react/set-state-in-effect -- URL のジャンプ先を画面状態へ同期する
-    setSelectedDay(atSelectedDay)
-    setVisibleDay(atDayOffset)
-  }, [atDayOffset, atSelectedDay])
 
   // グリッドは `lg` 以上でのみ出す。モバイルは常にリストのまま
   // （docs/frontend.md「リストを基本のビューにする。グリッドはその上に足す」）。
@@ -257,108 +242,18 @@ export function ProgramsPage() {
   // 「今日は絞り込まない」判定に使う。
   const lowerBoundMs = dayOrigin(0, nowMs).getTime()
 
-  // API へ渡すサービス絞り込み（`Service.id`。複数は OR）。
   const selectedServiceParam = search.service
-
-  // サーバーが選択に応じて絞るようになったので、queryKey にも選択を入れる。
-  // 入れないと別の選択で取得した結果をそのまま再利用してしまう（日付や時間窓と
-  // 同じ「結果を左右するパラメータ」になったため）。
-  //
-  // pageParam / ページの形は「取得した半開区間 [startMs, endMs)」そのもの
-  // （`step` のような抽象的なカーソルにしない）。
-  const query = useInfiniteQuery({
-    queryKey: [
-      programsQueryKeyPrefix,
-      'infinite',
-      sites,
-      originMs,
-      limitMs,
-      selectedServiceParam,
-    ],
-    initialPageParam: {
-      startMs: originMs,
-      endMs: Math.min(originMs + windowHours * 3600_000, limitMs),
-    },
-    // グリッド表示中はリストの窓を追いかけない（同じ時間帯を 2 つの形で
-    // 同時に取りに行かない）。戻ったときはキャッシュがそのまま出る。
-    enabled: !showGrid && sites.length > 0,
-    // 日付ジャンプで originMs（＝ queryKey）が変わると infinite query が
-    // 作り直される。未キャッシュの日だと `isPending` が即 true になり、
-    // 下の分岐で `ProgramList` が `ListSkeleton` に挿し替わって文書高さが
-    // ビューポートまで潰れる（レイアウトシフト）。前のリストを残したまま
-    // 差し替えれば潰れない（`isPlaceholderData` の間は前の日のデータを見せ、
-    // 新しい日が届いたら差し替わる）。着地時に先頭へ戻す処理は下の
-    // `useLayoutEffect`（originMs 変化）が持つ。`pages/home-data.ts` の容量超過
-    // クエリと同じ手。
-    placeholderData: keepPreviousData,
-    queryFn: async ({ pageParam }) => {
-      const { startMs, endMs } = pageParam
-      const responses = await Promise.all(
-        sites.map((site) =>
-          listPrograms(site, {
-            start: new Date(startMs).toISOString(),
-            end: new Date(endMs).toISOString(),
-            service: selectedServiceParam,
-          }).then((res) =>
-            (unwrap(res) ?? []).map((program): SiteProgram => ({ ...program, site })),
-          ),
-        ),
-      )
-      return { startMs, endMs, programs: responses.flat() }
-    },
-    // 進行方向は windowHours（6 時間）ぶんずつ。上限（EPG のローリングウィンドウの
-    // 終端）に達したら打ち切る。
-    getNextPageParam: (last) => {
-      if (last.endMs >= limitMs) return undefined
-      const startMs = last.endMs
-      return { startMs, endMs: Math.min(startMs + windowHours * 3600_000, limitMs) }
-    },
+  const { listQuery: query, gridQuery, gridWindow } = useProgramsQueries({
+    sites,
+    originMs,
+    limitMs,
+    service: selectedServiceParam,
+    showGrid,
   })
+  const gridEndMs = gridWindow.endMs
 
-  // グリッドは 24 時間ぶんを 1 回で取る。リストのような窓の積み上げにしないのは、
-  // 縦位置が時刻そのものなので途中まで積んだ状態が「番組がない時間帯」と
-  // 見分けられないため。
-  const gridEndMs = Math.min(originMs + gridWindowHours * 3600_000, limitMs)
-  const gridQuery = useQuery({
-    queryKey: [programsQueryKeyPrefix, 'grid', sites, originMs, gridEndMs, selectedServiceParam],
-    enabled: showGrid && sites.length > 0,
-    // 正時で queryKey が変わってもグリッドを外さない。番組の時刻は絶対時刻なので、
-    // 前の窓のデータを新しい軸へそのまま投影できる。軸・日付目盛りは新しい
-    // `originMs`、現在時刻と放送終了判定は `nowMs` へ進める（ProgramGrid の
-    // 30 秒時計だけに任せると、再レンダー直後は前の正時の時刻が残る）。
-    placeholderData: keepPreviousData,
-    queryFn: async () => {
-      const responses = await Promise.all(
-        sites.map((site) =>
-          listPrograms(site, {
-            start: new Date(originMs).toISOString(),
-            end: new Date(gridEndMs).toISOString(),
-            service: selectedServiceParam,
-          }).then((res) =>
-            (unwrap(res) ?? []).map((program): SiteProgram => ({ ...program, site })),
-          ),
-        ),
-      )
-      return responses.flat()
-    },
-  })
-
-  // 一致集合は rulequery と同じ検索 API の応答だけから作る。query key を
-  // programsQueryKeyPrefix 配下へ置き、EPG・予約意図の invalidate と同じ契機で
-  // 番組データと一緒に取り直す。一致集合は成功済みのキャッシュを再取得中も保ち、
-  // 初回取得中と失敗時（再試行中を含む）だけ undefined を渡す。グリッドは通常色、
-  // リストは全番組を保つ。
-  const conditionQuery = useQuery({
-    queryKey: [programsQueryKeyPrefix, 'condition-lens', search.cond],
-    enabled: search.cond !== undefined,
-    retry: false,
-    queryFn: async () => {
-      if (search.cond === undefined) throw new Error('番組表の条件がありません')
-      const result = unwrap(await searchPrograms(search.cond))
-      if (result === undefined) throw new Error('検索 API の応答が空です')
-      return result
-    },
-  })
+  // 番組 windows と同じ owner から condition lens の server query を得る。
+  const conditionQuery = useProgramsConditionQuery(search.cond)
   const conditionError = search.cond !== undefined && conditionQuery.isError
   const conditionMatches: ProgramSearchMatch[] | undefined =
     search.cond !== undefined && conditionQuery.isSuccess ? conditionQuery.data : undefined
@@ -597,16 +492,6 @@ export function ProgramsPage() {
     reservationList,
   )
 
-  // autoLoadFailed: 直近の自動読み込み（進行方向）が失敗したか。失敗したら
-  // ボタン + エラー表示に落とし、番兵が可視のままでも自動では再試行しない
-  // （さもないと失敗したまま無限にリクエストを投げ続ける）。
-  // 起点・上限・絞り込みは queryKey に入っているので、窓が変われば別クエリに
-  // なり前の窓の失敗を引き継がない（effect での明示リセットは不要）。
-  // `isFetchNextPageError` は `isError && fetchMeta.fetchMore.direction === 'forward'`
-  // （@tanstack/query-core 5.102.8 の infiniteQueryObserver.js。未検証: 版が
-  // 上がると変わりうる）。
-  const autoLoadFailed = query.isFetchNextPageError
-
   // 日付ジャンプ（DayStrip・容量バッジ）で originMs が変わったら、リスト表示では
   // スクロールを先頭へ戻して選んだ日の先頭行に着地させる。上の
   // `placeholderData` で前のリストを残すようにしたぶん、以前スケルトン差し替えの
@@ -631,76 +516,6 @@ export function ProgramsPage() {
     window.scrollTo(0, 0)
     window.dispatchEvent(new Event('scroll'))
   }, [originMs, showGrid])
-
-  // IntersectionObserver のコールバックは、番兵を張り直さなくても常に最新の
-  // 状態を読めるよう ref 経由で渡す（effect の再生成は showGrid が変わる
-  // ときだけにしたい —— sentinel の DOM 有無が変わるタイミングと合わせる）。
-  const autoLoadStateRef = useRef({
-    hasNextPage: query.hasNextPage,
-    isFetchingNextPage: query.isFetchingNextPage,
-    autoLoadFailed,
-    fetchNextPage: query.fetchNextPage,
-  })
-  useEffect(() => {
-    autoLoadStateRef.current = {
-      hasNextPage: query.hasNextPage,
-      isFetchingNextPage: query.isFetchingNextPage,
-      autoLoadFailed,
-      fetchNextPage: query.fetchNextPage,
-    }
-  })
-
-  const sentinelRef = useRef<HTMLDivElement>(null)
-
-  // 番兵の <div> は一覧が実際に描かれ、直近の窓が新しい表示行を追加したとき
-  // （!isPending && !latestWindowIsEmpty && conditionFilteredPrograms.length > 0）にしか存在しない。
-  // 空窓の末尾を監視すると、自動読み込みが空窓を連鎖してしまうため、空窓では
-  // 「次の時間帯を見る」ボタンへ切り替える。データ取得が終わる前に
-  // IntersectionObserver を
-  // 組み立てる effect（`[showGrid]` だけに依存する形）だと、初回マウント時点では
-  // sentinelRef.current がまだ null で、以後 showGrid が変わらない限り
-  // 二度と組み立て直されない ---
-  // つまり自動読み込みが永遠に発火しない。番兵が実際に DOM にあるかどうかを
-  // 明示的な依存にして、描画されたタイミングで確実に組み立て直す。
-  const sentinelMounted =
-    !showGrid && !query.isPending && !latestWindowIsEmpty && conditionFilteredPrograms.length > 0
-  const autoLoadAvailable = domLayoutMeasurable()
-  const showLoadMoreButton =
-    (latestWindowIsEmpty && query.hasNextPage) ||
-    shouldShowLoadMoreButton({
-      hasNextPage: query.hasNextPage,
-      autoLoadAvailable,
-      autoLoadFailed,
-    })
-
-  useEffect(() => {
-    if (!sentinelMounted) return
-    // 計測できない環境（jsdom 等）では番兵が常時可視と判定されるおそれが
-    // あるので、IntersectionObserver そのものを作らない。この環境では
-    // 「さらに読み込む」ボタンだけを受け皿にする
-    // （`lib/list-virtualization.ts` の `domLayoutMeasurable()`）。
-    if (!domLayoutMeasurable()) return
-    const node = sentinelRef.current
-    if (!node) return
-
-    const observer = new IntersectionObserver((entries) => {
-      const isIntersecting = entries.some((entry) => entry.isIntersecting)
-      const state = autoLoadStateRef.current
-      if (
-        shouldAutoLoadNextPage({
-          isIntersecting,
-          autoLoadAvailable: true,
-          autoLoadFailed: state.autoLoadFailed,
-          hasNextPage: state.hasNextPage,
-          isFetchingNextPage: state.isFetchingNextPage,
-        })
-      ) {
-        void state.fetchNextPage()
-      }
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [sentinelMounted])
 
   return (
     <>
@@ -873,81 +688,25 @@ export function ProgramsPage() {
           }}
         />
       ) : (
-        <PageContent>
-          {query.isError || servicesError ? (
-            <ErrorState
-              onRetry={() => {
-                void query.refetch()
-                void refetchServices()
-              }}
-            >
-              番組の取得に失敗しました
-            </ErrorState>
-          ) : query.isPending || servicesPending ? (
-            <ListSkeleton />
-          ) : (
-            <>
-              {conditionFilteredPrograms.length === 0 && (
-                <EmptyState>
-                  {search.cond !== undefined && matchedProgramIds !== undefined
-                    ? 'この時間帯に条件に一致する番組がありません'
-                    : 'この時間帯の番組がありません'}
-                </EmptyState>
-              )}
-              <ProgramList
-                ref={programListRef}
-                programs={conditionFilteredPrograms}
-                serviceById={siteServiceByKey}
-                showSite={sites.length > 1}
-                actions={actions}
-                // プレースホルダ表示中（未キャッシュ日へジャンプして新しい日の
-                // データを待っている間）は前の日のデータが出ているので、その
-                // 可視範囲から「いま見ている日」を通知させない ---
-                // させると DayStrip のハイライトが跳んだ先から前の日へ一瞬
-                // 戻ってしまう。ジャンプ先は既に `selectDay` が `visibleDay` に
-                // 反映済みで、新しい日が届けば通知が再開して一致する。
-                onVisibleDayChange={query.isPlaceholderData ? undefined : setVisibleDay}
-                now={nowMs}
-              />
-            </>
-          )}
-
-          {/* 番兵。進行方向の自動読み込み（IntersectionObserver）はこれを見る。
-              直近の窓が空なら番兵を外し、「次の時間帯を見る」ボタンで 1 窓ずつ進める。
-              計測できない環境では監視対象を作らないだけで、要素自体は無害
-              なので、通常窓では出したままにする。 */}
-          {sentinelMounted && (
-            <div
-              ref={sentinelRef}
-              data-testid="program-list-sentinel"
-              aria-hidden
-              className="h-px"
-            />
-          )}
-
-          {showLoadMoreButton && (
-            <div className="px-4 py-6">
-              {query.isFetchNextPageError && (
-                <p className="pb-2 text-center text-sm text-destructive">
-                  続きの取得に失敗しました
-                </p>
-              )}
-              <Button
-                variant="outline"
-                size="lg"
-                className="w-full"
-                disabled={query.isFetchingNextPage}
-                onClick={() => void query.fetchNextPage()}
-              >
-                {query.isFetchingNextPage
-                  ? '読み込み中…'
-                  : latestWindowIsEmpty
-                    ? '次の時間帯を見る'
-                    : 'さらに読み込む'}
-              </Button>
-            </div>
-          )}
-        </PageContent>
+        <ProgramsListView
+          query={query}
+          servicesPending={servicesPending}
+          servicesError={servicesError}
+          onRetry={() => {
+            void query.refetch()
+            void refetchServices()
+          }}
+          programs={conditionFilteredPrograms}
+          serviceById={siteServiceByKey}
+          showSite={sites.length > 1}
+          actions={actions}
+          listRef={programListRef}
+          latestWindowIsEmpty={latestWindowIsEmpty}
+          conditionsAreActive={search.cond !== undefined}
+          hasConditionMatches={matchedProgramIds !== undefined}
+          now={nowMs}
+          onVisibleDayChange={setVisibleDay}
+        />
       )}
     </>
   )
@@ -1006,183 +765,6 @@ function GridScaleChips({
           {option} px/時
         </Chip>
       ))}
-    </div>
-  )
-}
-
-/**
- * ProgramGridView はグリッド表示。選択した番組を通常ダイアログで開く。
- *
- * セルの中に予約ボタンや詳細を作り込まない。セルの高さは放送時間そのもの
- * （5 分番組は 10px）なので、そこに操作を置くと押せない番組ができる。
- * セル選択時はリスト行ではなく `ProgramDialogPanel` を開く。予約・取消・詳細・
- * encode 規則・重なり警告は chrome なしの共有部品で揃え、リスト専用の折りたたみや
- * 右端幅アニメーションはダイアログへ持ち込まない。
- */
-function ProgramGridView({
-  axis,
-  nowSnapshot,
-  preserveTimeOnAxisAdvance,
-  programs,
-  services,
-  serviceById,
-  overages,
-  actions,
-  isPending,
-  isError,
-  onRetry,
-  scrollToMs,
-  showSite,
-  selectedGenres,
-  onToggleGenre,
-  matchedProgramIds,
-}: {
-  axis: TimeAxis
-  /** 親の再レンダー時刻。placeholder 中も現在時刻の線・セル判定を遅らせない。 */
-  nowSnapshot: number
-  /** 「今日」の軸が時刻とともに進む場合、表示中の絶対時刻を保つ。 */
-  preserveTimeOnAxisAdvance: boolean
-  programs: SiteProgram[]
-  services: SiteService[]
-  serviceById: Map<string, SiteService>
-  /** チューナーが不足している区間。番組ではなく区間として帯に描く（M2-10）。 */
-  overages: readonly CapacityOverage[]
-  actions: ReservationActions
-  isPending: boolean
-  isError: boolean
-  /** isError のときの再試行（番組・チャンネルの両方の取得を取り直す）。 */
-  onRetry: () => void
-  /** グリッドの初期スクロール先（issue #233 M6-5）。`ProgramGrid` にそのまま渡す。 */
-  scrollToMs?: number
-  showSite: boolean
-  selectedGenres: ReadonlySet<number>
-  onToggleGenre: (genre: number) => void
-  matchedProgramIds?: ReadonlySet<string>
-}) {
-  const [selectedProgramId, setSelectedProgramId] = useState<string | null>(null)
-
-  // 日付やサービスを変えると選択中の番組が消えることがある。id ではなく
-  // 実体を引き直して、消えていれば選択も無かったことにする。
-  const selected = programs.find((p) => programIdentity(p.site, p.programId) === selectedProgramId)
-
-  // `open` はこの `selected` からの導出なので、選択中の番組が（背景の
-  // invalidate が一時的に欠けた一覧を返す等で）一覧から消えると、Dialog は
-  // `onOpenChange` を発火せずただ閉じるだけで `selectedProgramId` は古いまま
-  // 残る。番組が一覧へ戻ってきたときにモーダルが勝手に再オープンしないよう、
-  // 消えた時点で選択も明示的に手放す（レビュー指摘。落ちるテストで確認済み）。
-  useEffect(() => {
-    if (selectedProgramId === null || selected !== undefined) return
-    // oxlint-disable-next-line react/set-state-in-effect -- 外部データ（番組一覧）が選択中の番組を手放したことへ画面状態を同期する
-    setSelectedProgramId(null)
-  }, [selected, selectedProgramId])
-
-  const closeSelectedProgram = () => setSelectedProgramId(null)
-
-  if (isError) return <ErrorState onRetry={onRetry}>番組の取得に失敗しました</ErrorState>
-  if (isPending) return <ListSkeleton />
-  if (programs.length === 0) return <EmptyState>この時間帯の番組がありません</EmptyState>
-
-  return (
-    <div
-      className="flex flex-col"
-      // 高さの予算はここで決める。ページ全体がスクロールするとグリッドの
-      // ヘッダ（sticky）が画面外へ出てしまう。
-      style={{
-        height:
-          'calc(100dvh - var(--page-header-height, 0px) - var(--sticky-banners-height, 0px))',
-      }}
-    >
-      <GenreLegend selectedGenres={selectedGenres} onToggle={onToggleGenre} />
-      <Dialog
-        open={selected !== undefined}
-        onOpenChange={(open) => {
-          if (!open) closeSelectedProgram()
-        }}
-      >
-        {selected && (
-          <DialogContent
-            // Popup 自体はスクロールさせない（flex flex-col で `grid` を
-            // 上書きし、overflow-hidden で `overflow-y-auto` を上書きする）。
-            // 閉じるボタンはこの非スクロールの箱に対して absolute 配置なので、
-            // 番組概要が長くて中身がスクロールしても画面外へ出ない。
-            className="flex max-w-2xl flex-col overflow-hidden p-0"
-            data-testid="program-dialog"
-          >
-            <DialogClose
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="閉じる"
-                  className="absolute top-3 right-3 z-10"
-                >
-                  <X />
-                </Button>
-              }
-            />
-            <div
-              className="min-h-0 flex-1 overflow-y-auto p-6"
-              data-testid="program-dialog-body"
-            >
-              {/* key は選択番組の identity に紐づける。選択対象が差し替わる経路でも
-                  ダイアログのエンコード設定の下書きを別番組へ渡さない。 */}
-              <ProgramDialogPanel
-                key={programIdentity(selected.site, selected.programId)}
-                program={selected}
-                siteName={showSite ? selected.site : undefined}
-                serviceName={
-                  serviceById.get(
-                    siteServiceKey(selected.site, selected.networkId, selected.serviceId),
-                  )?.name
-                }
-                reserved={actions.reservedProgramIds.has(
-                  programIdentity(selected.site, selected.programId),
-                )}
-                pending={actions.isBusy(selected)}
-                reservationStateUnknown={actions.reservationStateUnknown}
-                overlaps={actions.overlapsFor(selected)}
-                onReserve={(overrides) => actions.reserve(selected, overrides)}
-                onCancel={() => actions.cancel(selected)}
-                onClearIntent={() => actions.clearIntent(selected)}
-              />
-            </div>
-          </DialogContent>
-        )}
-      </Dialog>
-      <div className="min-h-0 flex-1">
-        <ProgramGrid
-          services={services}
-          programs={programs}
-          axis={axis}
-          nowSnapshot={nowSnapshot}
-          preserveTimeOnAxisAdvance={preserveTimeOnAxisAdvance}
-          reservationByProgramId={actions.reservedProgramIds}
-          selectedProgramId={selected ? programIdentity(selected.site, selected.programId) : null}
-          onSelect={(program) => setSelectedProgramId(programIdentity(program.site, program.programId))}
-          scrollToMs={scrollToMs}
-          showSite={showSite}
-          matchedProgramIds={matchedProgramIds}
-          // 帯はセルより上・ヘッダより下の層に入る。軸を受け取って同じ
-          // spanToPx を通すので、帯と番組セルは同じ時刻で必ず同じ位置に来る。
-          // `announce` は site の最初の走だけ true --- GR + BS を両方持つ site は
-          // 走が 2 本に分かれるため、両方 true のままだと sr-only が重複する。
-          siteOverlay={(gridAxis, site, isFirstRunForSite) => (
-            <CapacityBands
-              axis={gridAxis}
-              overages={overages}
-              site={site}
-              showSite={showSite}
-              announce={isFirstRunForSite}
-            />
-          )}
-          // 帯の見えるラベルは時間軸列に出す（局の列の番組セルと重ならない。
-          // issue #460。docs/frontend/programs.md「容量超過の帯とバッジ」）
-          gutterOverlay={(gridAxis) => (
-            <CapacityBandLabels axis={gridAxis} overages={overages} showSite={showSite} />
-          )}
-        />
-      </div>
     </div>
   )
 }

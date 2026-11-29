@@ -144,11 +144,17 @@ describe('ProgramsPage の日付状態と履歴', () => {
     })
     expect(await screen.findByText('番組 16日')).toBeInTheDocument()
 
+    // Same URL intent values, but this is a fresh entry with no manual-day history flag.
     await act(async () => {
-      await router.navigate({ to: '/programs', search: { day: '2026-08-17' } })
+      await router.navigate({
+        to: '/programs',
+        search: { day: '2026-08-17', at },
+      })
     })
-    expect(await screen.findByText('番組 17日')).toBeInTheDocument()
-    await waitFor(() => expect(currentDayIndex()).toBe(3))
+    expect(await screen.findByText('番組 15日')).toBeInTheDocument()
+    await waitFor(() => expect(router.state.location.search.day).toBe('2026-08-17'))
+    expect(router.state.location.search.at).toBe(at)
+    await waitFor(() => expect(currentDayIndex()).toBe(1))
 
     act(() => router.history.back())
     await waitFor(() => expect(router.state.location.search.day).toBe('2026-08-16'))
@@ -158,8 +164,51 @@ describe('ProgramsPage の日付状態と履歴', () => {
 
     act(() => router.history.forward())
     await waitFor(() => expect(router.state.location.search.day).toBe('2026-08-17'))
-    expect(router.state.location.search.at).toBeUndefined()
-    expect(await screen.findByText('番組 17日')).toBeInTheDocument()
-    await waitFor(() => expect(currentDayIndex()).toBe(3))
+    expect(router.state.location.search.at).toBe(at)
+    expect(await screen.findByText('番組 15日')).toBeInTheDocument()
+    await waitFor(() => expect(currentDayIndex()).toBe(1))
+    expect(programRequests.map((request) => request.start)).not.toContain(
+      new Date(2026, 7, 17, 0, 0, 0, 0).toISOString(),
+    )
+  })
+})
+
+
+describe('ProgramsPage の at 日付解決', () => {
+  it('今日の at は URL の競合する未来 day より優先する', async () => {
+    const at = new Date(2026, 7, 14, 14).getTime()
+    const { router } = renderPrograms(`/programs?day=2026-08-17&at=${at}`)
+
+    expect(await screen.findByText('番組 14日')).toBeInTheDocument()
+    expect(currentDayIndex()).toBe(0)
+    expect(router.state.location.search.day).toBe('2026-08-17')
+    expect(router.state.location.search.at).toBe(at)
+    await waitFor(() => {
+      expect(programRequests.map((request) => request.start)).toContain(
+        new Date(2026, 7, 14, 12, 0, 0, 0).toISOString(),
+      )
+    })
+    expect(programRequests.map((request) => request.start)).not.toContain(
+      new Date(2026, 7, 17, 0, 0, 0, 0).toISOString(),
+    )
+  })
+
+  it('at 付き entry で Today を手動選択すると day 無しでも選択を保つ', async () => {
+    const at = new Date(2026, 7, 15, 2).getTime()
+    const { router } = renderPrograms(`/programs?at=${at}`)
+
+    expect(await screen.findByText('番組 15日')).toBeInTheDocument()
+    const dayGroup = screen.getByRole('group', { name: '日付' })
+    await userEvent.click(within(dayGroup).getAllByRole('button')[0])
+
+    await waitFor(() => {
+      expect(router.state.location.search.day).toBeUndefined()
+      expect(router.state.location.search.at).toBe(at)
+      expect(currentDayIndex()).toBe(0)
+    })
+    expect(await screen.findByText('番組 14日')).toBeInTheDocument()
+    expect(programRequests.map((request) => request.start)).toContain(
+      new Date(2026, 7, 14, 12, 0, 0, 0).toISOString(),
+    )
   })
 })
