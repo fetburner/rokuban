@@ -211,6 +211,173 @@ describe('recording playback state transitions', () => {
     expect(resume).toMatchObject({ kind: 'player', autoPlay: true, target: { kind: 'offset', seconds: 12.5 } })
     expect(beginning).toMatchObject({ kind: 'player', autoPlay: true, target: { kind: 'beginning' } })
     expect(playbackResumePositionMs(beginning.target, 12_500)).toBeUndefined()
-    expect(recordingHlsStartSeconds(beginning.target, 12_500)).toBe(0)
+    expect(recordingHlsStartSeconds(beginning.target)).toBe(0)
+  })
+
+  it.each([
+    {
+      name: '録画 HLS の再生中に encoded へ替え、再生中なら自動再生を続ける',
+      current: () => autoStart(createPlaybackState(availability({ hasHlsPlayback: true }), {
+        autoPlay: true,
+        startAtBeginning: false,
+        resumePositionMs: 12_500,
+      })),
+      latest: availability({ status: 'finished', ingestState: 'committed', hasEncoded: true, hasNonCutEncoded: true }),
+      positionSeconds: 40,
+      wasPlaying: true,
+      expected: {
+        kind: 'player',
+        source: 'encoded',
+        target: { kind: 'offset', seconds: 40 },
+        autoPlay: true,
+        generation: 1,
+      },
+    },
+    {
+      name: '録画 HLS の再生中に encoded へ替え、停止中なら自動再生を続けない',
+      current: () => autoStart(createPlaybackState(availability({ hasHlsPlayback: true }), {
+        autoPlay: true,
+        startAtBeginning: false,
+        resumePositionMs: 12_500,
+      })),
+      latest: availability({ status: 'finished', ingestState: 'committed', hasEncoded: true, hasNonCutEncoded: true }),
+      positionSeconds: 40,
+      wasPlaying: false,
+      expected: {
+        kind: 'player',
+        source: 'encoded',
+        target: { kind: 'offset', seconds: 40 },
+        autoPlay: false,
+        generation: 1,
+      },
+    },
+    {
+      name: '一度も再生していない encoded から HLS へ替えても、保存位置を target に固定する',
+      current: () => autoStart(createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true }), {
+        autoPlay: false,
+        startAtBeginning: false,
+      })),
+      latest: availability({
+        status: 'finished',
+        ingestState: 'transferring',
+        hasHlsPlayback: true,
+        hasEncoded: true,
+        hasNonCutEncoded: true,
+      }),
+      positionSeconds: undefined,
+      wasPlaying: false,
+      expected: {
+        kind: 'player',
+        source: 'recording-hls',
+        target: { kind: 'offset', seconds: 12.5 },
+        autoPlay: false,
+        generation: 1,
+      },
+    },
+  ])('switches the source after an error: $name', ({ current, latest, positionSeconds, wasPlaying, expected }) => {
+    const result = transitionPlaybackSourceError(current(), {
+      selection: latest,
+      positionSeconds,
+      wasPlaying,
+      allowSameSourceRetry: true,
+      retry: { count: 0, position: 0 },
+      resumePositionMs: 12_500,
+    })
+
+    expect(result.state).toMatchObject(expected)
+    expect(result.retry).toBeUndefined()
+  })
+
+  it('keeps the same encoded player when the latest selection is still encoded', () => {
+    const current = autoStart(createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true }), {
+      autoPlay: false,
+      startAtBeginning: false,
+    }))
+    const result = transitionPlaybackSourceError(current, {
+      selection: availability({ status: 'finished', hasEncoded: true, hasNonCutEncoded: true }),
+      positionSeconds: 40,
+      wasPlaying: true,
+      allowSameSourceRetry: true,
+      retry: { count: 0, position: 0 },
+    })
+
+    expect(result.state).toBe(current)
+    expect(result.retry).toBeUndefined()
+  })
+
+  const expectPoster = (state: PlaybackState): Extract<PlaybackState, { kind: 'poster' }> => {
+    expect(state.kind).toBe('poster')
+    if (state.kind !== 'poster') throw new Error('expected the HLS poster')
+    return state
+  }
+
+  const beginningPoster = () => expectPoster(createPlaybackState(availability({ hasHlsPlayback: true }), {
+    autoPlay: false,
+    startAtBeginning: true,
+    resumePositionMs: 12_500,
+  }))
+
+  // 最後の encoded 版が消えた後も、選ばれていた 43.25 秒の開始目標を保つポスター。
+  const offsetPoster = () => {
+    const encoded = selectPlaybackSource(
+      createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true }), {
+        autoPlay: false,
+        startAtBeginning: false,
+      }),
+      'encoded',
+      43.25,
+      90_000,
+    )
+    return expectPoster(reconcilePlaybackState(encoded, availability({ hasHlsPlayback: true }), {
+      startAtBeginning: false,
+      resumePositionMs: 90_000,
+    }))
+  }
+
+  it.each([
+    {
+      name: '先頭指定のポスターは先頭から再生する',
+      poster: beginningPoster,
+      resumePositionMs: 12_500,
+      target: { kind: 'beginning' },
+    },
+    {
+      name: '保持した開始位置を保存位置より優先する',
+      poster: offsetPoster,
+      resumePositionMs: 90_000,
+      target: { kind: 'offset', seconds: 43.25 },
+    },
+  ])('starts the HLS poster from its retained target: $name', ({ poster, resumePositionMs, target }) => {
+    const started = startPlayback(poster(), resumePositionMs)
+
+    expect(started).toMatchObject({ kind: 'player', source: 'recording-hls', autoPlay: true, target })
+  })
+
+  it.each([
+    {
+      name: '保持した開始位置の録画 HLS は、現在位置が無くても開始位置を保つ',
+      current: offsetPoster,
+      source: 'recording-hls',
+      target: { kind: 'offset', seconds: 43.25 },
+    },
+    {
+      name: '先頭指定の録画 HLS は、現在位置が無くても先頭のまま',
+      current: beginningPoster,
+      source: 'recording-hls',
+      target: { kind: 'beginning' },
+    },
+    {
+      name: '再開の encoded は、現在位置が無いときに保存位置を offset へ焼かない',
+      current: () => autoStart(createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true }), {
+        autoPlay: false,
+        startAtBeginning: false,
+      })),
+      source: 'encoded',
+      target: { kind: 'resume' },
+    },
+  ] as const)('keeps the start target when the playback position is unknown: $name', ({ current, source, target }) => {
+    const next = selectPlaybackSource(current(), source, undefined, 12_500)
+
+    expect(next).toMatchObject({ kind: 'player', source, target })
   })
 })

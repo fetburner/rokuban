@@ -240,6 +240,7 @@ export function RecordingDetail({
     setSelectedPlaybackProfile(undefined)
     setPlaybackState(initialPlaybackState(shouldAutoPlay))
   } else {
+    // 録画を切り替えたレンダーでは上の初期化が選び直すので、前の録画の state で上書きしない（else にする理由）。
     // プレイヤーを載せる前の選択は録画 API の更新に追従する。接続後は版削除と
     // エラー回復だけが再生元を替える。HLS の一時 gap 中は最後の URL を別に保つ。
     const next = reconcilePlaybackState(playbackState, playbackSelection, {
@@ -291,7 +292,7 @@ export function RecordingDetail({
   const recordingHlsDurationMs = recordingPlaybackDurationMs(recording, now)
   /**
    * source-error の REST 応答からだけ再生元を切り替える。video の実際の再生状態は
-   * LivePlayer が持ち、この遷移にはエラー時点の `wasPlaying` を入力する。
+   * 各プレイヤー（LivePlayer / RecordingPlayer）が持ち、この遷移にはエラー時点の `wasPlaying` を入力する。
    */
   const applyPlaybackSourceError = (
     positionSeconds: number | undefined,
@@ -352,7 +353,6 @@ export function RecordingDetail({
     if (retry.count > 0 && seconds - retry.position > 5) sourceRetryRef.current = { count: 0, position: 0 }
   }
   const resumePosition = playbackResumePositionMs(playbackState.target, recording.resumePositionMs)
-  const recordingHlsPositionSeconds = recordingHlsStartSeconds(playbackState.target, recording.resumePositionMs)
   // 世代を替える間（temp を捨てて取り込みをやり直す間）は hlsPlayback が空になり、進捗行の削除が
   // recordings SSE を送る（`TestRecordingIngestProgressNotify`）。
   // 空の間は最後の URL を持ち続ける。持たずに LivePlayer を外すと、次の世代で作り直したときに
@@ -604,7 +604,7 @@ export function RecordingDetail({
               site={recording.site}
               recordingId={recording.id}
               recordingHlsUrl={selectedRecordingHls.masterUrl}
-              recordingHlsStartSeconds={recordingHlsPositionSeconds}
+              recordingHlsStartSeconds={recordingHlsStartSeconds(playbackState.target)}
               recordingSeekTilesUrl={recording.media.seekTilesUrl}
               chapters={chapters?.spans}
               chapterSource={chapters?.source}
