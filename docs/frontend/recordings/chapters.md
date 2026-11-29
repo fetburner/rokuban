@@ -419,7 +419,7 @@ URL は `?profile=` のままである。
 
 <details><summary>根拠</summary>
 
-- サイズの整形: `formatBytes`、`lib/format.ts`、`components/recording-playback-controls.tsx`
+- サイズの整形: `formatBytes`、`lib/format.ts`、`components/recording-playback-menus.tsx`
 - 省略可能なサイズ: `EncodedAsset.sizeBytes`（openapi.yaml）
 - サイズの列が NULL を許さない: `media_assets.size_bytes`、`NOT NULL`
 - CHECK 制約が掛かる列と掛からない列: `kind`、`profile`、`state`、`size_bytes`
