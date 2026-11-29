@@ -52,7 +52,7 @@ export function visibleDayOffset(
  *
  * 日付ストリップで**既にジャンプ先になっている日**をもう一度タップしたときに使う
  * ---
- * `dayOffset`（state）が変わらないので `setDayOffset` は再レンダーを起こさず、
+ * ジャンプ先の `dayOffset` が変わらないので、
  * クエリもスクロールも動かない。しかしユーザーはスクロールでその日から離れた
  * 場所を見ていることがあるので、タップは「読み込み済みなら、その日の先頭へ
  * scrollToIndex する」を意味する必要がある（`components/program-list.tsx` の

@@ -2,9 +2,11 @@
 //
 // 見るのは:
 //   ① day と at が矛盾する deep link で at の日が初期表示され、競合する day の窓を先に取らない
-//   ② 日付ストリップで別の日を選ぶと URL に at を残したまま手動選択が優先され、スクロールが先頭へ戻る
-//   ③ at の暦日が相対 offset を変える深夜を越えても手動選択・スクロール・取得窓を保つ
-//   ④ 時間窓の自動読み込みと仮想化が実ブラウザで動き、予約済み行の操作を保つ
+//   ② 時間窓の自動読み込みと仮想化が実ブラウザで動き、予約済み行の操作を保つ
+//   ③ 日付ストリップで at の日と別の日を選ぶと、day を書き換えて at を URL から消し、スクロールが先頭へ戻る
+//   ④ 深夜を越えても、選んだ日・スクロール・取得窓を保つ
+//   ⑤ day と at が矛盾する新しい entry と、選んだ日の entry を戻る・進むで行き来すると、それぞれの URL どおりの日になる
+//   ⑥ 戻った entry でチャンネルを絞っても、時間窓ごとの要求が重複しない
 //
 // jsdom ではスクロール位置・IntersectionObserver・仮想化を測れないため、実ブラウザで測る。
 // API は page.route で差し替える。mirakc / DB は不要。
@@ -263,7 +265,7 @@ if (distinctStarts().length !== 2) {
   ng.push(`② 1 回の末尾スクロールで要求した相異なる窓が 2 つではない（${distinctStarts().length}）`)
 }
 
-// いったんスクロールした状態から日付を手動選択する。URL の at は残るが、手動日が優先される。
+// いったんスクロールした状態から、at の日と別の日を日付ストリップで選ぶ。at は URL から消える。
 await page.evaluate(() => window.scrollTo(0, 900))
 await page.waitForFunction(() => window.scrollY > 400, undefined, { timeout: 10_000 }).catch(() => {
   ng.push('③ 日付を選ぶ前に十分な距離までスクロールできない')
@@ -271,7 +273,9 @@ await page.waitForFunction(() => window.scrollY > 400, undefined, { timeout: 10_
 const beforeDaySelection = await page.evaluate(() => Math.round(window.scrollY))
 if (beforeDaySelection <= 400) ng.push(`③ 日付選択前の scrollY が浅い（${beforeDaySelection}px）`)
 await dayButtons.nth(1).click()
-await page.getByText(labelFor(manualStartMs), { exact: true }).waitFor({ timeout: 15_000 })
+await page.getByText(labelFor(manualStartMs), { exact: true }).waitFor({ timeout: 15_000 }).catch(() => {
+  ng.push('③ 選んだ日の先頭の番組が表示されない')
+})
 await waitForStart(manualStartMs, '③ 手動で選んだ日')
 await page.waitForFunction(() => window.scrollY < 200, undefined, { timeout: 10_000 }).catch(() => {
   ng.push('③ 日付選択後にページ先頭へ戻らない')
@@ -285,8 +289,8 @@ log(`  ハイライト: ${manualDayLabel}`)
 if (manualURL.searchParams.get('day') !== '2026-08-15') {
   ng.push(`③ 手動選択した day が URL に無い（${manualURL.search}）`)
 }
-if (Number(manualURL.searchParams.get('at')) !== at) {
-  ng.push('③ 手動選択で at が URL から消えた')
+if (manualURL.searchParams.has('at')) {
+  ng.push(`③ at の日と別の日を選んでも at が URL に残った（${manualURL.search}）`)
 }
 if (!manualDayLabel?.startsWith('8月15日')) {
   ng.push(`③ 手動日が選択中にならない（${manualDayLabel}）`)
@@ -307,7 +311,9 @@ await page.waitForFunction((previousFirstDay) => {
   const first = group?.querySelector('button')?.getAttribute('aria-label')
   const selected = group?.querySelector('button[aria-current="date"]')?.getAttribute('aria-label')
   return first !== previousFirstDay && first?.startsWith('8月15日') && selected?.startsWith('8月15日')
-}, firstDayBeforeMidnight, { timeout: 10_000 })
+}, firstDayBeforeMidnight, { timeout: 10_000 }).catch(() => {
+  ng.push('④ 深夜を越えた後に、日付ストリップの先頭と選択中の日が 8月15日 にならない')
+})
 const selectedIndexAfterMidnight = await dayButtons.evaluateAll((buttons) => buttons.findIndex((button) => button.getAttribute('aria-current') === 'date'))
 
 const scrollAfterMidnight = await page.evaluate(() => Math.round(window.scrollY))
@@ -319,8 +325,8 @@ log(`  scrollY: ${scrollBeforeMidnight} → ${scrollAfterMidnight}`)
 log(`  URL: ${afterMidnightURL.pathname}${afterMidnightURL.search}`)
 log(`  ハイライト: ${afterMidnightLabel} (${selectedIndexBeforeMidnight} → ${selectedIndexAfterMidnight})`)
 log(`  at の日への要求数: ${atRequestCountBeforeMidnight} → ${atRequestCountAfterMidnight}`)
-if (afterMidnightURL.searchParams.get('day') !== '2026-08-15' || Number(afterMidnightURL.searchParams.get('at')) !== at) {
-  ng.push('④ 深夜を越えた後に day または at が URL から変わった')
+if (afterMidnightURL.searchParams.get('day') !== '2026-08-15' || afterMidnightURL.searchParams.has('at')) {
+  ng.push(`④ 深夜を越えた後に day が変わったか、at が URL に戻った（${afterMidnightURL.search}）`)
 }
 if (!afterMidnightLabel?.startsWith('8月15日') || !firstDayBeforeMidnight?.startsWith('8月14日') || selectedIndexBeforeMidnight !== 1 || selectedIndexAfterMidnight !== 0) {
   ng.push(`④ UI の日付ロールオーバー / 手動選択が保たれない（${firstDayBeforeMidnight}, ${selectedIndexBeforeMidnight} → ${afterMidnightLabel}, ${selectedIndexAfterMidnight}）`)
@@ -332,9 +338,8 @@ if (atRequestCountAfterMidnight !== atRequestCountBeforeMidnight) {
   ng.push('④ at の窓を再選択して不要な一覧リクエストを発行した')
 }
 
-// 手動 entry と同じ at / day の URL を持つ fresh entry を作る。view=list が異なる
-// URL 軸なので同一 URL の再訪に依存せず、history state の持ち越しを判定できる。
-await page.goto(`${URL_BASE}/programs?day=2026-08-17&at=${at}&view=list`, { waitUntil: 'domcontentloaded' })
+// day と at が矛盾する新しい entry を作り、選んだ日の entry（at なし）との間を戻る・進むで行き来する。
+await page.goto(`${URL_BASE}/programs?day=2026-08-17&at=${at}`, { waitUntil: 'domcontentloaded' })
 await page.getByText(labelFor(atStartMs), { exact: true }).waitFor({ timeout: 15_000 })
 const freshAtLabel = await currentDayLabel()
 if (!freshAtLabel?.startsWith('8月16日')) ng.push(`⑤ fresh entry で at が day より優先されない（${freshAtLabel}）`)
@@ -342,15 +347,19 @@ if (programRequests.some((request) => request.startMs === conflictingStart)) {
   ng.push(`⑤ fresh entry で競合 day の窓 ${iso(conflictingStart)} を取得した`)
 }
 await page.goBack({ waitUntil: 'domcontentloaded' })
-await page.getByText(labelFor(manualStartMs), { exact: true }).waitFor({ timeout: 15_000 })
-if (!(await currentDayLabel())?.startsWith('8月15日')) ng.push('⑤ back で手動日 entry が復元されない')
+await page.getByText(labelFor(manualStartMs), { exact: true }).waitFor({ timeout: 15_000 }).catch(() => {
+  ng.push('⑤ back で選んだ日の先頭の番組が表示されない')
+})
+if (!(await currentDayLabel())?.startsWith('8月15日')) ng.push('⑤ back で選んだ日の entry が復元されない')
 await page.goForward({ waitUntil: 'domcontentloaded' })
 await page.getByText(labelFor(atStartMs), { exact: true }).waitFor({ timeout: 15_000 })
 if (!(await currentDayLabel())?.startsWith('8月16日')) ng.push('⑤ forward で fresh at entry が復元されない')
 
-// 戻った手動 entry でチャンネルを絞り、時間窓ごとの要求が重複しないことを確認する。
+// 戻った entry でチャンネルを絞り、時間窓ごとの要求が重複しないことを確認する。
 await page.goBack({ waitUntil: 'domcontentloaded' })
-await page.getByText(labelFor(manualStartMs), { exact: true }).waitFor({ timeout: 15_000 })
+await page.getByText(labelFor(manualStartMs), { exact: true }).waitFor({ timeout: 15_000 }).catch(() => {
+  ng.push('⑥ 戻った entry で選んだ日の先頭の番組が表示されない')
+})
 const channelButton = page.getByRole('button', { name: 'チャンネル: すべて' })
 await channelButton.click()
 const channelDialog = page.getByRole('dialog', { name: 'チャンネル' })

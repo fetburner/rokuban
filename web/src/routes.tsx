@@ -98,9 +98,6 @@ const programsRoute = createRoute({
     ...parseProgramsSearch(search),
     cond: parseCanonicalSearchConditions(search.cond),
   }),
-  beforeLoad: ({ location }) => ({
-    programsManualDay: location.state.programsManualDay === true,
-  }),
   // `pages/programs.tsx` の `<PageHeader title="番組">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('番組') }] }),
   component: ProgramsPage,

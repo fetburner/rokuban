@@ -1,5 +1,5 @@
 import { keepPreviousData } from '@tanstack/react-query'
-import { Link, useMatch, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch as useRouteSearch } from '@tanstack/react-router'
 import { X } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
@@ -94,48 +94,34 @@ export function ProgramsPage() {
     isError: servicesError,
     refetch: refetchServices,
   } = useAllSitesServices()
-  // チャンネル絞り込み・表示形式・ジャンプ先の日付は URL に持つ。
+  // チャンネル絞り込み・表示形式・ジャンプ先の日付（`day` と `at`）は URL に持つ。
   // 検証（不正値・範囲外の除去・配列の重複除去・昇順ソート）は `routes.tsx` の
   // `validateSearch`（`lib/programs-search.ts` の `parseProgramsSearch`）で済んで
   // いるので、ここでは信頼して使う。
-  const { search, manualDayPick } = useMatch({
-    from: '/programs',
-    select: (match) => ({
-      search: match.search,
-      manualDayPick: match.context.programsManualDay,
-    }),
-  })
+  const search = useRouteSearch({ from: '/programs' })
   const navigate = useNavigate({ from: '/programs' })
-  const updateSearch = (
-    updater: (prev: ProgramsPageSearch) => ProgramsPageSearch,
-    manualDayPick = false,
-  ) => {
-    // Filter/view の replace は現在の history state を保つ。日付ストリップから
-    // 手で選んだ日だけは同じ entry に印を付け、at の初回優先を解除する。
+  const updateSearch = (updater: (prev: ProgramsPageSearch) => ProgramsPageSearch) => {
+    // 選ぶたびに URL を書き換えるが、history は汚さない（`replace`。
+    // `lib/recording-search.ts` の絞り込み更新と同じ規律）。
     void navigate({
       to: '/programs',
       search: updater,
-      state: manualDayPick
-        ? (previous) => ({ ...previous, programsManualDay: true })
-        : true,
       replace: true,
     })
   }
   const at = search.at
   const atDayOffset = at === undefined ? undefined : dayOffsetForMs(at, nowMs, selectableDays)
-  // 新しい entry では at が day より優先する。日付ストリップで選んだ後は
-  // history entry の印が優先度を切り替え、at を残したまま手動日を保つ。
-  // offset を直接選ぶので、at が今日で URL 表現の undefined になっても優先順位が崩れない。
-  const dayOffset =
-    !manualDayPick && atDayOffset !== undefined
-      ? atDayOffset
-      : programsDayOffset(search.day, nowMs)
+  // ジャンプ先は URL だけから導く。`at` と `day` が矛盾するときは `at` の日を優先する
+  // （日付ストリップで `at` の日と別の日を選ぶと、`selectDay` が `at` を消す）。
+  // `at` の日を offset で選ぶので、`at` が今日（URL では `day` を省く日）でも
+  // 優先順位が崩れない。`??` は offset 0（今日）を残す。
+  const dayOffset = atDayOffset ?? programsDayOffset(search.day, nowMs)
   const selectedDay = programsDayForOffset(dayOffset, nowMs)
-  // visibleDay は暦日で保存し、現在の day intent に結び付ける。entry が切り替われば
-  // 古い観測を使わずジャンプ先を出す。暦日保存なので真夜中の offset 変更にも追従する。
-  const daySelectionKey = manualDayPick
-    ? `manual:${search.day ?? 'today'}`
-    : `route:${search.day ?? 'today'}:${search.at ?? ''}`
+  // visibleDay は暦日で保存し、URL のジャンプ先（`day` と `at`）に結び付ける。戻る・
+  // 進むなどでジャンプ先が変わったら、前の観測を使わずジャンプ先を出す（新しい日の行が
+  // 届くまで ProgramList は通知しない）。暦日で持つので、0 時を越えて offset が
+  // 変わっても同じ日を指す。
+  const daySelectionKey = `${search.day ?? 'today'}:${search.at ?? ''}`
   const [visibleDayState, setVisibleDayState] = useState({
     selectionKey: daySelectionKey,
     day: selectedDay,
@@ -191,7 +177,11 @@ export function ProgramsPage() {
   // 見つからなければ ProgramList 側が何もしない。
   const selectDay = (offset: number) => {
     const nextSelectedDay = programsDayForOffset(offset, nowMs)
-    updateSearch((s) => ({ ...s, day: nextSelectedDay }), true)
+    // `at` の日と別の日を選んだら `at` を消す（理由は docs/frontend/programs.md
+    // 「絞り込み状態の URL」）。`at` の日を選んだときは、グリッドの初期スクロール先
+    // として残す。
+    const keepAt = offset === atDayOffset
+    updateSearch((s) => ({ ...s, day: nextSelectedDay, at: keepAt ? s.at : undefined }))
     if (offset === dayOffset) {
       setVisibleDay(offset)
       programListRef.current?.scrollToDayOffset(offset)
@@ -200,26 +190,23 @@ export function ProgramsPage() {
     setVisibleDay(offset)
   }
 
-
   // グリッドは `lg` 以上でのみ出す。モバイルは常にリストのまま
   // （docs/frontend.md「リストを基本のビューにする。グリッドはその上に足す」）。
   // view は画面幅で捨てないので、幅が戻ればグリッドに戻る。
   const wideScreen = useMediaQuery(lgMediaQuery)
   const showGrid = wideScreen && view === 'grid'
 
-  // `at` は URL に残し、手動日選択も同じ URL を保つ。新しい履歴 entry では
-  // `at` が `day` より優先し、日付ストリップで選んだ entry では手動日を優先する。
-  // route の履歴 state に選択意図を持つので、フィルターの replace はこれを保ち、
-  // back / forward は各 entry の意図へ戻る。
+  // `at` は使った直後には URL から消さない。navigate で消すと、グリッドが初回
+  // スクロールを確定する前に消えることがあった（e2e `web/e2e/badge-links.mjs` の②）。
   // グリッドの初期スクロール先 `scrollToMs` は、`dayOffset` が `at` の日と一致する
-  // ときだけ使う。手動選択で別の日へ移ると未指定になり、その後は「今」へ戻る。
+  // ときだけ使う。日付ストリップで別の日を選ぶと `at` ごと消え、その後は「今」へ戻る。
   const scrollToMs = at !== undefined && dayOffset === atDayOffset ? at : undefined
 
   const allServices = serviceList
   const selectedServiceIds = useMemo(() => new Set(search.service ?? []), [search.service])
   const reservations = useListReservations()
 
-  // 起点はジャンプ先（state）から決める。queryKey に入るので、日付を変えると
+  // 起点はジャンプ先（URL の `day` と `at`）から決める。queryKey に入るので、日付を変えると
   // ページが積み直され、キャッシュ済みのページが古い窓のまま再利用されることもない。
   const originMs = dayOrigin(dayOffset, nowMs).getTime()
   // 上限はどの選択でも共通の「EPG のローリングウィンドウの終端」
@@ -241,7 +228,11 @@ export function ProgramsPage() {
   })
   const gridEndMs = gridWindow.endMs
 
-  // 番組 windows と同じ owner から condition lens の server query を得る。
+  // 一致集合は rulequery と同じ検索 API の応答だけから作る。query key を
+  // programsQueryKeyPrefix 配下へ置き（`programs-queries.ts`）、EPG・予約意図の
+  // invalidate と同じ契機で番組データと一緒に取り直す。一致集合は成功済みの
+  // キャッシュを再取得中も保ち、初回取得中と失敗時（再試行中を含む）だけ undefined を
+  // 渡す。グリッドは通常色、リストは全番組を保つ。
   const conditionQuery = useProgramsConditionQuery(search.cond)
   const conditionError = search.cond !== undefined && conditionQuery.isError
   const conditionMatches: ProgramSearchMatch[] | undefined =

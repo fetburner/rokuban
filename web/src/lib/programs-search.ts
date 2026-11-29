@@ -76,7 +76,7 @@ const MAX_DATE_TIME_VALUE_MS = 8_640_000_000_000_000
  *
  * 定義域外を通すと `new Date(at)` が Invalid Date になり、その後 `dayOrigin` /
  * `dayOffsetForMs`（`lib/day-offset.ts`）が `.setHours()` で `NaN` を作り、
- * `Math.min`/`Math.max` が `NaN` を伝播させて `dayOffset` state に `NaN` が
+ * `Math.min`/`Math.max` が `NaN` を伝播させて `dayOffset` に `NaN` が
  * 入る。そこから `dayOrigin(NaN)` → `originMs = NaN` → API 呼び出しの
  * `new Date(NaN).toISOString()` が `RangeError: Invalid time value` を投げ、
  * 番組表ページ全体がエラー境界に落ちる（実測: `/programs?at=1e30` 等。ここで
