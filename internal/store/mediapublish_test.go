@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -87,6 +88,78 @@ func TestPlanEncodedPublish(t *testing.T) {
 			got := store.PlanEncodedPublish(in, tt.state, tt.previous.compare)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("PlanEncodedPublish = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPendingMediaAssetCopyValidate は入力検証の条件と境界値を固定する。
+func TestPendingMediaAssetCopyValidate(t *testing.T) {
+	profile := "h264"
+	emptyProfile := ""
+	tests := []struct {
+		name    string
+		input   store.PendingMediaAssetCopy
+		wantErr string
+	}{
+		{name: "thumbnail", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, SizeBytes: 0, DerivedGeneration: 0}},
+		{name: "encoded with profile", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindEncoded, Profile: &profile, SizeBytes: 1, DerivedGeneration: 1}},
+		{name: "seek tiles", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindSeekTiles, SizeBytes: 1, DerivedGeneration: 1}},
+		{name: "non-derived kind", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindOriginal}, wantErr: `pending copy kind "original" is not a derived media asset`},
+		{name: "unknown kind", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: "future_kind"}, wantErr: `pending copy kind "future_kind" is not a derived media asset`},
+		{name: "recording id is zero", input: store.PendingMediaAssetCopy{Kind: store.AssetKindThumbnail}, wantErr: "pending copy requires a positive recording ID and non-negative size and generation"},
+		{name: "recording id is negative", input: store.PendingMediaAssetCopy{RecordingID: -1, Kind: store.AssetKindThumbnail}, wantErr: "pending copy requires a positive recording ID and non-negative size and generation"},
+		{name: "size is negative", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, SizeBytes: -1}, wantErr: "pending copy requires a positive recording ID and non-negative size and generation"},
+		{name: "generation is negative", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, DerivedGeneration: -1}, wantErr: "pending copy requires a positive recording ID and non-negative size and generation"},
+		{name: "kind validation precedes numeric validation", input: store.PendingMediaAssetCopy{Kind: store.AssetKindOriginal, RecordingID: 0}, wantErr: `pending copy kind "original" is not a derived media asset`},
+		{name: "numeric validation precedes profile validation", input: store.PendingMediaAssetCopy{Kind: store.AssetKindEncoded, RecordingID: 0, Profile: &emptyProfile}, wantErr: "pending copy requires a positive recording ID and non-negative size and generation"},
+		{name: "encoded profile is missing", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindEncoded}, wantErr: "encoded pending copy requires a profile; other derived kinds must not have one"},
+		{name: "encoded profile is empty", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindEncoded, Profile: &emptyProfile}, wantErr: "encoded pending copy requires a profile; other derived kinds must not have one"},
+		{name: "thumbnail must not have profile", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, Profile: &profile}, wantErr: "encoded pending copy requires a profile; other derived kinds must not have one"},
+		{name: "thumbnail accepts empty profile", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, Profile: &emptyProfile}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.input.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("Validate() = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestCheckPendingMediaAssetCopyGeneration は、世代の再利用と新規予約を分ける境界を固定する。
+func TestCheckPendingMediaAssetCopyGeneration(t *testing.T) {
+	tests := []struct {
+		name                   string
+		derived, max           int64
+		reserveNewGeneration   bool
+		wantGenerationAdvanced bool
+	}{
+		{name: "no existing copy", derived: 0, max: -1, reserveNewGeneration: true},
+		{name: "same generation can resume", derived: 5, max: 5},
+		{name: "same generation cannot be newly reserved", derived: 5, max: 5, reserveNewGeneration: true, wantGenerationAdvanced: true},
+		{name: "lower generation is rejected", derived: 4, max: 5, wantGenerationAdvanced: true},
+		{name: "lower generation is rejected when reserving", derived: 4, max: 5, reserveNewGeneration: true, wantGenerationAdvanced: true},
+		{name: "higher generation can be reserved", derived: 6, max: 5, reserveNewGeneration: true},
+		{name: "higher generation is allowed without reserve flag", derived: 6, max: 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := store.CheckPendingMediaAssetCopyGeneration(tt.derived, tt.max, tt.reserveNewGeneration)
+			if got := errors.Is(err, store.ErrGenerationAdvanced); got != tt.wantGenerationAdvanced {
+				t.Fatalf("CheckPendingMediaAssetCopyGeneration(%d, %d, %t) = %v, errors.Is(ErrGenerationAdvanced) %t; want %t",
+					tt.derived, tt.max, tt.reserveNewGeneration, err, got, tt.wantGenerationAdvanced)
+			}
+			if !tt.wantGenerationAdvanced && err != nil {
+				t.Fatalf("CheckPendingMediaAssetCopyGeneration(%d, %d, %t) = %v, want nil",
+					tt.derived, tt.max, tt.reserveNewGeneration, err)
 			}
 		})
 	}
