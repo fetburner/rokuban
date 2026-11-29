@@ -246,9 +246,9 @@ if (nextWindowRequests.length !== 1) {
   ng.push(`② 次の時間窓を ${nextWindowRequests.length} 回要求した（期待 1 回）`)
 }
 const nextWindowFirst = programs.find((program) => Date.parse(program.startAt) === atStartMs + WINDOW)
-if (nextWindowFirst) {
+if (nextWindowRequests.length > 0 && nextWindowFirst) {
   await page.locator(`li[data-program-id="${nextWindowFirst.programId}"]`).waitFor({ timeout: 10_000 })
-} else {
+} else if (nextWindowRequests.length > 0) {
   ng.push('② 次の時間窓に表示確認用の番組がない')
 }
 const virtualizedCount = await page.locator('li[data-program-id]').count()
@@ -256,7 +256,7 @@ const loadedWindowCount = distinctStarts().filter((start) => start >= atStartMs 
 const loadedProgramCount = loadedWindowCount * (WINDOW / QUARTER)
 log(`\n=== ② 自動読み込みと仮想化 ===`)
 log(`  一覧行 DOM: ${virtualizedCount} / 取得済み番組: ${loadedProgramCount}`)
-if (virtualizedCount === 0 || virtualizedCount >= loadedProgramCount) {
+if (loadedWindowCount > 1 && (virtualizedCount === 0 || virtualizedCount >= loadedProgramCount)) {
   ng.push(`② 読み込み済み行の仮想化が不正（DOM ${virtualizedCount} 行 / ${loadedProgramCount} 件）`)
 }
 if (distinctStarts().length !== 2) {
@@ -377,10 +377,11 @@ const waitForFilteredStart = async (startMs, label) => {
 await waitForFilteredStart(manualStartMs, '⑥ チャンネル選択後の初期窓')
 await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
 await waitForFilteredStart(manualStartMs + WINDOW, '⑥ チャンネル選択後の次の窓')
+const filteredNextRequested = filteredRequests().some((request) => request.startMs === manualStartMs + WINDOW)
 const filteredNextFirst = programs.find((program) => Date.parse(program.startAt) === manualStartMs + WINDOW)
-if (filteredNextFirst) {
+if (filteredNextRequested && filteredNextFirst) {
   await page.locator(`li[data-program-id="${filteredNextFirst.programId}"]`).waitFor({ timeout: 10_000 })
-} else {
+} else if (filteredNextRequested) {
   ng.push('⑥ チャンネル選択後の次の窓に表示確認用の番組がない')
 }
 await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
