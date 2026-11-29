@@ -17,7 +17,10 @@ import (
 // 動くことの証拠に過ぎず、link/fsync の意味論を信頼できないファイルシステムを
 // 設定契約が除外する判断そのものは変わらない。
 //
-// link と親ディレクトリの fsync は、公開処理と同じ既定の関数を呼ぶ。
+// link と親ディレクトリ fsync は公開処理と同じ ingestFileOperations を使う。probe が別の経路を
+// 検査すると、link や fsync が壊れていても probe だけが通り、worker が起動してしまう。
+// probe 本体が渡された操作を使うことは TestProbeIngestStorage_ReportsLinkAndFsyncFailures が、
+// 遅延 probe が worker の操作を使うことは TestIngestWorkerDeferredProbeUsesWorkerFileOperations が固定する。
 //
 // 書き込みを検査するのは media_dir の root ではなく、determineRelPath が原本を
 // 置く名前空間（mediapath.SiteRelPathPrefix）配下である。k8s では fsGroup が root

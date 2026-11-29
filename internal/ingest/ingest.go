@@ -80,22 +80,40 @@ const ingestTransferSliceDefault = 4 * time.Minute
 // （この除算の結果であり、実機での待ち時間の測定ではない）。
 const ingestSHA256BytesPerSecondDefault int64 = 7_800_000
 
+// ingestFollowPace は録画追従（mirakc.RecordFollowOptions）の待ち時間の上書き。
+// 零値なら mirakc 側の既定を使う（本番は零値）。dependencies() は零値をそのまま渡す。
 type ingestFollowPace struct {
 	pollMin, pollMax time.Duration
 	retryDelay       func(attempt int) time.Duration
 }
 
+// ingestDependencies は IngestWorker が使う時間予算とファイル操作の束。
 type ingestDependencies struct {
-	transferSlice         time.Duration
-	sha256BytesPerSecond  int64
-	followPace            ingestFollowPace
-	openFile              func(string, *os.File) (fsink.File, error)
-	fileOps               ingestFileOperations
+	// transferSlice は 1 回の Work で Range 再開と転送に使う時間の上限。
+	// 0 以下なら ingestTransferSliceDefault。
+	transferSlice time.Duration
+	// sha256BytesPerSecond は SHA-256 待ちの上限を決める速度の見積もり。
+	// 0 以下なら ingestSHA256BytesPerSecondDefault。
+	sha256BytesPerSecond int64
+	// followPace は録画追従の待ち時間の上書き（ingestFollowPace）。
+	followPace ingestFollowPace
+	// openFile は lease で分離された writer temp の fd を fsink.File として返す。
+	// テストは Sync / Close を観測し、失敗を注入する。nil なら openIngestFile。
+	openFile func(string, *os.File) (fsink.File, error)
+	// fileOps は link と親ディレクトリ fsync の操作（ingestFileOperations）。
+	fileOps ingestFileOperations
+	// beforeFilePublication / afterFilePublication はファイル公開 callback をテストから
+	// 止めるためのフック。tx は store の内側に置き、フックへ渡さない。nil なら何もしない。
 	beforeFilePublication func() error
 	afterFilePublication  func() error
-	afterTempCreate       func() error
+	// afterTempCreate は temp の作成直後（進捗行を書く前）に止まった状態をテストで再現する。
+	// nil なら何もしない。
+	afterTempCreate func() error
 }
 
+// ingestFileOperations は確定プロトコルの OS 操作（link と親ディレクトリ fsync）を、テストから
+// 観測し、失敗を注入できるようにする。実装の順序（DB INSERT → link → 親 dir fsync → DB commit →
+// temp の unlink）を、ファイルシステムの実体に依存せず検証するためのフックである。nil なら既定の関数。
 type ingestFileOperations struct {
 	linkFile      func(string, string) error
 	syncParentDir func(string) error
@@ -118,6 +136,7 @@ func defaultIngestDependencies() ingestDependencies {
 	}
 }
 
+// openIngestFile は既定の openFile。writer temp の fd をそのまま fsink.File として返す。
 func openIngestFile(_ string, file *os.File) (fsink.File, error) { return file, nil }
 
 func (w *IngestWorker) dependencies() ingestDependencies {
@@ -383,8 +402,9 @@ type IngestWorker struct {
 	Config
 	Stores
 
-	// deps は ingest ごとの時間予算とファイル操作を持つ。nil の関数や 0 の値は
-	// 従来の既定値に解決し、複数 worker がテスト用の障害注入を共有しない。
+	// deps はこの worker だけのテスト用の差し替えで、複数 worker が障害注入を共有しない。
+	// 本番では設定しない。零値のフィールドは dependencies() が既定として扱う（どの既定かは
+	// 各フィールドのコメント）。
 	deps ingestDependencies
 
 	// probeMu は StorageProbed を守り、ProbeIngestStorage の同時実行を 1 本にする。
@@ -405,7 +425,8 @@ type IngestWorker struct {
 	ProgressInterval time.Duration
 }
 
-// ensureStorageProbed は起動時に保留した ProbeIngestStorage を、目印の照合が通った後に 1 回だけ走らせる。
+// ensureStorageProbed は起動時に保留した probe（ProbeIngestStorage と同じ操作列）を、目印の照合が通った後に
+// worker の fileOps で 1 回だけ走らせる。
 // probe は media_dir/sites を作る書き込みなので、照合より前に呼んではならない。
 // 失敗は error で返して次の ingest ジョブに再試行させる。
 // 置き場の名前が空の構成は照合しないので、従来どおり起動時の probe だけに任せる。
@@ -418,7 +439,7 @@ func (w *IngestWorker) ensureStorageProbed() error {
 	if w.StorageProbed {
 		return nil
 	}
-	if err := ProbeIngestStorage(w.MediaDir); err != nil {
+	if err := probeIngestStorage(w.MediaDir, w.dependencies().fileOps); err != nil {
 		return fmt.Errorf("validating ingest storage: %w", err)
 	}
 	w.StorageProbed = true

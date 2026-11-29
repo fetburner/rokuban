@@ -155,6 +155,77 @@ func TestIngestWorkerProbesStorageAfterMarkerCheckAndRetriesFailure(t *testing.T
 	}
 }
 
+// 起動時に保留した probe（ensureStorageProbed）は worker の fileOps を通る。公開処理と同じ
+// 操作を使う理由は ProbeIngestStorage の doc にある。
+func TestIngestWorkerDeferredProbeUsesWorkerFileOperations(t *testing.T) {
+	t.Parallel()
+	injectedErr := errors.New("injected file operation failure")
+	for _, tc := range []struct {
+		name   string
+		inject func(*IngestWorker)
+		clear  func(*IngestWorker)
+	}{
+		{
+			name:   "link",
+			inject: func(w *IngestWorker) { w.deps.fileOps.linkFile = func(string, string) error { return injectedErr } },
+			clear:  func(w *IngestWorker) { w.deps.fileOps.linkFile = nil },
+		},
+		{
+			name: "parent fsync",
+			inject: func(w *IngestWorker) {
+				original := defaultIngestFileOperations().syncParentDir
+				w.deps.fileOps.syncParentDir = func(dir string) error {
+					if err := original(dir); err != nil {
+						return err
+					}
+					return injectedErr
+				}
+			},
+			clear: func(w *IngestWorker) { w.deps.fileOps.syncParentDir = nil },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mediaDir := t.TempDir()
+			testutil.RequireNoError(t, mediapath.WriteStoreMarker(mediaDir, "tokyo"), "mediapath.WriteStoreMarker")
+			target := &failingIngestTarget{}
+			worker := &IngestWorker{
+				MirakcClients: map[string]*mirakc.Client{"tokyo": nil},
+				Stores: Stores{
+					RecordTarget: target,
+				},
+				MediaDir:       mediaDir,
+				MediaStoreName: "tokyo",
+			}
+			tc.inject(worker)
+			args := jobs.IngestJobArgs{Site: "tokyo", RecordID: "r1"}
+
+			err := worker.Work(context.Background(), args)
+			if err == nil || !strings.Contains(err.Error(), "validating ingest storage") || !errors.Is(err, injectedErr) {
+				t.Fatalf("Work() with an injected worker file operation failure error = %v, want validating ingest storage wrapping the injected error", err)
+			}
+			if target.calls != 0 {
+				t.Fatalf("ingest target lookups after a failed deferred probe = %d, want 0", target.calls)
+			}
+			if worker.StorageProbed {
+				t.Fatal("StorageProbed after a failed deferred probe = true, want false")
+			}
+
+			tc.clear(worker)
+			err = worker.Work(context.Background(), args)
+			if err == nil || strings.Contains(err.Error(), "validating ingest storage") {
+				t.Fatalf("Work() after the injection was removed error = %v, want the later lookup error", err)
+			}
+			if target.calls != 1 {
+				t.Fatalf("ingest target lookups after the deferred probe recovered = %d, want 1", target.calls)
+			}
+			if !worker.StorageProbed {
+				t.Fatal("StorageProbed after the deferred probe recovered = false, want true")
+			}
+		})
+	}
+}
+
 // 起動時に probe が成功していれば、最初の ingest で二重に走らせない。
 func TestIngestWorkerSkipsStorageProbeAlreadyDoneAtStartup(t *testing.T) {
 	t.Parallel()

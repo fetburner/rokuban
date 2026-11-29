@@ -121,7 +121,7 @@ func TestIngestWorker_SHA256WaitSnoozesJobWithoutMetrics(t *testing.T) {
 			Precheck:     pgstoretest.Media(pool),
 		},
 	}
-	setIngestSHA256Rate(w, 47)
+	w.deps.sha256BytesPerSecond = 47
 	jobq.Register(registry, snoozeResultCapturingIngestWorker{worker: w, result: workResult})
 	queue := jobqfake.New(registry, jobqfake.Config{SnoozeDelay: &delay})
 	w.Enqueuer = queue

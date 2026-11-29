@@ -32,8 +32,10 @@ import (
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
-// TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths は、同じファイル名の
-// 原本を並行 ingest しながら、各 worker の公開 callback が別々に 1 回呼ばれることも確かめる。
+// TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths は、同じファイル名の原本を並行
+// ingest しても、それぞれ別の canonical path と全バイトを保持することを確かめる。各 worker に
+// 注入した公開 callback がその worker の公開で 1 回ずつ呼ばれることも確かめ、worker 間で
+// 依存を共有しないことを固定する。
 func TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SetupDB(t)

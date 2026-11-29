@@ -4277,12 +4277,10 @@ func TestIngestSHA256WaitDeadline(t *testing.T) {
 	}
 }
 
-func setIngestSHA256Rate(w *IngestWorker, rate int64) {
-	w.deps.sha256BytesPerSecond = rate
-}
-
-// fastIngestDependencies は待ち時間を検証しないテスト用 worker の追従間隔を数 ms にする。
-// 本番の既定値を使う worker には設定せず、複数 worker 間で設定を共有しない。
+// fastIngestDependencies は録画追従の「追い付き時のポーリング間隔」と「再試行バックオフ」を
+// 数 ms にした依存を返す。待ちの長さ自体を検証していない ingest テストが、本番値（0.5〜1 秒の
+// ポーリング、最長 3.2 秒のバックオフ）を実時間で払わないための差し替え。再試行の回数・順序は
+// 変わらない。worker ごとに渡すので、ほかの worker の待ち時間は変わらない。
 func fastIngestDependencies() ingestDependencies {
 	return ingestDependencies{
 		followPace: ingestFollowPace{
