@@ -598,7 +598,7 @@ URL の条件は `?only=attention` である。件数は、それぞれのチッ
 
 <details><summary>根拠</summary>
 
-- 同じ形の行: `recording-row.tsx`、`home.tsx`
+- 同じ形の行: `recording-row.tsx`
 - 実ブラウザの判定: `web/e2e/reservations-mobile.mjs`
 
 </details>

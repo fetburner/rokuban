@@ -1,5 +1,4 @@
 import { keepPreviousData } from '@tanstack/react-query'
-import { useMemo } from 'react'
 
 import {
   useGetEncodeQueue,
@@ -11,16 +10,16 @@ import {
   useListReservations,
   type CapacityOverage,
   type CircuitBreaker,
-  type EncodeQueueSummary,
   type Recording,
   type Reservation,
-  type StorageRoot,
 } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
+import type { HomeOpsData } from '@/components/home-ops'
+import type { HomeWatchData } from '@/components/home-watch'
 import { dayOrigin } from '@/lib/day-offset'
 import type { HomeMode } from '@/lib/home-mode'
-import { chooseHomeHero, homeNewArrivals, type HomeHeroChoice } from '@/lib/home-selection'
-import { buildWarnings, type WarningItem } from '@/lib/home-warnings'
+import { chooseHomeHero, homeNewArrivals } from '@/lib/home-selection'
+import { buildWarnings } from '@/lib/home-warnings'
 import { recentRecordingSampleLimit } from '@/lib/storage-forecast'
 
 // ドロップ検出は時間軸の窓とは独立させる。窓を変えても警告の遡り幅を変えない。
@@ -39,53 +38,22 @@ const EMPTY_RESERVATIONS: Reservation[] = []
 const EMPTY_BREAKERS: CircuitBreaker[] = []
 const EMPTY_OVERAGES: CapacityOverage[] = []
 
-export type HomeWatchData = {
-  heroChoice: HomeHeroChoice | null | undefined
-  heroError: boolean
-  arrivals: Recording[]
-  recordingsInProgress: Recording[]
-  recordingsPending: boolean
-  recordingsError: boolean
-}
-
-export type HomeOpsData = {
-  nowMs: number
-  timelineWindowStartMs: number
-  timelineWindowEndMs: number
-  timelineRecordings: {
-    recording: Recording[]
-    finished: Recording[]
-    failed: Recording[]
-  }
-  reservationsForTimeline: Reservation[]
-  activeOverages: CapacityOverage[]
-  timelinePending: boolean
-  timelineError: boolean
-  warnings: WarningItem[]
-  warningsPending: boolean
-  storageRoots: StorageRoot[] | undefined
-  storagePending: boolean
-  storageError: boolean
-  finishedRecordings: Recording[] | undefined
-  reservations: Reservation[] | undefined
-  encodeQueue: EncodeQueueSummary | undefined
-  storageRecordingsPending: boolean
-  encodeQueuePending: boolean
-}
-
 /**
  * useHomeData はホームが使うクエリ購読と、画面ごとの表示用モデルを作る。
- * 表示をモード別に分けてもフックは同じ親から呼び、enabled だけを切り替える。
- * 管理の時間軸で keepPreviousData を使う購読と、両モードで共有する警告材料の
- * クエリキーを保つためである。
+ * 本文の分割は表示側で行い、購読はこのフックに残して mode では enabled だけを切り替える。
+ * 理由は docs/frontend/home.md の「取得と表示の境界」にある。
  */
 export function useHomeData(mode: HomeMode, nowMs: number) {
   // 容量超過のクエリキーに渡す start は時頭へ量子化する。生の nowMs を渡すと
   // 再描画ごとにキーが変わり、取得が収束しなくなる。表示判定は下で実時刻に戻す。
+  // 測定: home.test.tsx「ホーム: 実時計でのクエリキー安定性（無限再取得の回帰検出）」。
   const overagesStartMs = dayOrigin(0, nowMs).getTime()
   const reservationsWindowEndMs = dayOrigin(2, nowMs).getTime()
 
-  // 時間軸は常に今日 0 時から明日の暦日の終わりまでの 48 時間。
+  // 時間軸は常に今日 0 時から明日の暦日の終わり（予約窓と同じ終端）までの 48 時間。
+  // 始点を現在時刻に依存させない（正午固定だと午前に開いたとき午前の録画が窓から
+  // 落ち、「いま」の線が窓の外に張り付く。
+  // 測定: home.test.tsx「ホーム管理モード: 窓は常に今日 0 時から（午前に開いても）」）。
   const timelineWindowStartDate = new Date(nowMs)
   timelineWindowStartDate.setHours(0, 0, 0, 0)
   const timelineWindowStartMs = timelineWindowStartDate.getTime()
@@ -115,7 +83,10 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   })
 
   // 管理専用のクエリ購読も同じフックに置き、モードに応じて取得だけを切り替える。
-  // 録画中の取得は開始時刻の範囲で絞らないため、from を付けない。
+  // 録画中は from / to を付けない。API の from / to は番組の開始時刻の範囲なので、
+  // 窓の始点を from に渡すと 0 時より前に始まった日またぎの録画が録画中でも落ちる
+  // （測定: home.test.tsx「ホーム管理モード: 0 時をまたぐ録画は窓の左端で切って描く」）。
+  // 録画中の件数はチューナー数で抑えられる。
   const timelineRecordingQuery = useListRecordings(
     {
       status: 'recording',
@@ -123,7 +94,11 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
     },
     { query: { enabled: mode === 'ops' } },
   )
-  // 時境界をまたいでも前の結果を見せ続ける。モード切替で購読を外さない。
+  // 0 時を越えてキーが変わっても、前日の項目は HomeOpsView の窓との重なり判定で
+  // 窓外へ除き、時間軸を読み込み中に戻さない。
+  // 測定: home.test.tsx「0 時をまたいで再取得しても前日の項目を窓外へ除き、時間軸を読み込み中に戻さない」。
+  // モード切替で購読を外さないので、戻ったときも前の窓の結果を出せる。
+  // 測定: home.test.tsx「管理のクエリ購読を保って切り替えると、新しい窓の取得中も前の時間軸を表示する」。
   const timelineFinishedQuery = useListRecordings(
     {
       status: 'finished',
@@ -144,7 +119,8 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   )
   const storageQuery = useGetStorage({ query: { enabled: mode === 'ops' } })
   const encodeQueueQuery = useGetEncodeQueue({ query: { enabled: mode === 'ops' } })
-  // 保存見込みの母数は独立した規則を保ちつつ、同じ完了録画のクエリキーを共有する。
+  // 保存見込みの母数は独立した規則を持つ。今は値がドロップ検出の上限と同じなので、
+  // 同じ完了録画のクエリキーを共有する。
   const storageRecordingsQuery = useListRecordings(
     { status: 'finished', limit: recentRecordingSampleLimit },
     { query: { enabled: mode === 'ops' } },
@@ -153,7 +129,8 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   // 予約とブレーカーは両モードで共有する。
   const reservationsQuery = useListReservations()
   const breakersQuery = useListCircuitBreakers()
-  // クエリキーは時頭に量子化する。時境界の再取得中も前回の警告を表示し続ける。
+  // クエリキーは時頭に量子化する。時境界を越えてキーが変わっても警告は消えない
+  // （測定: home.test.tsx「ホーム: 時境界を越えてキーが変わっても警告は消えない」）。
   const overagesQuery = useListCapacityOverages(
     {
       start: new Date(overagesStartMs).toISOString(),
@@ -170,7 +147,10 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   const reservations = unwrap(reservationsQuery.data) ?? EMPTY_RESERVATIONS
   const rawOverages = unwrap(overagesQuery.data) ?? EMPTY_OVERAGES
 
-  // 量子化したキーが保持する終了済み区間を 30 秒ごとに除く。
+  // 既に終わった超過区間は警告に出さない（量子化で広げた窓の回収）。
+  // 進行中の区間は時境界より前に始まっていても残す。
+  // 測定: home.test.tsx「既に終わった超過区間は警告に出さない（量子化で広げた窓の回収）」と
+  // 「時境界より前に始まり進行中の超過区間は警告に出す（回収が広すぎない）」。
   const activeOverages = rawOverages.filter(
     (item) => Date.parse(item.endAt) > nowMs,
   )
@@ -194,53 +174,40 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   const warningCount = warningsPending ? undefined : warnings.length
 
   // 主役と新着は「見る」用の一つのモデルとして計算し、未解決の候補から選ばない。
-  const watch = useMemo<HomeWatchData>(() => {
-    const heroChoice = chooseHomeHero(
-      {
-        pending: continueWatchingQuery.isPending,
-        error: continueWatchingQuery.isError,
-        items: continueWatching,
-      },
-      {
-        pending: finishedQuery.isPending,
-        error: finishedQuery.isError,
-        items: finishedRecordings,
-      },
-    )
-    const heroError =
-      heroChoice === null && (continueWatchingQuery.isError || finishedQuery.isError)
-    const arrivals =
-      heroChoice !== undefined &&
-      !continueWatchingQuery.isError &&
-      !finishedQuery.isError &&
-      heroChoice !== null
-        ? homeNewArrivals(
-            continueWatching,
-            finishedRecordings,
-            heroChoice.recording.id,
-            20,
-          )
-        : EMPTY_RECORDINGS
-
-    return {
-      heroChoice,
-      heroError,
-      arrivals,
-      recordingsInProgress,
-      recordingsPending: recordingQuery.isPending,
-      recordingsError: recordingQuery.isError,
-    }
-  }, [
-    continueWatching,
-    continueWatchingQuery.isError,
-    continueWatchingQuery.isPending,
-    finishedQuery.isError,
-    finishedQuery.isPending,
-    finishedRecordings,
-    recordingQuery.isError,
-    recordingQuery.isPending,
+  const heroChoice = chooseHomeHero(
+    {
+      pending: continueWatchingQuery.isPending,
+      error: continueWatchingQuery.isError,
+      items: continueWatching,
+    },
+    {
+      pending: finishedQuery.isPending,
+      error: finishedQuery.isError,
+      items: finishedRecordings,
+    },
+  )
+  const heroError =
+    heroChoice === null && (continueWatchingQuery.isError || finishedQuery.isError)
+  const arrivals =
+    heroChoice !== undefined &&
+    !continueWatchingQuery.isError &&
+    !finishedQuery.isError &&
+    heroChoice !== null
+      ? homeNewArrivals(
+          continueWatching,
+          finishedRecordings,
+          heroChoice.recording.id,
+          20,
+        )
+      : EMPTY_RECORDINGS
+  const watch: HomeWatchData = {
+    heroChoice,
+    heroError,
+    arrivals,
     recordingsInProgress,
-  ])
+    recordingsPending: recordingQuery.isPending,
+    recordingsError: recordingQuery.isError,
+  }
 
   const storageRoots = unwrap(storageQuery.data)
   const ops: HomeOpsData = {
@@ -271,7 +238,7 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
     storageRoots,
     storagePending: storageQuery.isPending,
     storageError: storageQuery.isError,
-    finishedRecordings: storageRecordingsQuery.isError
+    storageSampleRecordings: storageRecordingsQuery.isError
       ? undefined
       : unwrap(storageRecordingsQuery.data),
     reservations: reservationsQuery.isError

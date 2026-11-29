@@ -288,7 +288,7 @@ export function ProgramsPage() {
     // ビューポートまで潰れる（レイアウトシフト）。前のリストを残したまま
     // 差し替えれば潰れない（`isPlaceholderData` の間は前の日のデータを見せ、
     // 新しい日が届いたら差し替わる）。着地時に先頭へ戻す処理は下の
-    // `useLayoutEffect`（originMs 変化）が持つ。`pages/home.tsx` の容量超過
+    // `useLayoutEffect`（originMs 変化）が持つ。`pages/home-data.ts` の容量超過
     // クエリと同じ手。
     placeholderData: keepPreviousData,
     queryFn: async ({ pageParam }) => {

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 
-import type { EncodeQueueSummary, Recording, Reservation, StorageRoot } from '@/api/generated'
+import type { CapacityOverage, EncodeQueueSummary, Recording, Reservation, StorageRoot } from '@/api/generated'
 import { EmptyState, ListSkeleton, PageContent } from '@/components/page'
 import {
   formatBytes,
@@ -30,7 +30,6 @@ import {
   upcomingReservationSchedule,
 } from '@/lib/storage-forecast'
 import { cn } from '@/lib/utils'
-import type { HomeOpsData } from '@/pages/home-data'
 
 const HOME_TIMELINE_HOUR_PX_DESKTOP = 64
 const HOME_TIMELINE_HOUR_PX_PHONE = 30
@@ -38,6 +37,39 @@ const HOME_TIMELINE_TRACK_HEIGHT_PX = 20
 const HOME_TIMELINE_TRACK_GAP_PX = 3
 const HOME_TIMELINE_PAST_CONTEXT_MS = 3 * 3_600_000
 
+/**
+ * HomeOpsData は「管理」の本文が描く材料で、useHomeData が作る。
+ * reservations は取得失敗で undefined になり保存見込みを止める。
+ * reservationsForTimeline は未取得・失敗とも空配列にし、
+ * 時間軸の失敗は timelineError で出す。
+ */
+export type HomeOpsData = {
+  nowMs: number
+  timelineWindowStartMs: number
+  timelineWindowEndMs: number
+  timelineRecordings: {
+    recording: Recording[]
+    finished: Recording[]
+    failed: Recording[]
+  }
+  reservationsForTimeline: Reservation[]
+  activeOverages: CapacityOverage[]
+  timelinePending: boolean
+  timelineError: boolean
+  warnings: WarningItem[]
+  warningsPending: boolean
+  storageRoots: StorageRoot[] | undefined
+  storagePending: boolean
+  storageError: boolean
+  /** 保存見込みの母数（完了録画の取得結果）。 */
+  storageSampleRecordings: Recording[] | undefined
+  reservations: Reservation[] | undefined
+  encodeQueue: EncodeQueueSummary | undefined
+  storageRecordingsPending: boolean
+  encodeQueuePending: boolean
+}
+
+/** HomeOpsView は「管理」の本文を描く。時間軸・要対応・ストレージを並べ、材料は data から受け取る。 */
 export function HomeOpsView({
   data,
 }: {
@@ -50,12 +82,14 @@ export function HomeOpsView({
     timelineRecordings,
     reservationsForTimeline,
     activeOverages,
+    timelinePending,
+    timelineError,
     warnings,
     warningsPending,
     storageRoots,
     storagePending,
     storageError,
-    finishedRecordings,
+    storageSampleRecordings,
     reservations,
     encodeQueue,
     storageRecordingsPending,
@@ -80,8 +114,6 @@ export function HomeOpsView({
         event.startMs < timelineWindowEndMs,
     )
   const timelineRows = buildHomeTimelineRows(timelineEvents, activeOverages)
-  const timelinePending = data.timelinePending
-  const timelineError = data.timelineError
   const hasMediaRoot =
     storageRoots !== undefined && findMediaRoots(storageRoots).length > 0
   const hasVisibleOpsData =
@@ -131,7 +163,7 @@ export function HomeOpsView({
           {!storagePending && !storageError && (
             <OpsStorageLine
               roots={storageRoots}
-              finishedRecordings={finishedRecordings}
+              finishedRecordings={storageSampleRecordings}
               reservations={reservations}
               encodeQueue={encodeQueue}
               nowMs={nowMs}
@@ -154,12 +186,12 @@ function recordingTimelineEvent(
   ) {
     return null
   }
-  const startMs = Date.parse(recording.startAt)
+  const startMs = new Date(recording.startAt).getTime()
   const endMs = startMs + recording.durationMs
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null
   const dropSummary = recording.dropSummary
   return {
-    key: 'recording:' + recording.id,
+    key: `recording:${recording.id}`,
     site: recording.site,
     channelType: recording.channelType,
     startMs,
@@ -174,15 +206,14 @@ function recordingTimelineEvent(
   }
 }
 
-function reservationTimelineEvent(
-  reservation: Reservation,
-): HomeTimelineEvent | null {
+function reservationTimelineEvent(reservation: Reservation): HomeTimelineEvent | null {
+  // A skipped reservation is retained as user intent but is not synchronized to mirakc.
   if (reservation.skip) return null
-  const startMs = Date.parse(reservation.startAt)
+  const startMs = new Date(reservation.startAt).getTime()
   const endMs = startMs + reservation.durationMs
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null
   return {
-    key: 'reservation:' + reservation.site + ':' + reservation.programId,
+    key: `reservation:${reservation.site}:${reservation.programId}`,
     site: reservation.site,
     channelType: reservation.channelType,
     startMs,

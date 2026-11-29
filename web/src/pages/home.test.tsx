@@ -2106,16 +2106,19 @@ describe('ホーム管理モード: 詳細一覧は時刻順で、日・種別�
   })
 })
 
+/** 要求した URL を、stub の fetch 呼び出しから取り出す。 */
+function requestedUrls(fetchMock: ReturnType<typeof stubApi>['fetchMock']): URL[] {
+  return fetchMock.mock.calls.map(([input]) => new URL(String(input), 'http://localhost'))
+}
+
 describe('ホーム管理モード: 見るモードだけの取得はしない', () => {
   it('録画中の無条件一覧と続きからを取らない（見るモードでは取る）', async () => {
     const ops = stubApi({})
     const opsHome = renderHome('/?mode=ops')
     await screen.findByText('表示できる項目がありません')
-    const paths = (fetchMock: typeof ops.fetchMock) =>
-      fetchMock.mock.calls.map(([input]) => new URL(String(input), 'http://localhost'))
-    expect(paths(ops.fetchMock).some((url) => url.pathname === '/api/recordings/continue-watching')).toBe(false)
+    expect(requestedUrls(ops.fetchMock).some((url) => url.pathname === '/api/recordings/continue-watching')).toBe(false)
     expect(
-      paths(ops.fetchMock).some(
+      requestedUrls(ops.fetchMock).some(
         (url) => url.pathname === '/api/recordings' && url.searchParams.get('status') === 'recording' && !url.searchParams.has('limit'),
       ),
     ).toBe(false)
@@ -2124,7 +2127,7 @@ describe('ホーム管理モード: 見るモードだけの取得はしない',
     const watch = stubApi({})
     renderHome('/?mode=watch')
     await waitFor(() => {
-      const urls = paths(watch.fetchMock)
+      const urls = requestedUrls(watch.fetchMock)
       expect(urls.some((url) => url.pathname === '/api/recordings/continue-watching')).toBe(true)
       expect(
         urls.some(
@@ -2135,5 +2138,70 @@ describe('ホーム管理モード: 見るモードだけの取得はしない',
         ),
       ).toBe(true)
     })
+  })
+})
+
+/**
+ * 要求した URL を、管理モードだけが要求する取得の種類に分ける。
+ * 種類は `storage` / `encode-queue` / `timeline-recording` / `timeline-finished` /
+ * `timeline-failed`。どれにも当たらない要求は null（見るモードと共有する取得）。
+ */
+function managementRequestKind(url: URL): string | null {
+  if (url.pathname === '/api/storage') return 'storage'
+  if (url.pathname === '/api/encode-queue') return 'encode-queue'
+  if (url.pathname !== '/api/recordings') return null
+  const status = url.searchParams.get('status')
+  if (status === 'recording') {
+    return url.searchParams.get('limit') === '200' ? 'timeline-recording' : null
+  }
+  if (status === 'finished' || status === 'failed') {
+    return url.searchParams.has('from') && url.searchParams.has('to') ? `timeline-${status}` : null
+  }
+  return null
+}
+
+function managementRequestKinds(urls: URL[]): string[] {
+  return urls
+    .map(managementRequestKind)
+    .filter((kind): kind is string => kind !== null)
+}
+
+describe('ホーム見るモード: 管理だけの取得はしない', () => {
+  it('時間軸・ストレージ・エンコード待ちを取らない（管理モードでは取る）', async () => {
+    const watch = stubApi({
+      finished: [recording(10, '見る用の完了録画', 'finished', { sizeBytes: 100 })],
+    })
+    const watchHome = renderHome('/?mode=watch')
+    // 見る側の取得が済んでから「要求していない」を見る。済む前に見ると、
+    // 取得がまだ届いていないだけで空虚に通る。
+    expect(await screen.findByTestId('home-primary-action')).toBeInTheDocument()
+    await waitFor(() => {
+      const urls = requestedUrls(watch.fetchMock)
+      expect(urls.some((url) => url.pathname === '/api/recordings/continue-watching')).toBe(true)
+      expect(
+        urls.some(
+          (url) =>
+            url.pathname === '/api/recordings' &&
+            url.searchParams.get('status') === 'recording' &&
+            !url.searchParams.has('limit'),
+        ),
+      ).toBe(true)
+    })
+    expect(managementRequestKinds(requestedUrls(watch.fetchMock))).toEqual([])
+    watchHome.unmount()
+
+    const ops = stubApi({})
+    renderHome('/?mode=ops')
+    // 管理側は全セクションの取得が済んでから要求を見る（単一の空状態は全件解決後にだけ出る）。
+    await screen.findByText('表示できる項目がありません')
+    expect(managementRequestKinds(requestedUrls(ops.fetchMock))).toEqual(
+      expect.arrayContaining([
+        'storage',
+        'encode-queue',
+        'timeline-recording',
+        'timeline-finished',
+        'timeline-failed',
+      ]),
+    )
   })
 })

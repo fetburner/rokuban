@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 
 import type { CircuitBreaker, Recording } from '@/api/generated'
@@ -11,12 +11,29 @@ import { type HomeHeroChoice } from '@/lib/home-selection'
 import { playbackResumeSeconds } from '@/lib/playback-position'
 import { programTitle } from '@/lib/program-labels'
 import { cn } from '@/lib/utils'
-import type { HomeWatchData } from '@/pages/home-data'
 
 const HOME_ARRIVAL_CARD_MIN_WIDTH_PX = 176
 const HOME_ARRIVAL_CARD_GAP_PX = 12
 
-export const HomeWatchView = memo(function HomeWatchView({
+/**
+ * HomeWatchData は「見る」の本文が描く材料で、useHomeData が作る。
+ * heroChoice は未解決なら undefined、候補が無い・取得失敗なら null で、
+ * 失敗は heroError で区別する。
+ */
+export type HomeWatchData = {
+  heroChoice: HomeHeroChoice | null | undefined
+  heroError: boolean
+  arrivals: Recording[]
+  recordingsInProgress: Recording[]
+  recordingsPending: boolean
+  recordingsError: boolean
+}
+
+/**
+ * HomeWatchView は「見る」の本文を描く。
+ * 次に見る 1 本・ほかの新着・録画中の行を並べ、材料は data から受け取る。
+ */
+export function HomeWatchView({
   data,
 }: {
   data: HomeWatchData
@@ -60,7 +77,7 @@ export const HomeWatchView = memo(function HomeWatchView({
       </div>
     </PageContent>
   )
-})
+}
 
 /** 「次に見る 1 本」。幅が広い画面ではサムネイルの高さを抑え、下の棚も初期画面に入れる。 */
 function WatchHero({ choice }: { choice: HomeHeroChoice }) {
