@@ -2,7 +2,9 @@
 
 ## 1. データベースの選択
 
-構成ごとにアプリのデータベースは 1 つとし、既定は PostgreSQL とする。コミットに連動する通知と、DB に載るジョブキューを利用できるためである。asynq 構成ではキューを Redis に置く。
+アプリ DB は構成ごとに 1 つで、既定は PostgreSQL + River である。コミット連動通知と DB 内キューを同じ基盤で使えるため、この構成を既定にする。PostgreSQL では asynq も選べる。River は PostgreSQL 専用なので、MySQL は asynq と組み合わせる。asynq が Redis に置くのはキューだけで、業務状態は DB が正本である。
+
+MySQL の設定と運用上の差は [MySQL 構成の導入](../runbook/mysql.md)、k8s で asynq を使う手順は [k8s の確認手順](../runbook/k8s.md) を参照。
 
 ### MySQL との比較
 
@@ -27,7 +29,7 @@
 
 ## 2. ジョブキュー
 
-エンコード・取り込み・サムネイル・掃除はジョブとして動かす。Postgres 構成の既定である River は DB に、asynq は Redis にキューを持つ。ジョブは at-least-once で再実行されるので、冪等に書く。常駐シングルトンのロールは watcher だけで、ruler と reconciler はジョブとして動かす。
+キューの構成と置き場は [§1](#1-データベースの選択) にまとめる。ジョブは at-least-once で再実行されるので、冪等に書く。常駐シングルトンのロールは watcher だけで、ruler と reconciler はジョブとして動かす。
 
 ### 契約と adapter の境界
 
