@@ -21,7 +21,7 @@
     "src/components/recording-actions.tsx": 1,
     "src/lib/reservation-actions.ts": 1,
     "src/pages/cm-logos.tsx": 5,
-    "src/pages/programs.tsx": 2,
+    "src/pages/program-grid-view.tsx": 1,
     "src/pages/recordings.tsx": 1,
     "src/pages/search.tsx": 2
   }
