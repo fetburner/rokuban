@@ -16,24 +16,32 @@ import (
 
 func TestReservationsContract(t *testing.T) {
 	t.Parallel()
-	contracttest.RunReservations(t, func(t *testing.T) contracttest.ReservationsFixture {
-		db := mysqltest.SetupDB(t)
-		reservations := NewReservations(db)
-		return contracttest.ReservationsFixture{
-			Store: reservations,
-			Pass:  reservations,
-			NewProgram: func(t *testing.T, opts contracttest.ReservationProgramOptions) (string, int64) {
-				p := seedReservationProgram(t, db, "store contract program", opts)
-				return p.Site, p.ProgramID
-			},
-			HoldProgram: func(t *testing.T, site string, programID int64) func() {
-				return holdProgramSnapshot(t, db, site, programID)
-			},
-			WaitBlocked: func(t *testing.T, n int) {
-				waitSnapshotWaiters(t, db, n)
-			},
-		}
-	})
+	contracttest.RunReservations(t, newReservationsFixture)
+}
+
+// TestReservationModel は固定 seed の操作列と名前つきの回帰の列をモデルと比べる。回帰の列は contracttest が持つ。
+func TestReservationModel(t *testing.T) {
+	t.Parallel()
+	contracttest.RunReservationModel(t, newReservationsFixture)
+}
+
+func newReservationsFixture(t *testing.T) contracttest.ReservationsFixture {
+	db := mysqltest.SetupDB(t)
+	reservations := NewReservations(db)
+	return contracttest.ReservationsFixture{
+		Store: reservations,
+		Pass:  reservations,
+		NewProgram: func(t *testing.T, opts contracttest.ReservationProgramOptions) (string, int64) {
+			p := seedReservationProgram(t, db, "store contract program", opts)
+			return p.Site, p.ProgramID
+		},
+		HoldProgram: func(t *testing.T, site string, programID int64) func() {
+			return holdProgramSnapshot(t, db, site, programID)
+		},
+		WaitBlocked: func(t *testing.T, n int) {
+			waitSnapshotWaiters(t, db, n)
+		},
+	}
 }
 
 const fixtureNetworkID = 32736

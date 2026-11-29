@@ -246,6 +246,32 @@ MySQL はスナップショットの行ロックを `FOR UPDATE` で取り、同
 
 </details>
 
+### 操作列のモデル検査
+
+予約の意図と上書きを任意の順に書いても、観測できる事実が失われないことを確かめる。成功した書き込みはその site の ruler 入力の版を 1 進め、拒否した書き込みは何も変えない。単一操作の契約は別の検査が持ち、ここは操作を組み合わせたときにだけ崩れる性質を扱う。
+
+比べるのは公開契約で観測できる値だけである。書き込みの結果と、`GetReservation` の意図・上書き・base・スナップショットと、site ごとの版を操作のたびにモデルと照合する。SQL の形と実行順は比べない。
+
+モデルは製品の判断（上書きのマージ、実効値、空の判定）を呼ばず、規則を別に書く。製品の判断を写すと、製品と同じ誤りを共有して検出力を失うからである。
+
+操作列は固定の seed から生成し、seed ごとに新しい DB で流す。食い違ったら seed、手の番号、それまでの操作列を Go のリテラルで出す。その列は名前をつけた回帰の列を並べた `reservationModelRegressions` にそのまま足せる。
+
+存在しない番組への `DeleteIntent` と `DeleteOverrides` は、成功して版を進めるとモデルに書いた。`Reservations` の doc コメントで `ErrNotFound` を返すと書いてある書き込みは `PutIntent` と `PatchOverrides` だけで、削除は意図や行が無くても成功すると書いてあるからである。
+
+適用は予約の意図と上書きに絞り、他の状態機械へは広げていない。広げる基準は単一操作の契約が見逃す違反を変異で示せることである。未解決: メディア資産にその違反があるかは測っていない。
+
+<details><summary>根拠</summary>
+
+- テスト: pgstore と mysqlstore の `TestReservationModel`。単一操作の契約は `RunReservations` が検査する
+- `TestReservationModelCoverage`: 固定の seed の全体で各種の出来事が起きること
+- `TestReservationModelFailureReport`: 食い違いの報告が seed・手の番号・操作列を含むこと
+- 2026-11-29、main（0cdbdb78）にこの変更を載せて、各テストを単独で 2 回ずつ測った（`-count=1`）。pgstore は `TestReservationModel` が 1.6〜1.8 秒、`TestReservationsContract` が 1.1 秒。mysqlstore は `TestReservationModel` が 5.2〜5.3 秒、`TestReservationsContract` が 5.3〜5.4 秒
+- 変異は実装を 1 か所壊し、落ちたテストを見た。契約は `TestReservationsContract` で、pg と mysql の両方で同じ結果だった。
+  - 契約もモデルも落ちた: 上書きを置き換える（マージしない）、拒否した patch が版を進める、拒否した patch が一部を書く、`PutIntent` が上書きを消す、`DeleteOverrides` が版を進めない
+  - モデルだけが落ちた（短い回帰の列にして固定した）: `DeleteIntent` が上書きも消す、意図の無い `DeleteIntent` が版を進めない
+
+</details>
+
 ### メディア読み取りとストレージ観測
 
 メディアとストレージの読み取りは、利用側ごとの契約に分ける。DB の行型を利用側へ広げないためである。

@@ -19,21 +19,28 @@ import (
 var reservationProgramID atomic.Int64
 
 func TestReservationsContract(t *testing.T) {
-	contracttest.RunReservations(t, func(t *testing.T) contracttest.ReservationsFixture {
-		pool := testutil.SetupDB(t)
-		return contracttest.ReservationsFixture{
-			Store: NewReservations(pool), Pass: NewReservations(pool),
-			NewProgram: func(t *testing.T, options contracttest.ReservationProgramOptions) (string, int64) {
-				return seedReservationProgram(t, pool, options)
-			},
-			HoldProgram: func(t *testing.T, site string, programID int64) func() {
-				return holdProgramSnapshot(t, pool, site, programID)
-			},
-			WaitBlocked: func(t *testing.T, n int) {
-				waitSnapshotWaiters(t, pool, n)
-			},
-		}
-	})
+	contracttest.RunReservations(t, newReservationsFixture)
+}
+
+// TestReservationModel は固定 seed の操作列と名前つきの回帰の列をモデルと比べる。回帰の列は contracttest が持つ。
+func TestReservationModel(t *testing.T) {
+	contracttest.RunReservationModel(t, newReservationsFixture)
+}
+
+func newReservationsFixture(t *testing.T) contracttest.ReservationsFixture {
+	pool := testutil.SetupDB(t)
+	return contracttest.ReservationsFixture{
+		Store: NewReservations(pool), Pass: NewReservations(pool),
+		NewProgram: func(t *testing.T, options contracttest.ReservationProgramOptions) (string, int64) {
+			return seedReservationProgram(t, pool, options)
+		},
+		HoldProgram: func(t *testing.T, site string, programID int64) func() {
+			return holdProgramSnapshot(t, pool, site, programID)
+		},
+		WaitBlocked: func(t *testing.T, n int) {
+			waitSnapshotWaiters(t, pool, n)
+		},
+	}
 }
 
 // holdProgramSnapshot は、別 tx で番組のスナップショットの行ロックを握る。PutIntent / PatchOverrides が
