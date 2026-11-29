@@ -203,7 +203,7 @@ chip と day-strip は、hover のときだけ muted の地が乗る形である
 <details><summary>根拠</summary>
 
 - 行 hover と選択行: `hover:bg-muted/40`
-- 行 hover の対象 4 画面: `components/program-row.tsx`、`components/recording-row.tsx`、`pages/reservations.tsx`、`pages/home.tsx`
+- 行 hover の対象 4 画面: `components/program-row.tsx`、`components/recording-row.tsx`、`pages/reservations.tsx`、`components/home-ops.tsx`
 
 </details>
 

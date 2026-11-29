@@ -13,7 +13,7 @@ const nowMs = dayStart.getTime() + 20 * 3_600_000 // 当日 20:00 を「今」�
 const HOUR = 3_600_000
 
 /**
- * ホームが完了録画を取るときに送る `limit`（`pages/home.tsx` の
+ * ホームが完了録画を取るときに送る `limit`（`pages/home-data.ts` の
  * `DROP_WARNING_SCAN_LIMIT`）。stub がこの値のリクエストだけに応えるので、
  * 実装が送る `limit` を変えるとフィクスチャが届かずテストが落ちる（意図的）。
  * 表示件数（6）の方は期待値としてリテラルで書く --- 実装の定数と比較する
@@ -22,7 +22,7 @@ const HOUR = 3_600_000
 const DROP_WARNING_SCAN_LIMIT = 20
 
 /**
- * ホームが失敗録画を取るときに送る `limit`（`pages/home.tsx` の
+ * ホームが失敗録画を取るときに送る `limit`（`pages/home-data.ts` の
  * `FAILED_RECORDING_SCAN_LIMIT`）。上記 `DROP_WARNING_SCAN_LIMIT` と同じ理由で
  * リテラルにしてある。
  */
@@ -1069,7 +1069,7 @@ describe('ホーム: 警告セクション', () => {
   })
 
   /**
-   * 容量超過クエリの `start` は時境界へ量子化してある（`pages/home.tsx`）ので、
+   * 容量超過クエリの `start` は時境界へ量子化してある（`pages/home-data.ts`）ので、
    * サーバーは「最大 59 分前に始まって既に終わった超過区間」まで返しうる
    * （`openapi.yaml` の `start` は「この時刻より後に終わる区間が対象」）。それを
    * `activeOverages` の `endAt > now` が落として、量子化前と同じ主張の強さに
@@ -1942,6 +1942,58 @@ describe('ホーム管理モード: 時間軸の見出しと凡例', () => {
 })
 
 describe('ホーム管理モード: 共有時計の暦日境界', () => {
+  it('管理のクエリ購読を保って切り替えると、新しい窓の取得中も前の時間軸を表示する', async () => {
+    const beforeMidnight = new Date(2026, 6, 25, 23, 59, 58, 0)
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(beforeMidnight)
+    const overnight = recording(81, '日またぎの完了', 'finished', {
+      startAt: new Date(2026, 6, 26, 1, 0).toISOString(),
+      durationMs: HOUR,
+    })
+    const api = stubApi({
+      finished: [overnight],
+      pendingTimelineStatusesAfterFirstCall: new Set(['finished', 'failed']),
+    })
+    renderHome('/?mode=watch')
+
+    fireEvent.click(within(await screen.findByTestId('home-mode-toggle')).getByRole('link', { name: '管理' }))
+    await waitFor(() =>
+      expect(within(screen.getByTestId('home-mode-toggle')).getByRole('link', { name: '管理' }))
+        .toHaveAttribute('aria-current', 'page'),
+    )
+    const timeline = await screen.findByTestId('home-ops-timeline')
+    await waitFor(() => {
+      expect(
+        [...timeline.querySelectorAll('[data-testid="home-timeline-block"]')].some(
+          (block) => block.getAttribute('title') === '日またぎの完了',
+        ),
+      ).toBe(true)
+    })
+
+    fireEvent.click(within(screen.getByTestId('home-mode-toggle')).getByRole('link', { name: '見る' }))
+    await waitFor(() =>
+      expect(within(screen.getByTestId('home-mode-toggle')).getByRole('link', { name: '見る' }))
+        .toHaveAttribute('aria-current', 'page'),
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_100)
+    })
+    expect(screen.queryByTestId('home-ops-timeline')).not.toBeInTheDocument()
+
+    fireEvent.click(within(screen.getByTestId('home-mode-toggle')).getByRole('link', { name: '管理' }))
+    await waitFor(() => {
+      expect(api.unresolvedCount('/api/recordings?status=finished')).toBe(1)
+      expect(api.unresolvedCount('/api/recordings?status=failed')).toBe(1)
+    })
+
+    expect(screen.getByTestId('home-timeline-now-label')).toHaveTextContent('00:00')
+    expect(screen.queryByRole('status', { name: '時間軸を読み込み中' })).not.toBeInTheDocument()
+    expect(
+      [...screen.getByTestId('home-ops-timeline').querySelectorAll('[data-testid="home-timeline-block"]')]
+        .some((block) => block.getAttribute('title') === '日またぎの完了'),
+    ).toBe(true)
+  })
+
   it('購読者 0 の間に日をまたいでから開いても、古い時刻の窓を要求しない', async () => {
     const staleMs = new Date(2026, 6, 24, 23, 0, 0, 0).getTime()
     const freshMs = staleMs + 2 * HOUR // 7/25 01:00
@@ -2058,8 +2110,7 @@ describe('ホーム管理モード: 見るモードだけの取得はしない',
   it('録画中の無条件一覧と続きからを取らない（見るモードでは取る）', async () => {
     const ops = stubApi({})
     const opsHome = renderHome('/?mode=ops')
-    await screen.findByTestId('home-ops-timeline').catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 50))
+    await screen.findByText('表示できる項目がありません')
     const paths = (fetchMock: typeof ops.fetchMock) =>
       fetchMock.mock.calls.map(([input]) => new URL(String(input), 'http://localhost'))
     expect(paths(ops.fetchMock).some((url) => url.pathname === '/api/recordings/continue-watching')).toBe(false)
@@ -2072,10 +2123,17 @@ describe('ホーム管理モード: 見るモードだけの取得はしない',
 
     const watch = stubApi({})
     renderHome('/?mode=watch')
-    await waitFor(() =>
+    await waitFor(() => {
+      const urls = paths(watch.fetchMock)
+      expect(urls.some((url) => url.pathname === '/api/recordings/continue-watching')).toBe(true)
       expect(
-        paths(watch.fetchMock).some((url) => url.pathname === '/api/recordings/continue-watching'),
-      ).toBe(true),
-    )
+        urls.some(
+          (url) =>
+            url.pathname === '/api/recordings' &&
+            url.searchParams.get('status') === 'recording' &&
+            !url.searchParams.has('limit'),
+        ),
+      ).toBe(true)
+    })
   })
 })
