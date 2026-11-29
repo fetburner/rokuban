@@ -26,7 +26,7 @@ export function ToolbarDot() {
  *
  * 呼び出し元は期間と絞り込みの 2 つで、どちらも「ツールバーのパネルを狭い幅でどう出すか」で
  * 変わる。片方だけシートの寸法を変える理由が無いので 1 つにする。録画詳細の再生設定・チャプター
- * 一覧のシート（`recording-playback-controls.tsx` の `popoverClass`）とは共有しない ---
+ * 一覧のシート（`recording-playback-menus.tsx` の `popoverClass`）とは共有しない ---
  * あちらは動画の上に重なるメニュー（role="menu"・md 以上は動画内の小窓）で、プレイヤーの都合で
  * 変わる。見た目（角丸・セーフエリア・つまみ）だけ揃える。幕はアプリのダイアログと同じ
  * `DialogOverlay` を使う（色をトークン外で持たない）。

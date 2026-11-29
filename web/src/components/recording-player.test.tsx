@@ -429,7 +429,13 @@ describe('RecordingPlayer の再生操作', () => {
     let video = container.querySelector('video')!
     const speeds = openSubmenu(container, '再生速度')
     expect(radioTexts(speeds)).toEqual(['0.5x', '0.75x', '標準', '1.25x', '1.5x', '1.75x', '2x'])
-    fireEvent.click(within(speeds).getByRole('menuitemradio', { name: '1.5x' }))
+    const selectedSpeed = within(speeds).getByRole('menuitemradio', { name: '1.5x' })
+    selectedSpeed.focus()
+    expect(selectedSpeed).toHaveFocus()
+    fireEvent.click(selectedSpeed)
+
+    expect(container.querySelector('[data-testid="playback-settings"]')).not.toBeInTheDocument()
+    expect(container.querySelector('button[aria-label="再生設定"]')).toHaveFocus()
 
     expect(localStorage.getItem('rokuban:playback-rate')).toBe('1.5')
     expect(video.defaultPlaybackRate).toBe(1.5)

@@ -140,19 +140,32 @@ describe('再生元固有の行は渡された事実から出す', () => {
 })
 
 describe('共有シークバーのポインタ操作', () => {
-  const setSeekbarRect = (seekbar: HTMLElement) => {
+  const setSeekbarRect = (seekbar: HTMLElement, left = 0) => {
     vi.spyOn(seekbar, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      right: 100,
+      left,
+      right: left + 100,
       top: 0,
       bottom: 20,
       width: 100,
       height: 20,
-      x: 0,
+      x: left,
       y: 0,
       toJSON: () => ({}),
     } as DOMRect)
   }
+
+  it('要素の左端を引いたポインタ座標でシークする', () => {
+    const onSeek = vi.fn()
+    render(<RecordingPlaybackControls {...controlProps({ onSeek })} />)
+    const seekbar = screen.getByTestId('seek-scrub')
+    setSeekbarRect(seekbar, 50)
+
+    fireEvent.pointerDown(seekbar, { pointerId: 1, pointerType: 'mouse', clientX: 75 })
+    fireEvent.pointerUp(seekbar, { pointerId: 1, pointerType: 'mouse', clientX: 75 })
+
+    expect(onSeek).toHaveBeenCalledTimes(1)
+    expect(onSeek).toHaveBeenCalledWith(25)
+  })
 
   it('ドラッグ中の直接シークは pointercancel で開始位置に戻し、その後の move を無視する', () => {
     const onSeek = vi.fn()

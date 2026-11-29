@@ -36,7 +36,19 @@ const ALLOW = new Map([
   ],
   [
     'src/components/recording-playback-controls.tsx',
-    '映像上の操作バーは動画内容に左右されない黒い幕と白い操作色でコントラストを保ち、ライト/ダークでも固定する',
+    '映像上の操作シェル・チャプター編集コントロールは動画内容に左右されない黒い幕と白い操作色でコントラストを保ち、ライト/ダークでも固定する',
+  ],
+  [
+    'src/components/recording-playback-menus.tsx',
+    '映像上の設定・チャプターメニューは動画内容に左右されない幕と白い操作色でコントラストを保ち、ライト/ダークでも固定する',
+  ],
+  [
+    'src/components/recording-playback-operation-bar.tsx',
+    '映像上の再生操作バーは動画内容に左右されない黒い幕と白い操作色でコントラストを保ち、ライト/ダークでも固定する',
+  ],
+  [
+    'src/components/recording-playback-seek-bar.tsx',
+    '映像上のシーク軸とプレビューは動画内容に左右されない白い操作色でコントラストを保ち、ライト/ダークでも固定する',
   ],
   ['src/components/live-player.tsx', '<video> のレターボックス（映像の無い領域）は黒で固定する'],
   [
