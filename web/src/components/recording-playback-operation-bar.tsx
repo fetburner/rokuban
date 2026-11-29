@@ -5,12 +5,14 @@ import { Link } from '@tanstack/react-router'
 import {
   Captions,
   Check,
+  ChevronRight,
   FastForward,
   Maximize,
   Minimize,
   Pause,
   PictureInPicture2,
   Play,
+  Settings,
   SkipBack,
   SkipForward,
   Volume2,
@@ -18,7 +20,16 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { formatDate } from '@/lib/format'
+import type { usePlaybackMenus } from '@/lib/use-playback-menus'
 import { cn } from '@/lib/utils'
+
+type PlaybackMenusModel = ReturnType<typeof usePlaybackMenus>
+
+/**
+ * playerGhostButtonClass は映像の上に置く背景の無いボタンの文字色とホバー時の色。
+ * チャプター編集の帯と再生操作の行で使う。
+ */
+export const playerGhostButtonClass = 'text-white hover:bg-white/15 hover:text-white'
 
 type PlaybackOperationBarProps = {
   toolbarSlot?: ReactNode
@@ -37,7 +48,7 @@ type PlaybackOperationBarProps = {
     onVolumeChange: (volume: number) => void
   }
   time: ReactNode | null
-  chapterButton: ReactNode
+  chapterButton: PlaybackMenusModel['chapterButton']
   episode: {
     nextEpisode?: { id: number; title: string; startAt: string }
     onNavigate?: () => void
@@ -54,7 +65,7 @@ type PlaybackOperationBarProps = {
   }
   preferences: {
     mobileActionsPlacement: 'row' | 'overlay'
-    settingsButton: ReactNode
+    settingsButton: PlaybackMenusModel['settingsButton']
     pictureInPictureEnabled: boolean
     pictureInPicture: boolean
     onTogglePictureInPicture: () => void
@@ -103,9 +114,7 @@ export function PlaybackOperationBar({
     onTogglePictureInPicture,
   } = preferences
   const { active: isFullscreen, onToggleFullscreen } = fullscreen
-  const ghost = 'text-white hover:bg-white/15 hover:text-white'
   const volumeValue = muted ? 0 : volumeLevel
-  const watchedAction = onWatchedAction
 
   return (
     <div data-testid="player-controls-row" className="flex min-h-9 items-center gap-0.5 md:min-h-10 md:gap-1">
@@ -122,7 +131,7 @@ export function PlaybackOperationBar({
             type="button"
             variant="ghost"
             size="icon"
-            className={cn(ghost, 'pointer-events-auto order-1 size-14 rounded-full bg-black/45 md:order-none md:size-8 md:rounded-lg md:bg-transparent')}
+            className={cn(playerGhostButtonClass, 'pointer-events-auto order-1 size-14 rounded-full bg-black/45 md:order-none md:size-8 md:rounded-lg md:bg-transparent')}
             aria-label={isPlaying ? '一時停止' : '再生'}
             onClick={onTogglePlay}
           >
@@ -134,7 +143,7 @@ export function PlaybackOperationBar({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className={cn(ghost, 'pointer-events-auto size-11 rounded-full bg-black/35 md:size-8 md:rounded-lg md:bg-transparent')}
+                className={cn(playerGhostButtonClass, 'pointer-events-auto size-11 rounded-full bg-black/35 md:size-8 md:rounded-lg md:bg-transparent')}
                 aria-label="前のチャプター"
                 onClick={onPreviousChapter}
               >
@@ -144,7 +153,7 @@ export function PlaybackOperationBar({
                 type="button"
                 variant="ghost"
                 size="icon"
-                className={cn(ghost, 'pointer-events-auto order-2 size-11 rounded-full bg-black/35 md:order-none md:size-8 md:rounded-lg md:bg-transparent')}
+                className={cn(playerGhostButtonClass, 'pointer-events-auto order-2 size-11 rounded-full bg-black/35 md:order-none md:size-8 md:rounded-lg md:bg-transparent')}
                 aria-label="次のチャプター"
                 onClick={onNextChapter}
               >
@@ -160,7 +169,7 @@ export function PlaybackOperationBar({
           type="button"
           variant="ghost"
           size="icon"
-          className={ghost}
+          className={playerGhostButtonClass}
           aria-label={muted || volumeLevel === 0 ? 'ミュート解除' : 'ミュート'}
           onClick={onToggleMute}
         >
@@ -186,7 +195,17 @@ export function PlaybackOperationBar({
         チャプターがある録画だけ名前を出し、押すとプレイヤー内のチャプター一覧（見るだけ）を開く。
         チャプターが無い録画（カット版を含む）は名前も「›」も出さない。
       */}
-      {chapterButton}
+      {chapterButton !== undefined && (
+        <button
+          type="button"
+          data-testid="playback-chapter"
+          className="flex min-h-8 pointer-coarse:min-h-11 min-w-0 pointer-coarse:min-w-11 items-center gap-0.5 rounded px-1 text-xs text-white/85 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white md:text-sm"
+          {...chapterButton.props}
+        >
+          <span className="truncate">· {chapterButton.name}</span>
+          <ChevronRight className="hidden size-3.5 shrink-0 md:block" />
+        </button>
+      )}
       <div className="flex-1" />
       {nextEpisode && (
         <Link
@@ -206,7 +225,7 @@ export function PlaybackOperationBar({
         variant="ghost"
         size="icon"
         className={cn(
-          ghost,
+          playerGhostButtonClass,
           mobileActionsPlacement === 'row'
             ? 'shrink-0'
             : 'absolute top-1.5 right-11 pointer-coarse:right-14 md:relative md:top-auto md:right-auto',
@@ -224,25 +243,39 @@ export function PlaybackOperationBar({
           type="button"
           variant="ghost"
           size="icon"
-          className={cn(ghost, watchedValue && 'bg-white/20')}
+          className={cn(playerGhostButtonClass, watchedValue && 'bg-white/20')}
           // トグルは固定の名前 + aria-pressed で状態を伝える（名前も入れ替えると
           // 「押されている・未視聴に戻す」のように状態が二重に読まれる）。
           aria-label="視聴済み"
           aria-pressed={watchedValue}
           title={watchedValue ? '未視聴に戻す' : '視聴済みにする'}
-          disabled={watchedPending || watchedAction === undefined}
-          onClick={watchedAction}
+          disabled={watchedPending || onWatchedAction === undefined}
+          onClick={onWatchedAction}
         >
           <Check />
         </Button>
       )}
-      {settingsButton}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn(
+          playerGhostButtonClass,
+          mobileActionsPlacement === 'row'
+            ? 'shrink-0'
+            : 'absolute top-1.5 right-1.5 md:static',
+          'aria-expanded:bg-white/20 aria-expanded:text-white',
+        )}
+        {...settingsButton}
+      >
+        <Settings />
+      </Button>
       {pictureInPictureEnabled && (
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className={cn(ghost, 'hidden md:inline-flex')}
+          className={cn(playerGhostButtonClass, 'hidden md:inline-flex')}
           aria-label={pictureInPicture ? 'ピクチャーインピクチャーを終了' : 'ピクチャーインピクチャー'}
           onClick={onTogglePictureInPicture}
         >
@@ -253,7 +286,7 @@ export function PlaybackOperationBar({
         type="button"
         variant="ghost"
         size="icon"
-        className={ghost}
+        className={playerGhostButtonClass}
         aria-label={isFullscreen ? '全画面を終了' : '全画面表示'}
         onClick={onToggleFullscreen}
       >

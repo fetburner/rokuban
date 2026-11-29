@@ -6,7 +6,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ChapterSpan } from '@/api/generated'
 import { RecordingPlaybackControls } from '@/components/recording-playback-controls'
 import type { PlaybackAudioOption } from '@/components/recording-playback-controls'
-import { fixedPlaybackTimeline, liveProgramPlaybackTimeline } from '@/lib/playback-timeline'
+import {
+  fixedPlaybackTimeline,
+  liveProgramPlaybackTimeline,
+  liveRecordingPlaybackTimeline,
+} from '@/lib/playback-timeline'
 
 type ControlsProps = ComponentProps<typeof RecordingPlaybackControls>
 
@@ -165,6 +169,37 @@ describe('共有シークバーのポインタ操作', () => {
 
     expect(onSeek).toHaveBeenCalledTimes(1)
     expect(onSeek).toHaveBeenCalledWith(25)
+  })
+
+  it('録画軸のポインタシークは秒に丸める', () => {
+    const onSeek = vi.fn()
+    // 録画軸は 0〜1002 秒。幅 100 の帯の座標 12.5 は 125.25 秒で、秒に丸めると 125。
+    const timeline = liveRecordingPlaybackTimeline(
+      { recordingHeadSeconds: 0, plannedSeconds: 1002, recordedSeconds: 500 },
+      null,
+    )
+    render(<RecordingPlaybackControls {...controlProps({ timeline, onSeek })} />)
+    const seekbar = screen.getByTestId('seek-scrub')
+    setSeekbarRect(seekbar)
+
+    fireEvent.pointerDown(seekbar, { pointerId: 1, pointerType: 'mouse', clientX: 12.5 })
+    fireEvent.pointerUp(seekbar, { pointerId: 1, pointerType: 'mouse', clientX: 12.5 })
+
+    expect(onSeek).toHaveBeenCalledTimes(1)
+    expect(onSeek).toHaveBeenCalledWith(125)
+  })
+
+  it('固定尺の軸のポインタシークは秒に丸めない', () => {
+    const onSeek = vi.fn()
+    render(<RecordingPlaybackControls {...controlProps({ timeline: fixedPlaybackTimeline(100), onSeek })} />)
+    const seekbar = screen.getByTestId('seek-scrub')
+    setSeekbarRect(seekbar)
+
+    fireEvent.pointerDown(seekbar, { pointerId: 1, pointerType: 'mouse', clientX: 12.5 })
+    fireEvent.pointerUp(seekbar, { pointerId: 1, pointerType: 'mouse', clientX: 12.5 })
+
+    expect(onSeek).toHaveBeenCalledTimes(1)
+    expect(onSeek).toHaveBeenCalledWith(12.5)
   })
 
   it('ドラッグ中の直接シークは pointercancel で開始位置に戻し、その後の move を無視する', () => {
@@ -376,12 +411,13 @@ describe('共有シークバーのポインタ操作', () => {
       tileTimeAtSeconds: (seconds) => seconds + 70,
     })} />)
     const seekbar = screen.getByTestId('seek-scrub')
-    setSeekbarRect(seekbar)
+    // 帯の左端を 0 以外にし、プレビューの位置がポインタの座標から帯の左端を引いた値で決まることを見る。
+    setSeekbarRect(seekbar, 50)
 
-    fireEvent.pointerMove(seekbar, { pointerType: 'touch', clientX: 20 })
+    fireEvent.pointerMove(seekbar, { pointerType: 'touch', clientX: 70 })
     expect(screen.queryByTestId('seek-tiles-image')).toBeNull()
 
-    fireEvent.pointerMove(seekbar, { pointerType: 'mouse', clientX: 20 })
+    fireEvent.pointerMove(seekbar, { pointerType: 'mouse', clientX: 70 })
     const image = screen.getByTestId('seek-tiles-image')
     expect(image).toHaveAttribute('src', '/api/media/recordings/92/seek-tiles?fixture=1')
     fireEvent.load(image!)
@@ -390,6 +426,7 @@ describe('共有シークバーのポインタ操作', () => {
     expect(screen.getByTestId('seek-tile-preview').querySelector('.bg-no-repeat')).toHaveStyle({
       backgroundPosition: '-288px 0px',
     })
+    expect(screen.getByTestId('seek-tile-preview').parentElement).toHaveStyle({ left: '4px' })
   })
 
   it('キーボード seek は前のポインタ位置のタイルプレビューを消す', () => {
@@ -428,5 +465,58 @@ describe('共有シークバーのポインタ操作', () => {
       'src',
       '/api/media/recordings/92/seek-tiles?fixture=1',
     )
+  })
+
+  it('ライブ画面の録画軸の時刻表示は 1 時間を超えても分で数える', () => {
+    // 録画済みは 3700 秒（1 時間を超える）。現在位置は 3650 秒。
+    const timeline = liveRecordingPlaybackTimeline(
+      { recordingHeadSeconds: 0, plannedSeconds: 4000, recordedSeconds: 3700 },
+      null,
+    )
+    render(<RecordingPlaybackControls {...controlProps({ timeline, currentSeconds: 3650, durationSeconds: 4000 })} />)
+
+    expect(screen.getByTestId('playback-time').textContent).toBe('60:50 / 録画済み 61:40')
+  })
+})
+
+describe('設定メニューの開閉', () => {
+  it('設定メニューは外側を押しても、歯車をもう一度押しても閉じる', () => {
+    render(<RecordingPlaybackControls {...controlProps()} />)
+    const gear = screen.getByRole('button', { name: '再生設定' })
+
+    fireEvent.click(gear)
+    expect(screen.getByRole('menu', { name: '再生設定' })).toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByTestId('recording-player-frame'), { pointerType: 'mouse' })
+    expect(screen.queryByRole('menu', { name: '再生設定' })).toBeNull()
+
+    fireEvent.click(gear)
+    expect(screen.getByRole('menu', { name: '再生設定' })).toBeInTheDocument()
+    fireEvent.pointerDown(gear, { pointerType: 'mouse' })
+    fireEvent.click(gear)
+    expect(screen.queryByRole('menu', { name: '再生設定' })).toBeNull()
+  })
+
+  it('設定メニューを開いている間は、controlsVisible が false でも操作バーを隠さない', () => {
+    const { rerender } = render(<RecordingPlaybackControls {...controlProps({ controlsVisible: true })} />)
+    fireEvent.click(screen.getByRole('button', { name: '再生設定' }))
+
+    rerender(<RecordingPlaybackControls {...controlProps({ controlsVisible: false })} />)
+    expect(screen.getByTestId('player-controls')).toHaveAttribute('aria-hidden', 'false')
+
+    fireEvent.click(screen.getByRole('button', { name: '再生設定' }))
+    expect(screen.getByTestId('player-controls')).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('チャプター名のボタンの aria-controls は開いた一覧の id を指す', () => {
+    render(<RecordingPlaybackControls {...controlProps({
+      chapters: [{ startMs: 10_000, endMs: 20_000, label: 'ニュース', cut: false }],
+    })} />)
+    const chapterButton = screen.getByRole('button', { name: 'チャプター: 本編' })
+
+    fireEvent.click(chapterButton)
+
+    const controlled = chapterButton.getAttribute('aria-controls')
+    expect(controlled).not.toBeNull()
+    expect(document.getElementById(controlled!)).toHaveAttribute('data-testid', 'chapter-list')
   })
 })

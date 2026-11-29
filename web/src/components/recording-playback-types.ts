@@ -17,4 +17,8 @@ export type TilePreview = {
   seconds: number
 } | null
 
+/**
+ * PLAYBACK_RATES は再生速度のメニューに並べる速度。
+ * チャプター編集の帯の速度ボタンもこの順に速度を切り替える。
+ */
 export const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]

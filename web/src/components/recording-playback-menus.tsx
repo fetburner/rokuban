@@ -5,11 +5,9 @@ import {
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  type RefObject,
 } from 'react'
 
-import type { ChapterSpan, EncodedAsset } from '@/api/generated'
-import type { LiveAudioChoice } from '@/lib/live'
+import type { EncodedAsset } from '@/api/generated'
 import {
   Activity,
   Captions,
@@ -19,68 +17,18 @@ import {
   Gauge,
   PictureInPicture2,
   Scissors,
-  Settings,
   SlidersHorizontal,
   Volume2,
 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { chapterBoundaryMsToSeekSeconds, chapterEntries, chapterEntryIndexAtSeconds } from '@/lib/chapters'
+import { chapterBoundaryMsToSeekSeconds, type chapterEntries } from '@/lib/chapters'
 import { formatBytes, formatPlaybackTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { PLAYBACK_RATES, type PlaybackAudioOption } from '@/components/recording-playback-types'
-
-export type MenuView = 'main' | 'speed' | 'quality' | 'audio'
+import { PLAYBACK_RATES } from '@/components/recording-playback-types'
+import type { MenuView, usePlaybackMenus } from '@/lib/use-playback-menus'
 
 type ChapterEntry = ReturnType<typeof chapterEntries>[number]
 
-export type PlaybackMenuCoordinatorConfig = {
-  frameRef: RefObject<HTMLDivElement | null>
-  recordingId?: number
-  mobileActionsPlacement: 'row' | 'overlay'
-  chapters: ChapterSpan[]
-  durationSeconds: number
-  currentSeconds: number
-  playingCut: boolean
-  chapterEditing: boolean
-  settings: {
-    profile: string
-    encodedAssets: EncodedAsset[]
-    profileOptions?: readonly { name: string; label?: string }[]
-    audioOptions?: readonly PlaybackAudioOption[]
-    audioChoice?: LiveAudioChoice
-    canChangePlaybackRate: boolean
-    settingsLabel: string
-    playbackRate: number
-    subtitlesEnabled: boolean
-    skipEnabled: boolean
-    canEditChapters: boolean
-    pictureInPictureEnabled: boolean
-    pictureInPicture: boolean
-  }
-  actions: {
-    onSelectAudio?: (choice: LiveAudioChoice | undefined) => void
-    onSelectProfile: (profile: string) => void
-    onRateChange: (rate: number) => void
-    onToggleSubtitles: () => void
-    onToggleSkip: (enabled: boolean) => void
-    onTogglePictureInPicture: () => void
-    onEnterChapterEditing?: () => void
-    onSeek: (seconds: number) => void
-    onControlsActivity: () => void
-  }
-  onToolbarFocus: (event: ReactFocusEvent<HTMLElement>) => void
-  onToolbarBlur: (event: ReactFocusEvent<HTMLElement>) => void
-}
-
-type PlaybackMenuSlots = {
-  chapterButton: ReactNode
-  settingsButton: ReactNode
-  hasChapters: boolean
-  currentChapterName?: string
-  menuLayer: ReactNode
-  menuOpen: boolean
-  chaptersOpen: boolean
-}
+type PlaybackMenusModel = ReturnType<typeof usePlaybackMenus>
 
 /** popoverClass は設定メニューとチャプター一覧が共有する置き場（md 以上は小窓、md 未満は画面下のシート）。 */
 function popoverClass(align: 'left' | 'right') {
@@ -91,164 +39,51 @@ function popoverClass(align: 'left' | 'right') {
   )
 }
 
-/** PlaybackMenuCoordinator は両メニューの排他・外側クリック・開いたボタンへのフォーカス復帰を持つ。 */
-export function PlaybackMenuCoordinator({
-  config,
-  children,
-}: {
-  config: PlaybackMenuCoordinatorConfig
-  children: (slots: PlaybackMenuSlots) => ReactNode
-}) {
+/** PlaybackMenuLayer は開いている設定メニューかチャプター一覧を描く。 */
+export function PlaybackMenuLayer({ menus }: { menus: PlaybackMenusModel }) {
   const {
-    frameRef,
-    recordingId,
-    chapters,
-    durationSeconds,
-    currentSeconds,
-    playingCut,
-    chapterEditing,
-    settings,
-    actions,
-    onToolbarFocus,
-    onToolbarBlur,
-  } = config
-  const [menuView, setMenuView] = useState<MenuView | null>(null)
-  const [chaptersOpen, setChaptersOpen] = useState(false)
-  const menuOpen = menuView !== null
-  // 設定メニューとチャプター一覧は同じ置き場（小窓 / シート）を使うので、同時には開かない。
-  const popoverOpen = menuOpen || chaptersOpen
-  const gearRef = useRef<HTMLButtonElement>(null)
-  const chapterButtonRef = useRef<HTMLButtonElement>(null)
-  const playerId: number | 'live' = recordingId ?? 'live'
-  const hasChapters = !playingCut && chapters.length > 0
-  const entries = hasChapters ? chapterEntries(chapters, durationSeconds) : []
-  const currentIndex = chapterEntryIndexAtSeconds(entries, currentSeconds)
-  const currentChapterName = hasChapters || chapterEditing
-    ? (entries[currentIndex]?.label ?? '本編')
-    : undefined
-  const closeMenu = (focusGear: boolean) => {
-    setMenuView(null)
-    if (focusGear) gearRef.current?.focus()
-  }
-  const closeChapters = (focusButton: boolean) => {
-    setChaptersOpen(false)
-    if (focusButton) chapterButtonRef.current?.focus()
-  }
-
-  // 開いている小窓の外を押したら閉じる（開いた本人のボタンは自分で開閉するので除く）。
-  // スマホの幕もここで閉じる。
-  useEffect(() => {
-    if (!popoverOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Node
-      const popover = frameRef.current?.querySelector('[data-player-popover]')
-      if (popover?.contains(target) || gearRef.current?.contains(target) || chapterButtonRef.current?.contains(target)) {
-        return
-      }
-      setMenuView(null)
-      setChaptersOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [popoverOpen, frameRef])
-
-  const chapterButton = currentChapterName !== undefined && (
-    <button
-      ref={chapterButtonRef}
-      type="button"
-      data-testid="playback-chapter"
-      className="flex min-h-8 pointer-coarse:min-h-11 min-w-0 pointer-coarse:min-w-11 items-center gap-0.5 rounded px-1 text-xs text-white/85 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white md:text-sm"
-      aria-label={`チャプター: ${currentChapterName}`}
-      aria-haspopup="menu"
-      aria-expanded={chaptersOpen}
-      aria-controls={`chapter-list-${recordingId}`}
-      onClick={() => {
-        actions.onControlsActivity()
-        setMenuView(null)
-        setChaptersOpen((open) => !open)
-      }}
-    >
-      <span className="truncate">· {currentChapterName}</span>
-      <ChevronRight className="hidden size-3.5 shrink-0 md:block" />
-    </button>
-  )
-  const settingsButton = (
-    <Button
-      ref={gearRef}
-      type="button"
-      variant="ghost"
-      size="icon"
-      className={cn(
-        'text-white hover:bg-white/15 hover:text-white',
-        config.mobileActionsPlacement === 'row'
-          ? 'shrink-0'
-          : 'absolute top-1.5 right-1.5 md:static',
-        'aria-expanded:bg-white/20 aria-expanded:text-white',
-      )}
-      aria-label={settings.settingsLabel}
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      aria-controls={`playback-settings-${playerId}`}
-      onClick={() => {
-        actions.onControlsActivity()
-        setChaptersOpen(false)
-        setMenuView((view) => (view === null ? 'main' : null))
-      }}
-    >
-      <Settings />
-    </Button>
-  )
-  const menuLayer = (
+    config,
+    menuView,
+    setMenuView,
+    closeMenu,
+    chaptersOpen,
+    hasChapters,
+    entries,
+    currentIndex,
+    closeChapters,
+    settingsId,
+    chapterListId,
+    pictureInPictureEnabled,
+  } = menus
+  return (
     <>
       {menuView !== null && (
         <PlaybackSettingsMenu
-          id={`playback-settings-${playerId}`}
+          id={settingsId}
           view={menuView}
           onViewChange={setMenuView}
           onClose={closeMenu}
-          profile={settings.profile}
-          encodedAssets={settings.encodedAssets}
-          profileOptions={settings.profileOptions}
-          audioOptions={settings.audioOptions}
-          audioChoice={settings.audioChoice}
-          onSelectAudio={actions.onSelectAudio}
-          canChangePlaybackRate={settings.canChangePlaybackRate}
-          settingsLabel={settings.settingsLabel}
-          playbackRate={settings.playbackRate}
-          subtitlesEnabled={settings.subtitlesEnabled}
-          skipEnabled={settings.skipEnabled}
+          config={config}
           showSkip={hasChapters}
-          canEditChapters={settings.canEditChapters}
-          onEnterChapterEditing={actions.onEnterChapterEditing}
-          pictureInPictureEnabled={settings.pictureInPictureEnabled}
-          pictureInPicture={settings.pictureInPicture}
-          onSelectProfile={actions.onSelectProfile}
-          onRateChange={actions.onRateChange}
-          onToggleSubtitles={actions.onToggleSubtitles}
-          onToggleSkip={actions.onToggleSkip}
-          onTogglePictureInPicture={actions.onTogglePictureInPicture}
-          onFocusCapture={onToolbarFocus}
-          onBlurCapture={onToolbarBlur}
+          pictureInPictureEnabled={pictureInPictureEnabled}
         />
       )}
       {chaptersOpen && hasChapters && (
         <ChapterListMenu
-          id={`chapter-list-${playerId}`}
+          id={chapterListId}
           entries={entries}
           currentIndex={currentIndex}
           onJump={(start) => {
-            actions.onSeek(chapterBoundaryMsToSeekSeconds(Math.round(start * 1000)))
+            config.onSeek(chapterBoundaryMsToSeekSeconds(Math.round(start * 1000)))
             closeChapters(true)
           }}
           onClose={closeChapters}
-          onFocusCapture={onToolbarFocus}
-          onBlurCapture={onToolbarBlur}
+          onFocusCapture={config.onToolbarFocus}
+          onBlurCapture={config.onToolbarBlur}
         />
       )}
     </>
   )
-
-  return children({ chapterButton, settingsButton, hasChapters, currentChapterName, menuLayer, menuOpen, chaptersOpen })
 }
 
 /** moveMenuFocus は ↑ / ↓ / Home / End で見た目の順に項目を移る。扱ったキーなら true。 */
@@ -289,7 +124,7 @@ type ChapterListMenuProps = {
  * 置き場に「時刻・チャプター名」を時刻順に並べ、いまのチャプターに ✓ を付ける。行を押すとその位置へ
  * 飛ぶ。編集の操作は置かない（チャプターを直す入口は別に持つ）。
  */
-export function ChapterListMenu({ id, entries, currentIndex, onJump, onClose, onFocusCapture, onBlurCapture }: ChapterListMenuProps) {
+function ChapterListMenu({ id, entries, currentIndex, onJump, onClose, onFocusCapture, onBlurCapture }: ChapterListMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const menu = menuRef.current
@@ -347,29 +182,9 @@ type PlaybackSettingsMenuProps = {
   view: MenuView
   onViewChange: (view: MenuView) => void
   onClose: (focusGear: boolean) => void
-  profile: string
-  encodedAssets: EncodedAsset[]
-  profileOptions?: readonly { name: string; label?: string }[]
-  audioOptions?: readonly PlaybackAudioOption[]
-  audioChoice?: LiveAudioChoice
-  onSelectAudio?: (choice: LiveAudioChoice | undefined) => void
-  canChangePlaybackRate: boolean
-  settingsLabel: string
-  playbackRate: number
-  subtitlesEnabled: boolean
-  skipEnabled: boolean
+  config: PlaybackMenusModel['config']
   showSkip: boolean
-  canEditChapters: boolean
-  onEnterChapterEditing?: () => void
   pictureInPictureEnabled: boolean
-  pictureInPicture: boolean
-  onSelectProfile: (profile: string) => void
-  onRateChange: (rate: number) => void
-  onToggleSubtitles: () => void
-  onToggleSkip: (enabled: boolean) => void
-  onTogglePictureInPicture: () => void
-  onFocusCapture: (event: ReactFocusEvent<HTMLElement>) => void
-  onBlurCapture: (event: ReactFocusEvent<HTMLElement>) => void
 }
 
 /**
@@ -377,35 +192,38 @@ type PlaybackSettingsMenuProps = {
  * 「›」で同じ枠の中身を「‹ 見出し」+ 選択肢へ差し替える。md 以上は歯車の真上の黒い小窓、
  * md 未満は画面の下からのシート（背後に幕）になる。
  */
-export function PlaybackSettingsMenu({
+function PlaybackSettingsMenu({
   id,
   view,
   onViewChange,
   onClose,
-  profile,
-  encodedAssets,
-  profileOptions,
-  audioOptions,
-  audioChoice,
-  onSelectAudio,
-  canChangePlaybackRate,
-  settingsLabel,
-  playbackRate,
-  subtitlesEnabled,
-  skipEnabled,
+  config,
   showSkip,
-  canEditChapters,
-  onEnterChapterEditing,
   pictureInPictureEnabled,
-  pictureInPicture,
-  onSelectProfile,
-  onRateChange,
-  onToggleSubtitles,
-  onToggleSkip,
-  onTogglePictureInPicture,
-  onFocusCapture,
-  onBlurCapture,
 }: PlaybackSettingsMenuProps) {
+  const {
+    profile,
+    encodedAssets,
+    profileOptions,
+    audioOptions,
+    audioChoice,
+    onSelectAudio,
+    canChangePlaybackRate,
+    settingsLabel,
+    playbackRate,
+    subtitlesEnabled,
+    skipEnabled,
+    canEditChapters,
+    onEnterChapterEditing,
+    pictureInPicture,
+    onSelectProfile,
+    onRateChange,
+    onToggleSubtitles,
+    onToggleSkip,
+    onTogglePictureInPicture,
+    onToolbarFocus: onFocusCapture,
+    onToolbarBlur: onBlurCapture,
+  } = config
   const menuRef = useRef<HTMLDivElement>(null)
   // 下の階層から戻ったとき、入ったときの行にフォーカスを戻す。
   const [returnRow, setReturnRow] = useState<MenuView | null>(null)

@@ -879,7 +879,7 @@ describe('RecordingPlayer の設定メニュー（行リスト）', () => {
     expect(video.currentTime).toBeCloseTo(67.5 * FRAME_SECONDS, 12)
   })
 
-  it('チャプター一覧も矢印キーで移り、Esc で閉じて名前のボタンにフォーカスを戻す。設定を開くと一覧は閉じる', async () => {
+  it('チャプター一覧も矢印キーで移り、Esc で閉じて名前のボタンにフォーカスを戻す。設定を開くと一覧は閉じ、一覧を開くと設定は閉じる', async () => {
     const { container, getByTestId, getByRole } = render(
       <RecordingPlayer recordingId={68} encodedAssets={assets} chapters={chapters} />,
     )
@@ -899,6 +899,10 @@ describe('RecordingPlayer の設定メニュー（行リスト）', () => {
     fireEvent.click(getByRole('button', { name: '再生設定' }))
     expect(container.querySelector('[data-testid="chapter-list"]')).toBeNull()
     expect(container.querySelector('[data-testid="playback-settings"]')).not.toBeNull()
+
+    fireEvent.click(getByTestId('playback-chapter'))
+    expect(container.querySelector('[data-testid="playback-settings"]')).toBeNull()
+    expect(container.querySelector('[data-testid="chapter-list"]')).not.toBeNull()
   })
 
   it('チャプターが無い録画ではチャプター名（と ›）を出さない', () => {
