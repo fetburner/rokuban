@@ -60,6 +60,7 @@ import {
 import { useDisplayedFrameSeconds } from '@/lib/use-displayed-frame'
 import { usePlayerFrame } from '@/lib/use-player-frame'
 import { usePlaybackLeave } from '@/lib/use-playback-leave'
+import type { HlsLike } from '@/lib/hls-player'
 import { formatPlaybackTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { playbackStrategy, recordingDurationSeconds } from '@/lib/playback-mode'
@@ -120,36 +121,6 @@ function createPlaybackAxisIdentity(
   recordingId: number | undefined,
 ): string {
   return JSON.stringify([mode, site, networkId, serviceId, recordingId])
-}
-
-/** HlsLike は hls.js の型を静的 import せずに使うための最小限の形。 */
-type HlsLike = {
-  destroy(): void
-  loadSource(url: string): void
-  attachMedia(media: HTMLMediaElement): void
-  subtitleDisplay: boolean
-  /** 選択中の音声トラック（`audioTracks` 内の位置）。代入で切り替わる。 */
-  audioTrack: number
-  /** 選択中の variant の音声グループに属するトラック（master の順）。 */
-  audioTracks: readonly unknown[]
-  on(
-    event: string,
-    callback: (event: string, data: {
-      fatal: boolean
-      details?: { live: boolean }
-      response?: { code?: number }
-    }) => void,
-  ): void
-  /**
-   * hls.latency（秒）。`LatencyController.get latency()` の実装
-   * （`node_modules/hls.js` 1.7.1）は `this._latency || 0` を返すため、
-   * ライブ同期点が決まる前は `NaN` ではなく **`0`** になる（issue #476
-   * レビュー指摘。当初の実装は `NaN` を前提にしており実ブラウザで
-   * 「放送から約0秒」という偽の測定値を出していた）。
-   */
-  latency: number
-  /** hls.mainForwardBufferInfo（アタッチ直後・バッファが無い間は `null`）。 */
-  mainForwardBufferInfo: { len: number } | null
 }
 
 /**
@@ -1060,9 +1031,9 @@ export function LivePlayer(props: LivePlayerProps) {
       // --- 既定 ON にできるのはライブ側だけ、という非対称である。
       // hls.js otherwise chooses the live edge for an EVENT playlist. Recording HLS
       // starts at the requested recording second within the generation's playlist.
-      const hls = new Hls(
+      const hls: HlsLike = new Hls(
         isRecordingHLS ? { startPosition: startAt ?? 0 } : undefined,
-      ) as unknown as HlsLike
+      )
       hls.subtitleDisplay = true
       // 字幕の表示状態を持ち越す（issue #869）。**hls.js は新しいマニフェストを
       // 読むと字幕トラックの選択を既定に戻す** --- `SubtitleTrackController` の

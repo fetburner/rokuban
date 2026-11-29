@@ -3,43 +3,44 @@ import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/rea
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type Hls from 'hls.js'
 
 import type { LiveProfileSummary, ProgramListItem, Recording, Reservation, Service, Tuner } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
 import { ToastProvider } from '@/components/toaster'
+import type { HlsLike } from '@/lib/hls-player'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
 import { liveStallTimeoutMs } from '@/lib/live'
 import { routeTree } from '@/routes'
 
+type HlsOptions = ConstructorParameters<typeof Hls>[0]
+type PageHlsRecord = { options: HlsOptions; sources: string[] }
+
 const pageHlsMockState = vi.hoisted(() => ({
-  instances: [] as Array<{ options: { startPosition?: number } | undefined; sources: string[] }>,
+  instances: [] as PageHlsRecord[],
 }))
 
-vi.mock('hls.js', () => {
-  class FakeHls {
-    static Events = {
-      ERROR: 'hlsError',
-      MANIFEST_PARSED: 'hlsManifestParsed',
-      AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
-      LEVEL_LOADED: 'hlsLevelLoaded',
-    }
+vi.mock('hls.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('hls.js')>()
+  class FakeHls implements HlsLike {
+    static Events = original.Events
     static isSupported = () => true
-    on = vi.fn()
-    loadSource = vi.fn((source: string) => this.record.sources.push(source))
-    attachMedia = vi.fn()
-    destroy = vi.fn()
+    on = vi.fn<HlsLike['on']>()
+    loadSource = vi.fn<HlsLike['loadSource']>((source) => this.record.sources.push(source))
+    attachMedia = vi.fn<HlsLike['attachMedia']>()
+    destroy = vi.fn<HlsLike['destroy']>()
     subtitleDisplay = true
     audioTrack = 0
-    audioTracks: unknown[] = []
+    audioTracks: HlsLike['audioTracks'] = []
     latency = 0
-    mainForwardBufferInfo: { len: number } | null = null
-    private record: { options: { startPosition?: number } | undefined; sources: string[] }
-    constructor(options?: { startPosition?: number }) {
+    mainForwardBufferInfo: HlsLike['mainForwardBufferInfo'] = null
+    private record: PageHlsRecord
+    constructor(options?: HlsOptions) {
       this.record = { options, sources: [] }
       pageHlsMockState.instances.push(this.record)
     }
   }
-  return { default: FakeHls }
+  return { ...original, default: FakeHls }
 })
 
 function service(overrides: Partial<Service>): Service {

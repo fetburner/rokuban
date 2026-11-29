@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { Events, type ErrorData, type HlsListeners } from 'hls.js'
 import { recordingMedia } from '@/test/recording-media'
 
 import {
@@ -23,67 +24,72 @@ import { ToastProvider } from '@/components/toaster'
 import { recordingsQueryKeyPrefix } from '@/lib/events'
 import { cmDetectStageMessage } from '@/lib/cm-detect-stage'
 import { formatTime } from '@/lib/format'
+import type { HlsLike } from '@/lib/hls-player'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
 import { routeTree } from '@/routes'
 import { assertNoDuplicateAlertText } from '@/test/duplicate-alerts'
 
-type RecordingHlsError = {
-  fatal: boolean
-  response?: { code?: number }
-}
-type RecordingHlsInstance = {
+type RecordingHlsInstance = HlsLike & {
   media?: HTMLMediaElement
-  emit(event: string, data: RecordingHlsError): void
+  emitFatalError(): void
+  on: Mock<HlsLike['on']>
 }
 
 const recordingHlsMockState = vi.hoisted(() => ({ instances: [] as RecordingHlsInstance[] }))
 
-vi.mock('hls.js', () => {
-  class FakeHls {
-    static Events = {
-      ERROR: 'hlsError',
-      MANIFEST_PARSED: 'hlsManifestParsed',
-      AUDIO_TRACKS_UPDATED: 'hlsAudioTracksUpdated',
-      LEVEL_LOADED: 'hlsLevelLoaded',
-    }
+vi.mock('hls.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('hls.js')>()
+  class FakeHls implements HlsLike {
+    static Events = original.Events
     static isSupported = () => true
-    private listeners = new Map<string, Array<(event: string, data: RecordingHlsError) => void>>()
-    on = vi.fn((event: string, listener: (event: string, data: RecordingHlsError) => void) => {
-      this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener])
+    private errorListeners: Array<HlsListeners[Events.ERROR]> = []
+    on = vi.fn<HlsLike['on']>((event, listener) => {
+      if (event === Events.ERROR) {
+        // listener の型は全イベントの listener のユニオン型になり、event を比べても絞られない。
+        // 直前の比較で ERROR と確かめたので、ERROR の listener の型として扱う。
+        this.errorListeners.push(listener as HlsListeners[Events.ERROR])
+      }
     })
-    loadSource = vi.fn((url: string) => {
+    loadSource = vi.fn<HlsLike['loadSource']>((url) => {
       this.source = url
       if (this.media) this.media.dataset.hlsSource = url
     })
-    attachMedia = vi.fn((media: HTMLMediaElement) => {
-      this.media = media
-      if (this.source) media.dataset.hlsSource = this.source
+    attachMedia = vi.fn<HlsLike['attachMedia']>((media) => {
+      const mediaElement = media instanceof HTMLMediaElement ? media : media.media
+      this.media = mediaElement
+      if (this.source) mediaElement.dataset.hlsSource = this.source
     })
-    destroy = vi.fn()
+    destroy = vi.fn<HlsLike['destroy']>()
     subtitleDisplay = true
     audioTrack = 0
-    audioTracks: unknown[] = []
+    audioTracks: HlsLike['audioTracks'] = []
     latency = 0
-    mainForwardBufferInfo: { len: number } | null = null
+    mainForwardBufferInfo: HlsLike['mainForwardBufferInfo'] = null
     private source?: string
-    private media?: HTMLMediaElement
+    media?: HTMLMediaElement
 
-    emit(event: string, data: RecordingHlsError) {
-      for (const listener of this.listeners.get(event) ?? []) listener(event, data)
+    emitFatalError(): void {
+      const data: ErrorData = {
+        type: original.ErrorTypes.NETWORK_ERROR,
+        details: original.ErrorDetails.MANIFEST_LOAD_ERROR,
+        error: new Error('recording HLS failed'),
+        fatal: true,
+      }
+      for (const listener of this.errorListeners) listener(Events.ERROR, data)
     }
 
     constructor() {
-      recordingHlsMockState.instances.push(this as unknown as RecordingHlsInstance)
+      recordingHlsMockState.instances.push(this)
     }
   }
 
-  return { default: FakeHls }
+  return { ...original, default: FakeHls }
 })
 
 function emitRecordingHlsError(media: HTMLVideoElement): void {
   const instance = [...recordingHlsMockState.instances].reverse().find((hls) => hls.media === media)
   if (!instance) throw new Error('video に接続した hls.js instance がありません')
-  instance.emit('hlsError', { fatal: true })
+  instance.emitFatalError()
 }
 
 afterEach(() => {
