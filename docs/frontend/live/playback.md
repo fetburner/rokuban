@@ -8,6 +8,8 @@
 
 hls.js は再生画面だけが動的に import する。他の画面の初期バンドルには含めない。ビルドで独立チャンクになることを確認する。
 
+プレイヤーで使う型は hls.js の宣言から導出する。コンパイラがイベント名に応じてコールバックの引数の型を検査する。型専用の import はコンパイル時に消えるため、読み込みのタイミングは実行時の import で決まる。
+
 再生可能かどうかは `Hls.isSupported()` で決める。真なら hls.js を作り、偽なら再生方式に応じた非対応メッセージを表示する。`canPlayType()` の戻り値で経路を変えない。ブラウザが HLS の MIME に `maybe` を返すことは、アプリが配る TS を再生できる根拠にならない。
 
 `Hls.isSupported()` が偽のときは `<video>` に m3u8 URL を渡さず、利用者が理由を読める案内を出す。
@@ -15,7 +17,8 @@ hls.js は再生画面だけが動的に import する。他の画面の初期�
 <details><summary>根拠</summary>
 
 - 動的 import と方式別の非対応表示: `components/live-player.tsx`
-- `canPlayType()` が `maybe` でも hls.js を使う: `components/live-player.test.tsx`
+- 独立チャンクの読み込み: `web/e2e/live.mjs`
+- `canPlayType()` が `maybe` でも hls.js を使う: `pages/recording-detail.test.tsx`
 
 </details>
 

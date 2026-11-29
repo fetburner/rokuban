@@ -1,52 +1,66 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { useState } from 'react'
+import { ErrorDetails, ErrorTypes, Events } from 'hls.js'
 
 import { LivePlayer } from '@/components/live-player'
+import type { ErrorData, HlsListeners } from 'hls.js'
+import type Hls from 'hls.js'
+import type { HlsLike } from '@/lib/hls-player'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
 import { livePlaylistURL } from '@/lib/live'
 
+type HlsMockInstance = HlsLike & {
+  on: Mock<HlsLike['on']>
+  loadSource: Mock<HlsLike['loadSource']>
+  attachMedia: Mock<HlsLike['attachMedia']>
+  destroy: Mock<HlsLike['destroy']>
+}
+type HlsConstructorArgs = ConstructorParameters<typeof Hls>
+
 const mockHls = vi.hoisted(() => ({
-  instances: [] as Array<{
-    on: ReturnType<typeof vi.fn>
-    loadSource: ReturnType<typeof vi.fn>
-    attachMedia: ReturnType<typeof vi.fn>
-    destroy: ReturnType<typeof vi.fn>
-    subtitleDisplay: boolean
-    audioTrack: number
-    audioTracks: unknown[]
-    latency: number
-    mainForwardBufferInfo: { len: number } | null
-  }>,
-  args: [] as unknown[][],
+  instances: [] as HlsMockInstance[],
+  args: [] as HlsConstructorArgs[],
 }))
 
-vi.mock('hls.js', () => {
-  class FakeHls {
-    static Events = {
-      ERROR: 'hlsError',
-      MANIFEST_PARSED: 'manifestParsed',
-      AUDIO_TRACKS_UPDATED: 'audioTracksUpdated',
-      LEVEL_LOADED: 'levelLoaded',
-    }
+vi.mock('hls.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('hls.js')>()
+  class FakeHls implements HlsLike {
+    static Events = original.Events
     static isSupported = () => true
-    on = vi.fn()
-    loadSource = vi.fn()
-    attachMedia = vi.fn()
-    destroy = vi.fn()
+    on = vi.fn<HlsLike['on']>()
+    loadSource = vi.fn<HlsLike['loadSource']>()
+    attachMedia = vi.fn<HlsLike['attachMedia']>()
+    destroy = vi.fn<HlsLike['destroy']>()
     subtitleDisplay = true
     audioTrack = 0
-    audioTracks: unknown[] = []
+    audioTracks: HlsLike['audioTracks'] = []
     latency = 0
-    mainForwardBufferInfo: { len: number } | null = null
+    mainForwardBufferInfo: HlsLike['mainForwardBufferInfo'] = null
 
-    constructor(...args: unknown[]) {
+    constructor(...args: HlsConstructorArgs) {
       mockHls.instances.push(this)
       mockHls.args.push(args)
     }
   }
-  return { default: FakeHls }
+  return { ...original, default: FakeHls }
 })
+
+function hlsErrorListener(hls: HlsMockInstance): HlsListeners[Events.ERROR] {
+  const call = hls.on.mock.calls.find(([event]) => event === Events.ERROR)
+  if (!call) throw new Error('hls.js ERROR listener is not registered')
+  return call[1] as HlsListeners[Events.ERROR]
+}
+
+function expiredHlsError(): ErrorData {
+  return {
+    type: ErrorTypes.NETWORK_ERROR,
+    details: ErrorDetails.MANIFEST_LOAD_ERROR,
+    error: new Error('recording HLS generation expired'),
+    fatal: false,
+    response: { url: 'https://example.invalid/master.m3u8', code: 410 },
+  }
+}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -175,10 +189,7 @@ describe('LivePlayer playback routes', () => {
       currentTime = 0
       paused = true
     })
-    const onError = mockHls.instances[0]!.on.mock.calls.find(([event]) => event === 'hlsError')?.[1] as
-      (event: string, data: { fatal: boolean; response: { code: number } }) => void
-
-    onError('hlsError', { fatal: true, response: { code: 410 } })
+    hlsErrorListener(mockHls.instances[0]!)(Events.ERROR, expiredHlsError())
 
     await waitFor(() => expect(mockHls.instances[1]?.loadSource).toHaveBeenCalledWith(second))
     expect(recovery).toEqual({ positionSeconds: 9.8, wasPlaying: true })
@@ -226,10 +237,9 @@ describe('LivePlayer playback routes', () => {
     currentTime = 9.8
     paused = false
     fireEvent.playing(video)
-    const onError = mockHls.instances[0]!.on.mock.calls.find(([event]) => event === 'hlsError')?.[1] as
-      (event: string, data: { fatal: boolean; response: { code: number } }) => void
-    onError('hlsError', { fatal: true, response: { code: 410 } })
-    onError('hlsError', { fatal: true, response: { code: 410 } })
+    const onError = hlsErrorListener(mockHls.instances[0]!)
+    onError(Events.ERROR, expiredHlsError())
+    onError(Events.ERROR, expiredHlsError())
 
     expect(onRecordingPlaybackError).toHaveBeenCalledTimes(1)
     expect(onRecordingPlaybackError).toHaveBeenCalledWith(9.8, true, true)
