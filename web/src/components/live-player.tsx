@@ -188,6 +188,10 @@ type LivePlayerCommonProps = {
    * onDiagnostics は遅延・バッファの計器（issue #476）の値を 1 秒ごとに
    * 呼び出し側へ渡す。表示位置は ON AIR バッジと同じ情報欄（`pages/live.tsx`）
    * なので、値そのものは `LivePlayer` の内部に閉じず親へ渡す。
+   *
+   * 再生の停止・張り直し・アンマウントでは、その時点のコールバックへ `null` を渡す
+   * （`live-player.test.tsx`「再生の張り直しとアンマウントでは、その時点の onDiagnostics に null を届ける」）。
+   * コールバックを外す commit の cleanup で `null` が届くとは限らないので、外す側が手元の値を自分で捨てる。
    */
   onDiagnostics?: (diagnostics: LiveDiagnostics | null) => void
   /**
@@ -660,7 +664,8 @@ export function LivePlayer(props: LivePlayerProps) {
     if (!onDiagnostics) return
     onDiagnostics(read ? read() : null)
   })
-  // 画質を下げると呼び出し側が `autoProfile` を変えるので、再生 Effect は再実行される。
+  // 呼び出し側は画質を下げた後に `autoProfile` を変える。`onStalled` を再生 Effect の
+  // 依存に入れると、「下げた結果」が Effect を張り直す経路が 2 本になる。
   const notifyStalled = useEffectEvent(() => onStalled?.())
   const reportRecordingPlaybackError = useEffectEvent((
     positionSeconds: number | undefined,

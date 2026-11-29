@@ -524,6 +524,12 @@ export function LivePage() {
     playbackRef.current = next
     setPlayback(next)
   }, [])
+  // 再生元がライブでなくなった瞬間にも、レンダー中で計器の値を捨てる。`onDiagnostics` を
+  // 外す commit では、`LivePlayer` の cleanup から `null` が届かないことがある。届かないと、
+  // ライブへ戻った最初の commit に前回の値が出る（`live.test.tsx`「ライブから録画へ替えて戻ると、前回の計器の値を出さない」）。
+  if (playback.source !== 'live' && diagnostics !== null) {
+    setDiagnostics(null)
+  }
   const recordingQueryId = playback.source === 'recording-hls'
     ? playback.target.recordingId
     : selectedRecordingId

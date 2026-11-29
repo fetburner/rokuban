@@ -18,6 +18,8 @@ type PageHlsRecord = { options: HlsOptions; sources: string[] }
 
 const pageHlsMockState = vi.hoisted(() => ({
   instances: [] as PageHlsRecord[],
+  /** フェイク hls.js が読ませる同期点の遅延（秒）。テストごとに既定へ戻す。 */
+  latency: 0,
 }))
 
 vi.mock('hls.js', async (importOriginal) => {
@@ -32,7 +34,9 @@ vi.mock('hls.js', async (importOriginal) => {
     subtitleDisplay = true
     audioTrack = 0
     audioTracks: HlsLike['audioTracks'] = []
-    latency = 0
+    get latency(): number {
+      return pageHlsMockState.latency
+    }
     mainForwardBufferInfo: HlsLike['mainForwardBufferInfo'] = null
     private record: PageHlsRecord
     constructor(options?: HlsOptions) {
@@ -466,6 +470,7 @@ async function expectLiveAudioSelected(user: LiveTestUser, label: '標準' | '�
 afterEach(() => {
   vi.restoreAllMocks()
   releaseLiveProfiles = null
+  pageHlsMockState.latency = 0
 })
 
 describe('LivePage / live.enabled が false のとき（issue #209）', () => {
@@ -859,6 +864,75 @@ describe('LivePage', () => {
     const controlsRow = screen.getByTestId('player-controls-row')
     expect(gauge.closest('[data-testid="player-controls-row"]')).toBe(controlsRow)
     expect(within(controlsRow).getByTestId('live-source-label')).toBeInTheDocument()
+  })
+
+  it('ライブから録画へ替えて戻ると、前回の計器の値を出さない', async () => {
+    const user = userEvent.setup()
+    const now = Date.now()
+    const startAt = new Date(now - 30 * 60_000).toISOString()
+    const endAt = new Date(now + 30 * 60_000).toISOString()
+    const startedAt = new Date(Date.parse(startAt) + 5 * 60_000).toISOString()
+    const airing = program({
+      serviceId: 10,
+      startAt,
+      endAt,
+      durationMs: 60 * 60_000,
+      recordingId: 501,
+    })
+    const masterUrl = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+    stubFetch({
+      services: [service({ serviceId: 10, name: 'チャンネル A' })],
+      programsByServiceId: { 10: [airing] },
+      // ライブのプレイリストを 200 にして、フェイク hls.js の計器を出す。
+      playlist: 'ok',
+      recording: recording({
+        startAt: new Date(Date.parse(startAt) - 60_000).toISOString(),
+        durationMs: 61 * 60_000,
+        startedAt,
+        hlsPlayback: [{ profile: 'hd', masterUrl }],
+      }),
+    })
+    renderLive('/live?service=100010')
+    pageHlsMockState.latency = 7
+    await startLivePlayback(user)
+    expect(await screen.findByTestId('live-diagnostics')).toHaveTextContent('放送から約7秒')
+
+    const slider = await screen.findByRole('slider', { name: '番組の時間軸' })
+    await waitFor(() => expect(slider).toHaveAttribute('aria-disabled', 'false'))
+    Object.defineProperty(slider, 'getBoundingClientRect', {
+      value: () => ({ x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 24, width: 600, height: 24, toJSON: () => ({}) }),
+    })
+    fireEvent.pointerDown(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
+    fireEvent.pointerUp(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
+    await screen.findByTestId('live-recording-source-label')
+    pageHlsMockState.latency = 2
+
+    // 「ライブへ戻る」の直前から、挿入された計器の表示を記録する。
+    // 取り外されたノードにも textContent は残るので、あとから読める。
+    const DIAGNOSTICS = '[data-testid="live-diagnostics"]'
+    const inserted: Element[] = []
+    const collect = (records: MutationRecord[]) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue
+          inserted.push(...(node.matches(DIAGNOSTICS) ? [node] : Array.from(node.querySelectorAll(DIAGNOSTICS))))
+        }
+      }
+    }
+    const observer = new MutationObserver(collect)
+    observer.observe(document.body, { childList: true, subtree: true })
+    try {
+      await user.click(screen.getByRole('button', { name: 'ライブへ戻る' }))
+      await waitFor(() => expect(screen.queryByTestId('live-recording-source-label')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.getByTestId('live-diagnostics')).toHaveTextContent('放送から約2秒'))
+      collect(observer.takeRecords())
+    } finally {
+      observer.disconnect()
+    }
+
+    const observed = inserted.map((gauge) => gauge.textContent ?? '')
+    expect(observed.filter((text) => text.includes('約7秒'))).toEqual([])
+    expect(observed.some((text) => text.includes('放送から約2秒'))).toBe(true)
   })
 
   it('選択中チャンネルのチャンネル種別（GR/BS/CS）を表示する（issue #234 の含むもの 1）', async () => {

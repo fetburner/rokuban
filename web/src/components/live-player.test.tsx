@@ -153,6 +153,36 @@ describe('LivePlayer playback routes', () => {
     expect(mockHls.diagnosticReads).toBe(readsAfterFatal)
   })
 
+  it('再生の張り直しとアンマウントでは、その時点の onDiagnostics に null を届ける', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+    const onDiagnostics = vi.fn()
+    const props = {
+      mode: 'live' as const,
+      site: 'default',
+      networkId: 1,
+      serviceId: 2,
+      availableProfiles: [
+        { name: 'hd', height: 720 },
+        { name: 'sd', height: 480 },
+      ],
+    }
+    const { rerender, unmount } = render(<LivePlayer {...props} onDiagnostics={onDiagnostics} />)
+    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalled())
+    expect(onDiagnostics).toHaveBeenCalledWith({ latencySec: null, bufferSec: null })
+    onDiagnostics.mockClear()
+
+    // 画質を替えると張り直す。cleanup と、次の再生の開始時の 2 回、null が届く。
+    rerender(<LivePlayer {...props} profile="sd" onDiagnostics={onDiagnostics} />)
+    expect(onDiagnostics.mock.calls).toEqual([[null], [null]])
+    await waitFor(() => expect(mockHls.instances[1]?.loadSource).toHaveBeenCalled())
+    await waitFor(() => expect(onDiagnostics).toHaveBeenCalledWith({ latencySec: null, bufferSec: null }))
+
+    onDiagnostics.mockClear()
+    unmount()
+    expect(onDiagnostics.mock.calls).toEqual([[null]])
+  })
+
   it('停滞コールバックの差し替えは再取得せず、音声と画質の変更を区別する', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let resolvePlaylist!: (response: Response) => void
