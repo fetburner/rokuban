@@ -26,6 +26,16 @@ func TestPlanEncodedPublish(t *testing.T) {
 	input := func(cut bool, keep []chapters.Range) store.EncodedPublishInput {
 		return store.EncodedPublishInput{Cut: cut, KeepRanges: keep}
 	}
+	pending := func(cut bool, keep []chapters.Range, generation int64) store.EncodedPublishInput {
+		in := input(cut, keep)
+		in.PendingCopy = true
+		in.DerivedGeneration = generation
+		return in
+	}
+	adoptionInput := pending(true, keepA, 5)
+	adoptionState := store.EncodedPublishState{
+		Desired: true, ChapterOwned: true, CurrentCutKeep: keepA, EncodedAsset: asset("inactive", 5, keepB),
+	}
 	state := func(asset *store.EncodedAssetObservation) store.EncodedPublishState {
 		return store.EncodedPublishState{Desired: true, EncodedAsset: asset}
 	}
@@ -38,6 +48,25 @@ func TestPlanEncodedPublish(t *testing.T) {
 	}{
 		{"no row, first observation", input(false, nil), state(nil), noCompare, store.EncodedPublishPlan{}},
 		{"no row, previous empty", input(false, nil), state(nil), sawNoRow, store.EncodedPublishPlan{}},
+		{"matching pending copy after empty observation", adoptionInput, adoptionState, sawNoRow, store.EncodedPublishPlan{ObservedGeneration: num(5)}},
+		{"without a pending copy, the new row advanced", func() store.EncodedPublishInput {
+			in := adoptionInput
+			in.PendingCopy = false
+			return in
+		}(), adoptionState, sawNoRow, store.EncodedPublishPlan{
+			ObservedGeneration: num(5), Skip: true, SkipReason: store.EncodedPublishSkipAssetAdvanced,
+		}},
+		{"existing observation is not replaced by the pending copy", adoptionInput, adoptionState, saw(4), store.EncodedPublishPlan{
+			ObservedGeneration: num(5), Skip: true, SkipReason: store.EncodedPublishSkipAssetAdvanced,
+		}},
+		{"active row is not adopted as the pending copy", adoptionInput, store.EncodedPublishState{
+			Desired: true, ChapterOwned: true, CurrentCutKeep: keepA, EncodedAsset: asset("active", 5, keepB),
+		}, sawNoRow, store.EncodedPublishPlan{ObservedGeneration: num(5), Replaces: true, Stale: true}},
+		{"different generation is not adopted as the pending copy", adoptionInput, store.EncodedPublishState{
+			Desired: true, ChapterOwned: true, CurrentCutKeep: keepA, EncodedAsset: asset("inactive", 6, keepB),
+		}, sawNoRow, store.EncodedPublishPlan{
+			ObservedGeneration: num(6), Skip: true, SkipReason: store.EncodedPublishSkipAssetAdvanced,
+		}},
 		{"no row, previous had a path", input(false, nil), state(nil), saw(1), store.EncodedPublishPlan{Skip: true, SkipReason: store.EncodedPublishSkipAssetAdvanced}},
 		{"no row, previous had a generation 0 row", input(false, nil), state(nil), saw(0), store.EncodedPublishPlan{Skip: true, SkipReason: store.EncodedPublishSkipAssetAdvanced}},
 		{"generation 0 row, previous had no row", input(false, nil), state(asset("tombstone", 0, nil)), sawNoRow, store.EncodedPublishPlan{ObservedGeneration: num(0), Skip: true, SkipReason: store.EncodedPublishSkipAssetAdvanced}},

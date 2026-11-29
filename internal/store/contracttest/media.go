@@ -179,6 +179,8 @@ func RunMediaPublish(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("original publication freezes policy and clears progress atomically", func(t *testing.T) { runOriginalPublication(t, newFixture) })
 	t.Run("original callback failure rolls back rows", func(t *testing.T) { runOriginalPublicationRollback(t, newFixture) })
 	t.Run("encoded publication rechecks attempt and desired profiles", func(t *testing.T) { runEncodedPublicationRechecks(t, newFixture) })
+	t.Run("encoded pending copy adopts its matching observed generation", func(t *testing.T) { runEncodedPendingCopyAdoption(t, newFixture) })
+	t.Run("encoded pending copy with a different generation skips", func(t *testing.T) { runEncodedPendingCopyDifferentGenerationSkips(t, newFixture) })
 	t.Run("encoded callback failure rolls back asset", func(t *testing.T) { runEncodedPublicationRollback(t, newFixture) })
 	t.Run("thumbnail and seek tiles publish through one callback", func(t *testing.T) { runDerivedPublication(t, newFixture) })
 	t.Run("thumbnail replacement requires a present input", func(t *testing.T) { runThumbnailReplacementPresence(t, newFixture) })

@@ -290,6 +290,7 @@ type MediaPublish interface {
 	// 同じ録画の版の削除・事後追加と直列化する。cut の公開はさらに、チャプター編集・作り直し要求の書き込みとも直列化する。
 	// 計画が古くなっていたら ErrStalePublishPlan を返す。公開しないと決めたときは published=false を返す。
 	// 検査: contracttest.RunMediaPublish の「encoded publication rechecks attempt and desired profiles」、
+	// 「encoded pending copy adopts its matching observed generation」、「encoded pending copy with a different generation skips」、
 	// 「cut publication serializes with chapter edits」、「cut publication waits for an open chapter edit and rechecks」、
 	// 「encoded publication waits for an open removal and rechecks」。
 	// ErrStalePublishPlan を返す経路と、作り直し要求の書き込みとの直列化は契約テストでは未検証。
@@ -364,8 +365,11 @@ type EncodedPublishPlan struct {
 }
 
 // PlanEncodedPublish はエンコード公開の状態を判定する純粋関数である。
-// compareObserved が true のとき、in.ObservedGeneration（worker が先に観測した値。nil は行が無かった）と
-// 今の観測が違えば行が進んだと判定する。false なら初回観測として行の進みを判定しない。
+// compareObserved が true のときは、worker の観測時と公開 tx で読み直した時点の世代を比べる。
+// worker の観測時に行がなく（in.ObservedGeneration が nil）、PendingCopy が true の場合は、
+// 現在の行が active でなく世代が in.DerivedGeneration と等しければ、今回の PreparePendingMediaAssetCopy が
+// 作った行として扱う。公開 tx が有効化する前の行なので、行が進んだとは判定しない。
+// compareObserved が false のときは初回観測として扱い、世代を比較しない。
 // 区間の比較は量子化後の値どうしで行う。keep は chapters.Derive を通った時点で量子化済みで、
 // 凍結側は書き込み時に量子化して入れてある。worker のエンコード前の判定と公開 tx が同じ判定を使う。
 func PlanEncodedPublish(in EncodedPublishInput, state EncodedPublishState, compareObserved bool) EncodedPublishPlan {
@@ -410,7 +414,12 @@ func PlanEncodedPublish(in EncodedPublishInput, state EncodedPublishState, compa
 	if committed && in.Cut {
 		committed = chapters.SameRanges(state.EncodedAsset.KeepRanges, in.KeepRanges)
 	}
-	moved := compareObserved && !sameGeneration(in.ObservedGeneration, p.ObservedGeneration)
+	observedGeneration := in.ObservedGeneration
+	if compareObserved && in.PendingCopy && observedGeneration == nil && state.EncodedAsset != nil &&
+		!state.EncodedAsset.Active && state.EncodedAsset.DerivedGeneration == in.DerivedGeneration {
+		observedGeneration = &state.EncodedAsset.DerivedGeneration
+	}
+	moved := compareObserved && !sameGeneration(observedGeneration, p.ObservedGeneration)
 	p.Stale = moved && !committed && active
 	if p.Stale {
 		return p
