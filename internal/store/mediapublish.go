@@ -223,6 +223,7 @@ type DerivedMediaPublisher interface {
 	// PreparePendingMediaAssetCopy は Store.Put の前に pending のコピー行を commit する。
 	// 入力検証の詳細は [PendingMediaAssetCopy.Validate]、世代の拒否条件は [CheckPendingMediaAssetCopyGeneration] にある。
 	// 複数の入力が不正な場合は、Kind、RecordingID・SizeBytes・DerivedGeneration、Profile、RelPath の順で最初のエラーを返す。
+	// この順のうち Profile が RelPath より先であることは、契約テスト preparation rejects invalid input before any row が両方言で固定する。
 	PreparePendingMediaAssetCopy(ctx context.Context, input PendingMediaAssetCopy) error
 	// HasLiveMediaAssetCopy は置き場に未削除のコピー行があるかを返す。
 	HasLiveMediaAssetCopy(ctx context.Context, relPath string) (bool, error)

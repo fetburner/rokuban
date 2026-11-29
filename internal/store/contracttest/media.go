@@ -188,6 +188,9 @@ func RunMediaPublish(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("preparation rejects tombstoned paths", func(t *testing.T) {
 		runPendingCopyTombstone(t, newFixture(t))
 	})
+	t.Run("preparation rejects invalid input before any row", func(t *testing.T) {
+		runPendingCopyInvalidInput(t, newFixture)
+	})
 	t.Run("reclaim lists only old pending derived copies in its store and rechecks eligibility", func(t *testing.T) {
 		runPendingCopyReclaim(t, newFixture(t))
 	})

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -123,6 +125,64 @@ func runPendingCopyTombstone(t *testing.T, f MediaFixture) {
 	}
 	input.RelPath = "encoded/replacement.g1.mp4"
 	preparePendingCopy(t, primary, input)
+}
+
+// runPendingCopyInvalidInput は、各方言の PreparePendingMediaAssetCopy が不正な入力を拒否し、行を作らないことを固定する。
+// 入力検証が path 検査より先に拒否することも、同じ呼び出しで見る。
+// ケースごとに新しい fixture を使うので、拒否に失敗して行ができても、その行は後続のケースの検査に残らない。
+func runPendingCopyInvalidInput(t *testing.T, newFixture NewMediaFixture) {
+	tests := []struct {
+		name       string
+		input      store.PendingMediaAssetCopy
+		wantText   string
+		wantEscape bool
+	}{
+		{
+			name:     "kind is not derived",
+			input:    store.PendingMediaAssetCopy{Kind: "original", RelPath: "originals/invalid-kind.ts", SizeBytes: 1},
+			wantText: "is not a derived media asset",
+		},
+		{
+			name:     "size is negative",
+			input:    store.PendingMediaAssetCopy{Kind: "thumbnail", RelPath: "thumbnails/invalid-size.g1.jpg", SizeBytes: -1, DerivedGeneration: 1},
+			wantText: "non-negative size and generation",
+		},
+		{
+			name:     "encoded profile is missing",
+			input:    store.PendingMediaAssetCopy{Kind: "encoded", RelPath: "encoded/invalid-profile.g1.mp4", SizeBytes: 1, DerivedGeneration: 1},
+			wantText: "requires a profile",
+		},
+		{
+			name:       "path escapes the media directory",
+			input:      store.PendingMediaAssetCopy{Kind: "thumbnail", RelPath: "../invalid-path.g1.jpg", SizeBytes: 1, DerivedGeneration: 1},
+			wantEscape: true,
+		},
+		{
+			name:     "profile is reported before path",
+			input:    store.PendingMediaAssetCopy{Kind: "encoded", RelPath: "../invalid-both.g1.mp4", SizeBytes: 1, DerivedGeneration: 1},
+			wantText: "requires a profile",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			primary := f.OpenStore("tokyo")
+			tt.input.RecordingID = f.NewRecording(t)
+			err := primary.Publisher.PreparePendingMediaAssetCopy(t.Context(), tt.input)
+			switch {
+			case err == nil:
+				t.Fatalf("PreparePendingMediaAssetCopy(%+v) = nil, want an error", tt.input)
+			case tt.wantEscape && !errors.Is(err, mediapath.ErrEscapesMediaDir):
+				t.Fatalf("PreparePendingMediaAssetCopy(%+v) = %v, want ErrEscapesMediaDir", tt.input, err)
+			case !tt.wantEscape && !strings.Contains(err.Error(), tt.wantText):
+				t.Fatalf("PreparePendingMediaAssetCopy(%+v) = %v, want text %q", tt.input, err, tt.wantText)
+			}
+			requireLiveCopy(t, primary, tt.input.RelPath, false)
+			if rows := listPendingCopies(t, primary, time.Now().Add(time.Hour), 10); len(rows) != 0 {
+				t.Fatalf("pending copies after rejected input = %+v, want none", rows)
+			}
+		})
+	}
 }
 
 func runPendingCopyReclaim(t *testing.T, f MediaFixture) {
