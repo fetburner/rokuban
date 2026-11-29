@@ -40,10 +40,13 @@
 
 - 録画の実行は mirakc に全面委譲。Rokuban は TS パケットを触らず、オーケストレーションと I/O に徹する
 - Go 単一バイナリ。monolithic mode（自宅 1 プロセス）と distributed mode（k8s ロール分割）を最初から設計に組み込む
-- アプリケーションの DB / ジョブキュー基盤は PostgreSQL 一本。Redis やメッセージブローカーを置かない
+- 業務状態の正本はアプリケーション DB に置く。ジョブキューと通知は処理を促すヒントであり、asynq を選ぶ構成でも Redis はキューにだけ使う
+- 既定は PostgreSQL + River。PostgreSQL + asynq の配置手順は [k8s の確認手順](docs/runbook/k8s.md)、MySQL + asynq は [OCI 向け手順](docs/runbook/mysql.md) を参照。構成の判断と保証範囲は [全体アーキテクチャ](docs/overview.md) と [データ層](docs/data.md) にある
 - レベルトリガー・crash-only・冪等を設計原則とする
 
-## 構成図
+## 構成図（既定の PostgreSQL / River）
+
+図は既定の PostgreSQL / River 構成で各ロールが使うサービスを示す。Docker Compose では全ロールを 1 プロセスで動かす。起動手順は「使ってみる」を参照。
 
 ```mermaid
 flowchart RL
@@ -64,7 +67,7 @@ flowchart RL
         end
     end
     mirakc["mirakc（エッジ）"]
-    pg[("PostgreSQL（DB / ジョブキュー）")]
+    pg[("PostgreSQL（業務 DB / River キュー）")]
     media[("メディアストレージ（分散時は共有）")]
     user -->|"REST / UI 配信（go:embed）"| api
     user -->|"SSE（変更通知）"| notifier
@@ -122,7 +125,7 @@ docker compose up -d  # 初回は公式イメージに ffmpeg を積んだ rokub
 
 ## ステータス
 
-番組表の閲覧、ルールによる自動予約、録画、録画の再生といった中核機能に加え、エンコード・サムネイル生成・自動削除・EPGStation からの移行・ライブ視聴・ホームとライブラリ（見返す）面・k8s でのロール分割デプロイまで動作する。開発中なのはハイブリッド / サーバーレス構成、クラウドストレージなど。開発の詳細な進捗は GitHub issue を参照。
+配置保証は既定の Compose（PostgreSQL + River）と k8s の PostgreSQL + River 参照実装。PostgreSQL + asynq の k8s 配置例もある。OCI 向け MySQL + asynq は実機未検証で保証外。ハイブリッド / サーバーレス配置も未保証。範囲の詳細は [全体アーキテクチャ](docs/overview.md) を参照。
 
 ## ライセンス
 
