@@ -33,7 +33,6 @@ import (
 func TestIngestWorker_InvalidatedTempGetsFreshGeneration(t *testing.T) {
 	for _, mode := range []string{"size mismatch", "hash mismatch", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
-			setFastIngestFollow(t)
 			pool := testutil.SetupDB(t)
 			if pool == nil {
 				return
@@ -101,6 +100,7 @@ func TestIngestWorker_InvalidatedTempGetsFreshGeneration(t *testing.T) {
 						Precheck:     pgstoretest.Media(pool),
 					},
 					MediaDir: mediaDir,
+					deps:     fastIngestDependencies(),
 				}
 				worker.CMDetectionStore = pgstoretest.Analysis(pool)
 				return worker
@@ -147,7 +147,6 @@ func TestIngestWorker_InvalidatedTempGetsFreshGeneration(t *testing.T) {
 // temp の作成直後・進捗行を書く前に止まっても、旧 HLS pointer と byte generation は、
 // 新 writer が追いつく前後で維持される。
 func TestIngestWorker_TempCreatedBeforeProgressKeepsOldGeneration(t *testing.T) {
-	setFastIngestFollow(t)
 	pool := testutil.SetupDB(t)
 	if pool == nil {
 		return
@@ -173,6 +172,7 @@ func TestIngestWorker_TempCreatedBeforeProgressKeepsOldGeneration(t *testing.T) 
 			Precheck:     pgstoretest.Media(pool),
 		},
 		MediaDir: mediaDir,
+		deps:     fastIngestDependencies(),
 	}
 	worker.CMDetectionStore = pgstoretest.Analysis(pool)
 
@@ -187,9 +187,7 @@ func TestIngestWorker_TempCreatedBeforeProgressKeepsOldGeneration(t *testing.T) 
 	testutil.RequireNoError(t, os.MkdirAll(dir, 0o755), "os.MkdirAll")
 	testutil.RequireNoError(t, os.WriteFile(oldTempPath, []byte("old-prefix"), 0o600), "os.WriteFile")
 
-	previousHook := afterIngestTempCreate
-	afterIngestTempCreate = func() error { return errors.New("simulated process stop after temp creation") }
-	defer func() { afterIngestTempCreate = previousHook }()
+	worker.deps.afterTempCreate = func() error { return errors.New("simulated process stop after temp creation") }
 	err = jobqfaketest.RunWorkerOnce(context.Background(), worker, jobs.IngestJobArgs{Site: "default", RecordID: recordID})
 	if err == nil || !strings.Contains(err.Error(), "simulated process stop") {
 		t.Fatalf("first Work() error = %v, want simulated process stop", err)
@@ -205,7 +203,7 @@ func TestIngestWorker_TempCreatedBeforeProgressKeepsOldGeneration(t *testing.T) 
 		t.Fatalf("replacement temp after the stop: info=%v err=%v, want an empty file", info, err)
 	}
 
-	afterIngestTempCreate = previousHook
+	worker.deps.afterTempCreate = nil
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), worker, jobs.IngestJobArgs{Site: "default", RecordID: recordID}), "retry")
 	var committed int64
 	testutil.RequireNoError(t, pool.QueryRow(context.Background(),

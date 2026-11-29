@@ -65,53 +65,116 @@ func isIngestSliceDeadline(err error, sliceCtx, workCtx context.Context) bool {
 	return errors.Is(err, context.DeadlineExceeded) && sliceCtx.Err() == context.DeadlineExceeded && workCtx.Err() == nil
 }
 
-// ingestTransferSlice は 1 回の Work で Range 再開と転送に使う時間の上限。
+// ingestTransferSliceDefault は 1 回の Work で Range 再開と転送に使う時間の既定値。
 // 4 分の slice と 1 分の後処理予算で Work Timeout を 5 分にし、6 分の rescue 既定より
 // 短くする。--once では snooze ごとに Pod が入れ替わるため、運用クラスタで起動時間が
 // slice より十分短いことを確認する。
-var ingestTransferSlice = 4 * time.Minute
+const ingestTransferSliceDefault = 4 * time.Minute
 
-// ingestSHA256BytesPerSecond は finished 後に mirakc が content.sha256 を非同期計算する
+// ingestSHA256BytesPerSecondDefault は finished 後に mirakc が content.sha256 を非同期計算する
 // 速度（バイト/秒）の見積もり。待ちの上限は時間ではなくこの速度で固定する ---
 // 計算量は録画サイズに比例するので、時間の固定値では大きい録画ほどほぼ必ず
 // timeout_skipped になる。報告例の実測は 2.35 GB を約 4 分（約 9.8 MB/s）で、
 // 25% の余裕を含めて 7.8 MB/s とする。計測点が 1 件のため設定キーにはしない。
 // 地デジ 30 分（約 3.8 GB）で約 8 分、BS 2 時間（約 20 GB）で約 43 分になる
 // （この除算の結果であり、実機での待ち時間の測定ではない）。
-var ingestSHA256BytesPerSecond int64 = 7_800_000
+const ingestSHA256BytesPerSecondDefault int64 = 7_800_000
 
-// ingestFollowPace は録画追従（mirakc.RecordFollowOptions）の待ち時間の上書き。
-// 本番では零値（mirakc 側の既定を使う）。実時間のポーリング間隔や再試行バックオフを
-// 払いたくないテストだけが setFastIngestFollow で差し替える。
-var ingestFollowPace struct {
+type ingestFollowPace struct {
 	pollMin, pollMax time.Duration
 	retryDelay       func(attempt int) time.Duration
+}
+
+type ingestDependencies struct {
+	transferSlice         time.Duration
+	sha256BytesPerSecond  int64
+	followPace            ingestFollowPace
+	openFile              func(string, *os.File) (fsink.File, error)
+	fileOps               ingestFileOperations
+	beforeFilePublication func() error
+	afterFilePublication  func() error
+	afterTempCreate       func() error
+}
+
+type ingestFileOperations struct {
+	linkFile      func(string, string) error
+	syncParentDir func(string) error
+}
+
+func defaultIngestFileOperations() ingestFileOperations {
+	return ingestFileOperations{linkFile: fsink.PublishLink, syncParentDir: fsink.SyncParentDir}
+}
+
+func defaultIngestDependencies() ingestDependencies {
+	fileOps := defaultIngestFileOperations()
+	return ingestDependencies{
+		transferSlice:         ingestTransferSliceDefault,
+		sha256BytesPerSecond:  ingestSHA256BytesPerSecondDefault,
+		openFile:              openIngestFile,
+		fileOps:               fileOps,
+		beforeFilePublication: func() error { return nil },
+		afterFilePublication:  func() error { return nil },
+		afterTempCreate:       func() error { return nil },
+	}
+}
+
+func openIngestFile(_ string, file *os.File) (fsink.File, error) { return file, nil }
+
+func (w *IngestWorker) dependencies() ingestDependencies {
+	deps := w.deps
+	defaults := defaultIngestDependencies()
+	if deps.transferSlice <= 0 {
+		deps.transferSlice = defaults.transferSlice
+	}
+	if deps.sha256BytesPerSecond <= 0 {
+		deps.sha256BytesPerSecond = defaults.sha256BytesPerSecond
+	}
+	if deps.openFile == nil {
+		deps.openFile = defaults.openFile
+	}
+	if deps.fileOps.linkFile == nil {
+		deps.fileOps.linkFile = defaults.fileOps.linkFile
+	}
+	if deps.fileOps.syncParentDir == nil {
+		deps.fileOps.syncParentDir = defaults.fileOps.syncParentDir
+	}
+	if deps.beforeFilePublication == nil {
+		deps.beforeFilePublication = defaults.beforeFilePublication
+	}
+	if deps.afterFilePublication == nil {
+		deps.afterFilePublication = defaults.afterFilePublication
+	}
+	if deps.afterTempCreate == nil {
+		deps.afterTempCreate = defaults.afterTempCreate
+	}
+	return deps
 }
 
 // ingestSHA256MinWait は小さい録画でも mirakc がハッシュ計算を始める猶予として待つ下限。
 const ingestSHA256MinWait = 10 * time.Second
 
 // ingestSHA256WaitFor は転送済みバイト数 size に対する SHA-256 待ちの上限を返す。
-func ingestSHA256WaitFor(size int64) time.Duration {
+func ingestSHA256WaitFor(size, bytesPerSecond int64) time.Duration {
 	if size < 0 {
 		size = 0
 	}
-	seconds := (size + ingestSHA256BytesPerSecond - 1) / ingestSHA256BytesPerSecond
+	seconds := (size + bytesPerSecond - 1) / bytesPerSecond
 	return max(time.Duration(seconds)*time.Second, ingestSHA256MinWait)
 }
 
 // ingestSHA256WaitDeadline は recording.endTime が有効ならその値を、そうでなければ
 // temp の mtime を起点に、size に応じた SHA-256 待ち期限を返す。
-func ingestSHA256WaitDeadline(size int64, endTime *mirakc.Milliseconds, tempModTime, now time.Time) time.Time {
+func ingestSHA256WaitDeadline(size, bytesPerSecond int64, endTime *mirakc.Milliseconds, tempModTime, now time.Time) time.Time {
 	startedAt := tempModTime
 	if endTime != nil && !endTime.Time().IsZero() && !endTime.Time().After(now) {
 		startedAt = endTime.Time()
 	}
-	return startedAt.Add(ingestSHA256WaitFor(size))
+	return startedAt.Add(ingestSHA256WaitFor(size, bytesPerSecond))
 }
 
-// openIngestFile は lease で分離された writer temp の fd を fsink.File として返す。
-var openIngestFile = func(_ string, file *os.File) (fsink.File, error) { return file, nil }
+func (w *IngestWorker) sha256WaitDeadline(size int64, endTime *mirakc.Milliseconds, tempModTime, now time.Time) time.Time {
+	return ingestSHA256WaitDeadline(size, w.dependencies().sha256BytesPerSecond, endTime, tempModTime, now)
+}
 
 // ingestTempFilePath は writer generation 1 の temp パスを返す。
 // record_id は通常 mirakc の hex ID だが、念のためファイル名に使えない
@@ -138,10 +201,11 @@ func (w *IngestWorker) openIngestWriterFile(
 	owner uuid.UUID,
 	checkpoint store.IngestCheckpoint,
 ) (store.IngestCheckpoint, string, string, fsink.File, int64, error) {
+	deps := w.dependencies()
 	for attempt := 0; attempt < 2; attempt++ {
 		tempPath := ingestTempWriterFilePath(dir, site, recordID, checkpoint.WriterGeneration)
 		if checkpoint.Resumed {
-			file, resumed, err := openIngestHandoff(tempPath, checkpoint)
+			file, resumed, err := openIngestHandoff(tempPath, checkpoint, deps.openFile)
 			if err != nil {
 				return checkpoint, "", "", nil, 0, err
 			}
@@ -172,11 +236,11 @@ func (w *IngestWorker) openIngestWriterFile(
 		if err != nil {
 			return checkpoint, "", "", nil, 0, fmt.Errorf("creating ingest temporary file %s: %w", tempPath, err)
 		}
-		if err := afterIngestTempCreate(); err != nil {
+		if err := deps.afterTempCreate(); err != nil {
 			_ = raw.Close()
 			return checkpoint, "", "", nil, 0, fmt.Errorf("after creating ingest temporary file %q: %w", tempPath, err)
 		}
-		file, err := openIngestFile(tempPath, raw)
+		file, err := deps.openFile(tempPath, raw)
 		if err != nil {
 			_ = raw.Close()
 			return checkpoint, "", "", nil, 0, fmt.Errorf("opening ingest temporary file %s: %w", tempPath, err)
@@ -198,7 +262,7 @@ func (w *IngestWorker) openIngestWriterFile(
 	return checkpoint, "", "", nil, 0, fmt.Errorf("could not allocate a unique ingest writer generation for recording %d", recordingID)
 }
 
-func openIngestHandoff(tempPath string, checkpoint store.IngestCheckpoint) (fsink.File, bool, error) {
+func openIngestHandoff(tempPath string, checkpoint store.IngestCheckpoint, openFile func(string, *os.File) (fsink.File, error)) (fsink.File, bool, error) {
 	raw, err := os.OpenFile(tempPath, os.O_RDWR|os.O_APPEND, 0o666)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
@@ -217,7 +281,7 @@ func openIngestHandoff(tempPath string, checkpoint store.IngestCheckpoint) (fsin
 		_ = raw.Close()
 		return nil, false, nil
 	}
-	file, err := openIngestFile(tempPath, raw)
+	file, err := openFile(tempPath, raw)
 	if err != nil {
 		_ = raw.Close()
 		return nil, false, fmt.Errorf("opening ingest temporary file %s: %w", tempPath, err)
@@ -280,20 +344,6 @@ func ingestTempRelPath(mediaDir, tempPath string) (string, error) {
 	return filepath.ToSlash(relPath), nil
 }
 
-// linkIngestFile / syncIngestParentDir は確定プロトコルの OS 操作をテストから
-// 観測・失敗注入できるようにする。実装の順序（DB INSERT → link → 親 dir fsync
-// → DB commit → temp の unlink）を、ファイルシステムの実体に依存せず検証するためのフックである。
-var linkIngestFile = fsink.PublishLink
-var syncIngestParentDir = fsink.SyncParentDir
-
-// beforeIngestFilePublication / afterIngestFilePublication はファイル公開 callback を
-// テストから止めるためのフック。tx は store の内側に置き、フックへ渡さない。
-var beforeIngestFilePublication = func() error { return nil }
-var afterIngestFilePublication = func() error { return nil }
-
-// afterIngestTempCreate は temp の作成直後（進捗行を書く前）に止まった状態をテストで再現する。
-var afterIngestTempCreate = func() error { return nil }
-
 // Config は ingest worker の設定値（config.yml の recording_hls.enabled・ingest.stall_timeout から注入）。
 type Config struct {
 	// RecordingHLSEnabled は config.recording_hls.enabled。録画 HLS が使えない場合だけ、
@@ -332,6 +382,10 @@ type IngestWorker struct {
 
 	Config
 	Stores
+
+	// deps は ingest ごとの時間予算とファイル操作を持つ。nil の関数や 0 の値は
+	// 従来の既定値に解決し、複数 worker がテスト用の障害注入を共有しない。
+	deps ingestDependencies
 
 	// probeMu は StorageProbed を守り、ProbeIngestStorage の同時実行を 1 本にする。
 	// StorageProbed は ProbeIngestStorage が成功済みかを示す。起動時に目印を確認できず
@@ -629,7 +683,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 		handedOff = true
 		return errIngestSHA256Pending
 	}
-	sliceCtx, cancelSlice := context.WithTimeout(ctx, ingestTransferSlice)
+	sliceCtx, cancelSlice := context.WithTimeout(ctx, w.dependencies().transferSlice)
 	defer cancelSlice()
 	sink := fsink.NewHashingWriter(f, hasher)
 
@@ -862,7 +916,7 @@ func (w *IngestWorker) maybeWaitForSHA256(ctx context.Context, client *mirakc.Cl
 		return nil, false, fmt.Errorf("stat ingest temporary file before SHA-256 wait: %w", err)
 	}
 	now := time.Now()
-	if !now.Before(ingestSHA256WaitDeadline(size, observedEndTime, info.ModTime(), now)) {
+	if !now.Before(w.sha256WaitDeadline(size, observedEndTime, info.ModTime(), now)) {
 		return nil, false, nil
 	}
 	if err := file.Sync(); err != nil {
@@ -883,7 +937,7 @@ func (w *IngestWorker) maybeWaitForSHA256(ctx context.Context, client *mirakc.Cl
 	if endTime == nil {
 		endTime = observedEndTime
 	}
-	deadline := ingestSHA256WaitDeadline(size, endTime, info.ModTime(), now)
+	deadline := w.sha256WaitDeadline(size, endTime, info.ModTime(), now)
 	if !now.Before(deadline) {
 		return nil, false, nil
 	}
@@ -958,6 +1012,7 @@ func (w *IngestWorker) removeLinkedTempAfterCommit(ctx context.Context, recordin
 //
 // 書き込み先のエラーは mirakc の障害ではないので reader の再試行に入れず、そのまま返す。
 func (w *IngestWorker) transferIngestRecord(ctx context.Context, client *mirakc.Client, recordID string, dst io.Writer, progress *ingestProgressReporter, initialOffset ...int64) (int64, *string, *mirakc.Milliseconds, error) {
+	deps := w.dependencies()
 	offset := int64(0)
 	if len(initialOffset) > 0 {
 		offset = initialOffset[0]
@@ -994,9 +1049,9 @@ func (w *IngestWorker) transferIngestRecord(ctx context.Context, client *mirakc.
 	reader := mirakc.NewRecordFollowReader(ctx, client, recordID, offset, nil, mirakc.RecordFollowOptions{
 		StallTimeout: w.StallTimeout,
 		OnRecord:     onRecord,
-		PollMin:      ingestFollowPace.pollMin,
-		PollMax:      ingestFollowPace.pollMax,
-		RetryDelay:   ingestFollowPace.retryDelay,
+		PollMin:      deps.followPace.pollMin,
+		PollMax:      deps.followPace.pollMax,
+		RetryDelay:   deps.followPace.retryDelay,
 		// 正常に終わる Range では flush しない（間引きを無視すると追従中に秒 2 行になる）。
 		OnRangeInterrupted: func(currentOffset, _ int64) {
 			progress.flush(ctx, currentOffset)
@@ -1203,6 +1258,7 @@ func (w *IngestWorker) determineRelPath(args jobs.IngestJobArgs, record *mirakc.
 // link 前の失敗では、中身の不一致や record の cancel / fail と確定した場合だけ呼び出し側が
 // tempPath を消し、それ以外は次の試行へ残す。
 func (w *IngestWorker) commit(ctx context.Context, recordingID int64, relPath, tempPath, fullPath string, size int64, contentSHA256 []byte, owner uuid.UUID, writerGeneration int64) error {
+	deps := w.dependencies()
 	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "publishing original"); err != nil {
 		return err
 	}
@@ -1210,10 +1266,10 @@ func (w *IngestWorker) commit(ctx context.Context, recordingID int64, relPath, t
 		RecordingID: recordingID, RelPath: relPath, SizeBytes: size, SHA256: contentSHA256,
 		WriterOwner: owner, WriterGeneration: writerGeneration,
 	}, w.resolveEncodePolicy, func() error {
-		if err := beforeIngestFilePublication(); err != nil {
+		if err := deps.beforeFilePublication(); err != nil {
 			return fmt.Errorf("preparing canonical file publication: %w", err)
 		}
-		if err := linkIngestFile(tempPath, fullPath); err != nil {
+		if err := deps.fileOps.linkFile(tempPath, fullPath); err != nil {
 			if !errors.Is(err, fsink.ErrForeignDestination) {
 				return fmt.Errorf("linking ingest temporary file into canonical path: %w", err)
 			}
@@ -1225,10 +1281,10 @@ func (w *IngestWorker) commit(ctx context.Context, recordingID int64, relPath, t
 				return fmt.Errorf("canonical path contains different bytes: %w", err)
 			}
 		}
-		if err := syncIngestParentDir(fullPath); err != nil {
+		if err := deps.fileOps.syncParentDir(fullPath); err != nil {
 			return fmt.Errorf("syncing canonical parent directory: %w", err)
 		}
-		if err := afterIngestFilePublication(); err != nil {
+		if err := deps.afterFilePublication(); err != nil {
 			return fmt.Errorf("finishing canonical file publication: %w", err)
 		}
 		return nil

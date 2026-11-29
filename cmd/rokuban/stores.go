@@ -198,7 +198,7 @@ func resolveMountedStores(cmd *cobra.Command, cfg *config.Config, roles, queues 
 // probeIngestStorageAtStartup は、ingest を引く worker について、マウントした全ての置き場の root で
 // ingest の FS 契約を起動時に 1 回確かめ、確かめたかを返す。
 //
-// ingest は各置き場の root の強い FS 契約（file fsync / Close / 同一 FS の atomic rename /
+// ingest は各置き場の root の強い FS 契約（file fsync / Close / 同一 FS の hard link /
 // 親 directory fsync）に依存するので、実際の操作列を 1 回通す。ingest を購読しない中央 worker は
 // 置き場を書かないので probe の対象外。パス文字列から FS の種類は判定しない。
 // 目印を確認できないときは probe を保留して false を返し、IngestWorker が最初の ingest で

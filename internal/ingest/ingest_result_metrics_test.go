@@ -99,7 +99,6 @@ func TestIngestWorker_DeadlineIsCountedAsFailure(t *testing.T) {
 
 func TestIngestWorker_SHA256WaitSnoozesJobWithoutMetrics(t *testing.T) {
 	tsData := makeTSData(20)
-	setIngestSHA256Rate(t, 47)
 	const recordID = "rec-sha256-river-complete"
 	fake, _ := newLateHashIngestFake(t, recordID, tsData, "test/sha-wait.m2ts")
 	pool := testutil.SetupDB(t)
@@ -122,6 +121,7 @@ func TestIngestWorker_SHA256WaitSnoozesJobWithoutMetrics(t *testing.T) {
 			Precheck:     pgstoretest.Media(pool),
 		},
 	}
+	setIngestSHA256Rate(w, 47)
 	jobq.Register(registry, snoozeResultCapturingIngestWorker{worker: w, result: workResult})
 	queue := jobqfake.New(registry, jobqfake.Config{SnoozeDelay: &delay})
 	w.Enqueuer = queue

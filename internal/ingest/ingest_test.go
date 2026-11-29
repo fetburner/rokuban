@@ -530,7 +530,6 @@ func TestIngestWorker_MidTransferDisconnect(t *testing.T) {
 // TestIngestWorker_NotReadyAndEmptyBodyDoNotConsumeRetries が持つ。
 // 「recording 中に待たない」は TestIngestWorker_FollowPollingIsRateLimited が持つ。
 func TestIngestWorker_FollowsRecordingWithRangePolling(t *testing.T) {
-	setFastIngestFollow(t)
 	full := makeTSData(10)
 	first := full[:5*188]
 	second := full[5*188:]
@@ -600,6 +599,7 @@ func TestIngestWorker_FollowsRecordingWithRangePolling(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
+		deps: fastIngestDependencies(),
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	recordingID := dbtest.Recording(t, pool)
@@ -718,7 +718,6 @@ func TestIngestWorker_FollowPollingIsRateLimited(t *testing.T) {
 // これが無いと「416 を record の状態を見ずに完了とみなす」変異が通る（最初の 416 の
 // 時点ではまだ 5 パケットしか無いので、HEAD 照合で size mismatch になり落ちる）。
 func TestIngestWorker_CatchUpWhileRecordingDoesNotCommit(t *testing.T) {
-	setFastIngestFollow(t)
 	full := makeTSData(20)
 
 	// /records/{id} の観測回数で「いまの content サイズ」と status を決める。
@@ -782,6 +781,7 @@ func TestIngestWorker_CatchUpWhileRecordingDoesNotCommit(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
+		deps: fastIngestDependencies(),
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	recordingID := dbtest.Recording(t, pool)
@@ -911,7 +911,6 @@ func TestIngestWorker_CanceledOrFailedRecordCancelsJobWithoutRetry(t *testing.T)
 //
 // 数えるように変異させると、正常な録画が 6 回目のポーリングで失敗する。
 func TestIngestWorker_NotReadyAndEmptyBodyDoNotConsumeRetries(t *testing.T) {
-	setFastIngestFollow(t)
 	full := makeTSData(10)
 	const notReadyPolls = 8
 	const emptyBodyPolls = 8
@@ -972,6 +971,7 @@ func TestIngestWorker_NotReadyAndEmptyBodyDoNotConsumeRetries(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
+		deps: fastIngestDependencies(),
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	recordingID := dbtest.Recording(t, pool)
@@ -1000,7 +1000,6 @@ func TestIngestWorker_NotReadyAndEmptyBodyDoNotConsumeRetries(t *testing.T) {
 // 録画が伸びて written が古い分母を追い越した時点で UI が「取り込み中 100%」を
 // 出し続ける（Web 側は min(100, ...) で頭打ちにするので嘘が % として出る）。
 func TestIngestWorker_FollowingCaughtUpKeepsProgressFresh(t *testing.T) {
-	setFastIngestFollow(t)
 	const staleDenominator = 100
 
 	var statusGets atomic.Int32
@@ -1041,6 +1040,7 @@ func TestIngestWorker_FollowingCaughtUpKeepsProgressFresh(t *testing.T) {
 			Precheck:     pgstoretest.Media(pool),
 		},
 		ProgressInterval: 10 * time.Millisecond,
+		deps:             fastIngestDependencies(),
 	}
 	recordingID := dbtest.Recording(t, pool)
 	insertTestRecordSync(t, pool, recordingID, "rec-fresh")
@@ -1109,7 +1109,6 @@ func TestIngestWorker_FollowingCaughtUpKeepsProgressFresh(t *testing.T) {
 // 変異「未知の status で即 error を返す」は Work() が非 nil になって落ちる。
 // 変異「未知の status を終端 sentinel に混ぜる」も同じく落ちる。
 func TestIngestWorker_UnknownStatusRetriesInJobWithoutRestart(t *testing.T) {
-	setFastIngestFollow(t)
 	full := makeTSData(10)
 
 	var recordGets atomic.Int32
@@ -1161,6 +1160,7 @@ func TestIngestWorker_UnknownStatusRetriesInJobWithoutRestart(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
+		deps: fastIngestDependencies(),
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	recordingID := dbtest.Recording(t, pool)
@@ -1185,8 +1185,6 @@ func TestIngestWorker_UnknownStatusRetriesInJobWithoutRestart(t *testing.T) {
 // RecordFollowReader が未知の status で失敗回数を戻すと、恒久的な異常応答でも
 // 上限に達しないまま回り続ける。
 func TestIngestWorker_PermanentlyUnknownStatusIsBounded(t *testing.T) {
-	setFastIngestFollow(t)
-
 	const recordID = "rec-forever-unknown"
 	fake := newMirakcRecordFake(t, mirakc.Record{
 		ID: recordID,
@@ -1209,6 +1207,7 @@ func TestIngestWorker_PermanentlyUnknownStatusIsBounded(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
+		deps: fastIngestDependencies(),
 	}
 	recordingID := dbtest.Recording(t, pool)
 	insertTestRecordSync(t, pool, recordingID, recordID)
@@ -1378,7 +1377,6 @@ type lateSHA256IngestRun struct {
 }
 
 func TestIngestWorker_CompletesUntilLateContentSHA256(t *testing.T) {
-	setFastIngestFollow(t)
 	for _, tc := range []lateSHA256IngestCase{
 		{
 			name:               "hash arrives and verifies",
@@ -1458,11 +1456,6 @@ func (w *pacedIngestResponseWriter) Write(p []byte) (int, error) {
 }
 
 func TestIngestWorker_SnoozesAndResumesSameJobFromCheckpoint(t *testing.T) {
-	setFastIngestFollow(t)
-	oldSlice := ingestTransferSlice
-	ingestTransferSlice = 100 * time.Millisecond
-	t.Cleanup(func() { ingestTransferSlice = oldSlice })
-
 	data := makeTSData(700)
 	contentPath := "test/sliced-transfer.m2ts"
 	expectedHash := sha256Hex(data)
@@ -1514,7 +1507,9 @@ func TestIngestWorker_SnoozesAndResumesSameJobFromCheckpoint(t *testing.T) {
 				Precheck:     pgstoretest.Media(pool),
 			},
 			MediaDir: mediaDir,
+			deps:     fastIngestDependencies(),
 		}
+		w.deps.transferSlice = 100 * time.Millisecond
 		w.CMDetectionStore = pgstoretest.Analysis(pool)
 		return w
 	}
@@ -1605,7 +1600,6 @@ FROM recording_ingest_checkpoints WHERE recording_id = $1`, recordingID).Scan(&h
 func newLateSHA256IngestRun(t *testing.T, tc lateSHA256IngestCase) *lateSHA256IngestRun {
 	t.Helper()
 	tsData := makeTSData(20)
-	setIngestSHA256Rate(t, 47) // 3760 バイト / 47 B/s = 80 秒
 	contentPath := "test/sha256-late.m2ts"
 	run := &lateSHA256IngestRun{tsData: tsData, contentPath: contentPath}
 	run.pool = testutil.SetupDB(t)
@@ -1618,15 +1612,6 @@ func newLateSHA256IngestRun(t *testing.T, tc lateSHA256IngestCase) *lateSHA256In
 	insertTestRecordSync(t, run.pool, run.recordingID, run.recordID)
 	run.mediaDir = t.TempDir()
 	run.tempSyncs = &atomic.Int32{}
-	originalOpenFile := openIngestFile
-	t.Cleanup(func() { openIngestFile = originalOpenFile })
-	openIngestFile = func(_ string, locked *os.File) (fsink.File, error) {
-		file, err := fsink.DuplicateFile(locked)
-		if err != nil {
-			return nil, err
-		}
-		return &ingestTestFile{file: file, onSync: func() { run.tempSyncs.Add(1) }}, nil
-	}
 	run.worker = &IngestWorker{
 		Publisher:     pgstoretest.Media(run.pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(run.fake.URL(), nil)),
@@ -1636,8 +1621,17 @@ func newLateSHA256IngestRun(t *testing.T, tc lateSHA256IngestCase) *lateSHA256In
 			Precheck:     pgstoretest.Media(run.pool),
 		},
 		MediaDir: run.mediaDir,
+		deps:     fastIngestDependencies(),
 	}
 	run.worker.CMDetectionStore = pgstoretest.Analysis(run.pool)
+	run.worker.deps.sha256BytesPerSecond = 47 // 3760 バイト / 47 B/s = 80 秒
+	run.worker.deps.openFile = func(_ string, locked *os.File) (fsink.File, error) {
+		file, err := fsink.DuplicateFile(locked)
+		if err != nil {
+			return nil, err
+		}
+		return &ingestTestFile{file: file, onSync: func() { run.tempSyncs.Add(1) }}, nil
+	}
 	originalLogger := slog.Default()
 	run.logOutput = &bytes.Buffer{}
 	slog.SetDefault(slog.New(slog.NewTextHandler(run.logOutput, nil)))
@@ -1811,7 +1805,6 @@ func assertIngestSHA256WaitState(t *testing.T, pool *pgxpool.Pool, recordingID i
 }
 
 func TestIngestWorker_OptionalContentSHA256(t *testing.T) {
-	setFastIngestFollow(t)
 	for _, tt := range []struct {
 		name      string
 		shaValue  func([]byte) string
@@ -1854,6 +1847,7 @@ func TestIngestWorker_OptionalContentSHA256(t *testing.T) {
 					Precheck:     pgstoretest.Media(pool),
 				},
 				MediaDir: t.TempDir(),
+				deps:     fastIngestDependencies(),
 			}
 			w.CMDetectionStore = pgstoretest.Analysis(pool)
 			job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
@@ -1895,7 +1889,6 @@ func TestIngestWorker_OptionalContentSHA256(t *testing.T) {
 
 func TestIngestWorker_UsesSHA256ThatArrivesDuringFinalSync(t *testing.T) {
 	tsData := makeTSData(20)
-	setIngestSHA256Rate(t, 47)
 	const recordID = "rec-hash-during-sync"
 	fake, setHash := newLateHashIngestFake(t, recordID, tsData, "test/hash-during-sync.m2ts")
 	pool := testutil.SetupDB(t)
@@ -1905,21 +1898,7 @@ func TestIngestWorker_UsesSHA256ThatArrivesDuringFinalSync(t *testing.T) {
 	recordingID := dbtest.Recording(t, pool)
 	insertTestRecordSync(t, pool, recordingID, recordID)
 	mediaDir := t.TempDir()
-	originalOpenFile := openIngestFile
-	t.Cleanup(func() { openIngestFile = originalOpenFile })
 	var published atomic.Bool
-	openIngestFile = func(_ string, locked *os.File) (fsink.File, error) {
-		file, err := fsink.DuplicateFile(locked)
-		if err != nil {
-			return nil, err
-		}
-		return &ingestTestFile{file: file, onSync: func() {
-			if published.CompareAndSwap(false, true) {
-				hash := sha256Hex(tsData)
-				setHash(&hash)
-			}
-		}}, nil
-	}
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(fake.URL(), nil)),
@@ -1931,6 +1910,19 @@ func TestIngestWorker_UsesSHA256ThatArrivesDuringFinalSync(t *testing.T) {
 		MediaDir: mediaDir,
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
+	w.deps.sha256BytesPerSecond = 47
+	w.deps.openFile = func(_ string, locked *os.File) (fsink.File, error) {
+		file, err := fsink.DuplicateFile(locked)
+		if err != nil {
+			return nil, err
+		}
+		return &ingestTestFile{file: file, onSync: func() {
+			if published.CompareAndSwap(false, true) {
+				hash := sha256Hex(tsData)
+				setHash(&hash)
+			}
+		}}, nil
+	}
 	originalLogger := slog.Default()
 	var logOutput bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logOutput, nil)))
@@ -2075,20 +2067,6 @@ func TestIngestWorker_PersistsBeforeCommitAndDelete(t *testing.T) {
 	})}
 
 	mediaDir := t.TempDir()
-	originalOpenFile := openIngestFile
-	t.Cleanup(func() { openIngestFile = originalOpenFile })
-
-	openIngestFile = func(_ string, locked *os.File) (fsink.File, error) {
-		file, err := fsink.DuplicateFile(locked)
-		if err != nil {
-			return nil, err
-		}
-		return &ingestTestFile{
-			file:    file,
-			onSync:  snapshot("file-sync-assets"),
-			onClose: snapshot("file-close-assets"),
-		}, nil
-	}
 
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
@@ -2101,6 +2079,17 @@ func TestIngestWorker_PersistsBeforeCommitAndDelete(t *testing.T) {
 		MediaDir: mediaDir,
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
+	w.deps.openFile = func(_ string, locked *os.File) (fsink.File, error) {
+		file, err := fsink.DuplicateFile(locked)
+		if err != nil {
+			return nil, err
+		}
+		return &ingestTestFile{
+			file:    file,
+			onSync:  snapshot("file-sync-assets"),
+			onClose: snapshot("file-close-assets"),
+		}, nil
+	}
 	job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
 
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, job), "Work() error")
@@ -2123,7 +2112,6 @@ func TestIngestWorker_PersistsBeforeCommitAndDelete(t *testing.T) {
 // DeleteRecord も呼ばれないこと、その後実装本来の opener に戻して再試行すると
 // 正しい原本が公開されることを確認する。
 func TestIngestWorker_DurabilityFailuresKeepEdgeRecord(t *testing.T) {
-	setFastIngestFollow(t)
 	injectedErr := errors.New("injected durability failure")
 	tests := []struct {
 		name      string
@@ -2147,10 +2135,20 @@ func TestIngestWorker_DurabilityFailuresKeepEdgeRecord(t *testing.T) {
 			fake := newFullTransferFake(t, recordID, tsData, "test/durable-failure.m2ts")
 
 			mediaDir := t.TempDir()
-			originalOpenFile := openIngestFile
-			t.Cleanup(func() { openIngestFile = originalOpenFile })
 
-			openIngestFile = func(_ string, locked *os.File) (fsink.File, error) {
+			w := &IngestWorker{
+				Publisher:     pgstoretest.Media(pool),
+				MirakcClients: singleSiteClients("", mirakc.NewClient(fake.URL(), nil)),
+				Config:        Config{StallTimeout: 5 * time.Second},
+				Stores: Stores{
+					RecordTarget: pgstoretest.Recordings(pool),
+					Precheck:     pgstoretest.Media(pool),
+				},
+				MediaDir: mediaDir,
+				deps:     fastIngestDependencies(),
+			}
+			w.CMDetectionStore = pgstoretest.Analysis(pool)
+			w.deps.openFile = func(_ string, locked *os.File) (fsink.File, error) {
 				file, err := fsink.DuplicateFile(locked)
 				if err != nil {
 					return nil, err
@@ -2164,18 +2162,6 @@ func TestIngestWorker_DurabilityFailuresKeepEdgeRecord(t *testing.T) {
 				}
 				return &ingestTestFile{file: file, syncErr: syncErr, closeErr: closeErr}, nil
 			}
-
-			w := &IngestWorker{
-				Publisher:     pgstoretest.Media(pool),
-				MirakcClients: singleSiteClients("", mirakc.NewClient(fake.URL(), nil)),
-				Config:        Config{StallTimeout: 5 * time.Second},
-				Stores: Stores{
-					RecordTarget: pgstoretest.Recordings(pool),
-					Precheck:     pgstoretest.Media(pool),
-				},
-				MediaDir: mediaDir,
-			}
-			w.CMDetectionStore = pgstoretest.Analysis(pool)
 			job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
 
 			if err := jobqfaketest.RunWorkerOnce(context.Background(), w, job); err == nil {
@@ -2194,7 +2180,7 @@ func TestIngestWorker_DurabilityFailuresKeepEdgeRecord(t *testing.T) {
 
 			// 再試行では実装本来の opener に戻す。失敗した試行とは別の writer temp へ
 			// Range 0 から取り直して、正しい原本を公開できることを確認する。
-			openIngestFile = originalOpenFile
+			w.deps.openFile = openIngestFile
 			testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, job), "retry Work() error")
 
 			fullPath := filepath.Join(mediaDir, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID)))
@@ -2510,12 +2496,9 @@ func (e *linkedIngestEnv) streamGets() int {
 }
 
 // failFirstPublication は最初の link 後の公開 callback だけを失敗させる。DB commit は rollback される。
-func failFirstPublication(t *testing.T) {
-	t.Helper()
-	original := afterIngestFilePublication
-	t.Cleanup(func() { afterIngestFilePublication = original })
+func failFirstPublication(w *IngestWorker) {
 	failed := false
-	afterIngestFilePublication = func() error {
+	w.deps.afterFilePublication = func() error {
 		if !failed {
 			failed = true
 			return errors.New("injected commit failure after link")
@@ -2586,7 +2569,7 @@ func TestIngestWorker_AdoptsMatchingCanonicalWithDifferentInode(t *testing.T) {
 // link 後に commit が失敗しても、次の試行は転送せず commit だけをやり直して成功する。
 func TestIngestWorker_RetriesCommitOnlyAfterLinkedPublicationFailed(t *testing.T) {
 	env := newLinkedIngestEnv(t, "rec-linked-retry", "test/linked-retry.m2ts")
-	failFirstPublication(t)
+	failFirstPublication(env.w)
 
 	if err := env.run(); err == nil {
 		t.Fatal("first Work() succeeded, want the injected commit failure")
@@ -2642,7 +2625,7 @@ func TestIngestWorker_ReservesCanonicalPathOnFirstWorkAndReusesItAfterPublicatio
 	env := newUnreservedLinkedIngestEnv(t, "rec-first-path-reservation", "template/should-not-be-used.m2ts")
 	env.fake = newRecordPathFake(t, env.recordID, env.tsData, strPtr("template/should-not-be-used.m2ts"), "/recording/actual-name.m2ts")
 	env.w.MirakcClients["default"] = mirakc.NewClient(env.fake.URL(), nil)
-	failFirstPublication(t)
+	failFirstPublication(env.w)
 	if err := env.run(); err == nil {
 		t.Fatal("first Work() succeeded, want the injected publication failure")
 	}
@@ -2669,7 +2652,7 @@ func TestIngestWorker_ReservesCanonicalPathOnFirstWorkAndReusesItAfterPublicatio
 // 受信時の SHA-256（DB の最終 handoff）で commit する。読み直すと破損が producer の値になる。
 func TestIngestWorker_LinkedRetryCommitsReceivedSHA256WithoutReadingCanonical(t *testing.T) {
 	env := newLinkedIngestEnv(t, "rec-linked-no-reread", "test/linked-no-reread.m2ts")
-	failFirstPublication(t)
+	failFirstPublication(env.w)
 	if err := env.run(); err == nil {
 		t.Fatal("first Work() succeeded, want the injected commit failure")
 	}
@@ -2695,10 +2678,8 @@ func TestIngestWorker_LinkedRetryCommitsReceivedSHA256WithoutReadingCanonical(t 
 // link が無いので canonical は無く、temp は保存 offset と一致する。
 func TestIngestWorker_ResumesFinalHandoffWhenPublicationFailedBeforeLink(t *testing.T) {
 	env := newLinkedIngestEnv(t, "rec-final-handoff-no-link", "test/final-handoff-no-link.m2ts")
-	original := beforeIngestFilePublication
-	t.Cleanup(func() { beforeIngestFilePublication = original })
 	failed := false
-	beforeIngestFilePublication = func() error {
+	env.w.deps.beforeFilePublication = func() error {
 		if !failed {
 			failed = true
 			return errors.New("injected publication failure before link")
@@ -2734,7 +2715,7 @@ func TestIngestWorker_ResumesFinalHandoffWhenPublicationFailedBeforeLink(t *test
 // 公開済みの canonical は、mirakc が長い stream を返しても 1 バイトも変わらない。
 func TestIngestWorker_NeverAppendsToLinkedTempOnRetry(t *testing.T) {
 	env := newLinkedIngestEnv(t, "rec-linked-no-append", "test/linked-no-append.m2ts")
-	failFirstPublication(t)
+	failFirstPublication(env.w)
 	if err := env.run(); err == nil {
 		t.Fatal("first Work() succeeded, want the injected commit failure")
 	}
@@ -3985,7 +3966,6 @@ func TestIngestWorker_ReservedStorageBasenameRejected(t *testing.T) {
 // TestIngestWorker_SameContentFilenameGetsUniquePaths は、同じ site で同じ
 // mirakc contentPath を持つ別録画が、独立した entropy 付きパスに保存されることを確認する。
 func TestIngestWorker_SameContentFilenameGetsUniquePaths(t *testing.T) {
-	setFastIngestFollow(t)
 	tsDataA := makeTSData(10)
 	tsDataB := makeTSData(20)
 	const sharedContentPath = "shared/recording.m2ts"
@@ -4018,6 +3998,7 @@ func TestIngestWorker_SameContentFilenameGetsUniquePaths(t *testing.T) {
 			Precheck:     pgstoretest.Media(pool),
 		},
 		MediaDir: mediaDir,
+		deps:     fastIngestDependencies(),
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	jobA := jobs.IngestJobArgs{Site: "default", RecordID: "rec-collide-a"}
@@ -4265,7 +4246,7 @@ func TestIngestSHA256WaitFor(t *testing.T) {
 		{"BS 2 h", 20_000_000_000, 2565 * time.Second},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ingestSHA256WaitFor(tt.size); got != tt.want {
+			if got := ingestSHA256WaitFor(tt.size, ingestSHA256BytesPerSecondDefault); got != tt.want {
 				t.Errorf("ingestSHA256WaitFor(%d) = %s, want %s", tt.size, got, tt.want)
 			}
 		})
@@ -4273,7 +4254,6 @@ func TestIngestSHA256WaitFor(t *testing.T) {
 }
 
 func TestIngestSHA256WaitDeadline(t *testing.T) {
-	setIngestSHA256Rate(t, 100)
 	now := time.Date(2026, time.October, 8, 12, 0, 0, 0, time.UTC)
 	tempModTime := now.Add(-2 * time.Hour)
 	pastEndTime := mirakc.Milliseconds(now.Add(-time.Minute))
@@ -4290,32 +4270,27 @@ func TestIngestSHA256WaitDeadline(t *testing.T) {
 		{name: "zero end time uses temp mtime", endTime: &zeroEndTime, want: tempModTime.Add(12 * time.Second)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ingestSHA256WaitDeadline(1200, tt.endTime, tempModTime, now); !got.Equal(tt.want) {
+			if got := ingestSHA256WaitDeadline(1200, 100, tt.endTime, tempModTime, now); !got.Equal(tt.want) {
 				t.Errorf("ingestSHA256WaitDeadline() = %s, want %s", got, tt.want)
 			}
 		})
 	}
 }
 
-// setIngestSHA256Rate は SHA-256 待ちの速度見積もりをテストの間だけ差し替える。
-func setIngestSHA256Rate(t *testing.T, rate int64) {
-	t.Helper()
-	old := ingestSHA256BytesPerSecond
-	ingestSHA256BytesPerSecond = rate
-	t.Cleanup(func() { ingestSHA256BytesPerSecond = old })
+func setIngestSHA256Rate(w *IngestWorker, rate int64) {
+	w.deps.sha256BytesPerSecond = rate
 }
 
-// setFastIngestFollow は録画追従の「追い付き時のポーリング間隔」と「再試行バック
-// オフ」を数 ms に差し替え、t.Cleanup で戻す。待ちの長さ自体を検証していない
-// ingest テストが、本番値（0.5〜1 秒のポーリング、最長 3.2 秒のバックオフ）を
-// 実時間で払わないための差し替え。再試行の回数・順序は変わらない。
-func setFastIngestFollow(t *testing.T) {
-	t.Helper()
-	prev := ingestFollowPace
-	ingestFollowPace.pollMin = 5 * time.Millisecond
-	ingestFollowPace.pollMax = 10 * time.Millisecond
-	ingestFollowPace.retryDelay = func(int) time.Duration { return 5 * time.Millisecond }
-	t.Cleanup(func() { ingestFollowPace = prev })
+// fastIngestDependencies は待ち時間を検証しないテスト用 worker の追従間隔を数 ms にする。
+// 本番の既定値を使う worker には設定せず、複数 worker 間で設定を共有しない。
+func fastIngestDependencies() ingestDependencies {
+	return ingestDependencies{
+		followPace: ingestFollowPace{
+			pollMin:    5 * time.Millisecond,
+			pollMax:    10 * time.Millisecond,
+			retryDelay: func(int) time.Duration { return 5 * time.Millisecond },
+		},
+	}
 }
 
 // 区切り + 処理余白の上限は River の既定 JobTimeout より長く、rescue 待ちより短い。
@@ -4326,7 +4301,7 @@ func TestIngestWorker_TimeoutFitsBeforeRescue(t *testing.T) {
 	if got != 5*time.Minute {
 		t.Errorf("Timeout() = %v, want 5m", got)
 	}
-	if got := ingestTransferSlice; got != 4*time.Minute {
+	if got := (&IngestWorker{}).dependencies().transferSlice; got != 4*time.Minute {
 		t.Errorf("ingest transfer slice = %v, want 4m", got)
 	}
 }

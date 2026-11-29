@@ -49,50 +49,39 @@ func TestProbeIngestStorage_WritesUnderSitesNotRoot(t *testing.T) {
 	}
 }
 
-// TestProbeIngestStorage_UsesSharedRenameAndFsyncHooks は probe が commit と同じ
-// linkIngestFile / syncIngestParentDir フックを経由することを固定する。probe が
-// 独自に os.Rename / syncIngestDirectory を直呼びする実装に戻すと、rename や
-// 親ディレクトリ fsync が壊れていても probe だけ気付かず起動できてしまう。
-// 実測: rename と親ディレクトリ fsync を ProbeIngestStorage から落とす変異は、
-// 中身を見ない旧テストでは検出できず緑のまま通っていた。下の 2 subtest は
-// フックへ失敗を注入するので、直呼びに戻すと注入が届かず probe が nil を
-// 返して両方とも落ちる。
-func TestProbeIngestStorage_UsesSharedRenameAndFsyncHooks(t *testing.T) {
-	t.Run("rename failure surfaces", func(t *testing.T) {
+// TestProbeIngestStorage_ReportsLinkAndFsyncFailures は probe が link と親 dir
+// fsync のエラーを返し、作った temp を片付けることを固定する。
+func TestProbeIngestStorage_ReportsLinkAndFsyncFailures(t *testing.T) {
+	t.Run("link failure surfaces and cleans up", func(t *testing.T) {
 		mediaDir := t.TempDir()
-		original := linkIngestFile
-		t.Cleanup(func() { linkIngestFile = original })
-		linkIngestFile = func(string, string) error {
-			return errors.New("injected probe rename failure")
-		}
+		injectedErr := errors.New("injected probe link failure")
+		fileOps := defaultIngestFileOperations()
+		fileOps.linkFile = func(string, string) error { return injectedErr }
 
-		err := ProbeIngestStorage(mediaDir)
-		if err == nil {
-			t.Fatal("ProbeIngestStorage returned nil despite the injected rename failure")
+		err := probeIngestStorage(mediaDir, fileOps)
+		if !errors.Is(err, injectedErr) {
+			t.Fatalf("ProbeIngestStorage error = %v, want wrapped injected link failure", err)
 		}
-		if !strings.Contains(err.Error(), "injected probe rename failure") {
-			t.Errorf("err = %v, want it to surface the injected rename failure", err)
-		}
+		assertNoIngestTempFiles(t, mediaDir)
 	})
 
-	t.Run("parent fsync failure surfaces", func(t *testing.T) {
+	t.Run("parent fsync failure surfaces and cleans up", func(t *testing.T) {
 		mediaDir := t.TempDir()
-		original := syncIngestParentDir
-		t.Cleanup(func() { syncIngestParentDir = original })
-		syncIngestParentDir = func(path string) error {
-			if err := original(path); err != nil {
+		injectedErr := errors.New("injected probe parent fsync failure")
+		fileOps := defaultIngestFileOperations()
+		originalSync := fileOps.syncParentDir
+		fileOps.syncParentDir = func(path string) error {
+			if err := originalSync(path); err != nil {
 				return err
 			}
-			return errors.New("injected probe parent fsync failure")
+			return injectedErr
 		}
 
-		err := ProbeIngestStorage(mediaDir)
-		if err == nil {
-			t.Fatal("ProbeIngestStorage returned nil despite the injected parent fsync failure")
+		err := probeIngestStorage(mediaDir, fileOps)
+		if !errors.Is(err, injectedErr) {
+			t.Fatalf("ProbeIngestStorage error = %v, want wrapped injected parent fsync failure", err)
 		}
-		if !strings.Contains(err.Error(), "injected probe parent fsync failure") {
-			t.Errorf("err = %v, want it to surface the injected parent fsync failure", err)
-		}
+		assertNoIngestTempFiles(t, mediaDir)
 	})
 }
 
