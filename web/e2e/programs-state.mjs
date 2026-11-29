@@ -37,9 +37,7 @@ const at = new Date('2026-08-16T02:00:00+09:00').getTime()
 const atStartMs = new Date('2026-08-16T00:00:00+09:00').getTime()
 const manualStartMs = new Date('2026-08-15T00:00:00+09:00').getTime()
 const afterMidnight = new Date('2026-08-15T00:00:00+09:00').getTime()
-const conflictingStartMs = new Date(FIXED_NOW)
-conflictingStartMs.setMinutes(0, 0, 0)
-const conflictingStart = conflictingStartMs.getTime()
+const conflictingStart = new Date('2026-08-17T00:00:00+09:00').getTime()
 const iso = (ms) => new Date(ms).toISOString()
 const ng = []
 
@@ -51,6 +49,17 @@ const service = {
   channelType: 'GR',
   channel: '27',
   remoteControlKeyId: 1,
+  hasLogoData: false,
+  hasPrograms: true,
+}
+const otherService = {
+  id: 3273701032,
+  networkId: 32737,
+  serviceId: 1032,
+  name: '別のテスト局',
+  channelType: 'GR',
+  channel: '26',
+  remoteControlKeyId: 2,
   hasLogoData: false,
   hasPrograms: true,
 }
@@ -120,7 +129,7 @@ async function apiHandler({ path, url, json, route }) {
   if (path === '/api/reservations') return json([reservation])
   if (path === '/api/capacity/overages') return json([])
   if (path === '/api/encode-profiles') return json([])
-  if (path === `/api/sites/${SITE}/services`) return json([service])
+  if (path === `/api/sites/${SITE}/services`) return json([service, otherService])
   if (path === '/api/programs/search') return json([])
   if (/\/overlaps$/.test(path)) return json({ count: 0, reservations: [] })
   if (path === `/api/sites/${SITE}/programs`) {
@@ -174,6 +183,7 @@ log(`固定時刻: ${FIXED_NOW.toISOString()} (Asia/Tokyo)`)
 await validateFixturesOrExit(
   [
     ['service', ListServicesResponseItem, service],
+    ['other service', ListServicesResponseItem, otherService],
     ...programs.map((program) => [`program ${program.programId}`, ListProgramsResponseItem, program]),
     ['reservation', ListReservationsResponseItem, reservation],
   ],
@@ -193,8 +203,8 @@ const page = await context.newPage()
 await page.clock.install({ time: FIXED_NOW })
 await installApiStubs(page, apiHandler)
 
-// day=8 月 14 日と at=8 月 16 日を意図的に矛盾させる。初回の一覧窓は at の日になる。
-await page.goto(`${URL_BASE}/programs?day=2026-08-14&at=${at}`, { waitUntil: 'domcontentloaded' })
+// day=8 月 17 日と at=8 月 16 日を意図的に矛盾させる。初回の一覧窓は at の日になる。
+await page.goto(`${URL_BASE}/programs?day=2026-08-17&at=${at}`, { waitUntil: 'domcontentloaded' })
 await page.getByText(labelFor(atStartMs), { exact: true }).waitFor({ timeout: 15_000 })
 await waitForStart(atStartMs, '① at の初期窓')
 
@@ -212,6 +222,9 @@ if (!initialCurrentDay?.startsWith('8月16日')) {
 }
 if (distinctStarts().includes(conflictingStart)) {
   ng.push(`① at より先に day の競合窓 ${iso(conflictingStart)} を要求した`)
+}
+if (programRequests.length !== 1 || programRequests[0]?.startMs !== atStartMs) {
+  ng.push(`① 初回要求が at の 1 窓だけではない（${programRequests.map((request) => iso(request.startMs)).join(', ')}）`)
 }
 const initialAtRequest = programRequests.find((request) => request.startMs === atStartMs)
 assertWindow(initialAtRequest, atStartMs, '① at の初期窓')
@@ -232,13 +245,19 @@ assertWindow(nextWindowRequests[0], atStartMs + WINDOW, '② 次の時間窓')
 if (nextWindowRequests.length !== 1) {
   ng.push(`② 次の時間窓を ${nextWindowRequests.length} 回要求した（期待 1 回）`)
 }
+const nextWindowFirst = programs.find((program) => Date.parse(program.startAt) === atStartMs + WINDOW)
+if (nextWindowFirst) {
+  await page.locator(`li[data-program-id="${nextWindowFirst.programId}"]`).waitFor({ timeout: 10_000 })
+} else {
+  ng.push('② 次の時間窓に表示確認用の番組がない')
+}
 const virtualizedCount = await page.locator('li[data-program-id]').count()
 const loadedWindowCount = distinctStarts().filter((start) => start >= atStartMs && start < atStartMs + 2 * WINDOW).length
 const loadedProgramCount = loadedWindowCount * (WINDOW / QUARTER)
 log(`\n=== ② 自動読み込みと仮想化 ===`)
 log(`  一覧行 DOM: ${virtualizedCount} / 取得済み番組: ${loadedProgramCount}`)
-if (virtualizedCount >= loadedProgramCount) {
-  ng.push(`② 取得済み行が仮想化されない（DOM ${virtualizedCount} 行）`)
+if (virtualizedCount === 0 || virtualizedCount >= loadedProgramCount) {
+  ng.push(`② 読み込み済み行の仮想化が不正（DOM ${virtualizedCount} 行 / ${loadedProgramCount} 件）`)
 }
 if (distinctStarts().length !== 2) {
   ng.push(`② 1 回の末尾スクロールで要求した相異なる窓が 2 つではない（${distinctStarts().length}）`)
@@ -279,10 +298,17 @@ await page.waitForFunction(() => window.scrollY > 300, undefined, { timeout: 10_
   ng.push('④ 深夜判定前にスクロールできない')
 })
 const scrollBeforeMidnight = await page.evaluate(() => Math.round(window.scrollY))
+const selectedIndexBeforeMidnight = await dayButtons.evaluateAll((buttons) => buttons.findIndex((button) => button.getAttribute('aria-current') === 'date'))
+const firstDayBeforeMidnight = await dayButtons.first().getAttribute('aria-label')
 const atRequestCountBeforeMidnight = programRequests.filter((request) => request.startMs === atStartMs).length
 await page.clock.fastForward(afterMidnight - nowMs + 60_000)
-await page.waitForFunction(() => new Date().getDate() === 15, undefined, { timeout: 10_000 })
-await page.waitForTimeout(250)
+await page.waitForFunction((previousFirstDay) => {
+  const group = document.querySelector('[role="group"][aria-label="日付"]')
+  const first = group?.querySelector('button')?.getAttribute('aria-label')
+  const selected = group?.querySelector('button[aria-current="date"]')?.getAttribute('aria-label')
+  return first !== previousFirstDay && first?.startsWith('8月15日') && selected?.startsWith('8月15日')
+}, firstDayBeforeMidnight, { timeout: 10_000 })
+const selectedIndexAfterMidnight = await dayButtons.evaluateAll((buttons) => buttons.findIndex((button) => button.getAttribute('aria-current') === 'date'))
 
 const scrollAfterMidnight = await page.evaluate(() => Math.round(window.scrollY))
 const afterMidnightURL = new URL(page.url())
@@ -291,19 +317,82 @@ const atRequestCountAfterMidnight = programRequests.filter((request) => request.
 log('\n=== ④ 深夜を越えた後 ===')
 log(`  scrollY: ${scrollBeforeMidnight} → ${scrollAfterMidnight}`)
 log(`  URL: ${afterMidnightURL.pathname}${afterMidnightURL.search}`)
-log(`  ハイライト: ${afterMidnightLabel}`)
+log(`  ハイライト: ${afterMidnightLabel} (${selectedIndexBeforeMidnight} → ${selectedIndexAfterMidnight})`)
 log(`  at の日への要求数: ${atRequestCountBeforeMidnight} → ${atRequestCountAfterMidnight}`)
 if (afterMidnightURL.searchParams.get('day') !== '2026-08-15' || Number(afterMidnightURL.searchParams.get('at')) !== at) {
   ng.push('④ 深夜を越えた後に day または at が URL から変わった')
 }
-if (!afterMidnightLabel?.startsWith('8月15日')) {
-  ng.push(`④ 深夜を越えても手動選択日が保たれない（${afterMidnightLabel}）`)
+if (!afterMidnightLabel?.startsWith('8月15日') || !firstDayBeforeMidnight?.startsWith('8月14日') || selectedIndexBeforeMidnight !== 1 || selectedIndexAfterMidnight !== 0) {
+  ng.push(`④ UI の日付ロールオーバー / 手動選択が保たれない（${firstDayBeforeMidnight}, ${selectedIndexBeforeMidnight} → ${afterMidnightLabel}, ${selectedIndexAfterMidnight}）`)
 }
 if (scrollAfterMidnight < 300 || Math.abs(scrollAfterMidnight - scrollBeforeMidnight) > 150) {
   ng.push(`④ 深夜を越えてスクロール位置が保たれない（${scrollBeforeMidnight} → ${scrollAfterMidnight}）`)
 }
 if (atRequestCountAfterMidnight !== atRequestCountBeforeMidnight) {
   ng.push('④ at の窓を再選択して不要な一覧リクエストを発行した')
+}
+
+// 手動 entry と同じ at / day の URL を持つ fresh entry を作る。view=list が異なる
+// URL 軸なので同一 URL の再訪に依存せず、history state の持ち越しを判定できる。
+await page.goto(`${URL_BASE}/programs?day=2026-08-17&at=${at}&view=list`, { waitUntil: 'domcontentloaded' })
+await page.getByText(labelFor(atStartMs), { exact: true }).waitFor({ timeout: 15_000 })
+const freshAtLabel = await currentDayLabel()
+if (!freshAtLabel?.startsWith('8月16日')) ng.push(`⑤ fresh entry で at が day より優先されない（${freshAtLabel}）`)
+if (programRequests.some((request) => request.startMs === conflictingStart)) {
+  ng.push(`⑤ fresh entry で競合 day の窓 ${iso(conflictingStart)} を取得した`)
+}
+await page.goBack({ waitUntil: 'domcontentloaded' })
+await page.getByText(labelFor(manualStartMs), { exact: true }).waitFor({ timeout: 15_000 })
+if (!(await currentDayLabel())?.startsWith('8月15日')) ng.push('⑤ back で手動日 entry が復元されない')
+await page.goForward({ waitUntil: 'domcontentloaded' })
+await page.getByText(labelFor(atStartMs), { exact: true }).waitFor({ timeout: 15_000 })
+if (!(await currentDayLabel())?.startsWith('8月16日')) ng.push('⑤ forward で fresh at entry が復元されない')
+
+// 戻った手動 entry でチャンネルを絞り、時間窓ごとの要求が重複しないことを確認する。
+await page.goBack({ waitUntil: 'domcontentloaded' })
+await page.getByText(labelFor(manualStartMs), { exact: true }).waitFor({ timeout: 15_000 })
+const channelButton = page.getByRole('button', { name: 'チャンネル: すべて' })
+await channelButton.click()
+const channelDialog = page.getByRole('dialog', { name: 'チャンネル' })
+await channelDialog.getByRole('checkbox', { name: 'すべて' }).click()
+await channelDialog.getByRole('checkbox', { name: /1.*テスト局/ }).click()
+await channelDialog.getByRole('button', { name: '完了' }).click()
+await page.getByRole('button', { name: `チャンネル: ${service.name}` }).waitFor({ timeout: 10_000 })
+if (new URL(page.url()).searchParams.get('service') !== JSON.stringify([service.id])) {
+  ng.push(`⑥ 選択したチャンネルが URL に反映されない（${new URL(page.url()).search}）`)
+}
+const filteredRequests = () => programRequests.filter(
+  (request) => request.serviceIds.length === 1 && request.serviceIds[0] === service.id,
+)
+const waitForFilteredStart = async (startMs, label) => {
+  const deadline = Date.now() + 15_000
+  while (!filteredRequests().some((request) => request.startMs === startMs) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  if (!filteredRequests().some((request) => request.startMs === startMs)) {
+    ng.push(`${label}: ${iso(startMs)} のチャンネル絞り込み窓が要求されない`)
+  }
+}
+
+await waitForFilteredStart(manualStartMs, '⑥ チャンネル選択後の初期窓')
+await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+await waitForFilteredStart(manualStartMs + WINDOW, '⑥ チャンネル選択後の次の窓')
+const filteredNextFirst = programs.find((program) => Date.parse(program.startAt) === manualStartMs + WINDOW)
+if (filteredNextFirst) {
+  await page.locator(`li[data-program-id="${filteredNextFirst.programId}"]`).waitFor({ timeout: 10_000 })
+} else {
+  ng.push('⑥ チャンネル選択後の次の窓に表示確認用の番組がない')
+}
+await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+await waitForFilteredStart(manualStartMs + 2 * WINDOW, '⑥ 2 回目の自動読み込み')
+await page.waitForTimeout(250)
+const filteredStarts = filteredRequests().map((request) => request.startMs)
+log('\n=== ⑥ チャンネル選択後の自動読み込み ===')
+log(`  service=${service.id} の要求窓: ${filteredStarts.map(iso).join(', ')}`)
+for (const startMs of [manualStartMs, manualStartMs + WINDOW, manualStartMs + 2 * WINDOW]) {
+  if (filteredStarts.filter((start) => start === startMs).length !== 1) {
+    ng.push(`⑥ service=${service.id} の ${iso(startMs)} 窓が一度だけ要求されない`)
+  }
 }
 
 await context.close()

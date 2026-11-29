@@ -7,40 +7,25 @@ import type { SiteProgram } from '@/lib/all-sites-services'
 
 const hourMs = 3_600_000
 
-/** 1 回のリスト読み込みで進める時間窓の幅。 */
-export const programsListWindowHours = 6
+/** リストが 1 回に取得する時間窓の幅。 */
+const listWindowHours = 6
 
 /** グリッドが一度に取得して描く時間の幅。 */
-export const programsGridWindowHours = 24
+const gridWindowHours = 24
 
-/** ProgramsWindow は番組 API が取得した半開区間。 */
-export type ProgramsWindow = { startMs: number; endMs: number }
+type ProgramsWindow = { startMs: number; endMs: number }
 
-/** initialProgramsWindow はリストの最初の時間窓を上限内に作る。 */
-export function initialProgramsWindow(originMs: number, limitMs: number): ProgramsWindow {
+function listWindow(startMs: number, limitMs: number): ProgramsWindow {
   return {
-    startMs: originMs,
-    endMs: Math.min(originMs + programsListWindowHours * hourMs, limitMs),
+    startMs,
+    endMs: Math.min(startMs + listWindowHours * hourMs, limitMs),
   }
 }
 
-/** nextProgramsWindow は直近窓の直後を返し、ローリングウィンドウ終端で止める。 */
-export function nextProgramsWindow(
-  lastWindow: ProgramsWindow,
-  limitMs: number,
-): ProgramsWindow | undefined {
-  if (lastWindow.endMs >= limitMs) return undefined
-  return {
-    startMs: lastWindow.endMs,
-    endMs: Math.min(lastWindow.endMs + programsListWindowHours * hourMs, limitMs),
-  }
-}
-
-/** gridProgramsWindow はグリッドの 24 時間窓をローリングウィンドウ内に作る。 */
-export function gridProgramsWindow(originMs: number, limitMs: number): ProgramsWindow {
+function gridWindow(originMs: number, limitMs: number): ProgramsWindow {
   return {
     startMs: originMs,
-    endMs: Math.min(originMs + programsGridWindowHours * hourMs, limitMs),
+    endMs: Math.min(originMs + gridWindowHours * hourMs, limitMs),
   }
 }
 
@@ -77,7 +62,7 @@ export function useProgramsQueries({
   service?: number[]
   showGrid: boolean
 }) {
-  const initialWindow = initialProgramsWindow(originMs, limitMs)
+  const initialWindow = listWindow(originMs, limitMs)
   const listQuery = useInfiniteQuery({
     queryKey: [programsQueryKeyPrefix, 'infinite', sites, originMs, limitMs, service],
     initialPageParam: initialWindow,
@@ -89,23 +74,23 @@ export function useProgramsQueries({
       ...pageParam,
       programs,
     })),
-    getNextPageParam: (lastPage) => nextProgramsWindow(lastPage, limitMs),
+    getNextPageParam: (lastPage) =>
+      lastPage.endMs >= limitMs ? undefined : listWindow(lastPage.endMs, limitMs),
   })
 
-  const gridWindow = gridProgramsWindow(originMs, limitMs)
+  const selectedGridWindow = gridWindow(originMs, limitMs)
   const gridQuery = useQuery({
-    queryKey: [programsQueryKeyPrefix, 'grid', sites, originMs, gridWindow.endMs, service],
+    queryKey: [programsQueryKeyPrefix, 'grid', sites, originMs, selectedGridWindow.endMs, service],
     enabled: showGrid && sites.length > 0,
     // 正時でも前の番組を残し、絶対時刻の軸へ投影する。
     placeholderData: keepPreviousData,
-    queryFn: () => fetchPrograms(sites, gridWindow, service),
+    queryFn: () => fetchPrograms(sites, selectedGridWindow, service),
   })
 
-  return { listQuery, gridQuery, gridWindow }
+  return { listQuery, gridQuery, gridWindow: selectedGridWindow }
 }
 
-
-/** useProgramsConditionQuery owns the server-backed condition lens query. */
+/** useProgramsConditionQuery は番組の条件レンズを検索 API から取得する。 */
 export function useProgramsConditionQuery(condition: ProgramSearchRequest | undefined) {
   return useQuery({
     queryKey: [programsQueryKeyPrefix, 'condition-lens', condition],

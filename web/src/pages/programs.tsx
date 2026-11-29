@@ -72,7 +72,7 @@ import { ProgramGridView } from '@/pages/program-grid-view'
  * （issue #233 M6-5、`view` の URL 化は issue #437）。`lg` 以上ではその `view`
  * がそのままグリッドへの切り替えになりその時刻へスクロールし、それ以外
  * （リスト・`lg` 未満）では「その時刻が属する日」への日付ジャンプに留める
- * （下記 `at` 関連の effect 参照）。
+ * （下記 `scrollToMs` 参照）。
  *
  * **番組表からライブへの導線はここには置かない。** 放送中の番組に
  * 「ライブ」ボタンを出す導線は行（`ProgramRow`）の右端の操作列の担当にする
@@ -172,7 +172,7 @@ export function ProgramsPage() {
   )
 
   // ProgramList への命令的 API（`components/program-list.tsx` の
-  // `ProgramListHandle`）。「既にジャンプ先になっている日」を再タップしたときに
+  // `ProgramListHandle`）。ジャンプ先と同じ日を再タップしたときに
   // `scrollToDayOffset` を呼ぶために持つ。詳細は `selectDay` のコメント参照。
   const programListRef = useRef<ProgramListHandle>(null)
 
@@ -181,7 +181,7 @@ export function ProgramsPage() {
   // ようにする。
   //
   // 既に `dayOffset` と同じ日をタップした場合は特別扱いする ---
-  // `setDayOffset(同じ値)` は React が再レンダーの理由にしないため、クエリも
+  // 同じ offset の選択はクエリも
   // ProgramList への再マウントも起きず、素通しにすると「押しても無反応」に
   // なる（実機で確認した不具合）。ユーザーはスクロールでその日から離れた場所
   // （`visibleDay` が別の日）を見ていることがあるので、再タップは「読み込み
@@ -207,23 +207,12 @@ export function ProgramsPage() {
   const wideScreen = useMediaQuery(lgMediaQuery)
   const showGrid = wideScreen && view === 'grid'
 
-  // `at` を URL から消費・削除する方式は採らない（レビュー指摘 nit 4 の素朴な
-  // 実装で一度試して実機で退行を確認したため）。`navigate` で `at` を消す
-  // effect は非同期に解決し、グリッドが実際に軸を確定してスクロールを適用する
-  // より先に `at` が消えてしまうことがあった --- 結果、肝心の初回スクロールが
-  // 「今」にしか効かなくなった（e2e `web/e2e/badge-links.mjs` の②が実際に
-  // 落ちて発覚した）。代わりに下記 `scrollToMs` を `dayOffset === atDayOffset`
-  // で条件付けることで、「at は現在地の日を離れたら自動的に効かなくなる」を
-  // URL を書き換えずに実現する --- 「今日」ボタンを押す（`dayOffset` が変わる）
-  // だけで scrollToMs は自然に `undefined` に戻り、以後の軸変更は「今」へ
-  // スクロールする既定の挙動に戻る。
-  //
-  // scrollToMs はグリッドの初期スクロール先。**`dayOffset` が `at` の指す日と
-  // 一致している間だけ** `at` を渡す --- 一致しなくなった（「今日」ボタンや
-  // 日付ストリップで別の日へ移った）後まで古い `at` を渡し続けると、以後の
-  // 軸変更のたびに「今」ではなく `at` の位置へ戻ってしまう（実測。上記コメント
-  // 参照）。`at` 自体は URL に残ったままだが、実際に効くのは「その日を見ている
-  // 間の最初の 1 回」に限られる。
+  // `at` は URL に残し、手動日選択も同じ URL を保つ。新しい履歴 entry では
+  // `at` が `day` より優先し、日付ストリップで選んだ entry では手動日を優先する。
+  // route の履歴 state に選択意図を持つので、フィルターの replace はこれを保ち、
+  // back / forward は各 entry の意図へ戻る。
+  // グリッドの初期スクロール先 `scrollToMs` は、`dayOffset` が `at` の日と一致する
+  // ときだけ使う。手動選択で別の日へ移ると未指定になり、その後は「今」へ戻る。
   const scrollToMs = at !== undefined && dayOffset === atDayOffset ? at : undefined
 
   const allServices = serviceList
