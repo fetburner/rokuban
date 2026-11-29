@@ -167,10 +167,10 @@ describe('小さい文字の例外', () => {
       ['components/program-grid.tsx', 'program-grid-cell-time'],
       ['components/program-grid.tsx', 'program-grid-cell-description'],
       ['components/program-grid.tsx', 'program-grid-cell-genre'],
-      ['pages/home.tsx', 'home-timeline-tick'],
-      ['pages/home.tsx', 'home-timeline-now-label'],
-      ['pages/home.tsx', 'home-timeline-block'],
-      ['pages/home.tsx', 'home-overage-label'],
+      ['components/home-ops.tsx', 'home-timeline-tick'],
+      ['components/home-ops.tsx', 'home-timeline-now-label'],
+      ['components/home-ops.tsx', 'home-timeline-block'],
+      ['components/home-ops.tsx', 'home-overage-label'],
     ].map(([file, testId]) => `${file}:${testId}`))
     const directSizes = walk(path.join(webDir, 'src')).flatMap(collectArbitraryTextSizes)
     const violations = directSizes.filter(({ file, testId, fontPx }) => {
