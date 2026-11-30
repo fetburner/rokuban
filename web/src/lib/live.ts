@@ -3,7 +3,7 @@
  *
  * URL 組み立て・エラー分類・初期チャンネル選択は DOM にも hls.js にも依存しないので
  * ここに集約してテストする。実再生（`<video>` / hls.js の初期化）は jsdom で測れない
- * ため `components/live-player.tsx` 側にとどめ、状態遷移の判定だけをここに置く
+ * ため `lib/use-hls-session.ts` 側にとどめ、状態遷移の判定だけをここに置く
  * （CLAUDE.md「jsdom が測れないものは実装より先に判定手段を作る」の対称形 ---
  * ここでは判定できる部分とできない部分を先に切り分けている）。
  */
@@ -191,7 +191,7 @@ export function createStallTracker(): StallTracker {
  * `true` を返したら呼び出し側が下げるかどうかを決める（この関数は下げない）。
  *
  * **DOM を読まない。** 判定に要るのは「一時停止しているか」「タブが見えているか」
- * 「いまの再生位置」「いまの時刻」だけなので、呼び出し側（`components/live-player.tsx`）
+ * 「いまの再生位置」「いまの時刻」だけなので、呼び出し側（`lib/use-hls-session.ts`）
  * が読んで `sample` として渡す。こうすると閾値（`liveStallTimeoutMs`）を含む
  * 判定の本体がここに来て、実時間を使わずにテストできる
  * （jsdom のタイマーで 12 秒を作る必要が無い）。
@@ -550,7 +550,7 @@ const liveDiagnosticsMissingLabel = '—'
  * missingOr は欠損値（`null` / `NaN`）なら `liveDiagnosticsMissingLabel` を、
  * そうでなければ `format` の結果を返す。
  *
- * 呼び出し側（`components/live-player.tsx` の `readHlsDiagnostics`）が
+ * 呼び出し側（`lib/hls-session-decisions.ts` の `readHlsDiagnostics`）が
  * 既に欠損を `null` に正規化して渡す前提だが、
  * `NaN` もここで弾く --- `hls.latency` はライブ同期点が決まる前は `NaN` では
  * なく `0` を返す（`LatencyController.get latency()` が `this._latency || 0`。

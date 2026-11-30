@@ -1,7 +1,5 @@
 import {
-  useCallback,
   useEffect,
-  useEffectEvent,
   useRef,
   useState,
   type MutableRefObject,
@@ -34,18 +32,12 @@ import { useChapterPlayback } from '@/lib/chapter-playback'
 import type {
   LiveAudioChoice,
   LiveDiagnostics,
-  LiveLoadError,
   StallHandling,
-  StallTracker,
 } from '@/lib/live'
 import {
-  createStallTracker,
   liveAudioTrackIndex,
   liveLeaveURL,
   livePlaylistURL,
-  observeStall,
-  probeLivePlaylist,
-  readSubtitleVisibility,
 } from '@/lib/live'
 import {
   applyPlaybackRate,
@@ -53,20 +45,22 @@ import {
   clearLegacyPlaybackPositions,
   effectivePlaybackRate,
   loadPlaybackRate,
-  playbackPositionWrite,
-  persistPlaybackPosition,
   saveChapterEditPlaybackRate,
   savePlaybackRate,
 } from '@/lib/playback-position'
 import { useDisplayedFrameSeconds } from '@/lib/use-displayed-frame'
 import { usePlayerFrame } from '@/lib/use-player-frame'
 import { usePlaybackLeave } from '@/lib/use-playback-leave'
-import type { HlsLike } from '@/lib/hls-player'
 import { formatPlaybackTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { playbackStrategy, recordingDurationSeconds } from '@/lib/playback-mode'
-import type { PlaybackErrorMessages, PlaybackMode } from '@/lib/playback-mode'
+import type { PlaybackMode } from '@/lib/playback-mode'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
+import { createPlaybackSessionKey } from '@/lib/playback-session'
+import { useHlsSession } from '@/lib/use-hls-session'
+import { usePlaybackPosition } from '@/lib/use-playback-position'
+import { usePlaybackRecovery } from '@/lib/use-playback-recovery'
+import { LiveErrorMessage } from '@/components/live-error-message'
 
 const hlsSubtitleTracks = (video: HTMLVideoElement) =>
   Array.from(video.textTracks).filter((track) => track.kind === 'subtitles')
@@ -123,33 +117,6 @@ function createPlaybackAxisIdentity(
 ): string {
   return JSON.stringify([mode, site, networkId, serviceId, recordingId])
 }
-
-/**
- * readHlsDiagnostics は hls.js 経路の計器値を読む（issue #476）。
- *
- * **`hls.latency` は同期点が決まる前も `0` を返す（`NaN` にはならない）。**
- * `LatencyController.get latency()` が `this._latency || 0` を実装しており、
- * `_latency` は同期点が決まるまで `null` のまま（`node_modules/hls.js` 1.7.1
- * を実際に読んで確認済み。レビュー指摘）。`0` は「まだ計測できていない」と
- * 「実際に遅延ゼロ」を区別できないため、`0` 以下は欠損として扱う ---
- * このアプリの構成（2 秒セグメント、既定の `hold_back`）で実際の遅延が
- * 1 秒未満になることは実質無い。
- */
-function readHlsDiagnostics(hls: HlsLike): LiveDiagnostics {
-  return {
-    latencySec: hls.latency > 0 ? hls.latency : null,
-    bufferSec:
-      hls.mainForwardBufferInfo && Number.isFinite(hls.mainForwardBufferInfo.len)
-        ? hls.mainForwardBufferInfo.len
-        : null,
-  }
-}
-
-/** applyHlsAudioTrack は音声トラックを index に揃える（issue #870）。 */
-function applyHlsAudioTrack(hls: HlsLike, index: number): void {
-  if (index < hls.audioTracks.length && hls.audioTrack !== index) hls.audioTrack = index
-}
-
 
 type LivePlayerCommonProps = {
   site: string
@@ -224,8 +191,9 @@ type RecordingPlaybackProps = {
   /** 録画先頭からの現在位置（秒）。再生元を選び直すとき親が持ち越す。 */
   onRecordingPositionChange?: (seconds: number) => void
   /**
-   * 再生元がエラーを返した。位置は一度も再生していないセッションでは undefined（0 秒を
-   * 「明示の位置」として渡さない）。true なら親が切替を引き受けた（世代の一時 gap を
+   * 再生元がエラーを返した。位置は、この録画で再生を始めたか、シーク（利用者の操作・
+   * チャプター移動・自動スキップ）で位置を移した後だけ渡す。それ以外は undefined
+   * （0 秒を「明示の位置」として渡さない）。true なら親が切替を引き受けた（世代の一時 gap を
    * 含む。エラー表示に落ちず、次の URL まで位置と再生意図を保持する）。
    */
   onRecordingPlaybackError?: (
@@ -335,31 +303,6 @@ type LivePlayerProps =
     })
 
 /**
- * observeMediaStall は `lib/live.ts` の `observeStall` に **DOM の観測を渡す**
- * 薄い層である（issue #871）。判定の本体（閾値との比較・`paused` / 非表示タブの
- * 抑止）は純関数側にあり、ここがやるのは 4 つの値の読み取りだけである。
- */
-function observeMediaStall(
-  tracker: StallTracker,
-  media: HTMLVideoElement,
-  nowMs: number,
-  resumePending: boolean,
-): boolean {
-  return observeStall(
-    tracker,
-    {
-      // **自動再開を待っている間の `paused` は「利用者が止めた」ではない**
-      // （切替の cleanup が `load()` で止めた）。待っている間は数えないと、
-      // 降格先も死んでいる場合に検出ごと止まる
-      paused: media.paused && !resumePending,
-      hidden: document.hidden,
-      currentTime: media.currentTime,
-    },
-    nowMs,
-  )
-}
-
-/**
  * LivePlayer はライブ視聴の HLS プレイリストを再生する（M4-4）。
  *
  * 再生に先立ち `probeLivePlaylist` で 1 回プレイリストを取得し、成功したときだけ
@@ -427,20 +370,9 @@ export function LivePlayer(props: LivePlayerProps) {
   const strategy = playbackStrategy(props)
   const videoRef = useRef<HTMLVideoElement>(null)
   const frameRef = useRef<HTMLDivElement>(null)
-  const hlsRef = useRef<HlsLike | null>(null)
   const isRecordingScrubbingRef = useRef(false)
   const initialRecordingPositionSeconds = recordingHlsStartSeconds ?? 0
-  const resumePlaybackPendingRef = useRef(false)
   usePlaybackLeave(mode === 'live' ? liveLeaveURL(site, props.networkId, props.serviceId) : null)
-  // 最初のセッションの自動再生が残っているか（上の autoPlay）。
-  const autoPlayPendingRef = useRef(autoPlay)
-  // この要素が一度でも再生を始めたか。始めていないセッションのエラーは「位置」を持たない。
-  const playedRef = useRef(false)
-  // fatal で hls を破棄した映像は currentTime 0 の timeupdate を出す。それを最後の位置にしない
-  // （`live.mjs` の #1143 再読み込み）。次の再生元を始めるときに解く。
-  const positionReportBlockedRef = useRef(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<LiveLoadError | null>(null)
   const [manualRetryGeneration, setManualRetryGeneration] = useState(0)
   const [playbackRate, setPlaybackRate] = useState(loadPlaybackRate)
   const [chapterEditPlaybackRate, setChapterEditPlaybackRate] = useState(loadChapterEditPlaybackRate)
@@ -472,6 +404,21 @@ export function LivePlayer(props: LivePlayerProps) {
   const playbackProfile = isRecordingHLS
     ? onProfileChange ? profile : recordingHLSProfileOverride ?? profile
     : profile
+  const sessionUrl = mode === 'recording-hls'
+    ? recordingHlsUrl ?? ''
+    : livePlaylistURL(site, props.networkId, props.serviceId, playbackProfile)
+  const sessionKey = createPlaybackSessionKey({
+    mode,
+    site,
+    networkId,
+    serviceId,
+    recordingId,
+    sourceUrl: sessionUrl,
+    retryGeneration: manualRetryGeneration,
+    startPositionSeconds: isRecordingHLS ? initialRecordingPositionSeconds : undefined,
+  })
+  const position = usePlaybackPosition({ onWatched })
+  const recovery = usePlaybackRecovery({ autoPlay, onStalled, onRecordingPlaybackError })
   const displayedFrameVideoKey = `${recordingId}:${playbackProfile ?? ''}`
   const getDisplayedFrameSeconds = useDisplayedFrameSeconds(
     videoRef,
@@ -535,8 +482,8 @@ export function LivePlayer(props: LivePlayerProps) {
     videoRef,
     seekToSeconds: (seconds) => seekRecording(seconds),
     seekToBoundary: (boundaryMs) => seekToRecordingBoundary(boundaryMs),
-    onFinish: () => { resumePlaybackPendingRef.current = false },
-    onSelectBoundary: () => { resumePlaybackPendingRef.current = false },
+    onFinish: () => recovery.clearResumePending(sessionKey),
+    onSelectBoundary: () => recovery.clearResumePending(sessionKey),
   })
   const clearChapterPlayback = chapterPlayback.clear
   const pendingBoundarySeekMsRef = useRef<number | null>(null)
@@ -544,89 +491,9 @@ export function LivePlayer(props: LivePlayerProps) {
   const [chapterSkipEnabled, setChapterSkipEnabled] = useState(loadChapterSkip)
   const chapterEditorStatusChange = onChapterEditorStatusChange ?? (() => {})
   const previousRecordingSecondsRef = useRef(0)
-  const onWatchedRef = useRef(onWatched)
-  useEffect(() => {
-    onWatchedRef.current = onWatched
-  }, [onWatched])
-  const restorePending = useRef(true)
-  // preservedState は画質（プロファイル）の切替・再読み込みを跨いで持ち越す
-  // 視聴者の表示状態（issue #869 / #871）。字幕の表示と、切替前に再生中だったかを持つ。
-  // 再生中に profile を切り替えると cleanup の `video.load()` が paused に戻すため、
-  // 新しい playlist を張ったあとに再生を再開する必要がある。
-  //
-  // **字幕と再生状態は違う。** 字幕は利用者が切った/入れたという表示状態だが、
-  // `playing` は不可逆な事実ではなく、毎回 cleanup の瞬間に読み直せる外部状態である。
-  // 再生位置や音量を保存する永続状態にはしない。
-  //
-  // **音量とミュートは持ち越す必要が無い（実測）。** cleanup は `load()` を行うが、
-  // Chromium と WebKit の両方で音量・ミュートは既定に戻らない。
-  //
-  // **字幕は違う。** hls.js は新しいマニフェストを読むと字幕トラックの選択を
-  // 既定に戻す（下の effect のコメント参照）。effect の cleanup（= 切替の直前）で
-  // 読み、次の setup で戻す。
-  const preservedState = useRef<{ subtitles: boolean | null; playing: boolean; recordingId?: number } | null>(null)
-  // 録画 HLS の再生位置を画質の切替で持ち越す（issue #874）。
-  //
-  // プロファイルを替えると HLS URL と media element を読み直すため、切替直前の
-  // 録画時間を持ち越して再開する。録画 ID が変わった場合は持ち越さない。
-  const lastRecordingHLSPositionRef = useRef<number | null>(null)
-  const lastRecordingHLSInputsRef = useRef<string | null>(null)
-  // 世代が替わるエラーでは、hls.js を破棄した映像が一時停止・先頭へ戻ることがある。
-  // 親へ渡す前にエラー時点の位置と再生状態を控え、effect の cleanup がそれを消費する。
-  const pendingRecordingHLSRecoveryRef = useRef<{
-    recordingId: number | undefined
-    positionSeconds: number | undefined
-    wasPlaying: boolean
-  } | null>(null)
-  // 同じ再生元（同じ URL）のエラー受け渡しは 1 回に共有する。エラーを親へ渡す経路は 2 つある
-  // （probe の失敗と hls.js の ERROR イベント）。ERROR イベントは 410 の応答ごと（`expiredRecordingHls`）と
-  // fatal のそれぞれで届くので、1 つの再生元で重なりうる。実ブラウザで重なる頻度は未検証。
-  // 重なりを模したテストは `live-player.test.tsx` の「coalesces concurrent 410 errors」。
-  // 共有しないと、遅れて届いた片方が受理済みの復旧用スナップショットを消し、REST の再取得をもう 1 回始める。
-  const recordingHandoffRef = useRef<{
-    recordingId: number | undefined
-    sourceURL: string | undefined
-    result: Promise<boolean>
-  } | null>(null)
-  // 持ち越した位置へまだ戻し終えていない間は位置を保存しない。ソースの張り直し中に
-  // 位置 0 の `timeupdate` が届いて保存位置を上書きするのを防ぐ。
-  const recordingResumePending = useRef<number | null>(null)
-  // 今の読み込みが `loadedmetadata` に届いたか。**届く前の要素の位置（0）は
-  // 持ち越さない** --- probe 中（ffmpeg の起動待ちで最長 15 秒）に切り替えると、
-  // 0 を持ち越して既存の復元を潰し、保存位置が消える。jsdom の `readyState`
-  // は動かないので、要素の状態ではなく自前で持つ。
-  const recordingMetadataLoaded = useRef(false)
-  const watchedRequestPending = useRef(false)
-  /**
-   * 録画 HLS playlist が ENDLIST まで書かれたか。変換中の EVENT playlist の
-   * `video.duration` は変換の先端でしかないので、これが true になるまで
-   * 「終端付近」の判定に duration を渡さない（渡すと先端付近で位置が消える）。
-   * 信号は hls.js の LEVEL_LOADED の `details.live === false`（ENDLIST あり）と
-   * `ended` イベントである。
-   */
-  const recordingHLSFinalized = useRef(false)
-  const saveCurrentPosition = useCallback((video: HTMLVideoElement, keepalive = false) => {
-    if (mode === 'live' || recordingResumePending.current !== null) return
-    const globalPosition = video.currentTime
-    const knownFinalDuration = recordingHLSFinalized.current
-      ? recordingDuration || video.duration
-      : video.duration
-    const write = playbackPositionWrite(
-      globalPosition,
-      knownFinalDuration,
-      isRecordingHLS && recordingHLSFinalized.current,
-    )
-    if (write.kind === 'watched') {
-      if (watchedRequestPending.current) return
-      watchedRequestPending.current = true
-      void persistPlaybackPosition(recordingId, write, keepalive).then((saved) => {
-        if (saved) onWatchedRef.current?.()
-        if (!saved) watchedRequestPending.current = false
-      })
-      return
-    }
-    void persistPlaybackPosition(recordingId, write, keepalive)
-  }, [isRecordingHLS, mode, recordingDuration, recordingId])
+  const saveCurrentPosition = (video: HTMLVideoElement, keepalive = false) => {
+    position.saveCurrentPosition(sessionKey, video, recordingDuration, keepalive)
+  }
 
   const editorOpen =
     isRecordingHLS && chapterEditing && chapterVersion !== undefined &&
@@ -658,31 +525,15 @@ export function LivePlayer(props: LivePlayerProps) {
     subtitleState: recordingSubtitlesEnabled,
   })
   const { setMediaPlaying } = frame
-  // 再生 Effect からの通知は、その時点で最新のコールバックに渡す。
-  // コールバックが変わってもプレイリストは再取得しない。
-  const reportDiagnostics = useEffectEvent((read?: () => LiveDiagnostics) => {
-    if (!onDiagnostics) return
-    onDiagnostics(read ? read() : null)
-  })
-  // 呼び出し側は画質を下げた後に `autoProfile` を変える。`onStalled` を再生 Effect の
-  // 依存に入れると、「下げた結果」が Effect を張り直す経路が 2 本になる。
-  const notifyStalled = useEffectEvent(() => onStalled?.())
-  const reportRecordingPlaybackError = useEffectEvent((
-    positionSeconds: number | undefined,
-    wasPlaying: boolean,
-    allowSameSourceRetry?: boolean,
-  ) => onRecordingPlaybackError?.(positionSeconds, wasPlaying, allowSameSourceRetry))
 
   useEffect(() => {
     clearChapterPlayback()
-    restorePending.current = true
-    watchedRequestPending.current = false
   }, [
     mode,
     recordingId,
     // **`profile` を依存に入れない（issue #874）。** 入れると画質切替のたびに
-    // 復元が立ち直り、切替が保存位置まで巻き戻る。位置の持ち越しは下の effect が
-    // `lastRecordingHLSPositionRef` で行う。
+    // 復元が立ち直り、切替が保存位置まで巻き戻る。HLS セッション間の位置持ち越しは
+    // `usePlaybackPosition` が録画 ID と結び付けて行う。
     // 画質の切替は再生位置の基準を変えないので、復元をやり直す理由が無い。
     site,
     networkId,
@@ -694,18 +545,6 @@ export function LivePlayer(props: LivePlayerProps) {
   useEffect(() => {
     clearLegacyPlaybackPositions()
   }, [])
-
-  // 音声トラックの選択（issue #870）。**メイン effect の依存に入れない** ---
-  // 入れると切替のたびにプレイリストを取り直し、hls.js を作り直す。ここは今ある
-  // 再生器のトラックを替えるだけで、トラックが後から届く分（読み込み直後・画質の
-  // 切替後）はメイン effect が audioRef を読んで揃える。メイン effect より先に
-  // 宣言して、初回の読み込みが最新の値を読むようにする。
-  const audioRef = useRef(playbackAudio)
-  useEffect(() => {
-    audioRef.current = playbackAudio
-    const index = liveAudioTrackIndex(playbackAudio)
-    if (hlsRef.current) applyHlsAudioTrack(hlsRef.current, index)
-  }, [playbackAudio])
 
   useEffect(() => {
     playbackRateRef.current = activePlaybackRate
@@ -724,462 +563,44 @@ export function LivePlayer(props: LivePlayerProps) {
     }
   }, [activePlaybackRate, chapterEditing, isRecordingHLS, saveActivePlaybackRate, setActivePlaybackRate, videoRef])
 
-  useEffect(() => {
-    let cancelled = false
-    positionReportBlockedRef.current = false
-    // 切り替え・破棄が起きたら probe の fetch 自体を中断する。
-    // `playlistStartupTimeout`（streamer 側、15 秒）ぶん in-flight のまま
-    // 残さないため（レビュー #190 の指摘）。
-    const controller = new AbortController()
-    // effect の設定時点で 1 回だけ読む。cleanup で `videoRef.current` を直接
-    // 読むと「クリーンアップが走る時点でもまだ同じノードを指しているか」が
-    // 保証できない（react-hooks/exhaustive-deps が指摘する形）ため、同じ
-    // effect の中で捕まえた変数を setup・cleanup の両方から使う。
-    const video = videoRef.current
-    // 前回の切替で持ち越した表示状態を戻す（issue #869）。`<video>` 要素自体は
-    // 作り直さない（このコンポーネントは unmount しない）が、`load()` を挟む以上
-    // 要素の状態に頼らず明示的に戻す。
-    const preserved = preservedState.current
-    // 画質（プロファイル）だけが変わった再実行か（`lastRecordingHLSPositionRef` の
-    // コメント参照）。プロファイルを含めない入力の同一性で判定する。
-    const recordingInputs = `${mode}|${site}|${recordingId}`
-    const resumePosition =
-      isRecordingHLS && lastRecordingHLSInputsRef.current === recordingInputs
-        ? lastRecordingHLSPositionRef.current
-        : null
-    lastRecordingHLSInputsRef.current = recordingInputs
-    recordingHLSFinalized.current = false
-    // 録画 HLS は再開位置を hls.js の開始位置に渡す。位置が無いときは 0 秒から始める。
-    const startAt = isRecordingHLS ? (resumePosition ?? recordingHlsStartSeconds ?? 0) : null
-    recordingResumePending.current = startAt
-    if (startAt !== null) {
-      // 持ち越しは既存の復元より優先する。サーバーの再開位置が更新されて復元が
-      // 立ち直っていると、`onLoadedMetadata` が保存位置へ戻してしまう。
-      restorePending.current = false
-    }
-    // 同じ録画の中で張り直した（セッション外へのシーク・画質の切替・416 の丸め）ときは再生を
-    // 引き継ぐ。`load()` は pause を発火しないので、引き継がないときは操作バーの状態を戻す。
-    // 別の録画へ替わったときは勝手に再生を始めない。ライブ（`recordingId` を持たない）から
-    // 録画 HLS へ替えたとき（ライブページの「最初から」・軸のシーク）は同じ番組なので引き継ぐ。
-    // 自動再生の指定は最初のセッションにだけ効く。張り直し前に消費しても、再開待ちの
-    // `resumePlaybackPendingRef` が次のセッションへ持ち越す（下の `preservedState`）。
-    const autoPlayNow = isRecordingHLS && autoPlayPendingRef.current
-    autoPlayPendingRef.current = false
-    const resumePlaying =
-      (preserved?.playing === true &&
-        (!isRecordingHLS || preserved.recordingId === undefined || preserved.recordingId === recordingId)) ||
-      autoPlayNow
-    resumePlaybackPendingRef.current = resumePlaying
-    if (isRecordingHLS && !resumePlaying) setMediaPlaying(false)
-    // video / hls の外部再生状態と UI の loading/error 表示を同期する effect。
-    // render 中に導出すると、再生開始・失敗イベントの境界を表現できない。
-    // oxlint-disable-next-line react/set-state-in-effect -- 別ソースの読込状態を setup ごとに初期化する
-    setLoading(true)
-    setError(null)
-    reportDiagnostics()
-
-    const url = mode === 'recording-hls'
-      ? recordingHlsUrl
-      : livePlaylistURL(site, networkId, serviceId, playbackProfile)
-
-    /**
-     * handOffError は録画再生のエラーを親へ渡す。親が再生元を選び直すか、一時的な
-     * 世代 gap を引き受けて次の URL を待つ場合は true を返す（このプレイヤーは
-     * エラー表示に落ちず、受け渡し前の位置と再生意図を保持する）。一度も再生していないセッションのエラーは
-     * 位置を渡さない --- 0 秒を「明示の位置」にすると、親が持つ保存位置・先頭からの意図を上書きする。
-     * 要求した開始位置が適用中の間も currentTime は位置として使わない。seek 失敗で
-     * 誤った秒を作り直しへ渡さない（`recording-playback-timeline.mjs`）。
-     * 再生の意図は、始まる前なら再開待ち（▶ の autoPlay・張り直しの持ち越し）だけで決める。
-     * 「再生していない」ことを再生の意図にすると、止めたまま移った先のエラーで勝手に再生が始まる
-     * （両方向は `live-player.test.tsx` の「再生前のエラー」）。
-     */
-    const handOffError = (
-      media: HTMLVideoElement | null,
-      allowSameSourceRetry = true,
-    ): boolean | Promise<boolean> => {
-      if (!isRecordingHLS) return false
-      const currentHandoff = recordingHandoffRef.current
-      if (
-        currentHandoff?.recordingId === recordingId &&
-        currentHandoff.sourceURL === recordingHlsUrl
-      ) return currentHandoff.result
-      const recordingHlsPositionApplied = recordingResumePending.current === null
-      const position = playedRef.current && media
-        ? (recordingHlsPositionApplied ? media.currentTime : undefined)
-        : undefined
-      const wasPlaying = media ? !media.paused || resumePlaybackPendingRef.current : true
-      const recovery = { recordingId, positionSeconds: position, wasPlaying }
-      pendingRecordingHLSRecoveryRef.current = recovery
-      const clearUnclaimedRecovery = (handled: boolean) => {
-        if (!handled && pendingRecordingHLSRecoveryRef.current === recovery) {
-          pendingRecordingHLSRecoveryRef.current = null
-        }
-        return handled
-      }
-      const handedOff = reportRecordingPlaybackError(position, wasPlaying, allowSameSourceRetry) ?? false
-      if (typeof handedOff === 'boolean') {
-        const handled = clearUnclaimedRecovery(handedOff)
-        recordingHandoffRef.current = {
-          recordingId,
-          sourceURL: recordingHlsUrl,
-          result: Promise.resolve(handled),
-        }
-        return handled
-      }
-      const result = handedOff.then(clearUnclaimedRecovery, (error) => {
-        clearUnclaimedRecovery(false)
-        throw error
-      })
-      recordingHandoffRef.current = { recordingId, sourceURL: recordingHlsUrl, result }
-      return result
-    }
-
-    // teardown はこの effect が張ったものを外す手続き（メディアイベントの
-    // リスナと stall 監視のタイマー）。cleanup から呼ぶ
-    const teardown: Array<() => void> = []
-
-    recordingMetadataLoaded.current = false
-    const markLoaded = () => {
-      recordingMetadataLoaded.current = true
-    }
-    if (video && isRecordingHLS) {
-      video.addEventListener('loadedmetadata', markLoaded, { once: true })
-      teardown.push(() => video.removeEventListener('loadedmetadata', markLoaded))
-    }
-
-    // 読み込み直しで持ち越した位置は、loadedmetadata の後に確認する。canplay で
-    // 位置を確定して保存を再開する前に、hls.js の startPosition とずれた場合だけ戻す。
-    if (video && startAt !== null) {
-      const apply = () => {
-        if (!cancelled && Math.abs(video.currentTime - startAt) > 0.5) {
-          video.currentTime = startAt
-        }
-      }
-      const settle = () => {
-        if (recordingResumePending.current !== null) apply()
-        if (cancelled) return
-        recordingResumePending.current = null
-        if (isRecordingHLS) {
-          // cancelled を見たあとなので、state の identity はこの effect のもの。
-          const positionSeconds = axisHeadSecondsRef.current + startAt
-          setPlaybackAxisState((current) => ({ ...current, positionSeconds }))
-        }
-      }
-      video.addEventListener('loadedmetadata', apply, { once: true })
-      video.addEventListener('canplay', settle, { once: true })
-      teardown.push(() => {
-        video.removeEventListener('loadedmetadata', apply)
-        video.removeEventListener('canplay', settle)
-      })
-    }
-
-    /**
-     * watchLiveDiagnostics は「放送から n 秒 / 先読み n 秒」の計器を 1 秒ごとに
-     * 更新する（issue #476。「副調整室の計器盤」--- ON AIR・録画中バッジと同じ
-     * 「いま電波に乗っているものとの距離」を言う表示）。
-     *
-     * **「測り直す」ボタンは置かない。** 値はこのポーリングで毎秒最新に
-     * 更新されるため、手動での再計測に意味を持たせられない（denpa の
-     * 「測り直す」は WHEP 側の再ネゴシエーションの都合であり、hls.js の
-     * ポーリングにはそれに対応する操作が無い）。
-     *
-     * 停止関数を返すのは、fatal エラー・メディア失敗で読む理由が無くなった
-     * 直後にも呼び出し側から止められるようにするため。**実 hls.js は
-     * `destroy()` 後に `latency` / `mainForwardBufferInfo` を読んでも例外は
-     * 投げない**（`Hls.prototype.destroy` は `LatencyController.destroy()` で
-     * 内部の `hls` 参照を `null` にするだけで、`_latency` はそのまま残る ---
-     * `get latency()` は直前値を返し続ける。`Hls.prototype.latency` 側も
-     * `latencyController?.latency || 0` で、`Hls.destroy` は
-     * `latencyController` を `null` にしない。`node_modules/hls.js` 1.7.1 を
-     * 読んで確認済み）。ここで止めるのは例外対策ではなく、意味の無くなった
-     * 値を毎秒読み続けない衛生。
-     *
-     * **停止と同時に `onDiagnostics(null)` を出す。** 呼び出し側
-     * （`pages/live.tsx`）はエラー表示自体を知らず `isPlaying && diagnostics`
-     * だけで出し分けているため、値を消さずに止めるだけだと最後の測定値が
-     * 凍ったまま ON AIR バッジの隣に残り続ける --- fatal エラーでプレイヤーが
-     * 「エラーが発生しました」を出している間も「放送から約5秒」等の偽の
-     * 値が居座る（レビュー指摘。表示位置を `pages/live.tsx` へ戻した際に
-     * 入り込んだ回帰）。
-     *
-     * `onTick` は同じ 1 秒の刻みで呼ばれる（issue #871 の停滞の観測）。
-     * **停滞の観測のために別のタイマーを作らない** --- 同じ「いまどうなっているか」
-     * を 2 つの周期で見ても精度は上がらず、止め忘れの経路だけが増える。
-     * 世代付き録画 HLS の世代切替は hls.js の 410 応答で再取得する。
-     */
-    function watchLiveDiagnostics(read: () => LiveDiagnostics, onTick?: () => void): () => void {
-      const tick = () => {
-        if (cancelled) return
-        reportDiagnostics(read)
-        onTick?.()
-      }
-      tick()
-      const timer = setInterval(tick, 1000)
-      const stop = () => {
-        clearInterval(timer)
-        reportDiagnostics()
-      }
-      teardown.push(stop)
-      return stop
-    }
-
-    async function start() {
-      let probe: Awaited<ReturnType<typeof probeLivePlaylist>>
-      try {
-        probe = await probeLivePlaylist(url, controller.signal, strategy.classifyLoadError)
-      } catch (err) {
-        // 中断（チャンネル切り替え・破棄）は無視する。エラー表示にはしない ---
-        // 単に「もう見たいものが変わった」だけで、失敗ではない
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        throw err
-      }
-      if (cancelled) return
-      if (!probe.ok) {
-        const handedOff = await handOffError(video)
-        if (cancelled || handedOff) return
-        // 世代付き録画 HLS は、親が次の世代の URL を渡すとこの effect が読み直す。再生の意図を
-        // 残し、利用者の操作なしで再生を続ける（`recording-detail.test.tsx` の「エラー表示に落ちた後でも」）。
-        if (!isRecordingHLS) resumePlaybackPendingRef.current = false
-        if (isRecordingHLS) setMediaPlaying(false)
-        setError(probe.error)
-        setLoading(false)
-        return
-      }
-      if (!video) return
-
-      // **自動再開を待っている間は `paused` を利用者の停止として扱わない。**
-      // `load()` が pause を立てるため、待たずに検出を止めると、降格先も止まった
-      // 場合に停滞の検出ごと止まって黒いままになる。
-      let resumePending = resumePlaying
-
-      // **切替前に再生中だったなら、新しいソースが再生可能になってから再開する。**
-      // 画質切替の cleanup は `video.load()` を呼ぶので、そのままでは paused に
-      // 戻ったまま誰も再開しない（実測: 自動降格の直後は paused=true で、
-      // セグメントを復旧させても `currentTime` は 0 のまま）。
-      //
-      // **`play()` を `src` の代入や `attachMedia` の直後に呼んではならない。**
-      // その後に行われる load algorithm（`src` の代入・hls.js の MediaSource
-      // アタッチ）が `paused` を true に戻すので競争に負ける（実測: hls.js 経路で
-      // `play()` は呼ばれたのに `paused=true` のままだった）。`canplay` は
-      // 「再生できるだけのデータが載った」ことを表すので、ここなら上書きされない。
-      //
-      // **初回のマウント（`preserved` が `null`）では呼ばない** --- 「再生」ボタンで
-      // マウントしただけで再生を始めると、同意の分離（issue #234）が壊れる。
-      // 拒否（自動再生のポリシー）は握り潰す --- 利用者は既存の controls から
-      // 再生できる。
-      if (resumePlaying) {
-        const resume = () => {
-          resumePending = false
-          if (cancelled || !resumePlaybackPendingRef.current) return
-          resumePlaybackPendingRef.current = false
-          // 上の effect が canplay で開始位置を確定してから再開する。
-          void video.play().catch(() => {
-            if (isRecordingHLS) setMediaPlaying(false)
-          })
-        }
-        video.addEventListener('canplay', resume, { once: true })
-        teardown.push(() => video.removeEventListener('canplay', resume))
-      }
-
-      // 自動降格を試してよいか（issue #871）。**全プロファイルを束ねた master では
-      // 試さない。** そのとき streamer は `?profile=` に関わらず同じ master を返すので
-      // （`live.captions: true`）、下げても何も変わらないのに「下げました」と
-      // 表示することになる。判定は probe が読んだ本文に基づく
-      //（`lib/live.ts` の `bundlesProfiles` --- API の一覧ではなく本文が権威）。
-      // プロファイルごとの master（音声レンディション入り）では試す。
-      //
-      // 録画 HLS では自動降格しない。ライブの `onStalled` は視聴ページに配線される。
-      const canDowngrade = !probe.bundlesProfiles && !isRecordingHLS
-      const { default: Hls } = await import('hls.js')
-      if (cancelled) return
-      if (!Hls.isSupported()) {
-        setError({
-          kind: 'other',
-          status: 0,
-          message: strategy.errorMessages.unsupported,
-        })
-        setLoading(false)
-        return
-      }
-      // master playlist の EXT-X-MEDIA subtitles rendition を**既定で表示**する
-      // （issue #430）。subtitleDisplay は HlsConfig ではなく Hls インスタンスの
-      // プロパティである。
-      //
-      // **これは「トグルを出す」設定ではない。** 字幕の入切は Chrome
-      // ネイティブコントロールの `⋮` → 「Captions」で、textTrack が 1 本でも
-      // あれば rokuban が何もしなくても現れる（実測: 実 Chromium で `⋮` を
-      // 開いて "Captions / Off" の項目を確認）。この行が決めるのは既定の
-      // 状態だけで、true なら `TextTrack.mode === "showing"` で始まる（実測:
-      // 実 mirakc のライブで確認）。
-      //
-      // **VOD 側（recording-player.tsx の `<track>`）とは既定が逆で、それが正しい。**
-      // あちらは `default` 属性を持たないので `mode === "disabled"` で始まり、
-      // ユーザーが `⋮` から入れるまで `.vtt` を fetch すらしない（実測）。
-      // VOD で `default` を付けると、**字幕サイドカーを持たないプロファイルでも
-      // 再生ごとに必ず 1 本 404 が出る** --- クライアントはサイドカーの有無を
-      // 知る手段を持たないので（`docs/api/media.md` の案 (b) の帰結）、
-      // 付ける/付けないを録画ごとに選べない。ライブは ffmpeg が字幕ストリームを
-      // 実際に map できたときだけ rendition が master に載るので、この問題が無い
-      // --- 既定 ON にできるのはライブ側だけ、という非対称である。
-      // hls.js otherwise chooses the live edge for an EVENT playlist. Recording HLS
-      // starts at the requested recording second within the generation's playlist.
-      const hls: HlsLike = new Hls(
-        isRecordingHLS ? { startPosition: startAt ?? 0 } : undefined,
-      )
-      hls.subtitleDisplay = true
-      // 字幕の表示状態を持ち越す（issue #869）。**hls.js は新しいマニフェストを
-      // 読むと字幕トラックの選択を既定に戻す** --- `SubtitleTrackController` の
-      // `onManifestLoading` が `tracks = []` / `trackId = -1` /
-      // `selectDefaultTrack = true` にする（`node_modules/hls.js` 1.7.1 で確認済み）。
-      // そのため素朴に作り直すと、ネイティブコントロールの `⋮` → Captions で
-      // 「切り」にした字幕が「入」に戻る。
-      //
-      // **`MANIFEST_PARSED` の時点では既定トラックはまだ選ばれていない**
-      // （同コントローラの `onManifestParsed` は `tracks` を代入するだけで、
-      // 既定トラックの選択はその後の level 更新経路の `setSubtitleTrack` →
-      // `toggleTrackModes`。だから `subtitleDisplay` セッターの
-      // `if (this.trackId > -1) this.toggleTrackModes()` はここでは発火しない）。
-      // それでもここで `_subtitleDisplay` を書くのは、**後の選択のときに
-      // `toggleTrackModes` がその値を読む**ためである。
-      // **この経路が効くことは実ブラウザで実測済みである。** 利用者が字幕を切ってから
-      // 画質を切り替えると `mode` は `hidden` のまま（= 再表示されない）。
-      // この 1 行を外すと `showing` に戻ることを `web/e2e/live.mjs` の ⑩ が
-      // 実 Chromium で捕まえる。
-      if (preserved?.subtitles != null) {
-        const visible = preserved.subtitles
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (!cancelled) hls.subtitleDisplay = visible
-        })
-      }
-      // 音声の選択を揃える（issue #870）。この effect は画質の切替・再読み込みの
-      // たびに hls.js を作り直し、新しいインスタンスは master の既定（標準）から
-      // 始まるので、トラック一覧が届いたら選択を適用する。前に聴いたトラックへ
-      // 戻る切替は、ライブの playlist に EXT-X-PROGRAM-DATE-TIME が無いと止まる
-      // （streamer の hlsFlags。`web/e2e/live-audio.mjs` の ①）。
-      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
-        if (!cancelled) applyHlsAudioTrack(hls, liveAudioTrackIndex(audioRef.current))
-      })
-      hlsRef.current = hls
-      // 停滞の観測（issue #871）は**計器と同じ 1 秒の刻みに相乗りする**。
-      // hls.js 経路では `stalled` / `waiting` を失敗判定に使えない
-      // （MSE は正常時にも `waiting` を何度も出す）ので、`currentTime` が
-      // 進んだかを計器と同じ 1 秒の刻みで見る。
-      // **MSE でも観測できる唯一の信号がこれである** --- hls.js の
-      // 非 fatal `bufferStalledError` は使わない（正常時にも出るうえ、
-      // 頻度を測っていない）。
-      let tracker = createStallTracker()
-      const stopDiagnostics = watchLiveDiagnostics(
-        () => readHlsDiagnostics(hls),
-        () => {
-          if (!canDowngrade || !observeMediaStall(tracker, video, Date.now(), resumePending)) return
-          // 下げられたら、この effect ごと張り直されて計測も 0 に戻る。
-          // 下げられない（段が尽きた / 明示選択）ときは**何もしない** ---
-          // 現行の hls.js 経路は停滞を失敗として扱っていないので、ここで
-          // エラーを新設すると**プロファイルが 1 件しかないデプロイの挙動まで
-          // 変わる**（`docs/frontend/live.md` §フロントエンド実装）。
-          // 一覧がまだ届いていないときだけ `wait` で観測を初期化し、一覧到着後の
-          // 次の刻みで再判定できるようにする。
-          if (notifyStalled() === 'wait') tracker = createStallTracker()
-        },
-      )
-      if (isRecordingHLS) {
-        hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
-          if (data.details?.live === false) recordingHLSFinalized.current = true
-        })
-      }
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        const expiredRecordingHls = isRecordingHLS && data.response?.code === 410
-        if ((!data.fatal && !expiredRecordingHls) || cancelled) return
-        const finishFatalError = (handled: boolean) => {
-          if (cancelled) return
-          positionReportBlockedRef.current = true
-          hls.destroy()
-          hlsRef.current = null
-          stopDiagnostics()
-          if (handled) return
-          // fatal のまま放置すると hls.js が内部でリトライを続け、エラー画面の
-          // 裏でセグメント要求が続く（= idle GC も効かない。レビュー #190 の
-          // 指摘）。表示するエラーは「壊れて止まった」なので、実際に止める
-          setError({
-            kind: 'other',
-            status: 0,
-            message: strategy.errorMessages.fatalTitle,
-          })
-        }
-        const handedOff = handOffError(video)
-        if (typeof handedOff === 'boolean') finishFatalError(handedOff)
-        else void handedOff.then(finishFatalError, () => finishFatalError(false))
-      })
-      hls.loadSource(url)
-      hls.attachMedia(video)
-      setLoading(false)
-    }
-
-    void start()
-
-    return () => {
-      cancelled = true
-      controller.abort()
-      // 画質切替・再読み込みを跨いで持ち越す表示状態を、壊す前の要素から読む
-      // （issue #869）。unmount のときも走るが、ref ごと捨てられるので無害。
-      if (video) {
-        const recovery = pendingRecordingHLSRecoveryRef.current
-        const recoveryMatchesRecording = isRecordingHLS && recovery?.recordingId === recordingId
-        preservedState.current = {
-          subtitles: readSubtitleVisibility(Array.from(video.textTracks)),
-          // 切替の直前（= cleanup の時点）の再生状態。`load()` は paused を
-          // true に戻すので、これを見ないと切替のたびに利用者が押し直すことになる
-          // 再開を待っている間（canplay の前）に張り直したときも、再生の意図を引き継ぐ。
-          playing: recoveryMatchesRecording
-            ? recovery.wasPlaying
-            : !video.paused || resumePlaybackPendingRef.current,
-          recordingId,
-        }
-        // 画質の切替で持ち越す再生位置（issue #874）。**`src` を外す前に読む。**
-        // 前の持ち越しを戻し終える前にもう一度切り替えたときは、要素の位置
-        // （まだ 0）ではなく持ち越し中の位置を引き継ぐ。
-        lastRecordingHLSPositionRef.current = isRecordingHLS
-          ? (recoveryMatchesRecording && recovery.positionSeconds !== undefined
-            ? recovery.positionSeconds
-            : recordingResumePending.current ??
-              (recordingMetadataLoaded.current ? video.currentTime : null))
-          : null
-        if (recoveryMatchesRecording) pendingRecordingHLSRecoveryRef.current = null
-      }
-      recordingHandoffRef.current = null
-      // メディアイベントのリスナと stall タイマーを外す。
-      //
-      // **実際に効いている防御は `failed()` の `cancelled` チェックの方である。**
-      // この行を `src` の解除より前に置いているのは「解除自体が出しうる `error` を
-      // 拾わないため」だが、**その効き目は測れていない** --- 順序を入れ替えても、
-      // さらに `cancelled` チェックを外しても、WebKit ではチャンネル切替で
-      // `error` が出ず判定に差が出なかった（`web/e2e/live.mjs` で実測）。
-      // 順序は無害な保険として残す。効くと分かっている主張ではない
-      for (const fn of teardown) fn()
-      hlsRef.current?.destroy()
-      hlsRef.current = null
-      if (video) {
-        video.removeAttribute('src')
-        video.load()
-      }
-    }
-  }, [
-    isRecordingHLS,
+  const hlsSession = useHlsSession({
+    sessionKey,
     mode,
-    recordingHlsUrl,
-    recordingHlsStartSeconds,
-    manualRetryGeneration,
-    playbackProfile,
+    url: sessionUrl,
     recordingId,
-    site,
-    networkId,
-    serviceId,
-    resumePlaybackPendingRef,
+    videoRef,
+    position,
+    recovery,
+    classifyLoadError: strategy.classifyLoadError,
+    errorMessages: strategy.errorMessages,
+    audioTrackIndex: liveAudioTrackIndex(playbackAudio),
+    onDiagnostics,
+    onSessionStart: (key) => {
+      const positionSession = position.beginSession({
+        key,
+        mode,
+        site,
+        recordingId,
+        initialSeconds: initialRecordingPositionSeconds,
+      })
+      const restored = recovery.beginSession({ key, mode, recordingId })
+      if (isRecordingHLS && !restored.resumePending) setMediaPlaying(false)
+      return {
+        positionSession,
+        resumePlayback: restored.resumePending,
+        preservedSubtitles: restored.preservedSubtitles,
+      }
+    },
+    onSessionEnd: (session, video) => {
+      const recordingRecovery = recovery.finishSession(session.positionSession.key, video)
+      position.finishSession(session.positionSession, video, recordingRecovery)
+    },
+    onPositionSettled: (seconds) => {
+      updatePlaybackAxisState({ positionSeconds: axisHeadSeconds + seconds })
+    },
     setMediaPlaying,
-    strategy.classifyLoadError,
-    strategy.errorMessages.fatalTitle,
-    strategy.errorMessages.unsupported,
-  ])
+  })
+  const { error, loading, setSubtitleDisplay } = hlsSession
 
   const currentAxisSeconds = liveTimelineBar?.liveEdgeSeconds ??
     playbackAxisForRender.previewSeconds ?? playbackAxisForRender.positionSeconds
@@ -1190,8 +611,7 @@ export function LivePlayer(props: LivePlayerProps) {
   const playbackDurationSeconds = liveTimelineBar?.plannedEndSeconds ?? playbackAxis?.maxSeconds ?? 0
   const updateRecordingPosition = (video: HTMLVideoElement) => {
     if (mode === 'live') return
-    if (positionReportBlockedRef.current) return
-    if (isRecordingHLS && recordingResumePending.current !== null) return
+    if (!position.canReportPosition(sessionKey)) return
     const seconds = video.currentTime
     if (isRecordingHLS) previousRecordingSecondsRef.current = seconds
     updatePlaybackAxisState({ positionSeconds: axisHeadSeconds + seconds })
@@ -1218,7 +638,7 @@ export function LivePlayer(props: LivePlayerProps) {
     previousRecordingSecondsRef.current = target
     if (!video) return
     video.currentTime = target
-    recordingResumePending.current = null
+    position.confirmRecordingPosition(sessionKey)
     updatePlaybackAxisState({ positionSeconds: axisHeadSeconds + target })
   }
   /** commitRecordingSeek はシークバー・キー操作の確定。位置のプレビューを消してから移る。 */
@@ -1255,11 +675,9 @@ export function LivePlayer(props: LivePlayerProps) {
       onLoadedMetadata={(event) => {
         frame.onVolumeChange(event.currentTarget)
         // 録画 HLS は保存位置へ戻す前の位置を報告しない（再試行の上限が効かなくなる）。
-        if (isRecordingHLS) updateRecordingPosition(event.currentTarget)
-        if (mode === 'live' || !restorePending.current) return
-        restorePending.current = false
-        event.currentTarget.currentTime = initialRecordingPositionSeconds
-        updateRecordingPosition(event.currentTarget)
+        if (isRecordingHLS) {
+          updateRecordingPosition(event.currentTarget)
+        }
       }}
       onSeeked={(event) => {
         saveCurrentPosition(event.currentTarget)
@@ -1275,7 +693,7 @@ export function LivePlayer(props: LivePlayerProps) {
         previousRecordingSecondsRef.current = event.currentTarget.currentTime
       }}
       onTimeUpdate={(event) => {
-        if (mode === 'live' || recordingResumePending.current !== null) return
+        if (mode === 'live' || position.isResumePending(sessionKey)) return
         const media = event.currentTarget
         const previousSeconds = previousRecordingSecondsRef.current
         updateRecordingPosition(media)
@@ -1297,13 +715,13 @@ export function LivePlayer(props: LivePlayerProps) {
         // only after ENDLIST or `ended` finalizes the VOD.
         const finalLength = recordingDuration || media.duration
         if (
-          recordingHLSFinalized.current &&
+          position.isFinalized(sessionKey) &&
           finalLength > 0 &&
           media.currentTime >= finalLength * 0.9
         ) saveCurrentPosition(media)
       }}
       onPlaying={(event) => {
-        playedRef.current = true
+        position.markPlaybackStarted(sessionKey)
         if (isRecordingHLS) chapterPlayback.rescheduleStop(event.currentTarget)
       }}
       onPlay={() => frame.onPlay()}
@@ -1316,7 +734,7 @@ export function LivePlayer(props: LivePlayerProps) {
         if (!isRecordingHLS || !recordingHlsShowWatched) return
         chapterPlayback.finishIfActive(event.currentTarget)
         // ended は ENDLIST 済みの終端でだけ発火する前提で位置を消す。
-        recordingHLSFinalized.current = true
+        position.markFinalized(sessionKey)
         saveCurrentPosition(event.currentTarget)
       }}
       onRateChange={(event) => {
@@ -1512,7 +930,7 @@ export function LivePlayer(props: LivePlayerProps) {
       }}
       onToggleSubtitles={() => {
         const enabled = !recordingSubtitlesEnabled
-        if (hlsRef.current) hlsRef.current.subtitleDisplay = enabled
+        setSubtitleDisplay(enabled)
         setRecordingSubtitlesEnabled(enabled)
       }}
       onToggleSkip={(enabled) => {
@@ -1570,45 +988,5 @@ export function LivePlayer(props: LivePlayerProps) {
         )}
       </div>
     </section>
-  )
-}
-
-/**
- * LiveErrorMessage は再生 strategy が選んだエラー分類と文言を表示する。
- *
- * `unreachable` は赤（destructive）にしない --- ハイブリッド構成では
- * 自宅（streamer）が落ちているだけの正常状態でありうる（docs/overview.md
- * §サーバーレスデプロイ）。`capacity` / `other` の本文はそのまま見せる
- * （docs/frontend.md「エラーの本文も UI まで運ぶ」。400 を黙って隠さない、と同じ規律）。
- */
-function LiveErrorMessage({
-  error,
-  errorMessages,
-}: {
-  error: LiveLoadError
-  errorMessages: PlaybackErrorMessages
-}) {
-  if (error.kind === 'unreachable') {
-    return (
-      <p className="text-sm text-muted-foreground">
-        録画サーバーの自宅側に接続できません。自宅サーバーが起動しているか、
-        ネットワークが繋がっているかを確認してください。
-      </p>
-    )
-  }
-  if (error.kind === 'capacity') {
-    return (
-      <div className="text-sm text-destructive">
-        <p>{errorMessages.capacity.title}</p>
-        <p className="text-muted-foreground">{errorMessages.capacity.guidance}</p>
-        {error.message !== '' && <p className="text-muted-foreground">{error.message}</p>}
-      </div>
-    )
-  }
-  return (
-    <div className="text-sm text-destructive">
-      <p>{errorMessages.otherTitle}</p>
-      {error.message !== '' && <p className="text-muted-foreground">{error.message}</p>}
-    </div>
   )
 }
