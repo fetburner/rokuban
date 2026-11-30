@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import { RecordingPlayer as RecordingPlayerBase } from '@/components/recording-player'
 import { FRAME_SECONDS } from '@/lib/chapters'
@@ -852,7 +853,7 @@ describe('RecordingPlayer の設定メニュー（行リスト）', () => {
       // 設定メニューとは同時に開かない。
       expect(container.querySelector('[data-testid="playback-settings"]')).toBeNull()
 
-      fireEvent.click(rows[2])
+      fireEvent.click(requireValue(rows[2]))
       expect(video.currentTime).toBeCloseTo(1199.5 * FRAME_SECONDS, 12)
       expect(container.querySelector('[data-testid="chapter-list"]')).toBeNull()
       expect(document.activeElement).toBe(getByTestId('playback-chapter'))
@@ -889,9 +890,9 @@ describe('RecordingPlayer の設定メニュー（行リスト）', () => {
     fireEvent.click(getByTestId('playback-chapter'))
     const rows = within(getByRole('menu', { name: 'チャプター' })).getAllByRole('menuitemradio')
     await waitFor(() => expect(document.activeElement).toBe(rows[0]))
-    fireEvent.keyDown(rows[0], { key: 'ArrowDown' })
+    fireEvent.keyDown(requireValue(rows[0]), { key: 'ArrowDown' })
     expect(document.activeElement).toBe(rows[1])
-    fireEvent.keyDown(rows[1], { key: 'Escape' })
+    fireEvent.keyDown(requireValue(rows[1]), { key: 'Escape' })
     expect(container.querySelector('[data-testid="chapter-list"]')).toBeNull()
     expect(document.activeElement).toBe(getByTestId('playback-chapter'))
 

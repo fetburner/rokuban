@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { CapacityOverage, Reservation } from '@/api/generated'
 import { groupReservations, reservationGroupCapacityAt } from '@/lib/reservation-groups'
@@ -74,8 +75,8 @@ describe('groupReservations', () => {
       [],
     )
 
-    expect(rows[0].next.programId).toBe(2)
-    expect(rows[1].next.programId).toBe(3)
+    expect(requireValue(rows[0]).next.programId).toBe(2)
+    expect(requireValue(rows[1]).next.programId).toBe(3)
   })
 
   it('並びは先頭の予約ではなく、スキップを飛ばした次回の昇順になる', () => {
@@ -103,7 +104,7 @@ describe('groupReservations', () => {
     )
 
     expect(rows.map((row) => row.title)).toEqual(['早いシリーズ', '遅いシリーズ'])
-    expect(rows[0].reservations.map((item) => item.site)).toEqual(['default', 'takamatsu'])
+    expect(requireValue(rows[0]).reservations.map((item) => item.site)).toEqual(['default', 'takamatsu'])
   })
 
   it('結論ごとのバッジ件数を優先順に従って予約ごとに数える', () => {
@@ -124,13 +125,13 @@ describe('groupReservations', () => {
     )
 
     expect(rows).toHaveLength(1)
-    expect(rows[0].reservations).toHaveLength(5)
-    expect(rows[0].badges).toEqual({
+    expect(requireValue(rows[0]).reservations).toHaveLength(5)
+    expect(requireValue(rows[0]).badges).toEqual({
       notRecorded: 2,
       skipExcluded: 1,
       skipDuplicate: 1,
       capacityShortfall: 1,
     })
-    expect(reservationGroupCapacityAt(rows[0])).toBe(Date.parse(overage(120, 2, 'takamatsu').startAt))
+    expect(reservationGroupCapacityAt(requireValue(rows[0]))).toBe(Date.parse(overage(120, 2, 'takamatsu').startAt))
   })
 })

@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 import { recordingMedia } from '@/test/recording-media'
 
 import {
@@ -244,7 +245,7 @@ describe('StorageBalance', () => {
     // ない。
     const forecastNodes = screen.getAllByText(/の見込み/)
     expect(forecastNodes).toHaveLength(1)
-    expect(forecastNodes[0].closest('summary')).toBeNull()
+    expect(requireValue(forecastNodes[0]).closest('summary')).toBeNull()
 
     // 観測時刻は `StorageRootCapacity` が root ごとに 1 回だけ出す（ここでは
     // media root のみなので合計 1 件）。展開側の追加行に二重で持たせていない
@@ -285,7 +286,7 @@ describe('StorageBalance', () => {
     // root ごとに 1 回だけ出す（要約に無かった分がここに現れる。重複はしない）。
     const observationNodes = screen.getAllByText(/観測:/)
     expect(observationNodes).toHaveLength(1)
-    expect(observationNodes[0].closest('summary')).toBeNull()
+    expect(requireValue(observationNodes[0]).closest('summary')).toBeNull()
   })
 
   it('録画実績が 0 件のときは空きだけ出し、見込みは出さない', async () => {

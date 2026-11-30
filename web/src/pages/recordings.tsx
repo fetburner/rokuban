@@ -67,13 +67,21 @@ async function runBulk(
   ids: number[],
   op: (id: number) => Promise<unknown>,
 ): Promise<{ ok: number[]; failed: BulkFailure[] }> {
-  const settled = await Promise.allSettled(ids.map((id) => op(id)))
+  type BulkResult = { id: number; ok: true } | { id: number; ok: false; error: unknown }
+  const settled = await Promise.all(ids.map(async (id): Promise<BulkResult> => {
+    try {
+      await op(id)
+      return { id, ok: true }
+    } catch (error) {
+      return { id, ok: false, error }
+    }
+  }))
   const ok: number[] = []
   const failed: BulkFailure[] = []
-  settled.forEach((result, i) => {
-    if (result.status === 'fulfilled') ok.push(ids[i])
-    else failed.push({ id: ids[i], error: result.reason })
-  })
+  for (const result of settled) {
+    if (result.ok) ok.push(result.id)
+    else failed.push({ id: result.id, error: result.error })
+  }
   return { ok, failed }
 }
 
@@ -144,7 +152,8 @@ export function RecordingsPage() {
     getNextPageParam: (lastPage) => {
       const data = unwrap(lastPage) ?? []
       if (data.length < pageSize) return undefined
-      const last = data[data.length - 1]
+      const last = data.at(-1)
+      if (!last) return undefined
       return { before: last.startAt, beforeId: last.id }
     },
   })
@@ -260,7 +269,9 @@ export function RecordingsPage() {
       Math.max(currentIndex + (event.key === 'ArrowDown' ? 1 : -1), 0),
       recordings.length - 1,
     )
-    const nextId = recordings[nextIndex].id
+    const nextRecording = recordings[nextIndex]
+    if (!nextRecording) return
+    const nextId = nextRecording.id
     setActiveRecordingId(nextId)
     if (event.shiftKey) {
       const anchorId = selectionAnchorIdRef.current ?? id

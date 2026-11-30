@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import { getListCircuitBreakersQueryKey, type CircuitBreaker } from '@/api/generated'
 import { CircuitBreakerBanner } from '@/components/circuit-breaker-banner'
@@ -207,7 +208,7 @@ describe('CircuitBreakerBanner', () => {
       expect(resumeCalls.map(([u]) => String(u))).toEqual([
         '/api/stores/s3main/breakers/delete_reconcile/resume',
       ])
-      expect(resumeCalls[0][1]).toMatchObject({ method: 'POST' })
+      expect(requireValue(resumeCalls[0])[1]).toMatchObject({ method: 'POST' })
     })
 
     expect(await screen.findByText(/再開しました/)).toBeInTheDocument()

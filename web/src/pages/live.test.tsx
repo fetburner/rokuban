@@ -3,6 +3,7 @@ import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/rea
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 import type Hls from 'hls.js'
 
 import type { LiveProfileSummary, ProgramListItem, Recording, Reservation, Service, Tuner } from '@/api/generated'
@@ -714,7 +715,7 @@ describe('LivePage', () => {
     it('?service=<Service.id> を指定すると、その network のチャンネルだけが選ばれる（network 1 側）', async () => {
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
-      renderLive(`/live?service=${services[0].id}`)
+      renderLive(`/live?service=${requireValue(services[0]).id}`)
 
       expect(await screen.findByText('GR の番組')).toBeInTheDocument()
       expect(screen.queryByText('BS の番組')).not.toBeInTheDocument()
@@ -729,7 +730,7 @@ describe('LivePage', () => {
     it('?service=<Service.id> を指定すると、その network のチャンネルだけが選ばれる（network 2 側）', async () => {
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
-      renderLive(`/live?service=${services[1].id}`)
+      renderLive(`/live?service=${requireValue(services[1]).id}`)
 
       expect(await screen.findByText('BS の番組')).toBeInTheDocument()
       expect(screen.queryByText('GR の番組')).not.toBeInTheDocument()
@@ -743,15 +744,15 @@ describe('LivePage', () => {
       // ことで実ブラウザで効いたと判定する。その前提をここでも固定しておく ---
       // 載らなくなれば e2e は落ちるが、それはブラウザとサーバーを用意しないと
       // 分からない
-      const href = current[0].getAttribute('href') ?? ''
-      expect(href).toContain(`service=${services[1].id}`)
+      const href = requireValue(current[0]).getAttribute('href') ?? ''
+      expect(href).toContain(`service=${requireValue(services[1]).id}`)
     })
 
     it('「再生」を押すと、選んだ network の (networkId, serviceId) でプレイリストを取りに行く', async () => {
       const user = userEvent.setup()
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
-      renderLive(`/live?service=${services[1].id}`)
+      renderLive(`/live?service=${requireValue(services[1]).id}`)
       await screen.findByText('BS の番組')
 
       await user.click(screen.getByRole('button', { name: /再生/ }))
@@ -775,7 +776,7 @@ describe('LivePage', () => {
       const user = userEvent.setup()
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
-      renderLive(`/live?service=${services[0].id}`)
+      renderLive(`/live?service=${requireValue(services[0]).id}`)
       await screen.findByText('GR の番組')
 
       await user.click(screen.getByRole('button', { name: /再生/ }))

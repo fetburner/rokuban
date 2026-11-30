@@ -85,11 +85,12 @@ export function ChannelPicker({
 
   // トリガーの表示は件数で切り替える。局名を並べる形にしないのは、狭い幅で
   // truncate されると件数が消えるため（2 局以上は常に「n 局を選択中」）。
+  const onlySelectedService = selectedServices.at(0)
   const countLabel =
     selectedServices.length === 0
       ? 'すべて'
-      : selectedServices.length === 1
-        ? selectedServices[0].name
+      : selectedServices.length === 1 && onlySelectedService
+        ? onlySelectedService.name
         : `${selectedServices.length} 局を選択中`
 
   const checkboxState = (scope: readonly Service[]): CheckboxState =>

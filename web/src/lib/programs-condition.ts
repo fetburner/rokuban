@@ -46,7 +46,10 @@ export function countMatchesByLocalDay(
     if (Number.isNaN(start.getTime())) continue
     start.setHours(0, 0, 0, 0)
     const index = indexByDay.get(start.getTime())
-    if (index !== undefined) counts[index]++
+    if (index !== undefined) {
+      const count = counts[index]
+      if (count !== undefined) counts[index] = count + 1
+    }
   }
 
   return counts

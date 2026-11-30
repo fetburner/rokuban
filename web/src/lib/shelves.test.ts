@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { RecordingShelf } from '@/api/generated'
 import { buildShelfRows, shelfInputError, sortShelfRows } from './shelves'
@@ -24,7 +25,7 @@ describe('buildShelfRows', () => {
     ])
 
     expect(rows.map((row) => row.value)).toEqual(['NHK高校講座', '作品X'])
-    expect(rows[0].count).toBe(120)
+    expect(requireValue(rows[0]).count).toBe(120)
   })
 
   it('値の無い棚だけを除外する', () => {

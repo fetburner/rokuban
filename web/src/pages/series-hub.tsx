@@ -110,7 +110,8 @@ export function SeriesHubPage() {
     getNextPageParam: (lastPage: Awaited<ReturnType<typeof listRecordings>>) => {
       const data = unwrap(lastPage) ?? []
       if (data.length < hubPageSize) return undefined
-      const last = data[data.length - 1]
+      const last = data.at(-1)
+      if (!last) return undefined
       return { before: last.startAt, beforeId: last.id }
     },
   })

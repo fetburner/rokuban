@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { ProgramListItem } from '@/api/generated'
 import { ProgramGrid } from '@/components/program-grid'
@@ -320,7 +321,7 @@ describe('ProgramGrid', () => {
 
     fireEvent.click(cell(1))
     expect(onSelect).toHaveBeenCalledTimes(1)
-    expect(onSelect.mock.calls[0][0].programId).toBe(1)
+    expect(requireValue(onSelect.mock.calls[0])[0].programId).toBe(1)
   })
 
   it('セルにフォーカスがあると矢印で同列の前後へ移る', () => {

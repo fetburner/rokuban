@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { recordingMedia } from '@/test/recording-media'
+import { requireValue } from '@/test/require-value'
 
 import {
   useListRecordingDropStats,
@@ -304,7 +305,7 @@ function createFakeRecordingsServer(options: {
       if (overridden) return Promise.resolve(overridden)
       const idx = library.findIndex((r) => r.id === id)
       if (idx === -1) return Promise.resolve(jsonResponse({ error: 'not found' }, 404))
-      const [moved] = library.splice(idx, 1)
+      const moved = requireValue(library.splice(idx, 1).at(0))
       trash = [...trash, { ...moved, deletedAt: '2026-01-05T00:00:00Z' }]
       return Promise.resolve(jsonResponse(null, 204))
     }
@@ -316,7 +317,7 @@ function createFakeRecordingsServer(options: {
       if (overridden) return Promise.resolve(overridden)
       const idx = trash.findIndex((r) => r.id === id)
       if (idx === -1) return Promise.resolve(jsonResponse({ error: 'not found' }, 404))
-      const [moved] = trash.splice(idx, 1)
+      const moved = requireValue(trash.splice(idx, 1).at(0))
       const { deletedAt: _deletedAt, ...rest } = moved
       library = [...library, rest]
       return Promise.resolve(jsonResponse(null, 204))

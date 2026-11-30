@@ -405,7 +405,8 @@ function RuleRow({
           const page = unwrap(response) ?? []
           count += page.length
           if (page.length < pageLimit) return count
-          const last = page[page.length - 1]
+          const last = page.at(-1)
+          if (!last) return count
           before = last.startAt
           beforeId = last.id
         }

@@ -281,15 +281,17 @@ export const ProgramList = forwardRef<
 
   const virtualItems = renderAll ? [] : virtualizer.getVirtualItems()
   const totalSizePx = renderAll ? 0 : virtualizer.getTotalSize()
+  const firstVirtualItem = virtualItems.at(0)
+  const lastVirtualItem = virtualItems.at(-1)
 
   // padding は virtualizer の現在のスクロール座標と同じ render の値で計算する。
   const paddingTopPx =
-    virtualItems.length > 0 ? Math.max(0, virtualItems[0].start - scrollMarginRef.current) : 0
+    firstVirtualItem ? Math.max(0, firstVirtualItem.start - scrollMarginRef.current) : 0
   const paddingBottomPx =
-    virtualItems.length > 0
+    lastVirtualItem
       ? Math.max(
           0,
-          totalSizePx - (virtualItems[virtualItems.length - 1].end - scrollMarginRef.current),
+          totalSizePx - (lastVirtualItem.end - scrollMarginRef.current),
         )
       : 0
 
@@ -333,6 +335,7 @@ export const ProgramList = forwardRef<
       {paddingTopPx > 0 && <li aria-hidden style={{ height: paddingTopPx }} />}
       {renderedIndices.map((index) => {
         const program = programs[index]
+        if (!program) return null
         const reserved = actions.reservedProgramIds.has(programIdentity(program.site, program.programId))
 
         return (

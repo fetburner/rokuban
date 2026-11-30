@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import { getListReservationsQueryKey, getListRulesQueryKey } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
@@ -288,7 +289,7 @@ function stubApi(
     // 単一サイト構成でも `GET /api/sites` を経由する。
     if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(siteNames))
     const servicesMatch = /^\/api\/sites\/([^/]+)\/services$/.exec(url.pathname)
-    if (servicesMatch && siteNames.includes(servicesMatch[1])) {
+    if (servicesMatch && siteNames.includes(requireValue(servicesMatch[1]))) {
       return Promise.resolve(jsonResponse(services))
     }
     throw new Error(`unexpected fetch: ${method} ${url.pathname}`)
@@ -990,7 +991,7 @@ describe('RulesPage ルールの有効スイッチ', () => {
     const user = userEvent.setup()
     renderPage()
     const switches = await screen.findAllByRole('switch')
-    await user.click(switches[0])
+    await user.click(requireValue(switches[0]))
     await waitFor(() => expect(resolveReservations).toBeDefined())
 
     expect(switches[0]).toBeDisabled()

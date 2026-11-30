@@ -72,7 +72,9 @@ export function firstIndexForDayOffset(
   const targetDayStartMs = startOfToday.getTime() + dayOffset * 86_400_000
 
   for (let index = 0; index < programs.length; index++) {
-    const startOfProgramDay = new Date(programs[index].startAt)
+    const program = programs[index]
+    if (!program) continue
+    const startOfProgramDay = new Date(program.startAt)
     startOfProgramDay.setHours(0, 0, 0, 0)
     if (startOfProgramDay.getTime() === targetDayStartMs) return index
   }
@@ -97,7 +99,9 @@ export function firstIndexForDayOffset(
  * 呼べるようにする狙いも同じ理由から自然にここに来る。
  */
 export function programKeyAt(programs: readonly SiteProgram[], index: number): string {
-  return programIdentity(programs[index].site, programs[index].programId)
+  const program = programs[index]
+  if (!program) throw new RangeError(`Program index ${index} is outside the current list`)
+  return programIdentity(program.site, program.programId)
 }
 
 // --- 先頭のはみ出し番組の除去 ----------------------------------------------

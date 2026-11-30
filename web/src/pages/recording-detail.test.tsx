@@ -3,6 +3,7 @@ import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/rea
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { requireValue } from '@/test/require-value'
 import { Events, type ErrorData, type HlsListeners } from 'hls.js'
 import { recordingMedia } from '@/test/recording-media'
 
@@ -303,7 +304,7 @@ function createFakeServer(options: {
     if (encodedRemoveMatch && method === 'DELETE') {
       if (options.encodedRemoveResponse) return Promise.resolve(options.encodedRemoveResponse())
       const id = Number(encodedRemoveMatch[1])
-      const profile = decodeURIComponent(encodedRemoveMatch[2])
+      const profile = decodeURIComponent(requireValue(encodedRemoveMatch[2]))
       if (!recording || recording.id !== id) {
         return Promise.resolve(jsonResponse({ error: 'not found' }, 404))
       }
@@ -949,8 +950,15 @@ describe('RecordingDetailPage', () => {
     )
     await screen.findByTestId('player-controls')
     const afterProgramme = screen.getByTestId('recorded-after-program')
-    expect(parseFloat(afterProgramme.getAttribute('style')!.match(/left:\s*([^;]+)/)![1])).toBeCloseTo(99.89, 2)
-    expect(parseFloat(afterProgramme.getAttribute('style')!.match(/width:\s*([^;]+)/)![1])).toBeCloseTo(0.11, 2)
+    const stylePercent = (property: 'left' | 'width') =>
+      parseFloat(
+        requireValue(
+          new RegExp(`${property}:\\s*([^;]+)`).exec(afterProgramme.getAttribute('style') ?? '')?.[1],
+          `style の ${property}`,
+        ),
+      )
+    expect(stylePercent('left')).toBeCloseTo(99.89, 2)
+    expect(stylePercent('width')).toBeCloseTo(0.11, 2)
 
     await selectDetailTab('番組')
     expect(screen.queryByText('実録画開始')).not.toBeInTheDocument()

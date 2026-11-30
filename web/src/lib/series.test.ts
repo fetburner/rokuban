@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { ProgramSearchMatch, Recording } from '@/api/generated'
 import { collapseUpcoming, isPlayableRecording, nextEpisode } from '@/lib/series'
@@ -118,9 +119,9 @@ describe('collapseUpcoming', () => {
       match({ site: 'default', programId: 22, networkId: 32679, serviceId: 5169 }),
     ])
     expect(rows).toHaveLength(2)
-    expect(rows[0].sites).toEqual(['default', 'other'])
-    expect(rows[0].programIds).toEqual([11])
-    expect(rows[1].sites).toEqual(['default'])
+    expect(requireValue(rows[0]).sites).toEqual(['default', 'other'])
+    expect(requireValue(rows[0]).programIds).toEqual([11])
+    expect(requireValue(rows[1]).sites).toEqual(['default'])
   })
 
   it('放送開始の昇順に並べる', () => {

@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { LabelRule, ProgramSearchMatch, Recording, Rule } from '@/api/generated'
 import { formatDateTime } from '@/lib/format'
@@ -489,7 +490,7 @@ describe('SeriesHubPage', () => {
       }),
     )
     // 起点は途中の回（110）。起点が最新だと、一覧から導く実装でも主ボタンが最新に見えてしまう。
-    stubApi(episodes[10], [], episodes)
+    stubApi(requireValue(episodes[10]), [], episodes)
     renderInRouter(<SeriesHubPage />, {
       path: '/recordings/$id/series',
       initialEntries: ['/recordings/110/series'],
@@ -505,7 +506,7 @@ describe('SeriesHubPage', () => {
     const list = screen.getByRole('region', { name: 'このシリーズの録画' })
     expect(await within(list).findByRole('link', { name: '作品X 第1話' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '最新話を再生' })).toHaveAttribute('href', '/recordings/159')
-    expect(screen.getByText(`最新 ${formatDateTime(episodes[59].startAt)}`)).toBeInTheDocument()
+    expect(screen.getByText(`最新 ${formatDateTime(requireValue(episodes[59]).startAt)}`)).toBeInTheDocument()
   })
 
   it('再生できる回が複数あれば、最新の再生可能回へリンクする', async () => {

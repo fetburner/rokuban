@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { Service } from '@/api/generated'
 import { serviceDisambiguator } from '@/lib/service-label'
@@ -23,8 +24,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBeUndefined()
-    expect(disambiguate(services[1])).toBeUndefined()
+    expect(disambiguate(requireValue(services[0]))).toBeUndefined()
+    expect(disambiguate(requireValue(services[1]))).toBeUndefined()
   })
 
   it('リモコン番号が違えば地上波の3桁番号だけで区別する', () => {
@@ -37,8 +38,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('地上波 051')
-    expect(disambiguate(services[1])).toBe('地上波 121')
+    expect(disambiguate(requireValue(services[0]))).toBe('地上波 051')
+    expect(disambiguate(requireValue(services[1]))).toBe('地上波 121')
   })
 
   it('リモコン番号まで同じマルチ編成は、物理チャンネルが同じでも違っても3桁番号（段1）だけで区別する', () => {
@@ -51,8 +52,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('地上波 051')
-    expect(disambiguate(services[1])).toBe('地上波 052')
+    expect(disambiguate(requireValue(services[0]))).toBe('地上波 051')
+    expect(disambiguate(requireValue(services[1]))).toBe('地上波 052')
 
     const sameChannel = [
       service({ serviceId: 1024, remoteControlKeyId: 5, channel: '27' }),
@@ -60,8 +61,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguateSameChannel = serviceDisambiguator(sameChannel)
 
-    expect(disambiguateSameChannel(sameChannel[0])).toBe('地上波 051')
-    expect(disambiguateSameChannel(sameChannel[1])).toBe('地上波 052')
+    expect(disambiguateSameChannel(requireValue(sameChannel[0]))).toBe('地上波 051')
+    expect(disambiguateSameChannel(requireValue(sameChannel[1]))).toBe('地上波 052')
   })
 
   it('同名のマルチ編成 3 本を3桁番号だけで区別する', () => {
@@ -86,8 +87,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('地上波 051 ・ 27 ・ #3273601024')
-    expect(disambiguate(services[1])).toBe('地上波 051 ・ 27 ・ #3273601032')
+    expect(disambiguate(requireValue(services[0]))).toBe('地上波 051 ・ 27 ・ #3273601024')
+    expect(disambiguate(requireValue(services[1]))).toBe('地上波 051 ・ 27 ・ #3273601032')
   })
 
   // 判定は `channelType === 'GR' && remoteControlKeyId > 0` の 2 条件で、
@@ -108,8 +109,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('地上波 ・ 27')
-    expect(disambiguate(services[1])).toBe('地上波 ・ 95')
+    expect(disambiguate(requireValue(services[0]))).toBe('地上波 ・ 27')
+    expect(disambiguate(requireValue(services[1]))).toBe('地上波 ・ 95')
   })
 
   // (2) 以下 2 件が固定しているのは `channelType === 'GR'` の**偽側**
@@ -123,8 +124,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('BS ・ BS15_0')
-    expect(disambiguate(services[1])).toBe('BS ・ BS23_0')
+    expect(disambiguate(requireValue(services[0]))).toBe('BS ・ BS15_0')
+    expect(disambiguate(requireValue(services[1]))).toBe('BS ・ BS23_0')
   })
 
   it('リモコン番号を持たない BS と CS は種別だけで区別できる', () => {
@@ -134,8 +135,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('BS')
-    expect(disambiguate(services[1])).toBe('CS')
+    expect(disambiguate(requireValue(services[0]))).toBe('BS')
+    expect(disambiguate(requireValue(services[1]))).toBe('CS')
   })
 
   // channel-picker.tsx のリモコン番号バッジは `channelType === 'GR'` も見て
@@ -150,8 +151,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('BS ・ BS15_0')
-    expect(disambiguate(services[1])).toBe('BS ・ BS23_0')
+    expect(disambiguate(requireValue(services[0]))).toBe('BS ・ BS15_0')
+    expect(disambiguate(requireValue(services[1]))).toBe('BS ・ BS23_0')
   })
 
   it('材料が空文字の段は区切りごと飛ばす', () => {
@@ -164,8 +165,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('地上波 051 ・ #3273601024')
-    expect(disambiguate(services[1])).toBe('地上波 051 ・ #3273601032')
+    expect(disambiguate(requireValue(services[0]))).toBe('地上波 051 ・ #3273601024')
+    expect(disambiguate(requireValue(services[1]))).toBe('地上波 051 ・ #3273601032')
   })
 
   it('渡した配列とは別オブジェクトでも同じ (networkId, serviceId) なら引ける', () => {
@@ -178,8 +179,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate({ ...services[0] })).toBe('地上波 051')
-    expect(disambiguate({ ...services[1] })).toBe('地上波 052')
+    expect(disambiguate({ ...requireValue(services[0]) })).toBe('地上波 051')
+    expect(disambiguate({ ...requireValue(services[1]) })).toBe('地上波 052')
   })
 
   it('3 局以上の重複でも全員が区別できる（issue #306 の実例）', () => {
@@ -205,8 +206,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('地上波 051 ・ 27 ・ #3273601024')
-    expect(disambiguate(services[1])).toBe('地上波 051 ・ 27 ・ #3273601032 ・ 番組なし')
+    expect(disambiguate(requireValue(services[0]))).toBe('地上波 051 ・ 27 ・ #3273601024')
+    expect(disambiguate(requireValue(services[1]))).toBe('地上波 051 ・ 27 ・ #3273601032 ・ 番組なし')
   })
 
   it('hasPrograms が両方 true なら「番組なし」は付かない', () => {
@@ -217,8 +218,8 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('地上波 051')
-    expect(disambiguate(services[1])).toBe('地上波 121')
+    expect(disambiguate(requireValue(services[0]))).toBe('地上波 051')
+    expect(disambiguate(requireValue(services[1]))).toBe('地上波 121')
   })
 
   it('グループ内で一部だけ先に一意になっても段数を揃える', () => {
@@ -256,7 +257,7 @@ describe('serviceDisambiguator', () => {
     ]
     const disambiguate = serviceDisambiguator(services)
 
-    expect(disambiguate(services[0])).toBe('地上波 051')
-    expect(disambiguate(services[1])).toBe('地上波 052')
+    expect(disambiguate(requireValue(services[0]))).toBe('地上波 051')
+    expect(disambiguate(requireValue(services[1]))).toBe('地上波 052')
   })
 })

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import {
   courOf,
@@ -96,12 +97,12 @@ describe.each(['UTC', 'America/Los_Angeles'])('TZ=%s', (tz) => {
     // 2026-01-04（日）23:30 JST。週の始まりは月曜なので今週は 12/29 から
     const now = new Date('2026-01-04T14:30:00Z')
     const presets = Object.fromEntries(periodPresets(now).map((p) => [p.label, p]))
-    expect(presets['すべての期間'].range).toEqual({})
-    expect(presets['今週'].range).toEqual({ from: '2025-12-28T15:00:00.000Z' })
-    expect(presets['今月'].range).toEqual({ from: '2025-12-31T15:00:00.000Z' })
-    expect(presets['今クール'].detail).toBe('2026 冬')
-    expect(presets['前クール'].detail).toBe('2025 秋')
-    expect(presets['前クール'].range).toEqual(courRange({ year: 2025, season: 3 }))
+    expect(requireValue(presets['すべての期間']).range).toEqual({})
+    expect(requireValue(presets['今週']).range).toEqual({ from: '2025-12-28T15:00:00.000Z' })
+    expect(requireValue(presets['今月']).range).toEqual({ from: '2025-12-31T15:00:00.000Z' })
+    expect(requireValue(presets['今クール']).detail).toBe('2026 冬')
+    expect(requireValue(presets['前クール']).detail).toBe('2025 秋')
+    expect(requireValue(presets['前クール']).range).toEqual(courRange({ year: 2025, season: 3 }))
   })
 
   it('courOf は 1 クールちょうどの範囲だけを返す', () => {

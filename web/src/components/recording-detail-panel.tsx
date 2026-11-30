@@ -837,6 +837,7 @@ export function RecordingDetail({
                   const direction = event.key === 'ArrowRight' ? 1 : -1
                   const nextIndex = (index + direction + tabs.length) % tabs.length
                   const nextTab = tabs[nextIndex]
+                  if (!nextTab) return
                   setSelectedTab(nextTab.id)
                   document.getElementById(`recording-tab-${nextTab.id}`)?.focus()
                 }}

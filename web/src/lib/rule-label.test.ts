@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { Rule } from '@/api/generated'
 import { ruleDisambiguator } from '@/lib/rule-label'
@@ -24,8 +25,8 @@ describe('ruleDisambiguator', () => {
     ]
     const disambiguate = ruleDisambiguator(rules)
 
-    expect(disambiguate(rules[0])).toBeUndefined()
-    expect(disambiguate(rules[1])).toBeUndefined()
+    expect(disambiguate(requireValue(rules[0]))).toBeUndefined()
+    expect(disambiguate(requireValue(rules[1]))).toBeUndefined()
   })
 
   it('同名のルールにはそれぞれ一意な id の補助ラベルを返す', () => {
@@ -46,7 +47,7 @@ describe('ruleDisambiguator', () => {
     const rules = [rule({ id: 12 }), rule({ id: 34 })]
     const disambiguate = ruleDisambiguator(rules)
 
-    expect(disambiguate({ ...rules[0] })).toBe('#12')
-    expect(disambiguate({ ...rules[1] })).toBe('#34')
+    expect(disambiguate({ ...requireValue(rules[0]) })).toBe('#12')
+    expect(disambiguate({ ...requireValue(rules[1]) })).toBe('#34')
   })
 })

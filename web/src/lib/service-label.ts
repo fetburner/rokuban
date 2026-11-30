@@ -94,12 +94,14 @@ export function serviceDisambiguator(
     // `channel` も `channelType` も required なので空にはならないが、
     // 段の有無で判定しておけば形が崩れない
     // （テスト「材料が空文字の段は区切りごと飛ばす」）。
-    const parts = group.map<string[]>(() => [])
-    let labels = group.map(() => '')
+    const labelsByService: { service: Service; parts: string[]; label: string }[] =
+      group.map((service) => ({ service, parts: [], label: '' }))
     for (const part of disambiguationParts) {
-      group.forEach((s, i) => parts[i].push(part(s)))
-      labels = parts.map((ps) => ps.filter((p) => p !== '').join(' ・ '))
-      if (new Set(labels).size === group.length) break
+      for (const entry of labelsByService) {
+        entry.parts.push(part(entry.service))
+        entry.label = entry.parts.filter((value) => value !== '').join(' ・ ')
+      }
+      if (new Set(labelsByService.map(({ label }) => label)).size === group.length) break
     }
     // 識別子で一意になった後に「番組なし」を上乗せする。上乗せするのは
     // **同名グループに番組を持つ側がいるとき**（= 混在グループ）の、持たない側
@@ -107,12 +109,12 @@ export function serviceDisambiguator(
     // 区別に何も寄与しないので出さない（全員に同じ文字列が付くだけ。
     // テスト「同名グループ全員が番組を持たないなら『番組なし』は付かない」）。
     const hasPrimary = group.some((s) => s.hasPrograms)
-    group.forEach((s, i) => {
+    for (const { service, label } of labelsByService) {
       labelOf.set(
-        serviceKey(s),
-        hasPrimary && !s.hasPrograms ? `${labels[i]} ・ 番組なし` : labels[i],
+        serviceKey(service),
+        hasPrimary && !service.hasPrograms ? `${label} ・ 番組なし` : label,
       )
-    })
+    }
   }
 
   return (service) => labelOf.get(serviceKey(service))

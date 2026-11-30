@@ -1,5 +1,6 @@
 import { fireEvent, render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import { RecordingChapterFilmstrip } from '@/components/recording-chapter-filmstrip'
 
@@ -79,7 +80,7 @@ describe('RecordingChapterFilmstrip のホバープレビュー', () => {
     expect(preview()).toBeNull()
     fireEvent.pointerMove(track, { pointerType: 'mouse', clientX: 220 })
     expect(preview()).toBeInTheDocument()
-    fireEvent.pointerDown(view.getAllByTestId('chapter-filmstrip-boundary')[0], { pointerType: 'mouse', clientX: 220 })
+    fireEvent.pointerDown(requireValue(view.getAllByTestId('chapter-filmstrip-boundary')[0]), { pointerType: 'mouse', clientX: 220 })
     expect(preview()).toBeNull()
     fireEvent.pointerMove(track, { pointerType: 'mouse', clientX: 225, buttons: 1 })
     expect(preview()).toBeNull()
