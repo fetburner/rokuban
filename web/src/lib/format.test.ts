@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { calendarDayDiff, formatPlaybackTime, formatPlaybackTimeMs, formatTimeRange } from './format'
+import { calendarDayDiff, formatPlaybackTime, formatPlaybackTimeMs, formatTime, formatTimeRange } from './format'
+
+describe('formatTime', () => {
+  it('設定した JST 環境で ISO 時刻を時計表示へ変換する', () => {
+    expect(formatTime('2026-01-08T12:00:00Z')).toBe('21:00')
+  })
+})
 
 describe('formatPlaybackTime', () => {
   it('分と秒を使い、1 時間以上は時を含める', () => {
