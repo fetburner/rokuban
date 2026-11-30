@@ -1105,15 +1105,23 @@ func EncodedRelPath(originalRel, profileName, container string, generation int, 
 	return contentpath.SanitizeContentPath(dir + "/" + name), nil
 }
 
-// cutGeneration は rel_path が指定 profile の cut 世代形式かを返す。
-// 数値を次の世代の採番には使わず、cut の過去の意味を rescue 後も読むためだけに使う。
-func cutGeneration(relPath, profileName string) (int, bool) {
+// profileCutOf は rel_path の basename から、指定 profile の cut 版かを読む。
+// 書き手（EncodedRelPath）の形でないパス（転送先の UUID 名など）は readable=false を返し、
+// cut の証拠に使わない。読めないパスを uncut と読むと、転送が作る名前で起動を拒む。
+// 世代の数値は読まない（採番に使わず、cut の意味だけを rescue 後も読むため）。
+func profileCutOf(relPath, profileName string) (cut, readable bool) {
 	base := pathBaseSlash(filepath.ToSlash(relPath))
-	head, n, ok := config.SplitCutGeneration(strings.TrimSuffix(base, filepath.Ext(base)))
-	if !ok || !strings.HasSuffix(head, "_"+profileName) {
-		return 0, false
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if head, _, ok := config.SplitCutGeneration(stem); ok && strings.HasSuffix(head, "_"+profileName) {
+		return true, true
 	}
-	return n, true
+	if head, _, ok := config.SplitUncutGeneration(stem); ok {
+		stem = head
+	}
+	if strings.HasSuffix(stem, "_"+profileName) {
+		return false, true
+	}
+	return false, false
 }
 
 func pathDirSlash(p string) string {

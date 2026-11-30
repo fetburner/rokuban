@@ -22,7 +22,9 @@ import (
 //
 // cut は rel_path の profile 境界にある `.g{n}` / `.u{n}` から読む。世代番号は
 // 削除後の再生成でも増えるため、cut の意味と混ぜない（media_asset_cuts は rescue で戻らない）。
-// 作り直し要求の行は cut の証拠で、container は比べない。
+// 書き手の形でない rel_path（転送先の UUID 名など）は cut の証拠に使わず、container
+// だけを比べる。転送は印を運ばないので、証拠は同じ世代の全コピー（tombstone を含む）
+// から読む（ListEncodedMeaningEvidence）。作り直し要求の行は cut の証拠で、container は比べない。
 //
 // 呼び出すのは、cut の設定を読むロール（api と worker）の起動時で、HTTP の待ち受けと
 // ジョブの購読より前である。api は自分の設定で cut かを判定して作り直し要求を書き、
@@ -43,11 +45,13 @@ import (
 // 「cut: false の設定で、要求行だけが残っている名前は検査がエラーを返す」は
 // TestCheckEncodeProfileMeaning の "request only, cut flipped" が固定する。
 //
-// コスト: 起動のたびに active な encoded と要求行を全件読む。1 件消化モード
-// （ScaledJob の --once）ではジョブ 1 件ごとに 1 回になる。返す行の大半を読むので、
-// 索引ではなく seq scan になり、件数に比例する。実測は 1 回だけで、active な encoded
-// 10 万件・同じ機械の Postgres で、クエリが 26 ms（EXPLAIN ANALYZE）、api の起動の
-// 待ちが DB 接続を含めて 87 ms だった。
+// コスト: 起動のたびに、現行世代の証拠の行と要求行を全件読む。1 件消化モード
+// （ScaledJob の --once）ではジョブ 1 件ごとに 1 回になる。1 点の測定（PostgreSQL 18.6、
+// Docker、encoded 10 万件・コピー 20 万行、ANALYZE 後、EXPLAIN ANALYZE の Execution Time の
+// 各 3 回の中央値）では、現在のクエリが 151.9 ms、転送の tombstone を読む前の旧クエリが
+// 71.4 ms。現在のクエリのプランは seq scan 3 本と hash join・hash semi join、DISTINCT の
+// HashAggregate。旧クエリは seq scan 2 本と hash join、HashAggregate。現在のクエリは tombstone の行の分だけ
+// 返す行が 2 倍（20 万行）になる。
 func CheckEncodeProfileMeaning(ctx context.Context, media store.MediaReconcile, enc config.EncodeConfig) error {
 	rows, err := media.ListEncodedMeaningEvidence(ctx)
 	if err != nil {
@@ -58,12 +62,12 @@ func CheckEncodeProfileMeaning(ctx context.Context, media store.MediaReconcile, 
 		if !ok {
 			continue
 		}
-		pastCut, container := true, ""
+		pastCut, cutReadable, container := true, true, ""
 		if r.RelPath != "" {
-			_, pastCut = cutGeneration(r.RelPath, r.Profile)
+			pastCut, cutReadable = profileCutOf(r.RelPath, r.Profile)
 			container = strings.TrimPrefix(path.Ext(r.RelPath), ".")
 		}
-		if p.Cut != pastCut {
+		if cutReadable && p.Cut != pastCut {
 			return fmt.Errorf("encode profile %q: cut=%t but its past encoded assets or rebuild requests were made with cut=%t; "+
 				"a name must keep its meaning, so give the changed profile a new name", r.Profile, p.Cut, pastCut)
 		}

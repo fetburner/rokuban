@@ -26,7 +26,7 @@ const RescueEncodedProfilePrefix = "rescue-"
 
 // SplitCutGeneration は、s が cut の世代の接尾辞 `.g{n}`（n は 1 以上で、`%d` の
 // 正規の表記）で終わるなら、接尾辞の前の部分と n を返す。EncodedRelPath が書く
-// 世代の接尾辞の定義で、読み手（worker.cutGeneration）と名前の規則
+// 世代の接尾辞の定義で、読み手（encode.profileCutOf）と名前の規則
 // （ValidateEncodeProfileName）がこれを引く。
 func SplitCutGeneration(s string) (head string, n int, ok bool) {
 	i := strings.LastIndex(s, ".g")
