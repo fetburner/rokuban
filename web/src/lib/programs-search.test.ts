@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ServiceChannelType, type Service } from '@/api/generated'
-import { parseProgramsSearch, pickerServiceDomain } from '@/lib/programs-search'
+import {
+  parseProgramsSearch,
+  pickerServiceDomain,
+  programsDayForOffset,
+  programsDayOffset,
+} from '@/lib/programs-search'
 
 describe('parseProgramsSearch', () => {
   it('何も無ければ絞り込みなし（service は明示的に undefined）になる', () => {
@@ -192,6 +197,26 @@ describe('parseProgramsSearch の day', () => {
     if (parsed.day !== undefined) params.set('day', parsed.day)
 
     expect(parseProgramsSearch(Object.fromEntries(params)).day).toBe('2026-08-16')
+  })
+})
+
+describe('programsDayOffset / programsDayForOffset', () => {
+  const now = new Date('2026-08-14T12:00:00+09:00').getTime()
+
+  it('今日から 7 日後までを暦日 offset にし、範囲外や不正値を今日に戻す', () => {
+    expect(programsDayOffset('2026-08-14', now)).toBe(0)
+    expect(programsDayOffset('2026-08-15', now)).toBe(1)
+    expect(programsDayOffset('2026-08-21', now)).toBe(7)
+    expect(programsDayOffset('2026-08-13', now)).toBe(0)
+    expect(programsDayOffset('2026-08-22', now)).toBe(0)
+    expect(programsDayOffset('2026-02-30', now)).toBe(0)
+    expect(programsDayOffset(undefined, now)).toBe(0)
+  })
+
+  it('今日を URL から省略し、選択日の offset をローカル暦日に直す', () => {
+    expect(programsDayForOffset(0, now)).toBeUndefined()
+    expect(programsDayForOffset(1, now)).toBe('2026-08-15')
+    expect(programsDayForOffset(7, now)).toBe('2026-08-21')
   })
 })
 
