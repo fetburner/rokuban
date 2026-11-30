@@ -502,6 +502,8 @@ export function LivePlayer(props: LivePlayerProps) {
   const frame = usePlayerFrame(videoRef, frameRef, undefined, {
     fullscreenContainerRef,
     suppressArrowSeek: editorOpen,
+    // commitRecordingSeek は後方の const。usePlayerFrame がコールバックを ref に入れ直し、
+    // キー押下（render 後）にだけ呼ぶので、宣言前でも TDZ にならない。
     onSeekBy: strategy.recording
       ? (seconds) => {
           const video = videoRef.current

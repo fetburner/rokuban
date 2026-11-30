@@ -103,7 +103,8 @@ type encodeAttemptRow struct {
 
 // encodeJobStatusesFromFields は未完了プロファイルの試行状態を一覧行の事実から導出する。
 // 完了済みプロファイルは省き、試行行があれば観測した state を返す。ごみ箱の録画は
-// reconcile の対象外なので、既存の試行行も含めて状態全体を省く
+// reconcile の対象外で、削除後に既存の試行が終わるかを api ロールは知れない
+// （不変条件 1）ので、試行行も含めて状態全体を省く
 // （TestListRecordingsEncodeStatus_TrashOmitsEncodeStatus）。
 //
 // 試行行が無いプロファイルは、reconcile が投入できるときだけ queued にする。設定が
@@ -243,9 +244,8 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 	rec.Ingest = &ingest
 	// ごみ箱の録画（r.DeletedAt が非 nil）では available_encoded_assets を
 	// 出さない --- ごみ箱ではプレイヤーを出さないので値を揃えても使われない。
-	// 一覧（RecordingQuery.List）・単体
-	// （RecordingQuery.Get）のどちらも常に SQL でこの列を連結し、この関数を
-	// 経由するので、判定はここ 1 か所だけで足りる。
+	// 一覧（RecordingQuery.List）・単体（RecordingQuery.Get）のどちらも常に SQL で
+	// この列を連結し、この関数を経由するので、判定はここ 1 か所だけで足りる。
 	if r.DeletedAt != nil {
 		r.AvailableEncodedAssets = nil
 	}

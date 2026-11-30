@@ -72,8 +72,6 @@ export type HomePageSearch = { mode?: HomeMode }
 /**
  * 番組表のチャンネル絞り込みは `?service=<Service.id>` に持つ。壊れた
  * 値は `parseProgramsSearch` が要素ごとに落とすので、壊れたリンクでも画面は開く。
- *
- * ルートは `/programs`。
  */
 const programsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -387,7 +385,8 @@ const liveRoute = createRoute({
   // キーを省略すると生の値（`/live?service=abc` なら文字列 `"abc"`）がそのまま
   // 残り、`LivePageSearch` の `service?: number` という型が実行時に嘘になる。
   // 旧ブックマークのキーは型に無いため URL に残るが、ページは参照しない。
-  // チャンネル選択で object search を置き換えると消える（実測）。
+  // チャンネル選択で object search を置き換えると消える（実測）。消すためだけに
+  // 旧キーを型へ書き足さない。落とした旧形式の知識を型に残すことになる。
   //
   // **`?service=` は `/programs` / `/recordings` と同じ生成スキーマ
   // （`serviceIdSchema`）と同じアダプタ（`validValue` + `asInteger`）で検証する。**

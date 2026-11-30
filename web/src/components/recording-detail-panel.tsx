@@ -74,7 +74,7 @@ import { nextEpisode } from '@/lib/series'
 import { useMoveRecordingToTrash } from '@/lib/use-recording-trash'
 
 /**
- * ingestDetailText は詳細ページに取り込み状態を表示する。
+ * ingestDetailText は詳細ページの取り込み欄の文言を組み立てる。
  *
  * mirakc が record の length を返さない構成では分母が無いため、割合は出さない。
  * `originalDeleted` は原本行が存在する場合だけ表示する。`sizeBytes` の省略だけでは
@@ -116,7 +116,12 @@ function cmDetectionLabel(state: Recording['cmDetection']['state']): string {
   }
 }
 
-/** RecordingDetail は録画 1 件のプレイヤー・メタデータ・操作を表示する。 */
+/**
+ * RecordingDetail は録画 1 件のプレイヤー・メタデータ・操作を表示する。
+ *
+ * 操作の mutation 後に単体ページを再検証する契約は `recordingDetailQueryKey`
+ * （`lib/recording-detail-cache.ts`）が持つ。ここへ配線用の prop を足さない。
+ */
 export function RecordingDetail({
   recording,
   trash,
@@ -1128,10 +1133,12 @@ function defaultDetailTab(): DetailTab {
 /**
  * RuleSection は録画のルールを共有 `useListRules` キャッシュから解決し、録画ごとの
  * 個別リクエストを増やさない。一覧に ID が届くまでは `#N` を表示し、届けば名前に
- * 差し替える（`recording-detail.test.tsx` のルール一覧読み込みテスト）。
+ * 差し替える（`recording-detail.test.tsx`
+ * 「ルール一覧が未解決の間は #N を出し、解決後にルール名へ差し替わる」）。
  *
- * ルール削除時は FK が `recording.ruleId` を NULL にするため、セクションごと消える。
- * 未解決時は `#N` をリンクにし、同名のルールがあるときだけ ID を名前に添える。
+ * ルールを削除すると FK が `recordings.rule_id` を NULL にし、`Recording.ruleId` が
+ * 省略されるため、セクションごと消える。ルール名（一覧に無い間は `#N`）を
+ * リンクの文言にし、同名のルールがあるときだけ ID を名前に添える。
  */
 function RuleSection({ ruleId }: { ruleId: number }) {
   const query = useListRules()
