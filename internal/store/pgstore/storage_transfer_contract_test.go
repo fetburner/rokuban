@@ -2,6 +2,8 @@ package pgstore
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 func TestStorageTransferStoreContract(t *testing.T) {
 	contracttest.RunStorageTransfer(t, func(t *testing.T) contracttest.StorageTransferFixture {
 		pool := testutil.SetupDB(t)
-		return contracttest.StorageTransferFixture{
+		fixture := contracttest.StorageTransferFixture{
 			Store:       testMedia(pool, "test-store", ""),
 			LoopMarkers: NewReservations(pool),
 			WithPolicy: func(storeName string, rules []store.OriginalStoreRule, fsStores []string, derivedStore string) store.StorageTransfer {
@@ -112,7 +114,94 @@ VALUES ($1, $2, $3, $4, $5) RETURNING id`, assetID, storeName, relPath, generati
 VALUES ($1, $2, $3)`, copyID, count, message)
 			},
 		}
+		configureStorageTransferCompletionFixture(pool, &fixture)
+		return fixture
 	})
+}
+
+func configureStorageTransferCompletionFixture(pool *pgxpool.Pool, fixture *contracttest.StorageTransferFixture) {
+	fixture.SetAssetGeneration = func(t *testing.T, assetID, generation int64) {
+		t.Helper()
+		execTransferFixture(t, pool, `UPDATE media_assets SET derived_generation = $2 WHERE id = $1`, assetID, generation)
+	}
+	fixture.SetAssetSize = func(t *testing.T, assetID, sizeBytes int64) {
+		t.Helper()
+		execTransferFixture(t, pool, `UPDATE media_assets SET size_bytes = $2 WHERE id = $1`, assetID, sizeBytes)
+	}
+	fixture.SetCopyGeneration = func(t *testing.T, copyID, generation int64) {
+		t.Helper()
+		execTransferFixture(t, pool, `UPDATE media_asset_copies SET generation = $2 WHERE id = $1`, copyID, generation)
+	}
+	fixture.MakeUntilEncodedDeletable = func(t *testing.T, recordingID, originalAssetID int64, derivedStore string) {
+		t.Helper()
+		execTransferFixture(t, pool, `INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles, cm_detect)
+VALUES ($1, 'until_encoded', ARRAY['h264'], false)`, recordingID)
+		for _, asset := range []struct {
+			kind    string
+			profile any
+		}{
+			{kind: "encoded", profile: "h264"},
+			{kind: "thumbnail"},
+			{kind: "seek_tiles"},
+		} {
+			var assetID int64
+			if err := pool.QueryRow(t.Context(), `INSERT INTO media_assets (recording_id, kind, profile, size_bytes)
+VALUES ($1, $2, $3, 1) RETURNING id`, recordingID, asset.kind, asset.profile).Scan(&assetID); err != nil {
+				t.Fatalf("creating %s until_encoded fixture asset: %v", asset.kind, err)
+			}
+			execTransferFixture(t, pool, `INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
+VALUES ($1, $2, $3, 0, 'active')`, assetID, derivedStore, fmt.Sprintf("completion-until-encoded/%d/%s.ts", recordingID, asset.kind))
+		}
+		execTransferFixture(t, pool, `INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
+SELECT id, size_bytes, content_revision FROM media_assets WHERE id = $1`, originalAssetID)
+	}
+	fixture.ReadCompletionSnapshot = func(t *testing.T, assetID, copyID int64) contracttest.StorageTransferCompletionSnapshot {
+		t.Helper()
+		var snapshot contracttest.StorageTransferCompletionSnapshot
+		if err := pool.QueryRow(t.Context(), `SELECT a.derived_generation, a.size_bytes, a.sha256, c.generation, c.state
+FROM media_assets a JOIN media_asset_copies c ON c.media_asset_id = a.id
+WHERE a.id = $1 AND c.id = $2`, assetID, copyID).Scan(
+			&snapshot.AssetGeneration, &snapshot.AssetSizeBytes, &snapshot.AssetSHA256, &snapshot.CopyGeneration, &snapshot.CopyState,
+		); err != nil {
+			t.Fatalf("reading completion asset and copy state: %v", err)
+		}
+		err := pool.QueryRow(t.Context(), `SELECT lease_owner::text, writer_generation, handed_off, offset_bytes, hash_state
+FROM media_asset_copy_transfer_progress WHERE copy_id = $1`, copyID).Scan(
+			&snapshot.ProgressLeaseOwner, &snapshot.ProgressWriterGeneration,
+			&snapshot.ProgressHandedOff, &snapshot.ProgressOffset, &snapshot.ProgressHashState,
+		)
+		if err == nil {
+			snapshot.ProgressExists = true
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("reading completion progress state: %v", err)
+		}
+		rows, err := pool.Query(t.Context(), `SELECT rel_path FROM media_asset_transfer_objects WHERE copy_id = $1 ORDER BY rel_path`, copyID)
+		if err != nil {
+			t.Fatalf("reading completion owned paths: %v", err)
+		}
+		for rows.Next() {
+			var relPath string
+			if err := rows.Scan(&relPath); err != nil {
+				rows.Close()
+				t.Fatalf("scanning completion owned path: %v", err)
+			}
+			snapshot.OwnedRelPaths = append(snapshot.OwnedRelPaths, relPath)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			t.Fatalf("reading completion owned paths: %v", err)
+		}
+		rows.Close()
+		err = pool.QueryRow(t.Context(), `SELECT attempt_count, last_error FROM media_asset_transfer_attempts WHERE copy_id = $1`, copyID).Scan(
+			&snapshot.AttemptCount, &snapshot.AttemptLastError,
+		)
+		if err == nil {
+			snapshot.AttemptExists = true
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("reading completion attempt state: %v", err)
+		}
+		return snapshot
+	}
 }
 
 func execTransferFixture(t *testing.T, pool *pgxpool.Pool, query string, args ...any) {
