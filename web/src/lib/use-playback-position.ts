@@ -143,7 +143,10 @@ export function usePlaybackPosition(options: {
     return startAt
   }, [isCurrentKey])
 
-  /** confirmRecordingPosition は利用者が録画をシークした後に呼ぶ。復元待ちを解き、位置を確定する。 */
+  /**
+   * confirmRecordingPosition は、再生を始めたか録画内で位置を移した後に呼ぶ。
+   * 利用者の操作・チャプター移動・自動スキップのどれから来ても同じ。復元待ちを解き、位置を確定する。
+   */
   const confirmRecordingPosition = useCallback((key: string) => {
     const current = isCurrentKey(key)
     if (!current?.isRecordingHLS) return
