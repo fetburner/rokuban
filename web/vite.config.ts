@@ -24,12 +24,13 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     // 実行環境の TZ に依存する落ち方をなくすため、テストプロセス全体の
-    // ローカルタイムゾーンを固定する（issue #274）。`programs.test.tsx` の
-    // 「今」を時刻境界に切り捨てるフィクスチャ（`windowOrigin` / 本番の
-    // `dayOrigin(0)`）は、実行時の壁時計が現地 23 時台だと暦日をまたいで
-    // しまい、TZ によって間欠的に落ちていた。固定先を JST にしたのは
-    // 恣意的な選択ではなく、その回帰テスト（深夜 23:13 の実挙動）が
-    // JST を前提に書かれているため。
+    // ローカルタイムゾーンを固定する（issue #274）。番組表の窓の起点は、本番の
+    // `dayOrigin(0)` が「今」を時刻境界に切り捨てて作る。実行時の壁時計が
+    // 現地 23 時台だと、起点 + 1 時間が暦日をまたいでしまい、テストが
+    // TZ によって間欠的に落ちていた。固定先を JST にしたのは恣意的な選択では
+    // なく、深夜 23:13 の実挙動を固定する回帰テスト
+    // （`pages/programs-day-url.integration.test.tsx`）が JST を前提に
+    // 書かれているため。
     env: { TZ: 'Asia/Tokyo' },
     coverage: {
       provider: 'v8',

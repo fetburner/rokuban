@@ -13,13 +13,18 @@ import { ToastProvider } from '@/components/toaster'
 import { routeTree } from '@/routes'
 import type { ApiRequest, ApiRouteBodies, ApiRoutes } from '@/test/api-stub'
 
-/** Tests use one pinned, hour-aligned instant so the shared program fixtures are deterministic. */
+/**
+ * テストが共有する、正時に揃えた固定の瞬間。番組 fixture はこの瞬間から
+ * 組み立てる。時計の固定はここでは行わず、各テストファイルが
+ * `vi.setSystemTime(pinnedNow)` で行う。
+ */
 export const pinnedNow = new Date('2026-08-14T12:00:00+09:00')
 
 /**
- * ページは「今」を時刻境界に切り捨てた時刻を時間窓の起点にする。テストの番組も
- * 同じ起点から組み立てて、リスト（6 時間窓）とグリッド（24 時間窓）の違いが
- * 見えるように配置する。
+ * ページは「今」を時刻境界に切り捨てた時刻を時間窓の起点にする。`pinnedNow` は
+ * 正時に揃えてあり、`origin` はその起点に一致する。テストの番組も同じ起点から
+ * 組み立てて、リスト（6 時間窓）とグリッド（24 時間窓）の違いが見えるように
+ * 配置する。
  */
 export const origin = pinnedNow.getTime()
 export const viewKey = 'rokuban:programs:view'
@@ -300,7 +305,6 @@ export function stubMatchMedia(initial: boolean) {
     },
   }
 }
-
 
 /**
  * renderPage は本物の routeTree（`@/routes`）で `ProgramsPage`（`/programs`。

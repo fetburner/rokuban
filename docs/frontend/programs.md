@@ -415,7 +415,7 @@ API が返す番組を、無条件にリストの先頭へ出さない。API は
 - 容量不足バッジの遷移先: `view=grid`
 - サービス絞り込みの URL: `?service=`
 - ジャンプ先の導出と `at` の削除: `pages/programs.tsx` の `dayOffset`、`selectDay`
-- 戻る・進むと `at` の削除の判定: `pages/programs.test.tsx`、`web/e2e/programs-state.mjs`
+- 戻る・進むと `at` の削除の判定: `pages/programs-day-url.integration.test.tsx`、`web/e2e/programs-state.mjs`
 
 </details>
 

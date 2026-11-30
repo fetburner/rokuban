@@ -14,13 +14,16 @@ import {
   programsRoutes,
   renderPage,
   stubMatchMedia,
-} from '@/pages/programs-test-fixtures'
+} from '@/test/programs-page'
 
 /**
  * 日付の解釈と offset の判定は `lib/programs-search.test.ts` で局所に検査する。
  * ここでは実ルートを通した URL・history・API 窓・画面状態の配線を検査し、戻る操作、
- * 時刻境界、遅延応答の完了を残す。
+ * 時刻境界、遅延応答の完了を残す。URL 状態は `day`・`at` と、容量バッジからの導線
+ * （`view=grid&at=…`）と組になる `view` を扱う。表示形式そのものの検査は
+ * `programs.test.tsx` に残す。
  */
+
 beforeAll(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   vi.setSystemTime(pinnedNow)

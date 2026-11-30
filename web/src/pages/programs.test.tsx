@@ -37,12 +37,12 @@ import {
   stubMatchMedia,
   subService,
   viewKey,
-} from '@/pages/programs-test-fixtures'
+} from '@/test/programs-page'
 
 /**
  * 「今」を昼間の安定した瞬間に固定する（issue #274）。
  *
- * `origin` は now を **時刻境界に切り捨てた値**（日境界ではない）。
+ * `origin`（`@/test/programs-page`）は now を **時刻境界に切り捨てた値**（日境界ではない）。
  * 壁時計が現地 23 時台だと、切り捨てた起点 + 1 時間の番組（`soon`）が暦日を
  * またいでしまい、`DayStrip` の「いま見ている日」（スクロール位置からの導出。
  * `program-list.tsx` の `onVisibleDayChange`）が 1（明日）になる。すると
@@ -62,11 +62,11 @@ import {
  * 壊すことを確認済み。CLAUDE.md のテスト規律どおり実際に壊して確かめた）。
  *
  * 深夜（23 時台）の実挙動そのものは別途固定のテストで検証する
- * （「ProgramsPage の日付ハイライト（深夜、起点 + 1 時間の暦日またぎ）」参照）。
+ * （`pages/programs-day-url.integration.test.tsx` の
+ * 「ProgramsPage の日付ハイライト（深夜、起点 + 1 時間の暦日またぎ）」参照）。
  */
 vi.useFakeTimers({ shouldAdvanceTime: true })
 vi.setSystemTime(pinnedNow)
-
 
 afterEach(() => {
   Reflect.deleteProperty(window, 'matchMedia')
@@ -1929,7 +1929,6 @@ describe('ProgramsPage の進行方向の無限スクロール', () => {
  * 並ぶと行ごとに同じ accessible name（「予約」）のボタンが並び、どの行を
  * 押したか一意に決められなくなるため。
  */
-
 describe('ProgramsPage から予約時にエンコード設定を指定できる（issue #132）', () => {
   it('行を展開すると、まだ予約されていない番組にもエンコード設定欄が出る（予約詳細画面へ遷移しない）', async () => {
     stubApi({
