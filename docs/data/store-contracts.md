@@ -12,10 +12,6 @@
 
 pgstore はドメインごとの struct（pool を持つ）で、そのドメインの interface をまとめて実装する。利用側は使う interface だけを個別のフィールドで持ち（`jobq.Enqueuer` と同じ形）、全 interface を束ねた集約 struct は作らない。集約 struct は、利用側が使わない契約まで依存に含めてしまう。
 
-`MediaReconcile` は encode、thumbnail / seek_tiles、名前空間検査を 1 つの interface に含み、現行の利用側もこの広い型を受ける。これらは同じ media_assets の状態を扱うが、変更理由は異なる。
-
-未解決: 利用側の依存型を、実際に呼ぶメソッドまで狭める。interface の分割軸と名前は実装時に利用側の理由から決める。これは Go の型境界だけを変え、各メソッドのトランザクション境界は保つ。
-
 置き場は `internal/store` である。1 パッケージにするのは、エラーとドメイン型を全ドメインで共有するためである。契約パッケージは pgx と `sqlcgen` を import せず、depguard がこれを検査する。
 
 PR の CI が回すテストの選定を狭めることは、契約を分ける理由にしない。adapter の pgstore は全ドメインの契約を実装し、store を使うパッケージのテストの多くは `pgstoretest` を通して pgstore を import する。そのため、契約をドメインごとに分けても、1 つのドメインの契約を変えるだけでそれらのテストが選ばれる。
@@ -291,6 +287,8 @@ MySQL はスナップショットの行ロックを `FOR UPDATE` で取り、同
 streamer のハンドラは `MediaServing` を受け取る。worker のジョブは `MediaReconcile` と `StorageObservation` を、API のハンドラは `MediaReader` と `StorageObservation` を受け取る。worker は、エンコード計画の比較材料と再計算の候補を `MediaReconcile` から読む。置き場単位の観測と孤児・実体無しの候補は `StorageObservation` に記録する。API は同じ interface から観測値を読む。api ロールと worker ロールの起動時の検査も `MediaReconcile` を使う。実装はどれも `pgstore.Media` が持つ。streamer や API が SQL の行型を知ると、配信してよい行や読み取りの条件が利用側に散らばる。
 
 エンコード worker は、現在の keep 区間・録画時刻・通知対象を `MediaReconcile` から読む。通知対象に purged の録画を含めるのは、エンコードの完了・失敗を webhook で通知するとき、purged 後でも局名と番組名を載せるためである。
+
+未解決: `MediaReconcile` は encode、thumbnail / seek_tiles、rel_path 名前空間の検査が使うメソッドを 1 つの interface に持ち、利用側はどれもこの広い型を受けている。これらは同じ media_assets の状態を読むが、変更理由は異なる。`internal/store` の中で利用側の用途ごとに割る。分け方と名前は、各利用側が実際に呼ぶメソッドから実装時に決める。
 
 チャプターから keep を作る導出は、store に 1 つだけ置く。エンコード計画、公開時の再確認、作り直し要求（`RequestCutRebuild`）が同じ導出を使う。写しが複数あると、一部だけ直ったときに 3 つの判定がずれる。
 
