@@ -1,6 +1,7 @@
 package contracttest
 
 import (
+	"context"
 	"maps"
 	"reflect"
 	"slices"
@@ -246,6 +247,47 @@ func runTransferCompletionRejectsChangedCopyGeneration(t *testing.T, newStore Ne
 	runTransferCompletionRejectsStaleStateForAsset(t, newStore, "encoded", "derived", func(t *testing.T, state *transferCompletionStaleState) {
 		state.fixture.SetCopyGeneration(t, state.transfer.CopyID, state.transfer.Generation+1)
 	})
+}
+
+// コピーを pending でなくす transaction と並行に完了すると、退役を待ってから判定し、stale を返す。
+// 待たずに古い状態で判定すると、コピーを更新できないまま activated を返し、印を進めてしまう。
+func runTransferCompletionWaitsForConcurrentCopyRetirement(t *testing.T, newStore NewStorageTransferStore) {
+	f := newStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	fsStores := []string{"edge", "backup", "archive"}
+	media := f.WithPolicy("derived", transferOriginalRules, fsStores, "derived")
+	recordingID := f.NewRecording(t, "tiered", time.Time{})
+	assetID, _ := f.NewAsset(t, recordingID, "encoded", "edge", "completion-retire")
+	transfer, ok, err := media.PrepareMediaAssetTransfer(ctx, assetID, "derived", fsStores, fsStores, fsStores, 10)
+	if err != nil || !ok {
+		t.Fatalf("PrepareMediaAssetTransfer = (%+v, %t, %v), want a pending transfer", transfer, ok, err)
+	}
+	if progress := acquireLive(t, media, transfer.CopyID, uuid.New()); progress.WriterGeneration != 1 {
+		t.Fatalf("transfer progress generation = %d, want 1", progress.WriterGeneration)
+	}
+
+	commit := f.BeginCopyRetirement(t, transfer.CopyID)
+	done := make(chan struct{})
+	var active bool
+	var reason string
+	go func() {
+		defer close(done)
+		active, reason, err = media.CompleteMediaAssetTransfer(ctx, transfer, "derived", []byte("0123456789abcdef0123456789abcdef"))
+	}()
+	f.WaitForBlockedTransfers(t, 1, done)
+	commit()
+	select {
+	case <-done:
+		if err != nil || active || reason != "stale" {
+			t.Fatalf("CompleteMediaAssetTransfer on a copy retired concurrently = (%t, %q, %v), want false, stale", active, reason, err)
+		}
+	case <-ctx.Done():
+		t.Fatal("CompleteMediaAssetTransfer did not finish after retirement committed")
+	}
+	if markers, err := f.LoopMarkers.ReadLoopMarkers(ctx, "storage_transfer"); err != nil || len(markers) != 0 {
+		t.Fatalf("storage_transfer markers after stale completion = (%v, %v), want empty", markers, err)
+	}
 }
 
 // runOwnedKeysCompareByBytes は、見た目が同じで UTF-8 のバイトが違う key を別々に所有することを確かめる。

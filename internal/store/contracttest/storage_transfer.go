@@ -96,6 +96,7 @@ func RunStorageTransfer(t *testing.T, newStore NewStorageTransferStore) {
 		{"TransferCompletionRejectsChangedAssetSize", runTransferCompletionRejectsChangedAssetSize},
 		{"TransferCompletionRejectsUntilEncodedOriginal", runTransferCompletionRejectsUntilEncodedOriginal},
 		{"TransferCompletionRejectsChangedCopyGeneration", runTransferCompletionRejectsChangedCopyGeneration},
+		{"TransferCompletionWaitsForConcurrentCopyRetirement", runTransferCompletionWaitsForConcurrentCopyRetirement},
 		{"OwnedKeysCompareByBytes", runOwnedKeysCompareByBytes},
 		{"TransferFailureAndObsoleteAttempts", runTransferFailureAndObsoleteAttempts},
 		{"ReclaimObsoletePendingTransferCopy", runReclaimObsoletePendingTransferCopy},

@@ -676,7 +676,7 @@ FROM media_assets a JOIN recordings r ON r.id = a.recording_id WHERE a.id = ?`
 		return state, "", fmt.Errorf("reading media asset %d for transfer completion: %w", transfer.MediaAssetID, err)
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT generation, state FROM media_asset_copies
-WHERE id = ? AND media_asset_id = ? AND store = ?`, transfer.CopyID, transfer.MediaAssetID, targetStore).Scan(&state.copyGeneration, &state.copyState); err != nil && !errors.Is(err, sql.ErrNoRows) {
+WHERE id = ? AND media_asset_id = ? AND store = ? FOR UPDATE`, transfer.CopyID, transfer.MediaAssetID, targetStore).Scan(&state.copyGeneration, &state.copyState); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return state, "", fmt.Errorf("reading destination copy %d for transfer completion: %w", transfer.CopyID, err)
 	}
 	return state, "", nil
