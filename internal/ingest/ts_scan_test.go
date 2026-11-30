@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
@@ -88,8 +87,15 @@ func TestTSScan_StatisticsAreWrittenAfterIngestCommit(t *testing.T) {
 	tempPath := filepath.Join(filepath.Dir(fullPath), ".rokuban-ingest-test")
 	testutil.RequireNoError(t, os.WriteFile(tempPath, data, 0o600), "writing ingest temporary file")
 	seedIngestTempForCommit(t, pool, recordingID, mediaDir, tempPath)
+	lease := acquireTestWriterLease(t, pool, recordingID)
 	testutil.RequireNoError(t, (&IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}).commit(
-		context.Background(), recordingID, relPath, tempPath, fullPath, int64(len(data)), nil, uuid.Nil, 0,
+		context.Background(), stagedRecording{
+			recordingID: recordingID,
+			relPath:     relPath,
+			tempPath:    tempPath,
+			fullPath:    fullPath,
+			size:        int64(len(data)),
+		}, lease,
 	), "IngestWorker.commit")
 
 	var assetID int64

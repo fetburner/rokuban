@@ -264,3 +264,14 @@ func seedIngestTempForCommit(t *testing.T, pool *pgxpool.Pool, recordingID int64
 	testutil.RequireNoError(t, err, "building temp_rel_path for direct commit fixture")
 	seedIngestTempProgress(t, pool, recordingID, tempRelPath, 1)
 }
+
+// acquireTestWriterLease は recordingID の ingest checkpoint を新しい owner で取得し、commit に渡す lease を返す。
+func acquireTestWriterLease(t *testing.T, pool *pgxpool.Pool, recordingID int64) writerLease {
+	t.Helper()
+	owner := uuid.New()
+	checkpoint, acquired, err := pgstoretest.Media(pool).AcquireIngestCheckpoint(context.Background(), recordingID, owner, ingestCheckpointLeaseTTL())
+	if err != nil || !acquired {
+		t.Fatalf("acquiring writer lease for recording %d = (%+v, %t, %v), want acquired", recordingID, checkpoint, acquired, err)
+	}
+	return writerLease{owner: owner, generation: checkpoint.WriterGeneration}
+}

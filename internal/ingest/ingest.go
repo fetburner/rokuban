@@ -58,6 +58,27 @@ const (
 	ingestCheckpointCleanupTimeout = 5 * time.Second
 )
 
+// stagedRecording は、書き込みを終えて公開を待つ原本候補である。
+// sha256 は temp に書いた内容の SHA-256 で、producer の値と照合済みとは限らない
+// （照合を省いた経路と、link 済み再試行で temp を全量読み直した経路がある）。
+// relPath は store 相対の canonical キー、fullPath はそれを MediaDir で解決した絶対パスである。
+// tempPath は公開元の writer temp の絶対パスで、canonical とは別のファイルを指す。
+type stagedRecording struct {
+	recordingID int64
+	relPath     string
+	tempPath    string
+	fullPath    string
+	size        int64
+	sha256      []byte
+}
+
+// writerLease は、commit が store に示す writer の所有者と fencing 世代である。
+// 対象の録画は stagedRecording.recordingID が決め、lease 側には持たせない。
+type writerLease struct {
+	owner      uuid.UUID
+	generation int64
+}
+
 func ingestCheckpointLeaseTTL() time.Duration { return ingestCheckpointLeaseDuration }
 
 // isIngestSliceDeadline は slice context だけが deadline で終わり、親 context は生きているかを返す。
@@ -630,7 +651,14 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 			return fmt.Errorf("saving final ingest handoff for linked retry: %w", err)
 		}
 		log.Info("ingest: temp is already linked to canonical path with a final handoff, retrying commit only", "bytes", size)
-		return w.commitAndFinish(ctx, client, args, recordingID, relPath, linkedTempPath, fullPath, size, digest, owner, checkpoint.WriterGeneration, log, result)
+		return w.commitAndFinish(ctx, client, args, stagedRecording{
+			recordingID: recordingID,
+			relPath:     relPath,
+			tempPath:    linkedTempPath,
+			fullPath:    fullPath,
+			size:        size,
+			sha256:      digest,
+		}, writerLease{owner: owner, generation: checkpoint.WriterGeneration}, log, result)
 	}
 	if tempState != nil {
 		oldTempPath, resolveErr := mediapath.Resolve(w.MediaDir, tempState.TempRelPath)
@@ -644,7 +672,14 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 				return fmt.Errorf("hashing ingest temp already linked to canonical path: %w", hashErr)
 			}
 			log.Info("ingest: temp is already linked to canonical path without a final handoff, retrying commit after full hash", "bytes", size)
-			return w.commitAndFinish(ctx, client, args, recordingID, relPath, oldTempPath, fullPath, size, digest, owner, checkpoint.WriterGeneration, log, result)
+			return w.commitAndFinish(ctx, client, args, stagedRecording{
+				recordingID: recordingID,
+				relPath:     relPath,
+				tempPath:    oldTempPath,
+				fullPath:    fullPath,
+				size:        size,
+				sha256:      digest,
+			}, writerLease{owner: owner, generation: checkpoint.WriterGeneration}, log, result)
 		}
 	}
 	checkpoint, tempPath, tempRelPath, f, offset, err := w.openIngestWriterFile(
@@ -818,7 +853,14 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 		return fmt.Errorf("saving final ingest handoff before publication: %w", err)
 	}
 
-	return w.commitAndFinish(ctx, client, args, recordingID, relPath, tempPath, fullPath, offset, hasher.Sum(nil), owner, checkpoint.WriterGeneration, log, result)
+	return w.commitAndFinish(ctx, client, args, stagedRecording{
+		recordingID: recordingID,
+		relPath:     relPath,
+		tempPath:    tempPath,
+		fullPath:    fullPath,
+		size:        offset,
+		sha256:      hasher.Sum(nil),
+	}, writerLease{owner: owner, generation: checkpoint.WriterGeneration}, log, result)
 }
 
 // linkedIngestFinalHandoff は、link 済みの writer temp について最終 handoff が保存されていれば、
@@ -844,23 +886,23 @@ func linkedIngestFinalHandoff(tempPath, fullPath string, checkpoint store.Ingest
 // link した後の temp は canonical と同じ inode なので、DB commit が失敗した間は消さない。
 // 消してよいのは commit 成功後だけで、その unlink は canonical を残したままリンク数を 1 に戻す。
 // unlink に失敗しても ingest は成功として扱う（行がコミットされており、残った temp は孤児回収の対象）。
-func (w *IngestWorker) commitAndFinish(ctx context.Context, client *mirakc.Client, args jobs.IngestJobArgs, recordingID int64, relPath, tempPath, fullPath string, size int64, contentSHA256 []byte, owner uuid.UUID, writerGeneration int64, log *slog.Logger, result *string) error {
-	if err := w.commit(ctx, recordingID, relPath, tempPath, fullPath, size, contentSHA256, owner, writerGeneration); err != nil {
+func (w *IngestWorker) commitAndFinish(ctx context.Context, client *mirakc.Client, args jobs.IngestJobArgs, staged stagedRecording, lease writerLease, log *slog.Logger, result *string) error {
+	if err := w.commit(ctx, staged, lease); err != nil {
 		if errors.Is(err, fsink.ErrForeignDestination) {
 			// temp・mirakc の record・media_assets のいずれにも触れずに止まる。運用者の調査対象
 			// （docs/runbook/troubleshooting.md）なので、他の失敗と区別できる key を付ける。
 			log.Error("ingest: canonical path is occupied by a file that is not this ingest's temp",
-				"canonical_conflict", true, "rel_path", relPath, "err", err)
+				"canonical_conflict", true, "rel_path", staged.relPath, "err", err)
 		}
 		return fmt.Errorf("committing ingest: %w", err)
 	}
-	w.removePublishedIngestTemp(tempPath, log)
-	w.removeSupersededIngestTempsAfterCommit(filepath.Dir(fullPath), args.Site, args.RecordID, writerGeneration, log)
+	w.removePublishedIngestTemp(staged.tempPath, log)
+	w.removeSupersededIngestTempsAfterCommit(filepath.Dir(staged.fullPath), args.Site, args.RecordID, lease.generation, log)
 
 	// エッジ record の削除は失敗しても ingest は成功（コミット済み）。
 	*result = "success"
 
-	w.enqueueIngestFollowups(ctx, client, args.RecordID, recordingID, log)
+	w.enqueueIngestFollowups(ctx, client, args.RecordID, staged.recordingID, log)
 
 	return nil
 }
@@ -1272,29 +1314,41 @@ func (w *IngestWorker) determineRelPath(args jobs.IngestJobArgs, record *mirakc.
 // 進捗行は原本の行と同じ tx で消す。コミット = DB 行なので、原本の行が生まれる瞬間に進捗行が消え、
 // 「原本があるのに取り込み中」という中間状態が読み手から見えない。
 //
-// 公開は fsink.PublishLink で、宛先に別のファイルがあれば fsink.ErrForeignDestination で止まる。
-// そのとき tx は rollback され、temp も canonical も変わらない。link 後の fsync / DB commit が
-// 失敗した場合も canonical file は消さず、temp も残す（呼び出し側が commit 成功後にだけ unlink する）。
+// 公開は fsink.PublishLink で、宛先を置き換えない。宛先に別のファイルがあるとき、
+// size と SHA-256 が staged と一致すれば既存の canonical を採用して先へ進み、
+// 一致しなければ fsink.ErrForeignDestination で止まる。止まったとき tx は rollback され、
+// temp も canonical も変わらない。link 後の fsync / DB commit が失敗した場合も
+// canonical file は消さず、temp も残す（呼び出し側が commit 成功後にだけ unlink する）。
 // 次の試行は temp と canonical が同じ inode であることを見て、転送せずにこの関数だけをやり直す。
 // link 前の失敗では、中身の不一致や record の cancel / fail と確定した場合だけ呼び出し側が
-// tempPath を消し、それ以外は次の試行へ残す。
-func (w *IngestWorker) commit(ctx context.Context, recordingID int64, relPath, tempPath, fullPath string, size int64, contentSHA256 []byte, owner uuid.UUID, writerGeneration int64) error {
+// staged.tempPath を消し、それ以外は次の試行へ残す。
+//
+// lease がゼロ値（generation が 0 以下か owner が uuid.Nil）なら、ファイルにも DB にも触らずにエラーを返す。
+// store は generation 0 のとき lease を照合しないので、ここで止めないと fencing が効かない。
+func (w *IngestWorker) commit(ctx context.Context, staged stagedRecording, lease writerLease) error {
+	if lease.generation <= 0 || lease.owner == uuid.Nil {
+		return fmt.Errorf("recording %d has no writer lease (owner %s, generation %d)", staged.recordingID, lease.owner, lease.generation)
+	}
 	deps := w.dependencies()
 	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "publishing original"); err != nil {
 		return err
 	}
 	return w.Publisher.CommitOriginal(ctx, store.CommitOriginalInput{
-		RecordingID: recordingID, RelPath: relPath, SizeBytes: size, SHA256: contentSHA256,
-		WriterOwner: owner, WriterGeneration: writerGeneration,
+		RecordingID:      staged.recordingID,
+		RelPath:          staged.relPath,
+		SizeBytes:        staged.size,
+		SHA256:           staged.sha256,
+		WriterOwner:      lease.owner,
+		WriterGeneration: lease.generation,
 	}, w.resolveEncodePolicy, func() error {
 		if err := deps.beforeFilePublication(); err != nil {
 			return fmt.Errorf("preparing canonical file publication: %w", err)
 		}
-		if err := deps.fileOps.linkFile(tempPath, fullPath); err != nil {
+		if err := deps.fileOps.linkFile(staged.tempPath, staged.fullPath); err != nil {
 			if !errors.Is(err, fsink.ErrForeignDestination) {
 				return fmt.Errorf("linking ingest temporary file into canonical path: %w", err)
 			}
-			_, _, matches, checkErr := fsink.VerifyExistingFileSHA256(ctx, fullPath, size, contentSHA256)
+			_, _, matches, checkErr := fsink.VerifyExistingFileSHA256(ctx, staged.fullPath, staged.size, staged.sha256)
 			if checkErr != nil {
 				return errors.Join(err, fmt.Errorf("checking existing canonical file: %w", checkErr))
 			}
@@ -1302,7 +1356,7 @@ func (w *IngestWorker) commit(ctx context.Context, recordingID int64, relPath, t
 				return fmt.Errorf("canonical path contains different bytes: %w", err)
 			}
 		}
-		if err := deps.fileOps.syncParentDir(fullPath); err != nil {
+		if err := deps.fileOps.syncParentDir(staged.fullPath); err != nil {
 			return fmt.Errorf("syncing canonical parent directory: %w", err)
 		}
 		if err := deps.afterFilePublication(); err != nil {
