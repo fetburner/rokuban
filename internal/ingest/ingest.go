@@ -409,7 +409,7 @@ type Stores struct {
 type IngestWorker struct {
 	Enqueuer jobq.Enqueuer
 
-	// MirakcClients は site → mirakc クライアントの map（issue #532。1 プロセスが
+	// MirakcClients は site → mirakc クライアントの map（1 プロセスが
 	// N site を束縛できるため、この 1 インスタンスが複数 site の ingest_<site>
 	// キューを同時に購読しうる）。Work は jobs.VerifySite で args.Site に対応する
 	// クライアントを取り出してから使う。
@@ -439,8 +439,8 @@ type IngestWorker struct {
 	// クランプ（resolveAndSnapshotEncodePolicy）に使う。
 	CutProfiles map[string]struct{}
 
-	// ProgressInterval は recording_ingest_progress を書き直す最短間隔
-	// （issue #212）。0 は「未設定」で ingestProgressInterval に解決する
+	// ProgressInterval は recording_ingest_progress を書き直す最短間隔。
+	// 0 は「未設定」で ingestProgressInterval に解決する
 	// （resolveProgressInterval）。テストが転送の途中経過を観測するために
 	// 短くできるようにしてあるだけで、運用上は既定のままでよい。
 	ProgressInterval time.Duration
@@ -513,10 +513,9 @@ func (w *IngestWorker) Work(ctx context.Context, args jobs.IngestJobArgs) (err e
 		metrics.IngestJobs.WithLabelValues(result).Inc()
 	}()
 
-	// mirakc の record id はインスタンススコープ。他サイトのジョブをこの
-	// プロセスの mirakc に投げると、別番組をこの recording としてコミットしうる
-	// （issue #139）。DB 参照（lookupRecordingID）や mirakc/FS への一切の
-	// アクセスより前に照合する。
+	// mirakc の record ID はインスタンススコープ。他サイトのジョブを別インスタンスへ
+	// 投げると別番組をこの recording としてコミットしうるため、DB・mirakc・FS へ
+	// アクセスする前に site を照合する。
 	client, err := jobs.VerifySite(w.MirakcClients, args.Site, jobs.IngestQueue)
 	if err != nil {
 		return err
@@ -1279,7 +1278,7 @@ func (w *IngestWorker) checkRelPathConflict(ctx context.Context, relPath string)
 // で、mirakc が返さなければ nil。分母をここから取るのは、転送中に使える唯一の
 // 材料だから --- HEAD の Content-Length は転送完了後の照合（層 3）にしか取って
 // おらず、ファイル stat は api ロールが読めない（不変条件 1）。nil のときは
-// 進捗をバイト数だけで出し、% は出さない（issue #212）。
+// 進捗をバイト数だけで出し、% は出さない。
 func (w *IngestWorker) lookupIngestTarget(ctx context.Context, args jobs.IngestJobArgs) (recordingID int64, expectedBytes *int64, err error) {
 	row, err := w.RecordTarget.GetRecordSyncIngestTarget(ctx, args.Site, args.RecordID)
 	if err != nil {

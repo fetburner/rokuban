@@ -124,14 +124,14 @@ type LivePlayerCommonProps = {
    * live playlist の画質（`live.profiles` の名前）。省略時は
    * streamer の先頭プロファイル（既定）。
    *
-   * 再開位置とは独立している。画質切替でも同じ再生位置を引き継ぐ（issue #874）。
+   * 再開位置とは独立している。画質切替でも同じ再生位置を引き継ぐ。
    *
    * ライブの切替はセッションを共有したまま playlist URL だけを替える。録画 HLS は
    * 選んだ generation の profile URL を読み直し、現在位置を持ち越す。
    */
   profile?: string
   /**
-   * 音声（二重音声の主 / 副。issue #870）。省略時は標準トラック。
+   * 音声（二重音声の主 / 副）。省略時は標準トラック。
    *
    * **`profile` と違って HLS playlist の URL を変えない。** streamer が live と
    * recording HLS に 3 本の音声レンディションを出すので、切替はプレイヤーが取る
@@ -152,7 +152,7 @@ type LivePlayerCommonProps = {
   fullscreenContainerRef?: RefObject<HTMLElement | null>
   className?: string
   /**
-   * onDiagnostics は遅延・バッファの計器（issue #476）の値を 1 秒ごとに
+   * onDiagnostics は遅延・バッファの計器の値を 1 秒ごとに
    * 呼び出し側へ渡す。表示位置は ON AIR バッジと同じ情報欄（`pages/live.tsx`）
    * なので、値そのものは `LivePlayer` の内部に閉じず親へ渡す。
    *
@@ -163,7 +163,7 @@ type LivePlayerCommonProps = {
   onDiagnostics?: (diagnostics: LiveDiagnostics | null) => void
   /**
    * onStalled は「このプロファイルでは映像が `liveStallTimeoutMs` 進まなかった」を
-   * 呼び出し側へ伝える（issue #871 の自動降格）。**`true` を返したら「呼び出し側が
+   * 呼び出し側へ伝える。**`true` を返したら「呼び出し側が
    * 引き取った」**と見なし、`LivePlayer` はエラー表示に落ちない。
    *
    * **下げるかどうかを決めるのは呼び出し側である**（`pages/live.tsx`）。画質の
@@ -247,9 +247,9 @@ type RecordingHLSProps = {
 type LivePlayerProps =
   | (LivePlayerCommonProps & {
       mode: 'live'
-      /** SI の networkId。mirakc 合成 service id の組み立てに使う（issue #208）。 */
+      /** SI の networkId。mirakc 合成 service id の組み立てに使う。 */
       networkId: number
-      /** SI の serviceId。パスに載る前に networkId と合成する（issue #208）。 */
+      /** SI の serviceId。パスに載る前に networkId と合成する。 */
       serviceId: number
       liveProgram?: {
         startAt: string
@@ -303,7 +303,7 @@ type LivePlayerProps =
     })
 
 /**
- * LivePlayer はライブ視聴の HLS プレイリストを再生する（M4-4）。
+ * LivePlayer はライブ視聴の HLS プレイリストを再生する。
  *
  * 再生に先立ち `probeLivePlaylist` で 1 回プレイリストを取得し、成功したときだけ
  * hls.js に URL を渡す（hls.js のエラーイベントは HTTP ステータス・本文を運ばない
@@ -452,8 +452,6 @@ export function LivePlayer(props: LivePlayerProps) {
   const playbackAxis = strategy.axis(playbackHoverSeconds)
   const liveTimelineBar = playbackAxis?.kind === 'live-program' ? playbackAxis : undefined
   const liveRecordingAxis = playbackAxis?.kind === 'live-recording' ? playbackAxis : undefined
-  // 軸上の位置は録画ファイル先頭の位置（番組開始から何秒後か）に media の秒を足したもの。
-  // 録画詳細の軸は録画ファイル先頭が 0 なので 0 になる。
   const axisHeadSeconds = liveRecordingAxis?.headSeconds ?? 0
   const axisHeadSecondsRef = useRef(axisHeadSeconds)
   useEffect(() => {
@@ -504,8 +502,6 @@ export function LivePlayer(props: LivePlayerProps) {
   const frame = usePlayerFrame(videoRef, frameRef, undefined, {
     fullscreenContainerRef,
     suppressArrowSeek: editorOpen,
-    // commitRecordingSeek は後方の const。usePlayerFrame がコールバックを ref に入れ直し、
-    // キー押下（render 後）にだけ呼ぶので、宣言前でも TDZ にならない。
     onSeekBy: strategy.recording
       ? (seconds) => {
           const video = videoRef.current
@@ -531,10 +527,8 @@ export function LivePlayer(props: LivePlayerProps) {
   }, [
     mode,
     recordingId,
-    // **`profile` を依存に入れない（issue #874）。** 入れると画質切替のたびに
-    // 復元が立ち直り、切替が保存位置まで巻き戻る。HLS セッション間の位置持ち越しは
-    // `usePlaybackPosition` が録画 ID と結び付けて行う。
-    // 画質の切替は再生位置の基準を変えないので、復元をやり直す理由が無い。
+    // `profile` は依存に含めない。画質切替で復元をやり直すと保存位置まで巻き戻る。
+    // セッション間の位置は `usePlaybackPosition` が録画 ID ごとに持ち越す。
     site,
     networkId,
     serviceId,
