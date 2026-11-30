@@ -118,7 +118,9 @@ FS の staging は、書かれないまま mtime 猶予と aging を過ぎると
 
 原本は、temp の fsync と Close、正規名への上書きしない link、親ディレクトリの fsync を行う。その後に DB transaction で宛先のコピーを active にする。DB commit が公開点である。
 
-commit が拒否されたとき、原本ではこの転送の temp と同じ inode の宛先を消し、派生物では所有記録のあるキーだけを消す。派生物の字幕 sidecar は本体より先に消し、sidecar の削除に失敗したら本体と pending 行を残して次回に再試行する。拒否は世代や規則の変化、または記録済みの SHA-256 との不一致で起きる。派生物は Put 成功後に所有記録を commit するため、その間にプロセスが落ちたキーは未記録のまま残り、回収では他の書き手のキーと区別できないので消さない。
+commit が拒否されたとき、原本ではこの転送の temp と同じ inode の宛先を消し、派生物では所有記録のあるキーだけを消す。派生物の字幕 sidecar は本体より先に消し、sidecar の削除に失敗したら本体と pending 行を残して次回に再試行する。拒否の理由には、世代や規則の変化と、記録済みの SHA-256 との不一致がある。派生物は Put 成功後に所有記録を commit するため、その間にプロセスが落ちたキーは未記録のまま残り、回収では他の書き手のキーと区別できないので消さない。
+
+完了処理が pending の宛先コピーを active にできるのは、コピーの世代と論理資産の現在の世代が一致するときに限る。`stale` を返したときはコピーの状態を変えず、転送の進捗と所有記録を残す。転送完了の印も進めない。
 
 採用する宛先が、この転送の temp と同じ inode なら、採用と同時に temp を片付ける。inode が違う宛先は他の書き手が置いたものなので、temp に触れない。
 
@@ -193,6 +195,7 @@ desired の置き場から外れた配置は、削除 reconcile の腕の 1 つ�
 - 壊れた派生コピーのファイルと sidecar の削除、原本が無いときの保持: `TestStorageTransferWorkerRetiresCorruptDerivedSourceOnlyWhenOriginalCanRebuild`
 - 束縛と違う置き場の転送元を deleted に確定する: 同じテスト
 - 退役した encoded のコピーが `unencoded_desired_profiles` に現れる: 同じテスト
+- 転送完了で `stale` を返す条件と、完了処理が変更を加えないこと: 両 DB の `TestStorageTransferStoreContract` の `TransferCompletionRejects` で始まるサブテスト
 - 退役と until_encoded の原本削除の直列化: `TestStorageTransferCorruptRetirementSerializesWithUntilEncoded`
 - 配置の削除時の sidecar 削除: `TestDeleteReconcilePlacementDeletionRemovesEncodedSubtitleSidecar`
 - S3 切替後の旧 FS の派生物の削除: `TestDeleteReconcileWorker_StaleFilesystemDerivedCopyIsDeletedThroughItsFilesystemStore`

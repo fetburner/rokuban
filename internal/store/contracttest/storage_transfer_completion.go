@@ -1,6 +1,8 @@
 package contracttest
 
 import (
+	"maps"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -103,6 +105,147 @@ func runTransferCompletionAndOwnership(t *testing.T, newStore NewStorageTransfer
 	if got, err := media.MarkMediaAssetTransferObjectOwned(ctx, retiredCopyID, "archive", "publish/retired.ts"); err != nil || got != store.TransferObjectCopyRetired {
 		t.Fatalf("marking ownership after discard = (%v, %v), want retired", got, err)
 	}
+}
+
+type transferCompletionStaleState struct {
+	fixture       StorageTransferFixture
+	recordingID   int64
+	assetID       int64
+	transfer      store.MediaAssetTransfer
+	media         store.StorageTransfer
+	wantCopyState string
+}
+
+func runTransferCompletionRejectsStaleState(t *testing.T, newStore NewStorageTransferStore, mutate func(*testing.T, *transferCompletionStaleState)) {
+	runTransferCompletionRejectsStaleStateForAsset(t, newStore, "original", "archive", mutate)
+}
+
+func runTransferCompletionRejectsStaleStateForAsset(
+	t *testing.T,
+	newStore NewStorageTransferStore,
+	assetKind, targetStore string,
+	mutate func(*testing.T, *transferCompletionStaleState),
+) {
+	t.Helper()
+	f := newStore(t)
+	ctx := t.Context()
+	fsStores := []string{"edge", "backup", "archive"}
+	media := f.WithPolicy(targetStore, transferOriginalRules, fsStores, "derived")
+	recordingID := f.NewRecording(t, "tiered", time.Time{})
+	assetID, _ := f.NewAsset(t, recordingID, assetKind, "edge", "completion-stale")
+	f.SetAssetSize(t, assetID, 16)
+	transfer, ok, err := media.PrepareMediaAssetTransfer(ctx, assetID, targetStore, fsStores, fsStores, fsStores, 10)
+	if err != nil || !ok || transfer.SizeBytes != 16 || transfer.Generation != 0 {
+		t.Fatalf("PrepareMediaAssetTransfer = (%+v, %t, %v), want a pending transfer of 16 bytes at generation 0", transfer, ok, err)
+	}
+	firstOwner := uuid.New()
+	if progress := acquireLive(t, media, transfer.CopyID, firstOwner); progress.WriterGeneration != 1 {
+		t.Fatalf("transfer progress generation = %d, want 1", progress.WriterGeneration)
+	}
+	hashState := []byte("saved-sha256-state")
+	if err := media.SaveMediaAssetTransferProgress(ctx, transfer.CopyID, firstOwner, 1, 5, hashState, nil); err != nil {
+		t.Fatalf("saving transfer checkpoint: %v", err)
+	}
+	resumed := acquireLive(t, media, transfer.CopyID, uuid.New())
+	if !resumed.Resumed || resumed.WriterGeneration != 1 || resumed.Offset != 5 || !slices.Equal(resumed.HashState, hashState) {
+		t.Fatalf("resumed progress = %+v, want saved generation 1 at offset 5", resumed)
+	}
+	if got, err := media.MarkMediaAssetTransferObjectOwned(ctx, transfer.CopyID, targetStore, transfer.RelPath); err != nil || got != store.TransferObjectOwned {
+		t.Fatalf("MarkMediaAssetTransferObjectOwned = (%v, %v), want owned", got, err)
+	}
+	f.SeedTransferAttempts(t, transfer.CopyID, 2, "retryable")
+	state := transferCompletionStaleState{
+		fixture: f, recordingID: recordingID, assetID: assetID,
+		transfer: transfer, media: media, wantCopyState: "pending",
+	}
+	mutate(t, &state)
+
+	before := f.ReadCompletionSnapshot(t, assetID, transfer.CopyID)
+	if before.CopyState != state.wantCopyState {
+		t.Fatalf("copy state before completion = %q, want %q", before.CopyState, state.wantCopyState)
+	}
+	if !before.ProgressExists {
+		t.Fatal("transfer progress is absent before completion")
+	}
+	if !slices.Equal(before.OwnedRelPaths, []string{transfer.RelPath}) {
+		t.Fatalf("owned paths before completion = %q, want only %q", before.OwnedRelPaths, transfer.RelPath)
+	}
+	if !before.AttemptExists {
+		t.Fatal("transfer attempt is absent before completion")
+	}
+	if before.AttemptCount != 2 || before.AttemptLastError != "retryable" {
+		t.Fatalf("transfer attempt before completion = (%d, %q), want (2, %q)", before.AttemptCount, before.AttemptLastError, "retryable")
+	}
+	if before.ProgressWriterGeneration != 1 || before.ProgressOffset != 5 || !slices.Equal(before.ProgressHashState, hashState) {
+		t.Fatalf("checkpoint before completion = (generation=%d, offset=%d, hash=%q), want (1, 5, %q)",
+			before.ProgressWriterGeneration, before.ProgressOffset, before.ProgressHashState, hashState)
+	}
+	markersBefore, err := f.LoopMarkers.ReadLoopMarkers(ctx, "storage_transfer")
+	if err != nil || len(markersBefore) != 0 {
+		t.Fatalf("completion markers before completion = (%v, %v), want empty", markersBefore, err)
+	}
+
+	sha256 := []byte("0123456789abcdef0123456789abcdef")
+	active, outcome, err := state.media.CompleteMediaAssetTransfer(ctx, transfer, targetStore, sha256)
+	if err != nil || active || outcome != "stale" {
+		t.Fatalf("CompleteMediaAssetTransfer = (%t, %q, %v), want false, stale", active, outcome, err)
+	}
+	after := f.ReadCompletionSnapshot(t, assetID, transfer.CopyID)
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("completion changed transfer state:\nbefore: %+v\nafter:  %+v", before, after)
+	}
+	markersAfter, err := f.LoopMarkers.ReadLoopMarkers(ctx, "storage_transfer")
+	if err != nil || !maps.Equal(markersAfter, markersBefore) {
+		t.Fatalf("completion markers after stale result = (%v, %v), want unchanged %v", markersAfter, err, markersBefore)
+	}
+}
+
+func runTransferCompletionRejectsTrashedRecording(t *testing.T, newStore NewStorageTransferStore) {
+	runTransferCompletionRejectsStaleState(t, newStore, func(t *testing.T, state *transferCompletionStaleState) {
+		state.fixture.TrashRecording(t, state.recordingID)
+	})
+}
+
+func runTransferCompletionRejectsChangedDesiredStore(t *testing.T, newStore NewStorageTransferStore) {
+	runTransferCompletionRejectsStaleState(t, newStore, func(_ *testing.T, state *transferCompletionStaleState) {
+		state.media = state.fixture.WithPolicy("archive", []store.OriginalStoreRule{{Site: "tiered", Store: "backup"}}, []string{"edge", "backup", "archive"}, "derived")
+	})
+}
+
+func runTransferCompletionRejectsRetiredCopy(t *testing.T, newStore NewStorageTransferStore) {
+	runTransferCompletionRejectsStaleState(t, newStore, func(t *testing.T, state *transferCompletionStaleState) {
+		// 退役だけを先に確定し、完了処理が触れてはいけない進捗と所有記録を残す。
+		commit := state.fixture.BeginCopyRetirement(t, state.transfer.CopyID)
+		commit()
+		state.wantCopyState = "deleted"
+	})
+}
+
+func runTransferCompletionRejectsChangedAssetGeneration(t *testing.T, newStore NewStorageTransferStore) {
+	runTransferCompletionRejectsStaleStateForAsset(t, newStore, "encoded", "derived", func(t *testing.T, state *transferCompletionStaleState) {
+		// コピーと論理資産は同じ世代にそろえ、開始時の世代との比較だけが不一致になるようにする。
+		generation := state.transfer.Generation + 1
+		state.fixture.SetAssetGeneration(t, state.assetID, generation)
+		state.fixture.SetCopyGeneration(t, state.transfer.CopyID, generation)
+	})
+}
+
+func runTransferCompletionRejectsChangedAssetSize(t *testing.T, newStore NewStorageTransferStore) {
+	runTransferCompletionRejectsStaleState(t, newStore, func(t *testing.T, state *transferCompletionStaleState) {
+		state.fixture.SetAssetSize(t, state.assetID, 32)
+	})
+}
+
+func runTransferCompletionRejectsUntilEncodedOriginal(t *testing.T, newStore NewStorageTransferStore) {
+	runTransferCompletionRejectsStaleState(t, newStore, func(t *testing.T, state *transferCompletionStaleState) {
+		state.fixture.MakeUntilEncodedDeletable(t, state.recordingID, state.assetID, "derived")
+	})
+}
+
+func runTransferCompletionRejectsChangedCopyGeneration(t *testing.T, newStore NewStorageTransferStore) {
+	runTransferCompletionRejectsStaleStateForAsset(t, newStore, "encoded", "derived", func(t *testing.T, state *transferCompletionStaleState) {
+		state.fixture.SetCopyGeneration(t, state.transfer.CopyID, state.transfer.Generation+1)
+	})
 }
 
 // runOwnedKeysCompareByBytes は、見た目が同じで UTF-8 のバイトが違う key を別々に所有することを確かめる。

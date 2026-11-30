@@ -28,6 +28,30 @@ type StorageTransferFixture struct {
 	AddCopy                        func(t *testing.T, assetID int64, storeName, relPath, state string, generation int64) int64
 	MarkCopyMissing                func(t *testing.T, copyID int64)
 	SeedTransferAttempts           func(t *testing.T, copyID int64, count int32, message string)
+	SetAssetGeneration             func(t *testing.T, assetID, generation int64)
+	SetAssetSize                   func(t *testing.T, assetID, sizeBytes int64)
+	SetCopyGeneration              func(t *testing.T, copyID, generation int64)
+	MakeUntilEncodedDeletable      func(t *testing.T, recordingID, originalAssetID int64, derivedStore string)
+	ReadCompletionSnapshot         func(t *testing.T, assetID, copyID int64) StorageTransferCompletionSnapshot
+}
+
+// StorageTransferCompletionSnapshot は完了の前後で転送状態が変わらないことを検査する値である。
+type StorageTransferCompletionSnapshot struct {
+	AssetGeneration          int64
+	AssetSizeBytes           int64
+	AssetSHA256              []byte
+	CopyGeneration           int64
+	CopyState                string
+	ProgressExists           bool
+	ProgressLeaseOwner       string
+	ProgressWriterGeneration int64
+	ProgressHandedOff        bool
+	ProgressOffset           int64
+	ProgressHashState        []byte
+	OwnedRelPaths            []string
+	AttemptExists            bool
+	AttemptCount             int32
+	AttemptLastError         string
 }
 
 // NewStorageTransferStore は空の DB に転送契約の実装とフィクスチャを作る。
@@ -65,6 +89,13 @@ func RunStorageTransfer(t *testing.T, newStore NewStorageTransferStore) {
 		{"TransferBandwidthLease", runTransferBandwidthLease},
 		{"TransferProgressRelease", runTransferProgressRelease},
 		{"TransferCompletionAndOwnership", runTransferCompletionAndOwnership},
+		{"TransferCompletionRejectsTrashedRecording", runTransferCompletionRejectsTrashedRecording},
+		{"TransferCompletionRejectsChangedDesiredStore", runTransferCompletionRejectsChangedDesiredStore},
+		{"TransferCompletionRejectsRetiredCopy", runTransferCompletionRejectsRetiredCopy},
+		{"TransferCompletionRejectsChangedAssetGeneration", runTransferCompletionRejectsChangedAssetGeneration},
+		{"TransferCompletionRejectsChangedAssetSize", runTransferCompletionRejectsChangedAssetSize},
+		{"TransferCompletionRejectsUntilEncodedOriginal", runTransferCompletionRejectsUntilEncodedOriginal},
+		{"TransferCompletionRejectsChangedCopyGeneration", runTransferCompletionRejectsChangedCopyGeneration},
 		{"OwnedKeysCompareByBytes", runOwnedKeysCompareByBytes},
 		{"TransferFailureAndObsoleteAttempts", runTransferFailureAndObsoleteAttempts},
 		{"ReclaimObsoletePendingTransferCopy", runReclaimObsoletePendingTransferCopy},

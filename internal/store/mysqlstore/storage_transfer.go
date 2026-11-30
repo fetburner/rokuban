@@ -639,14 +639,15 @@ func (s *Media) CompleteMediaAssetTransfer(ctx context.Context, transfer store.M
 }
 
 type mediaAssetTransferCompletionState struct {
-	trashed    bool
-	purged     bool
-	kind       string
-	generation int64
-	sizeBytes  int64
-	sha256     []byte
-	desired    sql.NullString
-	copyState  sql.NullString
+	trashed        bool
+	purged         bool
+	kind           string
+	generation     int64
+	sizeBytes      int64
+	sha256         []byte
+	desired        sql.NullString
+	copyGeneration int64
+	copyState      sql.NullString
 }
 
 func readMediaAssetTransferCompletionState(ctx context.Context, tx *sql.Tx, transfer store.MediaAssetTransfer, targetStore string, rules []byte, derivedStore string) (mediaAssetTransferCompletionState, string, error) {
@@ -674,8 +675,8 @@ FROM media_assets a JOIN recordings r ON r.id = a.recording_id WHERE a.id = ?`
 		Scan(&state.kind, &state.generation, &state.sizeBytes, &state.sha256, &state.desired); err != nil {
 		return state, "", fmt.Errorf("reading media asset %d for transfer completion: %w", transfer.MediaAssetID, err)
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM media_asset_copies
-WHERE id = ? AND media_asset_id = ? AND store = ?`, transfer.CopyID, transfer.MediaAssetID, targetStore).Scan(&state.copyState); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := tx.QueryRowContext(ctx, `SELECT generation, state FROM media_asset_copies
+WHERE id = ? AND media_asset_id = ? AND store = ?`, transfer.CopyID, transfer.MediaAssetID, targetStore).Scan(&state.copyGeneration, &state.copyState); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return state, "", fmt.Errorf("reading destination copy %d for transfer completion: %w", transfer.CopyID, err)
 	}
 	return state, "", nil
@@ -689,7 +690,8 @@ func mediaAssetTransferCompletionOutcome(ctx context.Context, tx *sql.Tx, curren
 		return "sha_mismatch", false, nil
 	}
 	if !current.trashed && !current.purged && current.copyState.Valid && current.copyState.String == "pending" &&
-		current.generation == transfer.Generation && current.sizeBytes == transfer.SizeBytes &&
+		current.generation == transfer.Generation && current.copyGeneration == current.generation &&
+		current.sizeBytes == transfer.SizeBytes &&
 		current.desired.Valid && current.desired.String == targetStore {
 		if current.kind == "original" {
 			var untilEncoded bool

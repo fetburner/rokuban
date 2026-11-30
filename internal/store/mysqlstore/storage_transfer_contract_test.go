@@ -155,7 +155,87 @@ VALUES (?, ?, ?, 1)`, recordingID, kind, profile))
 		},
 	}
 	configureStorageTransferFixtureMySQL(db, &fixture)
+	configureStorageTransferCompletionFixture(db, &fixture)
 	return fixture
+}
+
+func configureStorageTransferCompletionFixture(db *sql.DB, fixture *contracttest.StorageTransferFixture) {
+	fixture.SetAssetGeneration = func(t *testing.T, assetID, generation int64) {
+		t.Helper()
+		execFixture(t, db, `UPDATE media_assets SET derived_generation = ? WHERE id = ?`, generation, assetID)
+	}
+	fixture.SetAssetSize = func(t *testing.T, assetID, sizeBytes int64) {
+		t.Helper()
+		execFixture(t, db, `UPDATE media_assets SET size_bytes = ? WHERE id = ?`, sizeBytes, assetID)
+	}
+	fixture.SetCopyGeneration = func(t *testing.T, copyID, generation int64) {
+		t.Helper()
+		execFixture(t, db, `UPDATE media_asset_copies SET generation = ? WHERE id = ?`, generation, copyID)
+	}
+	fixture.MakeUntilEncodedDeletable = func(t *testing.T, recordingID, originalAssetID int64, derivedStore string) {
+		t.Helper()
+		execFixture(t, db, `INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles, cm_detect)
+VALUES (?, 'until_encoded', JSON_ARRAY('h264'), FALSE)`, recordingID)
+		for _, asset := range []struct {
+			kind    string
+			profile any
+		}{
+			{kind: "encoded", profile: "h264"},
+			{kind: "thumbnail"},
+			{kind: "seek_tiles"},
+		} {
+			assetID := fixtureID(t, execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, profile, size_bytes)
+VALUES (?, ?, ?, 1)`, recordingID, asset.kind, asset.profile))
+			transferContractCopy(t, db, assetID, derivedStore, fmt.Sprintf("completion-until-encoded/%d/%s.ts", recordingID, asset.kind), "active", 0)
+		}
+		execFixture(t, db, `INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
+SELECT id, size_bytes, content_revision FROM media_assets WHERE id = ?`, originalAssetID)
+	}
+	fixture.ReadCompletionSnapshot = func(t *testing.T, assetID, copyID int64) contracttest.StorageTransferCompletionSnapshot {
+		t.Helper()
+		var snapshot contracttest.StorageTransferCompletionSnapshot
+		if err := db.QueryRowContext(t.Context(), `SELECT a.derived_generation, a.size_bytes, a.sha256, c.generation, c.state
+FROM media_assets a JOIN media_asset_copies c ON c.media_asset_id = a.id
+WHERE a.id = ? AND c.id = ?`, assetID, copyID).Scan(
+			&snapshot.AssetGeneration, &snapshot.AssetSizeBytes, &snapshot.AssetSHA256, &snapshot.CopyGeneration, &snapshot.CopyState,
+		); err != nil {
+			t.Fatalf("reading completion asset and copy state: %v", err)
+		}
+		err := db.QueryRowContext(t.Context(), `SELECT HEX(lease_owner), writer_generation, handed_off, offset_bytes, hash_state
+FROM media_asset_copy_transfer_progress WHERE copy_id = ?`, copyID).Scan(
+			&snapshot.ProgressLeaseOwner, &snapshot.ProgressWriterGeneration, &snapshot.ProgressHandedOff,
+			&snapshot.ProgressOffset, &snapshot.ProgressHashState,
+		)
+		if err == nil {
+			snapshot.ProgressExists = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("reading completion progress state: %v", err)
+		}
+		rows, err := db.QueryContext(t.Context(), `SELECT rel_path FROM media_asset_transfer_objects WHERE copy_id = ? ORDER BY rel_path`, copyID)
+		if err != nil {
+			t.Fatalf("reading completion owned paths: %v", err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var relPath string
+			if err := rows.Scan(&relPath); err != nil {
+				t.Fatalf("scanning completion owned path: %v", err)
+			}
+			snapshot.OwnedRelPaths = append(snapshot.OwnedRelPaths, relPath)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("reading completion owned paths: %v", err)
+		}
+		err = db.QueryRowContext(t.Context(), `SELECT attempt_count, last_error FROM media_asset_transfer_attempts WHERE copy_id = ?`, copyID).Scan(
+			&snapshot.AttemptCount, &snapshot.AttemptLastError,
+		)
+		if err == nil {
+			snapshot.AttemptExists = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("reading completion attempt state: %v", err)
+		}
+		return snapshot
+	}
 }
 
 func configureStorageTransferFixtureMySQL(db *sql.DB, fixture *contracttest.StorageTransferFixture) {
