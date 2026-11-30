@@ -1,5 +1,6 @@
 import { act, fireEvent, render, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { ChapterSpan, RecordingChapterReview } from '@/api/generated'
 import {
@@ -57,7 +58,9 @@ function renderEditor(
 describe('RecordingChapterEditor の編集専用画面', () => {
   it('「切る」を切り替えると要確認の件数・理由・帯がすぐに変わる', () => {
     const view = renderEditor([cm, { startMs: 35_000, endMs: 40_000, label: 'OP', cut: false }], { chapterReview })
-    const [cmRow, opRow] = view.getAllByTestId('chapter-span-row')
+    const spanRows = view.getAllByTestId('chapter-span-row')
+    const cmRow = requireValue(spanRows.at(0))
+    const opRow = requireValue(spanRows.at(1))
     const overcut = within(cmRow).getByRole('checkbox', { name: '切る' })
     const missed = within(opRow).getByRole('checkbox', { name: '切る' })
     const status = within(view.getByTestId('chapter-filmstrip')).getByText('切りすぎ 1 件・見逃し 1 件')
@@ -242,7 +245,7 @@ describe('RecordingChapterEditor の編集専用画面', () => {
     fireEvent.click(getByRole('button', { name: '選択中の境界を1秒進める' }))
     fireEvent.keyDown(getByRole('button', { name: '選択中の境界を1秒進める' }), { key: 'ArrowRight' })
     expect(boundary(60_000).getAttribute('aria-pressed')).toBe('true')
-    fireEvent.keyDown(getAllByLabelText('ラベル')[0], { key: 'ArrowLeft' })
+    fireEvent.keyDown(requireValue(getAllByLabelText('ラベル')[0]), { key: 'ArrowLeft' })
     expect(boundary(60_000).getAttribute('aria-pressed')).toBe('true')
   })
 

@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '../src/test/require-value.ts'
 
 /**
  * デザイントークンの土台が崩れていないことを見るテスト。
@@ -74,7 +75,7 @@ function block(selector: ':root' | '.dark'): string {
 function cssToken(name: string, scope: ':root' | '.dark' = ':root'): string {
   const match = new RegExp(`--${name}:\\s*([^;]+);`).exec(block(scope))
   if (match === null) throw new Error(`--${name} が ${scope} に無い`)
-  return match[1].trim()
+  return requireValue(match[1]).trim()
 }
 
 /** tokenHex は oklch で書かれたトークンを 16 進に落とす。 */
@@ -89,7 +90,7 @@ function tokenHex(name: string): string {
 function faviconConst(name: string): string {
   const match = new RegExp(`const ${name} = "(#[0-9a-fA-F]{6})"`).exec(faviconScript)
   if (match === null) throw new Error(`${name} が gen-favicon.mjs に無い`)
-  return match[1].toLowerCase()
+  return requireValue(match[1]).toLowerCase()
 }
 
 /** channels は `#rrggbb` を [r, g, b] に開く。 */
@@ -111,9 +112,9 @@ describe('地の 3 値', () => {
     // 「同じ色を指している」ことではなく「丸め方が同じ」ことを検査してしまう。
     const actual = channels(tokenHex(token))
     const expected = channels(faviconConst(constant))
-    for (let i = 0; i < 3; i++) {
-      expect(Math.abs(actual[i] - expected[i])).toBeLessThanOrEqual(1)
-    }
+    expect(Math.abs(actual[0] - expected[0])).toBeLessThanOrEqual(1)
+    expect(Math.abs(actual[1] - expected[1])).toBeLessThanOrEqual(1)
+    expect(Math.abs(actual[2] - expected[2])).toBeLessThanOrEqual(1)
   })
 
   it('地の 3 値はほぼ無彩（chroma <= 0.02）', () => {

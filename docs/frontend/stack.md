@@ -23,6 +23,14 @@
 
 動画再生は、VOD（MP4 progressive）にネイティブの `<video>` を使い、ライブに hls.js を使う。hls.js はライブ視聴画面でだけ動的 import し、バンドルは別チャンクに分ける。フォントはどちらも `@fontsource-variable/*` で自前配布する。orval は OpenAPI から型付きクライアントと TanStack Query のフックを生成する。
 
+## TypeScript の型検査
+
+コンパイル時の型検査は、実行時入力の検証と併用する。
+
+アプリと Node の両方で `strict`・`noImplicitReturns`・`noUncheckedIndexedAccess` を明示する。`noImplicitReturns` は計測時点で違反が無く、修正なしで将来の戻り値漏れを検出できる。`noUncheckedIndexedAccess` は配列・添字の境界で要素の存在確認を求める。
+
+`exactOptionalPropertyTypes` は見送る。計測では番組ごとの上書き PATCH に省略と `undefined` の混同が見つからず、既存コード全体を修正する根拠がなかった。省略したフィールドは「変更しない」、解除は `reset` で表す。
+
 ## 技術選定の決め手
 
 決め手は 4 つある。SSE と相性が良くバックエンドの設計と対称になること、OpenAPI ファーストと繋がること、番組表グリッドのエコシステムが厚いこと、フォントを 2 書体に分けることである。

@@ -176,9 +176,10 @@ function ChapterDraftEditor({
   }, [spans, version])
   const boundaries = useMemo(() => chapterBoundaries(draft), [draft])
   const playingSpanIndex = isPlaying ? chapterSpanIndexAtSeconds(draft, currentSeconds) : -1
-  const playingSpanKey = playingSpanIndex < 0
-    ? null
-    : `${draft[playingSpanIndex].startMs}-${draft[playingSpanIndex].endMs}-${playingSpanIndex}`
+  const playingSpan = playingSpanIndex < 0 ? undefined : draft[playingSpanIndex]
+  const playingSpanKey = playingSpan
+    ? `${playingSpan.startMs}-${playingSpan.endMs}-${playingSpanIndex}`
+    : null
   const playingRowRef = useRef<HTMLLIElement | null>(null)
   const spanListRef = useRef<HTMLElement | null>(null)
   const dirty = useMemo(() => !sameSpans(draft, base.spans), [draft, base.spans])
@@ -211,10 +212,13 @@ function ChapterDraftEditor({
   const selectedBoundaryMeaning = selectedBoundary === null ? '' : (() => {
     const boundaryMs = Math.round(selectedBoundary * 1000)
     const indexes = chapterSpanIndexesAtBoundary(draft, selectedBoundary)
-    const coversBefore = indexes.some((index) => draft[index].endMs === boundaryMs)
-    const coversAfter = indexes.some((index) => draft[index].startMs === boundaryMs)
-    return indexes.map((index) => {
+    const spans = indexes.flatMap((index) => {
       const span = draft[index]
+      return span ? [span] : []
+    })
+    const coversBefore = spans.some((span) => span.endMs === boundaryMs)
+    const coversAfter = spans.some((span) => span.startMs === boundaryMs)
+    return spans.map((span) => {
       const label = span.label || (span.cut ? 'CM' : '区間')
       const starts = span.startMs === boundaryMs
       const mainMeaning = span.cut && !(starts ? coversBefore : coversAfter)
@@ -243,8 +247,8 @@ function ChapterDraftEditor({
   }, [pushHistory, replaceDraft])
 
   const undo = useCallback(() => {
-    if (history.length === 0) return
-    const previous = history[history.length - 1]
+    const previous = history.at(-1)
+    if (!previous) return
     labelEditRef.current = null
     setHistory(history.slice(0, -1))
     draftRef.current = previous

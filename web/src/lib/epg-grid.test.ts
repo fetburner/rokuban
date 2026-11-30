@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { Service } from '@/api/generated'
 import {
@@ -124,7 +125,7 @@ describe('hourTicks', () => {
     expect(ticks).toHaveLength(24)
     expect(ticks[0]).toEqual({ ms: axis.startMs, topPx: 0 })
     expect(ticks[19]).toEqual({ ms: at(19 * 60), topPx: 19 * 120 })
-    expect(new Date(ticks[19].ms).getHours()).toBe(19)
+    expect(new Date(requireValue(ticks[19]).ms).getHours()).toBe(19)
   })
 
   it('軸の開始が時刻境界でなければ次の 0 分から始まる', () => {
@@ -135,7 +136,7 @@ describe('hourTicks', () => {
     }
     const ticks = hourTicks(shifted)
     expect(ticks.map((t) => new Date(t.ms).getHours())).toEqual([19, 20])
-    expect(ticks[0].topPx).toBe(60)
+    expect(requireValue(ticks[0]).topPx).toBe(60)
   })
 })
 
@@ -199,8 +200,8 @@ describe('groupProgramsByService', () => {
 
     expect([...grouped.keys()].sort()).toEqual(['default:32736:1024', 'default:32736:2048'])
     expect(grouped.get('default:32736:1024')?.map((p) => p.program.programId)).toEqual([1, 2])
-    expect(grouped.get('default:32736:1024')?.[0].startMs).toBe(at(18 * 60))
-    expect(grouped.get('default:32736:1024')?.[0].endMs).toBe(at(18 * 60 + 30))
+    expect(requireValue(grouped.get('default:32736:1024')?.[0]).startMs).toBe(at(18 * 60))
+    expect(requireValue(grouped.get('default:32736:1024')?.[0]).endMs).toBe(at(18 * 60 + 30))
     expect(grouped.get('default:32736:2048')?.map((p) => p.program.programId)).toEqual([3])
   })
 

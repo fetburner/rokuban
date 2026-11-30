@@ -292,9 +292,12 @@ export function normalizeChapterDraft(
     let changed = false
 
     outer: for (let i = 0; i < candidates.length; i += 1) {
+      const left = candidates[i]
+      if (!left) continue
+
       for (let j = i + 1; j < candidates.length; j += 1) {
-        const left = candidates[i]
         const right = candidates[j]
+        if (!right) continue
         if (right.span.startMs > left.span.endMs) break
 
         const overlaps = right.span.startMs < left.span.endMs

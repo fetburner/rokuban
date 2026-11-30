@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import { DayStrip } from '@/components/day-strip'
 
@@ -37,10 +38,10 @@ describe('DayStrip', () => {
     render(<DayStrip current={0} days={8} onSelect={onSelect} now={now} />)
 
     const buttons = screen.getAllByRole('button')
-    fireEvent.click(buttons[2]) // offset 2
+    fireEvent.click(requireValue(buttons[2])) // offset 2
     expect(onSelect).toHaveBeenLastCalledWith(2)
 
-    fireEvent.click(buttons[0]) // offset 0
+    fireEvent.click(requireValue(buttons[0])) // offset 0
     expect(onSelect).toHaveBeenLastCalledWith(0)
   })
 
@@ -57,7 +58,7 @@ describe('DayStrip', () => {
     render(<DayStrip current={0} days={8} onSelect={vi.fn()} now={now} />)
 
     const buttons = screen.getAllByRole('button')
-    const hidden = buttons[0].querySelector('[aria-hidden="true"]')
+    const hidden = requireValue(buttons[0]).querySelector('[aria-hidden="true"]')
     expect(hidden).not.toBeNull()
   })
 })

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { Rule, Service } from '@/api/generated'
 import { RecordingFilters } from '@/components/recording-filters'
@@ -66,7 +67,7 @@ function renderFilters(
       return rulesResponse?.() ?? Promise.resolve(jsonResponse(rules))
     }
     const match = /^\/api\/sites\/([^/]+)\/services$/.exec(url.pathname)
-    if (match && match[1] in servicesBySite) {
+    if (match && requireValue(match[1]) in servicesBySite) {
       return Promise.resolve(jsonResponse(servicesBySite[match[1] as keyof typeof servicesBySite]))
     }
     return Promise.resolve(new Response('not found', { status: 404 }))
@@ -120,7 +121,7 @@ describe('RecordingFilters キーワード', () => {
 
     vi.advanceTimersByTime(2)
     expect(onChangeCalls).toHaveLength(1)
-    expect(onChangeCalls[0].q).toBe('ニ')
+    expect(requireValue(onChangeCalls[0]).q).toBe('ニ')
   })
 
   it('debounce 中に続けて入力すると、最後の値だけが 1 回反映される', () => {
@@ -136,7 +137,7 @@ describe('RecordingFilters キーワード', () => {
 
     vi.advanceTimersByTime(150)
     expect(onChangeCalls).toHaveLength(1)
-    expect(onChangeCalls[0].q).toBe('ニュ')
+    expect(requireValue(onChangeCalls[0]).q).toBe('ニュ')
   })
 
   it('空文字列にすると q を undefined にする（空文字列を送らない）', () => {
@@ -147,7 +148,7 @@ describe('RecordingFilters キーワード', () => {
     vi.advanceTimersByTime(300)
 
     expect(onChangeCalls).toHaveLength(1)
-    expect(onChangeCalls[0].q).toBeUndefined()
+    expect(requireValue(onChangeCalls[0]).q).toBeUndefined()
   })
 })
 
@@ -508,7 +509,7 @@ describe('RecordingFilters 絞り込みパネル', () => {
 
     // 何も絞っていない状態は全局チェック済みなので、まず全局を外してから選ぶ。
     await user.click(within(channelDialog).getByRole('checkbox', { name: 'すべて' }))
-    await user.click(shared[0])
+    await user.click(requireValue(shared[0]))
     await waitFor(() => expect(getCurrent().service).toEqual([101024]))
   })
 
@@ -618,7 +619,7 @@ describe('RecordingFilters 絞り込みパネル', () => {
     expect(options.map((option) => option.getAttribute('aria-checked'))).toEqual(['true', 'true'])
 
     // 片方（CS 側）を解除すると、もう片方（BS 側）だけが残る。
-    await user.click(options[1])
+    await user.click(requireValue(options[1]))
     await waitFor(() => expect(getCurrent().service).toEqual([400101]))
   })
 })

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import { useGetProgramOverlaps, type ProgramOverlaps } from '@/api/generated'
 import {
@@ -117,7 +118,7 @@ describe('ProgramOverlapWarning', () => {
     renderWarning(777)
 
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled())
-    expect(String(fetchMock.mock.calls[0][0])).toBe(
+    expect(String(requireValue(fetchMock.mock.calls[0])[0])).toBe(
       `/api/sites/${testSite}/programs/777/overlaps`,
     )
   })

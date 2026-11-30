@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { CapacityOverage } from '@/api/generated'
 import {
@@ -71,7 +72,7 @@ describe('超過区間の交差', () => {
 
     const found = intersectingOverages(overages, 'default', ms(19 * 60), ms(20 * 60))
     expect(found).toHaveLength(1)
-    expect(found[0].site).toBe('default')
+    expect(requireValue(found[0]).site).toBe('default')
     // 高松のチューナー不足は高松の予約にだけ効く
     expect(intersectingOverages(overages, 'takamatsu', ms(19 * 60), ms(20 * 60))).toHaveLength(1)
     expect(intersectingOverages(overages, 'osaka', ms(19 * 60), ms(20 * 60))).toHaveLength(0)

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import { ToastProvider, useToast } from '@/components/toaster'
 
@@ -395,7 +396,7 @@ describe('ToastProvider', () => {
 
     const undoButtons = screen.getAllByRole('button', { name: '元に戻す' })
     expect(undoButtons).toHaveLength(2)
-    fireEvent.click(undoButtons[1]) // 2 件目（B）の Undo を押す
+    fireEvent.click(requireValue(undoButtons[1])) // 2 件目（B）の Undo を押す
 
     expect(undone).toEqual(['B'])
   })
@@ -497,7 +498,7 @@ describe('ToastProvider', () => {
 
     const retryButtons = screen.getAllByRole('button', { name: '再試行' })
     expect(retryButtons).toHaveLength(2)
-    fireEvent.click(retryButtons[1]) // 2 件目（B）の再試行を押す
+    fireEvent.click(requireValue(retryButtons[1])) // 2 件目（B）の再試行を押す
 
     expect(retried).toEqual(['B'])
   })

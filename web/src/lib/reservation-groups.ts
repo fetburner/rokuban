@@ -47,7 +47,9 @@ export function groupReservations(
 
   const rows = [...grouped].map(([key, group]): ReservationGroup => {
     const episodes = [...group.reservations].sort(compareReservations)
-    const next = episodes.find((reservation) => !reservation.skip) ?? episodes[0]
+    const firstEpisode = episodes.at(0)
+    if (!firstEpisode) throw new Error('Reservation group has no episodes')
+    const next = episodes.find((reservation) => !reservation.skip) ?? firstEpisode
     const badges = {
       notRecorded: 0,
       skipExcluded: 0,
@@ -80,7 +82,7 @@ export function groupReservations(
     return {
       key,
       series: group.series,
-      title: group.series ?? programTitle(episodes[0].title),
+      title: group.series ?? programTitle(firstEpisode.title),
       reservations: episodes,
       next,
       badges,

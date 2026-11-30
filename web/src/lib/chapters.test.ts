@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { ChapterReviewCandidate, ChapterSpan } from '@/api/generated'
 import {
@@ -144,17 +145,17 @@ describe('nudgeBoundary', () => {
     // 20 秒は前の区間の終端かつ次の区間の開始（境界を共有している）。
     const spans = [cm(10_000, 20_000), cm(20_000, 30_000)]
     const moved = nudgeBoundary(spans, 20, 1)
-    expect(moved[0].endMs).toBe(21_000)
-    expect(moved[1].startMs).toBe(21_000)
+    expect(requireValue(moved[0]).endMs).toBe(21_000)
+    expect(requireValue(moved[1]).startMs).toBe(21_000)
     // 触っていない境界はそのまま。
-    expect(moved[0].startMs).toBe(10_000)
-    expect(moved[1].endMs).toBe(30_000)
+    expect(requireValue(moved[0]).startMs).toBe(10_000)
+    expect(requireValue(moved[1]).endMs).toBe(30_000)
   })
 
   it('1 フレームぶんの刻みは 1001/30000 秒', () => {
     const spans = [cm(10_000, 20_000)]
     // 10000ms + 33.3667ms = 10033.37ms → round で 10033。
-    expect(nudgeBoundary(spans, 10, FRAME_SECONDS)[0].startMs).toBe(10_033)
+    expect(requireValue(nudgeBoundary(spans, 10, FRAME_SECONDS)[0]).startMs).toBe(10_033)
   })
 })
 

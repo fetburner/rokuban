@@ -97,7 +97,8 @@ export function defaultFilmstripRangeSeconds(trackWidth: number): number {
   )
 }
 
-const TICK_STEPS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, 3600]
+const MAX_TICK_STEP = 3600
+const TICK_STEPS = [1, 2, 5, 10, 30, 60, 120, 300, 600, 1800, MAX_TICK_STEP]
 
 /** filmstripTicks は時刻ラベルを出す位置（秒）を、ラベルが重ならない刻みで返す。 */
 export function filmstripTicks(range: FilmstripRange, width: number): number[] {
@@ -105,7 +106,7 @@ export function filmstripTicks(range: FilmstripRange, width: number): number[] {
   if (!(length > 0) || !(width > 0)) return []
   const step =
     TICK_STEPS.find((candidate) => (candidate / length) * width >= FILMSTRIP_MIN_LABEL_SPACING) ??
-    TICK_STEPS[TICK_STEPS.length - 1]
+    MAX_TICK_STEP
   const out: number[] = []
   for (let t = Math.ceil(range.startSeconds / step) * step; t <= range.endSeconds + 1e-9; t += step) out.push(t)
   return out

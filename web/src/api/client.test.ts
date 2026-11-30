@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, customInstance } from '@/api/client'
+import { patchProgramOverrides } from '@/api/generated'
 
 describe('customInstance', () => {
   afterEach(() => {
@@ -75,5 +76,30 @@ describe('customInstance', () => {
     expect(error).toBeInstanceOf(ApiError)
     expect((error as ApiError).status).toBe(502)
     expect((error as ApiError).body).toBeUndefined()
+  })
+})
+
+describe('generated PATCH client', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps omitted override fields absent and preserves zero, empty arrays, and resets', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await patchProgramOverrides('default', 42, {
+      priority: 0,
+      encodeProfiles: [],
+      reset: ['filenameTemplate'],
+    })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sites/default/programs/42/overrides',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: '{"priority":0,"encodeProfiles":[],"reset":["filenameTemplate"]}',
+      }),
+    )
   })
 })

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 import ts from 'typescript'
+import { requireValue } from '../src/test/require-value.ts'
 
 /**
  * 和文フォント基盤（Noto Sans JP）が index.css / src に正しく配線されているかを見るテスト。
@@ -32,14 +33,14 @@ const indexCss = readFileSync(path.join(webDir, 'src/index.css'), 'utf8')
 function fontSansValue(): string {
   const match = /--font-sans:\s*([^;]+);/.exec(indexCss)
   if (match === null) throw new Error('--font-sans が index.css に無い')
-  return match[1]
+  return requireValue(match[1])
 }
 
 /** htmlBaseBlock は `@layer base` 内の `html { ... }` ブロックの中身を返す。 */
 function htmlBaseBlock(): string {
   const match = /html\s*\{([^}]*)\}/.exec(indexCss)
   if (match === null) throw new Error('html {} ブロックが index.css に無い')
-  return match[1]
+  return requireValue(match[1])
 }
 
 /** walk は dir 以下の .ts / .tsx を再帰的に集める（scripts/check-colors.mjs と同じ形）。 */
@@ -90,12 +91,12 @@ function collectArbitraryTextSizes(file: string): Array<{
     if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
       const testId = enclosingTestId(node)
       for (const match of node.text.matchAll(/text-\[([^\]]+)\]/g)) {
-        const value = match[1]
+        const value = requireValue(match[1])
         if (value.startsWith('color:')) continue
         const pxMatch = /^(\d+(?:\.\d+)?)(px|rem)$/.exec(value)
         const fontPx = pxMatch === null
           ? null
-          : Number(pxMatch[1]) * (pxMatch[2] === 'rem' ? 16 : 1)
+          : Number(requireValue(pxMatch[1])) * (requireValue(pxMatch[2]) === 'rem' ? 16 : 1)
         markers.push({ file: relativeFile, testId, value, fontPx })
       }
     }

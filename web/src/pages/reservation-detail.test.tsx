@@ -3,6 +3,7 @@ import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/rea
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { CapacityOverage, Reservation, Rule } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
@@ -129,7 +130,8 @@ function stubFetch(
       url.pathname,
     )
     if (reservationMatch) {
-      const [, site, programId] = reservationMatch
+      const site = requireValue(reservationMatch.at(1))
+      const programId = requireValue(reservationMatch.at(2))
       const reservation = reservationOf(site, Number(programId))
       if (reservation instanceof Response) return Promise.resolve(reservation)
       if (!reservation) return Promise.resolve(jsonResponse({ error: 'not found' }, 404))
@@ -138,7 +140,8 @@ function stubFetch(
 
     const programMatch = /^\/api\/sites\/([^/]+)\/programs\/(\d+)$/.exec(url.pathname)
     if (programMatch) {
-      const [, site, programId] = programMatch
+      const site = requireValue(programMatch.at(1))
+      const programId = requireValue(programMatch.at(2))
       const program = programOf(site, Number(programId))
       if (program instanceof Response) return Promise.resolve(program)
       if (!program) return Promise.resolve(jsonResponse({ error: 'not found' }, 404))

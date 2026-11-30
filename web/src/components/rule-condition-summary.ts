@@ -36,16 +36,21 @@ function textMatchSummary(m: RuleTextMatch): string {
  */
 export function weekdayRangeLabel(weekdays: number): string {
   if (weekdays === allWeekdays) return '毎日'
-  const indices: number[] = []
-  for (let i = 0; i < weekdayLabels.length; i++) {
-    if (hasWeekday(weekdays, i)) indices.push(i)
+  const selectedDays: { index: number; label: string }[] = []
+  for (const [index, label] of weekdayLabels.entries()) {
+    if (hasWeekday(weekdays, index)) selectedDays.push({ index, label })
   }
-  if (indices.length === 0) return '曜日未設定'
-  const isContiguous = indices.every((v, i) => i === 0 || v === indices[i - 1] + 1)
-  if (isContiguous && indices.length > 1) {
-    return `${weekdayLabels[indices[0]]}〜${weekdayLabels[indices[indices.length - 1]]}`
+  if (selectedDays.length === 0) return '曜日未設定'
+  const isContiguous = selectedDays.every((day, i) => {
+    const previous = selectedDays[i - 1]
+    return i === 0 || (previous !== undefined && day.index === previous.index + 1)
+  })
+  const first = selectedDays.at(0)
+  const last = selectedDays.at(-1)
+  if (isContiguous && selectedDays.length > 1 && first && last) {
+    return `${first.label}〜${last.label}`
   }
-  return indices.map((i) => weekdayLabels[i]).join('・')
+  return selectedDays.map(({ label }) => label).join('・')
 }
 
 /** timeWindowSummary は時間帯（曜日 + 開始〜終了）を 1 つの要約にする。 */

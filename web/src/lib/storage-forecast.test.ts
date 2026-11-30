@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { Recording, StorageRoot } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
@@ -106,7 +107,7 @@ describe('upcomingReservationSchedule', () => {
     const schedule = upcomingReservationSchedule(reservations, windowStart, windowEnd)
 
     expect(schedule).toHaveLength(1)
-    expect(schedule[0].durationMs).toBe(1_000_000)
+    expect(requireValue(schedule[0]).durationMs).toBe(1_000_000)
   })
 
   it('窓の外の予約は含めない（半開区間: 開始側は含む、終了側は含まない）', () => {

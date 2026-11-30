@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type {
   CapacityPreviewRequest,
@@ -219,7 +220,7 @@ function stubApi(options?: {
     }
 
     const servicesMatch = /^\/api\/sites\/([^/]+)\/services$/.exec(url.pathname)
-    if (servicesMatch && registrySites.includes(servicesMatch[1])) {
+    if (servicesMatch && registrySites.includes(requireValue(servicesMatch[1]))) {
       return Promise.resolve(jsonResponse(services))
     }
 
@@ -268,8 +269,10 @@ function stubApi(options?: {
       if (idx === -1) return Promise.resolve(jsonResponse({ error: 'rule not found' }, 404))
       const body = JSON.parse(String(init?.body ?? '{}')) as RuleInput
       updateRuleBodies.push({ id, data: body })
+      const originalRule = rules[idx]
+      if (!originalRule) return Promise.resolve(jsonResponse({ error: 'rule not found' }, 404))
       const updated: Rule = {
-        ...rules[idx],
+        ...originalRule,
         ...body,
         id,
         updatedAt: new Date().toISOString(),
@@ -1773,7 +1776,7 @@ describe('SearchPage', () => {
       // 動かないため、ガードを壊しても検知できない空虚な成功になる。
       // 実際に内容を変えてから再フェッチさせて初めて意味のある回帰テストになる。
       rules[0] = {
-        ...rules[0],
+        ...requireValue(rules[0]),
         textMatches: [{ target: 'name', mode: 'keyword', value: 'サーバー側で変更' }],
       }
       await act(async () => {
@@ -2122,14 +2125,14 @@ describe('複数サイトの検索結果（issue #531）', () => {
 
     const rows = within(screen.getByTestId('search-results')).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
-    expect(within(rows[0]).getByText(siteA)).toBeInTheDocument()
-    expect(within(rows[1]).getByText(siteB)).toBeInTheDocument()
+    expect(within(requireValue(rows[0])).getByText(siteA)).toBeInTheDocument()
+    expect(within(requireValue(rows[1])).getByText(siteB)).toBeInTheDocument()
     await expandProgramRow(rows[0] as HTMLElement)
     await expandProgramRow(rows[1] as HTMLElement)
-    expect(within(rows[0]).getByRole('button', { name: '予約' })).toBeInTheDocument()
-    expect(within(rows[1]).getByRole('button', { name: '取消' })).toBeInTheDocument()
+    expect(within(requireValue(rows[0])).getByRole('button', { name: '予約' })).toBeInTheDocument()
+    expect(within(requireValue(rows[1])).getByRole('button', { name: '取消' })).toBeInTheDocument()
 
-    await userEvent.click(within(rows[0]).getByRole('button', { name: '予約' }))
+    await userEvent.click(within(requireValue(rows[0])).getByRole('button', { name: '予約' }))
 
     await waitFor(() => {
       const intentCalls = fetchMock.mock.calls.filter((call) => {
@@ -2141,8 +2144,8 @@ describe('複数サイトの検索結果（issue #531）', () => {
         `/api/sites/${siteA}/programs/500/intent`,
       )
     })
-    expect(within(rows[0]).getByRole('button', { name: '取消' })).toBeInTheDocument()
-    expect(within(rows[1]).getByRole('button', { name: '取消' })).toBeInTheDocument()
+    expect(within(requireValue(rows[0])).getByRole('button', { name: '取消' })).toBeInTheDocument()
+    expect(within(requireValue(rows[1])).getByRole('button', { name: '取消' })).toBeInTheDocument()
   })
 })
 

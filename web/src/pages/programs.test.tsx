@@ -3,6 +3,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type {
   CapacityOverage,
@@ -1915,7 +1916,7 @@ describe('ProgramsPage のチャンネル複数選択', () => {
 
   it('別 network の同じ serviceId は別列・別名で描く', async () => {
     const bs: Service = {
-      ...services[0],
+      ...requireValue(services[0]),
       id: 400101,
       networkId: 4,
       serviceId: 101,
@@ -1923,7 +1924,7 @@ describe('ProgramsPage のチャンネル複数選択', () => {
       channelType: 'BS',
     }
     const cs: Service = {
-      ...services[0],
+      ...requireValue(services[0]),
       id: 600101,
       networkId: 6,
       serviceId: 101,
@@ -2280,7 +2281,7 @@ describe('ProgramsPage の選択日の URL 化', () => {
     const initialHistoryLength = router.history.length
     const dayGroup = screen.getByRole('group', { name: '日付' })
 
-    await userEvent.click(within(dayGroup).getAllByRole('button')[2])
+    await userEvent.click(requireValue(within(dayGroup).getAllByRole('button')[2]))
     await waitFor(() => {
       expect(router.state.location.search.day).toBe('2026-08-16')
       expect(router.state.location.search.service).toEqual([3273601024])
@@ -2288,7 +2289,7 @@ describe('ProgramsPage の選択日の URL 化', () => {
     expect(await screen.findByText('URL で選んだ日の番組')).toBeInTheDocument()
     expect(router.history.length).toBe(initialHistoryLength)
 
-    await userEvent.click(within(dayGroup).getAllByRole('button')[0])
+    await userEvent.click(requireValue(within(dayGroup).getAllByRole('button')[0]))
     await waitFor(() => {
       expect(router.state.location.search.day).toBeUndefined()
       expect(router.state.location.search.service).toEqual([3273601024])
@@ -2475,7 +2476,7 @@ describe('ProgramsPage の日付ジャンプ（先頭の窓に重なる前日の
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     const dayGroup = screen.getByRole('group', { name: '日付' })
-    await userEvent.click(within(dayGroup).getAllByRole('button')[2]) // offset 2 = 明後日
+    await userEvent.click(requireValue(within(dayGroup).getAllByRole('button')[2])) // offset 2 = 明後日
 
     // 重なり番組は出ない。窓内の番組は出る
     expect(await screen.findByText('窓内の番組')).toBeInTheDocument()
@@ -2622,7 +2623,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
 
     // 「今日」（offset 0）を選び直す
     const dayGroup = screen.getByRole('group', { name: '日付' })
-    await userEvent.click(within(dayGroup).getAllByRole('button')[0])
+    await userEvent.click(requireValue(within(dayGroup).getAllByRole('button')[0]))
 
     await waitFor(() =>
       expect(within(dayGroup).getAllByRole('button')[0]).toHaveAttribute('aria-current', 'date'),
@@ -2672,7 +2673,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
     )
 
     const historyLength = router.history.length
-    await userEvent.click(within(dayGroup).getAllByRole('button')[1])
+    await userEvent.click(requireValue(within(dayGroup).getAllByRole('button')[1]))
     await waitFor(() => {
       expect(router.state.location.search.day).toBe('2026-08-15')
       expect(router.state.location.search.at).toBeUndefined()
@@ -2709,7 +2710,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
 
     expect(await screen.findByText('容量バッジ導線の番組')).toBeInTheDocument()
     const dayGroup = screen.getByRole('group', { name: '日付' })
-    await userEvent.click(within(dayGroup).getAllByRole('button')[2])
+    await userEvent.click(requireValue(within(dayGroup).getAllByRole('button')[2]))
     await waitFor(() => {
       expect(router.state.location.search.day).toBe('2026-08-16')
       expect(router.state.location.search.at).toBe(targetMs)
@@ -2940,7 +2941,7 @@ describe('ProgramsPage の予約 / 取消失敗時のエラー本文（issue #45
     })
     renderPage()
 
-    await userEvent.click((await screen.findAllByRole('button', { name: '予約' }))[0])
+    await userEvent.click(requireValue((await screen.findAllByRole('button', { name: '予約' }))[0]))
 
     expect(
       await screen.findByText('予約に失敗しました: overlaps with another reservation'),

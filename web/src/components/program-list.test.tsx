@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createRef } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import {
   ProgramList,
@@ -171,7 +172,7 @@ describe('ProgramList', () => {
     await user.click(screen.getByRole('button', { name: '予約' }))
 
     expect(reserve).toHaveBeenCalledTimes(1)
-    expect(reserve.mock.calls[0][0]).toMatchObject({ programId: 1 })
+    expect(requireValue(reserve.mock.calls[0])[0]).toMatchObject({ programId: 1 })
   })
 
   it('予約済みの番組は取消ボタンになり、押すと actions.cancel が呼ばれる', async () => {

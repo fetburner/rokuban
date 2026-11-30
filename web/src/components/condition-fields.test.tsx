@@ -1,5 +1,6 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { Service } from '@/api/generated'
 import { ConditionFields } from '@/components/condition-fields'
@@ -100,7 +101,7 @@ function stubServicesFetch(servicesBySite: Record<string, Service[]> = { default
       return Promise.resolve(jsonResponse(Object.keys(servicesBySite)))
     }
     const match = /^\/api\/sites\/([^/]+)\/services$/.exec(url.pathname)
-    if (match && match[1] in servicesBySite) {
+    if (match && requireValue(match[1]) in servicesBySite) {
       return Promise.resolve(jsonResponse(servicesBySite[match[1] as keyof typeof servicesBySite]))
     }
     return Promise.resolve(new Response('not found', { status: 404 }))
@@ -188,7 +189,7 @@ describe('ConditionFields の詳細条件の折り畳み', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'ジャンルの条件を解除' }))
     expect(onChange).toHaveBeenCalledTimes(1)
-    const update = onChange.mock.calls[0][0] as (draft: SearchDraft) => SearchDraft
+    const update = requireValue(onChange.mock.calls[0])[0] as (draft: SearchDraft) => SearchDraft
     expect(update(draft)).toEqual({ ...draft, genres: [] })
   })
 })
@@ -276,7 +277,7 @@ describe('ConditionFields ジャンル候補', () => {
     expect(within(group).getByRole('button', { name: 'ドラマ' })).toBeInTheDocument()
 
     fireEvent.click(findChipByText(group, 'ジャンル 12'))
-    const update = onChange.mock.calls[0][0] as (draft: SearchDraft) => SearchDraft
+    const update = requireValue(onChange.mock.calls[0])[0] as (draft: SearchDraft) => SearchDraft
     expect(update(draft).genres).toEqual([14])
   })
 })
@@ -318,7 +319,7 @@ describe('ConditionFields のサービスチップ', () => {
     fireEvent.click(findChipByText(group, label.b))
 
     expect(onChange).toHaveBeenCalledTimes(1)
-    const updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    const updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     const next = updater(emptyDraft())
     // 押したのは serviceId 1033（同名・同リモコン番号の 1032 ではない）。
     expect(next.services).toEqual([{ networkId: 32676, serviceId: 1033 }])
@@ -340,7 +341,7 @@ describe('ConditionFields のサービスチップ', () => {
     fireEvent.click(findChipByText(group, label.b))
 
     expect(onChange).toHaveBeenCalledTimes(1)
-    const updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    const updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     const next = updater(draft)
     expect(next.services).toEqual([])
   })
@@ -358,7 +359,7 @@ describe('ConditionFields のサービスチップ', () => {
     fireEvent.click(findChipByText(group, label.a))
 
     expect(onChange).toHaveBeenCalledTimes(1)
-    const updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    const updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     const next = updater(draft)
     // 1033 は選択済みのまま残り、1032 が追加される（= 押した 1 件だけが増える）。
     expect(next.services).toEqual(
@@ -391,7 +392,7 @@ describe('ConditionFields のサービスチップ', () => {
     fireEvent.click(findChipByText(group, label.b))
 
     expect(onChange).toHaveBeenCalledTimes(1)
-    const updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    const updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     const next = updater(draft)
     expect(next.services).toEqual([
       { networkId: 32676, serviceId: 1032 },
@@ -419,7 +420,7 @@ describe('ConditionFields のサービスチップ', () => {
     // 追加されない）。
     fireEvent.click(findChipByText(group, label.d))
     expect(onChange).toHaveBeenCalledTimes(1)
-    const updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    const updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     const next = updater(draft)
     expect(next.services).toEqual([
       { networkId: 32676, serviceId: 1033 },
@@ -493,7 +494,7 @@ describe('ConditionFields のサービス選択肢（複数サイト、issue #29
   }
 
   it('第 2 サイトだけが受けるサービスも選択肢に出る', async () => {
-    stubServicesFetch({ default: [services[0]], site2: [services[0], site2Only] })
+    stubServicesFetch({ default: [requireValue(services[0])], site2: [requireValue(services[0]), site2Only] })
     renderInRouter(<ConditionFields draft={emptyDraft()} onChange={() => {}} />)
 
     const group = await screen.findByRole('group', { name: 'チャンネル' })
@@ -507,14 +508,14 @@ describe('ConditionFields のサービス選択肢（複数サイト、issue #29
 
   it('選んだ site2 限定サービスは (networkId, serviceId) で下書きに載る', async () => {
     const onChange = vi.fn()
-    stubServicesFetch({ default: [services[0]], site2: [services[0], site2Only] })
+    stubServicesFetch({ default: [requireValue(services[0])], site2: [requireValue(services[0]), site2Only] })
     renderInRouter(<ConditionFields draft={emptyDraft()} onChange={onChange} />)
 
     const group = await screen.findByRole('group', { name: 'チャンネル' })
     fireEvent.click(await within(group).findByRole('button', { name: 'site2 だけのチャンネル' }))
 
     expect(onChange).toHaveBeenCalledTimes(1)
-    const updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    const updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     const next = updater(emptyDraft())
     expect(next.services).toEqual([{ networkId: 4, serviceId: 101 }])
   })
@@ -553,18 +554,18 @@ describe('ConditionFields のサイトチップ（issue #531）', () => {
 
     fireEvent.click(tokyoChip)
     expect(onChange).toHaveBeenCalledTimes(1)
-    let updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    let updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     let next = updater(emptyDraft())
     expect(next.sites).toEqual(['tokyo'])
 
     fireEvent.click(takamatsuChip)
-    updater = onChange.mock.calls[1][0] as (d: SearchDraft) => SearchDraft
+    updater = requireValue(onChange.mock.calls[1])[0] as (d: SearchDraft) => SearchDraft
     next = updater(next)
     expect(next.sites).toEqual(['tokyo', 'takamatsu'])
 
     // 選択済みのチップをもう一度押すと解除される
     fireEvent.click(tokyoChip)
-    updater = onChange.mock.calls[2][0] as (d: SearchDraft) => SearchDraft
+    updater = requireValue(onChange.mock.calls[2])[0] as (d: SearchDraft) => SearchDraft
     next = updater(next)
     expect(next.sites).toEqual(['takamatsu'])
   })
@@ -584,7 +585,7 @@ describe('ConditionFields のサイトチップ（issue #531）', () => {
 
     fireEvent.click(thirdChip)
     expect(onChange).toHaveBeenCalledTimes(1)
-    const updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    const updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     expect(updater(draft).sites).toEqual([])
   })
 
@@ -613,7 +614,7 @@ describe('ConditionFields のサイトチップ（issue #531）', () => {
     // 画面内で外せる（フォークが 400 になっても救済手段がある）。
     fireEvent.click(takamatsuChip)
     expect(onChange).toHaveBeenCalledTimes(1)
-    const updater = onChange.mock.calls[0][0] as (d: SearchDraft) => SearchDraft
+    const updater = requireValue(onChange.mock.calls[0])[0] as (d: SearchDraft) => SearchDraft
     expect(updater(draft).sites).toEqual([])
   })
 })

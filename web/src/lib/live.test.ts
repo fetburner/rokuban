@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { Service } from '@/api/generated'
 import {
@@ -163,7 +164,7 @@ describe('pickInitialService', () => {
       makeService({ networkId: 1, serviceId: 100 }),
       makeService({ networkId: 2, serviceId: 200 }),
     ]
-    expect(pickInitialService(services, services[1].id)).toBe(services[1])
+    expect(pickInitialService(services, requireValue(services[1]).id)).toBe(services[1])
   })
 
   /**
@@ -178,8 +179,8 @@ describe('pickInitialService', () => {
       makeService({ networkId: 1, serviceId: 100, name: 'network 1 の局' }),
       makeService({ networkId: 2, serviceId: 100, name: 'network 2 の局' }),
     ]
-    expect(pickInitialService(services, services[1].id)?.name).toBe('network 2 の局')
-    expect(pickInitialService(services, services[0].id)?.name).toBe('network 1 の局')
+    expect(pickInitialService(services, requireValue(services[1]).id)?.name).toBe('network 2 の局')
+    expect(pickInitialService(services, requireValue(services[0]).id)?.name).toBe('network 1 の局')
   })
 
   it('同じ Service.id が複数 site にあるとき requestedSite で正しい方を選ぶ', () => {

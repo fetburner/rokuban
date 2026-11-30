@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import { ListRecordingsEncodeState, type Rule } from '@/api/generated'
 import { ListRecordingsQueryParams } from '@/api/zod'
@@ -336,7 +337,7 @@ describe('describeRecordingsFilters', () => {
 
   it('確認待ちの encodeState は適用中条件にも確認待ちと表示する', () => {
     const search: RecordingsPageSearch = { encodeState: ListRecordingsEncodeState.awaiting_review }
-    const [chip] = describeRecordingsFilters(search, services, undefined)
+    const chip = requireValue(describeRecordingsFilters(search, services, undefined).at(0))
 
     expect(chip.label).toBe('エンコード: 確認待ち')
     expect(chip.clear(search)).toEqual({ encodeState: undefined })
@@ -345,7 +346,7 @@ describe('describeRecordingsFilters', () => {
   it('最後の 1 件を外すと配列キー自体が消える（空配列を残さない）', () => {
     const search: RecordingsPageSearch = { genre: [0] }
     const chips = describeRecordingsFilters(search, services, undefined)
-    expect(chips[0].clear(search)).toEqual({ genre: undefined })
+    expect(requireValue(chips[0]).clear(search)).toEqual({ genre: undefined })
   })
 
   // site 軸のチップ（ラベルと clear）。他の軸と同じく、押して消せること・
@@ -355,14 +356,14 @@ describe('describeRecordingsFilters', () => {
     const chips = describeRecordingsFilters(search, services, undefined)
     const siteChips = chips.filter((c) => c.key.startsWith('site-'))
     expect(siteChips.map((c) => c.label)).toEqual(['サイト: default', 'サイト: site2'])
-    expect(siteChips[0].clear(search).site).toEqual(['site2'])
-    expect(siteChips[0].clear({ site: ['default'] }).site).toBeUndefined()
+    expect(requireValue(siteChips[0]).clear(search).site).toEqual(['site2'])
+    expect(requireValue(siteChips[0]).clear({ site: ['default'] }).site).toBeUndefined()
   })
 
   it('チャンネル名が分からない service は id で出す', () => {
     const search: RecordingsPageSearch = { service: [9999] }
     const chips = describeRecordingsFilters(search, services, undefined)
-    expect(chips[0].label).toBe('チャンネル: チャンネル #9999')
+    expect(requireValue(chips[0]).label).toBe('チャンネル: チャンネル #9999')
   })
 
   it('状態・種別・ルール・期間はスカラーの 1 チップになる', () => {
@@ -390,10 +391,11 @@ describe('describeRecordingsFilters', () => {
   })
 
   it('同名のルールには id を添え、同名でないルールには添えない', () => {
+    const firstRule = requireValue(rules.at(0))
     const duplicateRules = [
-      rules[0],
+      firstRule,
       {
-        ...rules[0],
+        ...firstRule,
         id: 8,
       },
     ]
@@ -412,7 +414,7 @@ describe('describeRecordingsFilters', () => {
   it('期間チップは periodLabel と同じ文字列に「期間: 」を前置する', () => {
     const now = new Date('2026-10-07T03:00:00Z')
     const thisWeek = describeRecordingsFilters({ from: '2026-10-04T15:00:00.000Z' }, services, undefined, now)
-    expect(thisWeek[0].label).toBe('期間: 今週')
+    expect(requireValue(thisWeek[0]).label).toBe('期間: 今週')
 
     const days = describeRecordingsFilters(
       { from: '2026-08-09T15:00:00.000Z', to: '2026-08-16T15:00:00.000Z' },
@@ -420,7 +422,7 @@ describe('describeRecordingsFilters', () => {
       undefined,
       now,
     )
-    expect(days[0].label).toBe('期間: 8/10〜8/16')
+    expect(requireValue(days[0]).label).toBe('期間: 8/10〜8/16')
   })
 
   it('期間チップを外すと from と to が両方消える', () => {
@@ -429,7 +431,7 @@ describe('describeRecordingsFilters', () => {
       to: '2026-01-02T00:00:00Z',
     }
     const chips = describeRecordingsFilters(search, services, undefined)
-    expect(chips[0].clear(search)).toEqual({ from: undefined, to: undefined })
+    expect(requireValue(chips[0]).clear(search)).toEqual({ from: undefined, to: undefined })
   })
 
   // キーワードはチップにしない（検索欄自体が値を表示しているため）。

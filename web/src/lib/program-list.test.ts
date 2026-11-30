@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { requireValue } from '@/test/require-value'
 
 import type { SiteProgram } from '@/lib/all-sites-services'
 import {
@@ -113,6 +114,14 @@ describe('programKeyAt（仮想化の getItemKey）', () => {
     expect(programKeyAt(after, 2)).not.toBe(2)
   })
 
+  it('空または範囲外の添字ではキーを作らず、境界エラーを返す', () => {
+    const programs = [listItem(10)]
+
+    expect(() => programKeyAt(programs, -1)).toThrow('Program index -1 is outside the current list')
+    expect(() => programKeyAt(programs, 1)).toThrow('Program index 1 is outside the current list')
+    expect(() => programKeyAt([], 0)).toThrow('Program index 0 is outside the current list')
+  })
+
   it('（対照）添字ベースの既定キーだと、ずれ前後で同じ番組のキーが変わってしまう', () => {
     // TanStack Virtual の既定 getItemKey は (index) => index。これと programKeyAt を
     // 突き合わせて、先頭がずれたときに何が壊れるかを明示する。
@@ -153,8 +162,8 @@ describe('filterProgramsFromListStart', () => {
     const result = filterProgramsFromListStart(programs, listStartMs, lowerBoundMs)
 
     expect(result.map((p) => p.startAt)).toEqual([
-      programs[1].startAt,
-      programs[2].startAt,
+      requireValue(programs[1]).startAt,
+      requireValue(programs[2]).startAt,
     ])
   })
 
