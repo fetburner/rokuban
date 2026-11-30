@@ -32,6 +32,9 @@ func TestPlanEncodedPublish(t *testing.T) {
 		in.DerivedGeneration = generation
 		return in
 	}
+	// 採用の行は cut の入力と、行の keep（keepB）をずらした状態で作る。cut でない入力だと、active な行は
+	// 採用の有無に関係なく EncodedPublishSkipAssetSatisfied で飛ばされ、!active の条件を区別できない。
+	// keep をずらすと committed が false になり、採用の有無で結果が Stale と ActiveCutProtected に分かれる。
 	adoptionInput := pending(true, keepA, 5)
 	adoptionState := store.EncodedPublishState{
 		Desired: true, ChapterOwned: true, CurrentCutKeep: keepA, EncodedAsset: asset("inactive", 5, keepB),

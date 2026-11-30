@@ -369,7 +369,10 @@ type EncodedPublishPlan struct {
 // worker の観測時に行がなく（in.ObservedGeneration が nil）、PendingCopy が true の場合は、
 // 現在の行が active でなく世代が in.DerivedGeneration と等しければ、今回の PreparePendingMediaAssetCopy が
 // 作った行として扱う。公開 tx が有効化する前の行なので、行が進んだとは判定しない。
-// compareObserved が false のときは初回観測として扱い、世代を比較しない。
+// この判定は方言に依らないので internal/store に 1 つだけ置く。Plan の中にあれば呼び出し側が適用を忘れない。
+// 「今回の行」と言えるのは、encode が [PendingMediaAssetCopy.ReserveNewGeneration] で世代を予約するからである。
+// 契約により既存のどのコピーも使っていない世代しか予約されないので、同じ世代のコピーを持つ別の試行は無い（契約テスト「preparation commits one live copy per store and generation」）。
+// compareObserved が false のときは初回観測として扱い、世代を比較しない。そのため採用の影響を受けない（worker のエンコード前の判定がこれに当たる）。
 // 区間の比較は量子化後の値どうしで行う。keep は chapters.Derive を通った時点で量子化済みで、
 // 凍結側は書き込み時に量子化して入れてある。worker のエンコード前の判定と公開 tx が同じ判定を使う。
 func PlanEncodedPublish(in EncodedPublishInput, state EncodedPublishState, compareObserved bool) EncodedPublishPlan {
@@ -414,12 +417,9 @@ func PlanEncodedPublish(in EncodedPublishInput, state EncodedPublishState, compa
 	if committed && in.Cut {
 		committed = chapters.SameRanges(state.EncodedAsset.KeepRanges, in.KeepRanges)
 	}
-	observedGeneration := in.ObservedGeneration
-	if compareObserved && in.PendingCopy && observedGeneration == nil && state.EncodedAsset != nil &&
-		!state.EncodedAsset.Active && state.EncodedAsset.DerivedGeneration == in.DerivedGeneration {
-		observedGeneration = &state.EncodedAsset.DerivedGeneration
-	}
-	moved := compareObserved && !sameGeneration(observedGeneration, p.ObservedGeneration)
+	adopted := in.PendingCopy && in.ObservedGeneration == nil && state.EncodedAsset != nil &&
+		!active && state.EncodedAsset.DerivedGeneration == in.DerivedGeneration
+	moved := compareObserved && !adopted && !sameGeneration(in.ObservedGeneration, p.ObservedGeneration)
 	p.Stale = moved && !committed && active
 	if p.Stale {
 		return p

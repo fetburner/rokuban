@@ -176,7 +176,7 @@ func runDerivedPublicationSkips(t *testing.T, newFixture NewMediaFixture) {
 	})
 }
 
-// newEncodedPendingCopyFixture creates a desired h264 profile and its running encode attempt.
+// newEncodedPendingCopyFixture は、desired な profile h264 と、その実行中のエンコード試行を作る。
 func newEncodedPendingCopyFixture(t *testing.T, newFixture NewMediaFixture) (MediaFixture, int64, string, int32) {
 	t.Helper()
 	f := newFixture(t)
@@ -187,6 +187,7 @@ func newEncodedPendingCopyFixture(t *testing.T, newFixture NewMediaFixture) (Med
 	return f, id, profile, attempt
 }
 
+// runEncodedPendingCopyAdoption は、観測時に行が無く、同じ世代の準備が作った論理行だけがあるとき、公開してコピーを active にすることを検査する。
 func runEncodedPendingCopyAdoption(t *testing.T, newFixture NewMediaFixture) {
 	f, id, profile, attempt := newEncodedPendingCopyFixture(t, newFixture)
 	ctx := t.Context()
@@ -216,6 +217,7 @@ func runEncodedPendingCopyAdoption(t *testing.T, newFixture NewMediaFixture) {
 	}
 }
 
+// runEncodedPendingCopyDifferentGenerationSkips は、別の世代の準備が先に論理行を作っていたら、公開を飛ばすことを検査する。
 func runEncodedPendingCopyDifferentGenerationSkips(t *testing.T, newFixture NewMediaFixture) {
 	f, id, profile, attempt := newEncodedPendingCopyFixture(t, newFixture)
 	ctx := t.Context()
