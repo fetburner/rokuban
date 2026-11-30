@@ -69,7 +69,18 @@ TS 計測記録は、原本ごとに TS 計測時のサイズを記録する。�
 
 worker の定期ジョブが、このコアデータを JSON で各ファイルシステム置き場の catalog 配下に書き出す。各 catalog は全録画を含み、メディア資産には物理コピーの `store` と任意の SHA-256 を記録する。日次で書き、世代を保持する。メディアが生き残る障害では、その置き場の catalog も一緒に生き残る。
 
-catalog は `media_asset_cuts` の keep 区間を含めない。
+catalog は `media_asset_cuts` の keep 区間を含めず、rescue もこの表を戻さない。keep 区間は現在のチャプターから作り直せない凍結値で、導出して戻すと、チャプターを編集した後のカット版に偽の区間を付けることになる。
+
+載せないと決めたのは、影響がデータの損失ではなく、DB を失って rescue した録画のうち、カット版を作っていたものに限られるためである。
+
+rescue 後のカット版は、この表に行が無いので、カットしていないエンコード結果として扱われる。次の挙動は、コードを読んだ範囲のもので、実行して確かめていない（未検証）。
+
+- 再生位置・シーク・フィルムストリップが、原本の時間軸のまま扱われる。
+- 「編集前の内容です」が出ないので、「作り直す」も出ない。
+- エンコード結果の表示に「カット版」のラベルが付かない。CM 入りのエンコード結果を外すと残りがカット版だけになる、という警告も出ない。
+- 原本が消えた録画では、サムネイルの選び直しが、原本の時間軸の位置をカット版のファイルに当てる。
+
+原本の削除判定は、エンコード結果がカット版かどうかを見ないので、この影響を受けない。カット版を外して、設定から作り直せるかは、確かめていない。
 
 rescue の対象 FS 置き場は `--store` で選ぶ。省略できるのは FS 置き場が 1 つの構成に限る。root の目印と選んだ置き場名が一致しないときは、何も書かずに止まる。catalog の各メディア資産には `store` が要り、1 件でも欠けた文書では何も書かずに止まる。物理コピーの置き場には、`--store` ではなく文書の `store` をそのまま書く。
 
@@ -88,6 +99,11 @@ rescue の対象 FS 置き場は `--store` で選ぶ。省略できるのは FS 
 - `--store` での置き場解決: `resolveCommandStore`、`TestResolveEnqueueJobScope`
 - 目印と違う名前では書く前に止まる: `TestRescueLatest_RefusesStoreNameThatDoesNotMatchMarker`
 - catalog の media asset に `store` が無い場合の拒否: `TestRescueFileRejectsMissingMediaAssetStoreBeforeRestore`
+- keep 区間を持たない catalog の文書の形: `catalogdoc.Document`
+- 行が無いエンコード結果をカット版でないものと読む API: `encodedAssets[].cut` と `cutStale`
+- 行の有無で読み分けるフロント: `playbackResumeSeconds`・`encodedAssetLabel`・`encodedRemovalPlan`
+- 行の有無で読み分けるサムネイルの入力選択: `preferredThumbnailSource`
+- カット版かどうかを見ない原本の削除判定: `until_encoded_deletable_originals`
 
 </details>
 
