@@ -243,21 +243,23 @@ VALUES (?, ?, ?, ?, 'active')`, assetID, storeName, relPath, generation))
 	}
 	f.ReadMediaAsset = func(t *testing.T, assetID int64) contracttest.MediaAssetSnapshot {
 		t.Helper()
-		snap := contracttest.MediaAssetSnapshot{CopyStates: map[string]string{}}
-		if err := db.QueryRow(`SELECT derived_generation FROM media_assets WHERE id = ?`, assetID).Scan(&snap.DerivedGeneration); err != nil {
+		snap := contracttest.MediaAssetSnapshot{CopyStates: map[string]string{}, CopyGenerations: map[string]int64{}}
+		if err := db.QueryRowContext(t.Context(), `SELECT derived_generation FROM media_assets WHERE id = ?`, assetID).Scan(&snap.DerivedGeneration); err != nil {
 			t.Fatalf("reading derived generation of asset %d: %v", assetID, err)
 		}
-		rows, err := db.Query(`SELECT rel_path, state FROM media_asset_copies WHERE media_asset_id = ? AND store = 'tokyo'`, assetID)
+		rows, err := db.QueryContext(t.Context(), `SELECT rel_path, state, generation FROM media_asset_copies WHERE media_asset_id = ? AND store = 'tokyo'`, assetID)
 		if err != nil {
 			t.Fatalf("reading copies of asset %d: %v", assetID, err)
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var relPath, state string
-			if err := rows.Scan(&relPath, &state); err != nil {
+			var generation int64
+			if err := rows.Scan(&relPath, &state, &generation); err != nil {
 				t.Fatalf("scanning copy of asset %d: %v", assetID, err)
 			}
 			snap.CopyStates[relPath] = state
+			snap.CopyGenerations[relPath] = generation
 			snap.TotalCopies++
 			if state == "active" {
 				snap.ActiveCopies++

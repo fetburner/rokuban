@@ -2,6 +2,7 @@ package contracttest
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ type StorageTransferFixture struct {
 	TrashRecording                 func(t *testing.T, recordingID int64)
 	NewAsset                       func(t *testing.T, recordingID int64, kind, sourceStore, pathPrefix string) (assetID, copyID int64)
 	AddCopy                        func(t *testing.T, assetID int64, storeName, relPath, state string, generation int64) int64
+	SetCopyRelPath                 func(t *testing.T, copyID int64, relPath string)
 	MarkCopyMissing                func(t *testing.T, copyID int64)
 	SeedTransferAttempts           func(t *testing.T, copyID int64, count int32, message string)
 }
@@ -61,6 +63,7 @@ func RunStorageTransfer(t *testing.T, newStore NewStorageTransferStore) {
 		{"RecordTransferBacklog_ConcurrentCallsSeeTheChangeOnce", runRecordTransferBacklog_ConcurrentCallsSeeTheChangeOnce},
 		{"CountMediaAssetTransferBacklogBySourceStoreMatchesCandidates", runCountMediaAssetTransferBacklogBySourceStoreMatchesCandidates},
 		{"StorageTransferDestination", runStorageTransferDestination},
+		{"TransferObjectKeyShape", runTransferObjectKeyShape},
 		{"StorageTransferPendingCopyObsolete", runStorageTransferPendingCopyObsolete},
 		{"TransferBandwidthLease", runTransferBandwidthLease},
 		{"TransferProgressRelease", runTransferProgressRelease},
@@ -73,6 +76,80 @@ func RunStorageTransfer(t *testing.T, newStore NewStorageTransferStore) {
 		{"ListOldRemoteDerivedCopies", runListOldRemoteDerivedCopies},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, newStore) })
+	}
+}
+
+func runTransferObjectKeyShape(t *testing.T, newStore NewStorageTransferStore) {
+	fsStores := []string{"edge", "backup", "archive"}
+	tests := []struct {
+		name   string
+		source string
+		prefix string
+		suffix string
+	}{
+		{name: "nested directory and extension", source: "shows/season/show.m2ts", prefix: "shows/season/", suffix: ".m2ts"},
+		{name: "no extension", source: "shows/season/show", prefix: "shows/season/"},
+		{name: "multiple dots", source: "shows.v1/encoded/show.cut.v2.mp4", prefix: "shows.v1/encoded/", suffix: ".mp4"},
+		{name: "dot in directory only", source: "shows.v1/season/show", prefix: "shows.v1/season/"},
+		{name: "no directory", source: "show.g8.mp4", suffix: ".mp4"},
+		{name: "trailing dot is not an extension", source: "shows/show.", prefix: "shows/"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStore(t)
+			media := f.WithPolicy("archive", transferOriginalRules, fsStores, "derived")
+			recordingID := f.NewRecording(t, "tiered", time.Time{})
+			assetID, sourceCopyID := f.NewAsset(t, recordingID, "encoded", "edge", "transfer-key")
+			f.SetCopyRelPath(t, sourceCopyID, tc.source)
+
+			transfer, ok, err := media.PrepareMediaAssetTransfer(t.Context(), assetID, "derived", fsStores, fsStores, fsStores, 10)
+			if err != nil || !ok {
+				t.Fatalf("PrepareMediaAssetTransfer = (%+v, %t, %v), want a pending transfer", transfer, ok, err)
+			}
+			if transfer.SourceCopyID != sourceCopyID || transfer.SourceRelPath != tc.source {
+				t.Fatalf("transfer source = copy %d at %q, want copy %d at %q", transfer.SourceCopyID, transfer.SourceRelPath, sourceCopyID, tc.source)
+			}
+			assertTransferObjectKeyShape(t, transfer.RelPath, tc.prefix, tc.suffix)
+			copy, found, err := media.GetMediaAssetCopyForDeletion(t.Context(), store.MediaAssetCopyDeleteCandidate{
+				CopyID: transfer.CopyID, MediaAssetID: assetID, Store: "derived",
+			})
+			if err != nil || !found || copy.State != "pending" || copy.RelPath != transfer.RelPath {
+				t.Fatalf("persisted pending copy = (%+v, %t, %v), want path %q", copy, found, err, transfer.RelPath)
+			}
+		})
+	}
+
+	t.Run("existing pending key is preserved", func(t *testing.T) {
+		f := newStore(t)
+		media := f.WithPolicy("archive", transferOriginalRules, fsStores, "derived")
+		recordingID := f.NewRecording(t, "tiered", time.Time{})
+		assetID, sourceCopyID := f.NewAsset(t, recordingID, "encoded", "edge", "legacy-key")
+		f.SetCopyRelPath(t, sourceCopyID, "shows/show.")
+		const existingPath = "shows/550e8400-e29b-41d4-a716-446655440000."
+		existingCopyID := f.AddCopy(t, assetID, "derived", existingPath, "pending", 0)
+
+		transfer, ok, err := media.PrepareMediaAssetTransfer(t.Context(), assetID, "derived", fsStores, fsStores, fsStores, 10)
+		if err != nil || !ok || transfer.CopyID != existingCopyID || transfer.RelPath != existingPath {
+			t.Fatalf("Prepare with an existing pending key = (%+v, %t, %v), want copy %d at %q", transfer, ok, err, existingCopyID, existingPath)
+		}
+		copy, found, err := media.GetMediaAssetCopyForDeletion(t.Context(), store.MediaAssetCopyDeleteCandidate{
+			CopyID: existingCopyID, MediaAssetID: assetID, Store: "derived",
+		})
+		if err != nil || !found || copy.State != "pending" || copy.RelPath != existingPath {
+			t.Fatalf("persisted legacy pending copy = (%+v, %t, %v), want path %q", copy, found, err, existingPath)
+		}
+	})
+}
+
+func assertTransferObjectKeyShape(t *testing.T, got, wantPrefix, wantSuffix string) {
+	t.Helper()
+	if !strings.HasPrefix(got, wantPrefix) || !strings.HasSuffix(got, wantSuffix) {
+		t.Fatalf("transfer key = %q, want prefix %q and suffix %q", got, wantPrefix, wantSuffix)
+	}
+	tokenText := strings.TrimSuffix(strings.TrimPrefix(got, wantPrefix), wantSuffix)
+	token, err := uuid.Parse(tokenText)
+	if err != nil || token.String() != tokenText {
+		t.Fatalf("transfer key token = %q (parse error %v), want canonical UUID between prefix and suffix", tokenText, err)
 	}
 }
 

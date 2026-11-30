@@ -100,7 +100,7 @@ type MediaFixture struct {
 	SetOrphanFirstSeenAgo func(t *testing.T, relPath string, ago time.Duration)
 	// SetMissingFirstSeenAgo は実体無し候補の first_seen を DB の now() から ago 前へずらす。
 	SetMissingFirstSeenAgo func(t *testing.T, copyID int64, ago time.Duration)
-	// ReadMediaAsset は論理資産と、fixture の置き場（"tokyo"）にあるそのコピーの状態を読む。
+	// ReadMediaAsset は論理資産と、fixture の置き場（"tokyo"）にあるそのコピーの状態と世代を読む。
 	// 契約の検査が結果を観測するためだけに使い、状態を書かない。
 	ReadMediaAsset func(t *testing.T, assetID int64) MediaAssetSnapshot
 	// AddActiveCopyAtGeneration は論理資産に、指定の世代で active なコピーを置き場 storeName に作る。
@@ -114,6 +114,8 @@ type MediaAssetSnapshot struct {
 	DerivedGeneration int64
 	// CopyStates は fixture の置き場のコピーの state を rel_path ごとに表す。
 	CopyStates map[string]string
+	// CopyGenerations は fixture の置き場のコピーの generation を rel_path ごとに表す。
+	CopyGenerations map[string]int64
 	// ActiveCopies は fixture の置き場で state が active のコピーの数。
 	ActiveCopies int
 	// TotalCopies は fixture の置き場のコピーの行数（削除済みを含む）。
@@ -202,6 +204,7 @@ func RunMediaPublish(t *testing.T, newFixture NewMediaFixture) {
 	})
 	t.Run("thumbnail and seek tile callback failures roll back assets", func(t *testing.T) { runDerivedPublicationRollback(t, newFixture) })
 	t.Run("in-place registration is idempotent and reuses its active path", func(t *testing.T) { runInPlacePublication(t, newFixture) })
+	t.Run("in-place registration derives both generations from the derived path", func(t *testing.T) { runInPlaceGenerationFromPath(t, newFixture) })
 	t.Run("in-place recordings take their series from the title on insert and update", func(t *testing.T) { runInPlaceSeries(t, newFixture) })
 	t.Run("in-place registration rejects assets of different recordings", func(t *testing.T) { runInPlaceRecordingConflict(t, newFixture) })
 	t.Run("in-place registration rejects a tombstoned path until it is renamed", func(t *testing.T) { runInPlaceTombstone(t, newFixture) })
@@ -440,6 +443,45 @@ func runInPlacePublication(t *testing.T, newFixture NewMediaFixture) {
 	}
 	if got.RecordingID != liveRecording || len(got.AssetIDs) != 1 || got.AssetIDs[0] != liveAsset {
 		t.Fatalf("in-place result = %+v, want active row recording %d/asset %d", got, liveRecording, liveAsset)
+	}
+}
+
+func runInPlaceGenerationFromPath(t *testing.T, newFixture NewMediaFixture) {
+	tests := []struct {
+		name    string
+		relPath string
+		want    int64
+	}{
+		{name: "g generation", relPath: "encoded/show.g1.mp4", want: 1},
+		{name: "u generation", relPath: "encoded/show.u3.mp4", want: 3},
+		{name: "int8 maximum", relPath: "encoded/show.g9223372036854775807.mp4", want: 9223372036854775807},
+		{name: "int8 overflow", relPath: "encoded/show.g9223372036854775808.mp4", want: 0},
+		{name: "no extension", relPath: "encoded/show.g7", want: 0},
+		{name: "empty extension", relPath: "encoded/show.g7.", want: 0},
+		{name: "zero generation", relPath: "encoded/show.g0.mp4", want: 0},
+		{name: "leading zero", relPath: "encoded/show.g01.mp4", want: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			profile := "h264"
+			input := f.NewInPlaceInput(t, tc.relPath)
+			input.Assets = []store.InPlaceAsset{{
+				Kind: store.AssetKindEncoded, Profile: &profile, RelPath: tc.relPath, SizeBytes: 1,
+			}}
+			result, err := f.Publisher.RegisterInPlace(t.Context(), input)
+			if err != nil {
+				t.Fatalf("RegisterInPlace(%q): %v", tc.relPath, err)
+			}
+			if len(result.AssetIDs) != 1 {
+				t.Fatalf("asset IDs = %v, want one derived asset", result.AssetIDs)
+			}
+			snapshot := f.ReadMediaAsset(t, result.AssetIDs[0])
+			copyGeneration, ok := snapshot.CopyGenerations[tc.relPath]
+			if !ok || snapshot.CopyStates[tc.relPath] != "active" || snapshot.DerivedGeneration != tc.want || copyGeneration != tc.want {
+				t.Fatalf("logical/copy generations and state for %q = %d/%d/%q (copy found=%t), want %d/%d/active", tc.relPath, snapshot.DerivedGeneration, copyGeneration, snapshot.CopyStates[tc.relPath], ok, tc.want, tc.want)
+			}
+		})
 	}
 }
 
