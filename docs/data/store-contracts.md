@@ -292,7 +292,7 @@ streamer のハンドラは `MediaServing` を受け取る。worker のジョブ
 
 ingest の転送前確認は `IngestPrecheck` に分ける。転送前確認が 'deleting' の行も衝突に数えるのは、`state = 'active'` に絞ると、'deleting' の行が使っている `rel_path` を ingest が上書きするためである。その結果、「DB は active、実体は別番組」の状態が再び生まれる。転送前に衝突を見落としても、`CommitOriginal` が `ErrConflict` で拒む。
 
-起動時の検査は 2 つある。1 つは profile の意味の検査で、api ロールと worker ロールの両方が走らせる。もう 1 つは `rel_path` の名前空間の検査で、worker ロールだけが走らせる。違反を見つけたら起動を拒む。検査の対象は [`storage.stores` の FS 置き場](../configuration/keys.md#置き場の規則)の原本と encoded である。
+起動時の検査は 2 つある。1 つは profile の意味の検査で、api ロールと worker ロールの両方が走らせる。もう 1 つは `rel_path` の名前空間の検査で、worker ロールだけが走らせる。違反を見つけたら起動を拒む。profile の意味の検査は置き場を問わず読む（読む範囲は [cut.md](../configuration/cut.md) §同じ名前で意味を変えない）。名前空間の検査の対象は [`storage.stores` の FS 置き場](../configuration/keys.md#置き場の規則)の原本と encoded である。
 
 孤児の判定に使う既知パスの一覧から、接頭辞・予約名前空間・削除途中のコピーを外すと、次の失敗が起きる。接頭辞を落とすと全ての原本が孤児候補になる。`thumbnails/` を除くとサムネイルが孤児として記録される。削除途中のファイルを外すと、削除エンジンが消している途中のファイルが孤児候補になる。
 

@@ -529,6 +529,35 @@ func TestServerCmd_RejectsEncodeProfileWithChangedMeaning(t *testing.T) {
 	}
 }
 
+// 転送の後で転送元が配置の削除で消えた状態（同じ世代の UUID 名の active と、転送元の
+// tombstone）でも、設定を変えなければ起動し、cut を反転させると拒む。
+func TestServerCmd_AcceptsCutProfileAfterTransferSourceDeleted(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	seedCutEncodedAsset(t, pool)
+	testutil.MustExec(t, pool, "deleting the transfer source", `
+UPDATE media_asset_copies SET state = 'deleted', deleted_at = now() WHERE rel_path LIKE '%_cutp.g1.mp4'`)
+	// 転送先は転送元とは別の置き場に作る。起動時の検査が置き場で絞った読み手を渡されると、
+	// この UUID 名のコピーを見落とすので、このテストはそれを拒む。
+	testutil.MustExec(t, pool, "adding the transferred copy under a UUID name in another store", `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
+SELECT media_asset_id, 'elsewhere', 'sites/home/550e8400-e29b-41d4-a716-446655440000.mp4', generation, 'active'
+FROM media_asset_copies WHERE rel_path LIKE '%_cutp.g1.mp4'`)
+
+	flipped, _ := writeCutProfileConfig(t, false)
+	runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err := runServerCmdWithContext(t, runCtx, flipped, "--roles", "worker", "--sites=", "--queues=encode")
+	cancel()
+	if err == nil || !strings.Contains(err.Error(), "validating encode profile meaning") {
+		t.Errorf("worker with cut flipped after the transfer: err = %v, want the encode profile meaning error", err)
+	}
+
+	kept, _ := writeCutProfileConfig(t, true)
+	if _, err := runServerCmdBounded(t, 10*time.Second, kept,
+		"--roles", "worker", "--sites=", "--queues=encode", "--once", "--once-idle-timeout=100ms"); err != nil {
+		t.Fatalf("encode worker with the matching cut profile after the transfer: %v", err)
+	}
+}
+
 // **検査は待ち受けより前に走る。** 後ろに置くと、検査が終わるまでの間に api が
 // 要求を受け付け、食い違った設定で作り直し要求の行を書ける。
 //

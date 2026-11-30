@@ -2,6 +2,7 @@ package encode
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"path"
 	"strings"
@@ -10,9 +11,69 @@ import (
 	"github.com/fetburner/rokuban/internal/config"
 	"github.com/fetburner/rokuban/internal/contentpath"
 	"github.com/fetburner/rokuban/internal/db/dbtest"
+	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/store/pgstore"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
+
+// TestCheckEncodeProfileMeaningAfterTransfer は、cut: true のプロファイルの encoded を
+// 別の置き場へ転送した後も、設定を変えていなければ起動の検査が通ることを固定する。
+// 転送先のパスは UUID 名で、印（`.g{n}`）を運ばない。転送元が配置の削除で消えた後も、
+// 同じ世代の tombstone の印から意味を読むことを、食い違う設定で確かめる。
+func TestCheckEncodeProfileMeaningAfterTransfer(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SetupDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	recID := dbtest.Recording(t, pool)
+	const orig = "sites/default/20240101/120000_title_1024.m2ts"
+	const profile = "cutxfer"
+	const source, archive = pgstoretest.TestStore, "archive"
+	assetID := seedEncodedAsset(t, pool, recID, profile, mustEncodedRelPath(t, orig, profile, "mp4", 1, true))
+
+	stores := []string{source, archive}
+	media := pgstore.NewMediaUnboundWithPolicy(pool, store.NewStoragePolicy(nil, stores, archive))
+	transfer, ok, err := media.PrepareMediaAssetTransfer(ctx, assetID, archive, stores, stores, stores, store.MediaAssetTransferAttemptLimit)
+	testutil.RequireNoError(t, err, "PrepareMediaAssetTransfer")
+	if !ok {
+		t.Fatal("PrepareMediaAssetTransfer found no transfer candidate")
+	}
+	sum := sha256.Sum256([]byte("transferred encoded bytes"))
+	active, outcome, err := media.CompleteMediaAssetTransfer(ctx, transfer, archive, sum[:])
+	testutil.RequireNoError(t, err, "CompleteMediaAssetTransfer")
+	if !active {
+		t.Fatalf("CompleteMediaAssetTransfer outcome = %q, want the destination active", outcome)
+	}
+
+	check := func(cfg config.EncodeConfig) error {
+		return CheckEncodeProfileMeaning(ctx, pgstore.NewMediaUnbound(pool), cfg)
+	}
+	if err := check(meaningCfg(profile, true, "mp4")); err != nil {
+		t.Fatalf("after transfer, unchanged cut profile: unexpected error: %v", err)
+	}
+
+	testutil.MustExec(t, pool, "deleting the transfer source", `UPDATE media_asset_copies SET state = 'deleted', deleted_at = now()
+WHERE media_asset_id = $1 AND store = $2`, assetID, source)
+	if err := check(meaningCfg(profile, true, "mp4")); err != nil {
+		t.Fatalf("after the transfer source is deleted, unchanged profile: unexpected error: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		cfg     config.EncodeConfig
+		wantErr string
+	}{
+		{"cut flipped after the source is deleted", meaningCfg(profile, false, "mp4"), "cut=false"},
+		{"container changed after the source is deleted", meaningCfg(profile, true, "mkv"), "container"},
+	} {
+		err := check(tc.cfg)
+		if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("%s: error = %v, want it to contain %q", tc.name, err, tc.wantErr)
+		}
+	}
+}
 
 func meaningCfg(name string, cut bool, container string) config.EncodeConfig {
 	return config.EncodeConfig{Profiles: []config.EncodeProfile{{Name: name, Cut: cut, Container: container}}}

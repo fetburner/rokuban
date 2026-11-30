@@ -27,9 +27,13 @@
 変えてはならない属性は、次の 2 つを両方満たすものである。
 
 1. 成果物の意味に効く。`cut` はカット版かどうかを、`container` はファイルの形式を決める。
-2. 既存の資産か作り直し要求の行から、過去の値を読める。active な encoded の相対パスから、`cut` は profile 境界の `.g{n}` / `.u{n}` を、`container` は拡張子を読む。世代列は削除後も増えるので cut 判定には使わない。作り直し要求の行は、押した時点でカット版だった証拠になる。この行からは `container` を読めないので比べない。
+2. 既存の資産か作り直し要求の行から、過去の値を読める。encoded の相対パスから、`cut` は profile 境界の `.g{n}` / `.u{n}` を、`container` は拡張子を読む。証拠は、現行世代の active なコピーを持つ encoded の、現行世代の pending 以外の全コピーである（削除されて tombstone になったものを含む）。世代列は削除後も増えるので cut 判定には使わない。作り直し要求の行は、押した時点でカット版だった証拠になる。この行からは `container` を読めないので比べない。
+
+転送先のコピーの相対パスは `.g{n}` / `.u{n}` を運ばない（キーの形は [storage/transfer.md](../storage/transfer.md)）。この相対パスから `cut` は読めないので、`cut` は比べず、`container` だけを比べる。その資産の `cut` の証拠は、同じ世代の転送元の tombstone の相対パスが運ぶ。
 
 `media_asset_cuts` の行は証拠にしない。catalog の rescue は encoded を戻すが、この行は戻さない。`.g{n}` / `.u{n}` は過去の profile がカット版だったかどうかを識別するために使い、keep 区間を復元するものではない。
+
+未解決: FS から FS へ派生物を移した後で、移行先の catalog から rescue すると、転送元の tombstone が無いので、その名前の `cut` の証拠は残らない。catalog は置き場のコピー行しか書き出さないためである。S3 宛ての転送では、FS 側の catalog に転送元の tombstone が載るので、この穴は無い。
 
 次の属性は 2 を満たさないので含めない。
 
@@ -38,9 +42,9 @@
 
 <details><summary>根拠</summary>
 
-- 意味の検査: `worker.CheckEncodeProfileMeaning`（呼び出しは `runServer`）
-- 過去の意味を引くクエリ: `ListEncodedMeaningEvidence`
-- cut の意味の読み手: profile 境界付きの `worker.cutGeneration`（`derived_generation` は次の世代の採番だけに使う）
+- 意味の検査: `encode.CheckEncodeProfileMeaning`（呼び出しは `runServer`）
+- 過去の意味を引くクエリ: `ListEncodedMeaningEvidence`。同じ世代の tombstone を読むので、コピー行を DELETE する経路を足すときは、この読み手を確かめる
+- cut の意味の読み手: profile 境界付きの `encode.profileCutOf`（`derived_generation` は次の世代の採番だけに使う）
 - 名前の検査: `config.ValidateEncodeProfileName`（書き手 `EncodedRelPath` も同じ関数で検査する）
 
 </details>
@@ -93,9 +97,13 @@ api は自分の設定でカット版かを判定し、作り直し要求を書�
 
 出口は、名前を改名するか、設定から消すかである。どちらでも、旧名で凍結した録画のうち旧名の encoded がまだ無いものは、満たせなくなる（`rokuban_encode_reconcile_unsatisfiable` に出る）。その `until_encoded` の原本は消えずに残る。
 
+転送の後で cut を反転させた名前も、同じ扱いになる。転送先の UUID 名は `cut` を運ばないが、転送元の tombstone が証拠として残るので、その名前は反転した設定で拒まれる。転送の後に cut を反転させた環境の出口も、改名である。
+
 <details><summary>根拠</summary>
 
 - 要求行だけが残る名前を `cut: false` で拒むこと: `TestCheckEncodeProfileMeaning/request_only,_cut_flipped`
+- 転送の後も設定を変えなければ起動すること: `TestServerCmd_AcceptsCutProfileAfterTransferSourceDeleted`
+- 転送元が消えた後も cut の反転を拒むこと: `TestCheckEncodeProfileMeaningAfterTransfer`
 
 </details>
 

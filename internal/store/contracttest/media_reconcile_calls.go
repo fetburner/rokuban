@@ -16,7 +16,7 @@ func runMediaReconcileCalls(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("unsatisfiable profiles count recordings whose desired profile is not known", func(t *testing.T) {
 		runUnsatisfiableProfiles(t, newFixture(t))
 	})
-	t.Run("encoded meaning evidence lists active encoded paths and rebuild requests", func(t *testing.T) {
+	t.Run("encoded meaning evidence reads current-generation copies including tombstones, and rebuild requests", func(t *testing.T) {
 		runEncodedMeaningEvidence(t, newFixture(t))
 	})
 	t.Run("derived generation is the highest used copy generation, including reclaimed copies", func(t *testing.T) {
@@ -47,11 +47,32 @@ func runEncodedMeaningEvidence(t *testing.T, f MediaFixture) {
 	f.NewAsset(t, id, "encoded", &mobile, path, "active")
 	f.NewAsset(t, id, "original", nil, "originals/evidence.ts", "active")
 	f.SetEncodedAssetRebuildRequest(t, id, "cut", []chapters.Range{{StartMs: 0, EndMs: 1000}})
+
+	// 転送先（派生の置き場の active）の UUID 名のコピーは、同じ世代の転送元の tombstone と
+	// 並んで証拠になる。別の世代の tombstone と、active の無い資産は証拠にしない。
+	moved := "moved"
+	movedID := f.NewAsset(t, id, "encoded", &moved, "0f6a2c1e-moved.mp4", "active")
+	f.AddTombstoneCopy(t, movedID, "osaka", "encoded/show_moved.g1.mp4", 0)
+	// 現行世代の pending のコピーは、別の置き場に作られた転送の途中の値なので証拠にしない。
+	pendingID := f.AddActiveCopyAtGeneration(t, movedID, "kyoto", "sites/home/pending-kyoto.mp4", 0)
+	f.SetCopyState(t, pendingID, "pending")
+	oldGen := "oldgen"
+	oldGenID := f.NewAsset(t, id, "encoded", &oldGen, "encoded/oldgen-cur.mp4", "active")
+	f.AddTombstoneCopy(t, oldGenID, "tokyo", "encoded/oldgen-old.mkv", 3)
+	gone := "gone"
+	f.NewAsset(t, id, "encoded", &gone, "encoded/gone.mp4", "deleted")
+
 	got, err := f.Reconcile.ListEncodedMeaningEvidence(ctx)
 	if err != nil {
 		t.Fatalf("ListEncodedMeaningEvidence: %v", err)
 	}
-	want := []store.EncodedMeaningEvidence{{Profile: "cut", RelPath: ""}, {Profile: "mobile", RelPath: path}}
+	want := []store.EncodedMeaningEvidence{
+		{Profile: "cut", RelPath: ""},
+		{Profile: "mobile", RelPath: path},
+		{Profile: "moved", RelPath: "0f6a2c1e-moved.mp4"},
+		{Profile: "moved", RelPath: "encoded/show_moved.g1.mp4"},
+		{Profile: "oldgen", RelPath: "encoded/oldgen-cur.mp4"},
+	}
 	if !sameMeaningEvidence(got, want) {
 		t.Fatalf("ListEncodedMeaningEvidence = %+v, want %+v", got, want)
 	}

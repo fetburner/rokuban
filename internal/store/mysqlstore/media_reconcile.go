@@ -211,15 +211,22 @@ func scanProfileCounts(rows *sql.Rows, what string) ([]store.EncodeProfileCount,
 }
 
 // ListEncodedMeaningEvidence は、プロファイル名が過去に持った「成果物の意味」の証拠を返す。
-// active な encoded の rel_path と、作り直し要求の行（rel_path は空）から集める。
+// 現行世代の active なコピーを持つ encoded の、現行世代の pending 以外の全コピーの
+// rel_path と、作り直し要求の行（rel_path は空）から集める。PostgreSQL の同名クエリ
+// （encode_profile_meaning.sql）と同じ意味にする。
 func (s *Media) ListEncodedMeaningEvidence(ctx context.Context) ([]store.EncodedMeaningEvidence, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT DISTINCT a.profile, copy.rel_path
 FROM media_assets a
-JOIN media_asset_copies copy ON copy.media_asset_id = a.id
+JOIN media_asset_copies copy
+  ON copy.media_asset_id = a.id
+ AND copy.generation = a.derived_generation
+ AND copy.state <> 'pending'
 WHERE a.kind = 'encoded'
-  AND copy.state = 'active' AND copy.generation = a.derived_generation
-  AND (? IS NULL OR copy.store = ?)
+  AND EXISTS (
+      SELECT 1 FROM media_asset_copies act
+      WHERE act.media_asset_id = a.id AND act.state = 'active' AND act.generation = a.derived_generation
+        AND (? IS NULL OR act.store = ?))
 UNION ALL
 SELECT q.profile, ''
 FROM encoded_asset_rebuild_requests q`, nullableString(s.derivedStoreName()), s.derivedStoreName())
