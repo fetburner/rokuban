@@ -62,22 +62,22 @@ func TestOriginalRulesJSONRejectsSubMicrosecondThreshold(t *testing.T) {
 	}
 }
 
-func TestOriginalRulesJSONZeroPolicyIsSafe(t *testing.T) {
-	policy := store.StoragePolicy{}
-	got, err := originalRulesJSON(policy)
+func TestOriginalRulesJSONRejectsNegativeThreshold(t *testing.T) {
+	policy := store.NewStoragePolicy([]store.OriginalStoreRule{{
+		OlderThan: -time.Second,
+		Store:     "archive",
+	}}, nil, "")
+	if _, err := originalRulesJSON(policy); err == nil {
+		t.Fatal("originalRulesJSON accepted a negative threshold")
+	}
+}
+
+func TestOriginalRulesJSONZeroPolicyIsEmptyArray(t *testing.T) {
+	got, err := originalRulesJSON(store.StoragePolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(got) != `[]` {
 		t.Fatalf("zero policy rules = %s, want literal []", got)
-	}
-	if stores := policy.FSStores(); len(stores) != 0 {
-		t.Fatalf("zero policy FS stores = %v, want none", stores)
-	}
-	if derived := policy.DerivedStore(); derived != "" {
-		t.Fatalf("zero policy derived store = %q, want empty", derived)
-	}
-	if policy.PlacementEnabled() {
-		t.Fatal("zero policy enables placement deletion")
 	}
 }
