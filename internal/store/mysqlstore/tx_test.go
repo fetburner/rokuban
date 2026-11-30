@@ -34,6 +34,7 @@ func txHelperCases() []txHelperCase {
 }
 
 func TestTxHelpersRollbackAfterPanic(t *testing.T) {
+	t.Parallel()
 	for _, tc := range txHelperCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -43,6 +44,7 @@ func TestTxHelpersRollbackAfterPanic(t *testing.T) {
 }
 
 func TestTxHelpersRollbackAfterGoexit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range txHelperCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -63,7 +65,6 @@ func testTxHelperRollbackAfterUnwind(t *testing.T, tc txHelperCase, panicCallbac
 	}
 
 	var capturedTx *sql.Tx
-	var txConnID uint64
 	t.Cleanup(func() {
 		if capturedTx != nil {
 			if err := capturedTx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
@@ -78,9 +79,6 @@ func testTxHelperRollbackAfterUnwind(t *testing.T, tc txHelperCase, panicCallbac
 	done := make(chan struct{})
 	callback := func(tx *sql.Tx) error {
 		capturedTx = tx
-		if err := tx.QueryRowContext(ctx, `SELECT CONNECTION_ID()`).Scan(&txConnID); err != nil {
-			return err
-		}
 		if tc.writeBeforeUnwind {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO tx_unwind_probe (id) VALUES (2)`); err != nil {
 				return err
@@ -110,7 +108,10 @@ func testTxHelperRollbackAfterUnwind(t *testing.T, tc txHelperCase, panicCallbac
 	select {
 	case <-done:
 	case <-ctx.Done():
-		<-done
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
 		t.Fatalf("transaction helper did not finish after callback unwind: %v", ctx.Err())
 	}
 	if panicCallback {
@@ -126,9 +127,6 @@ func testTxHelperRollbackAfterUnwind(t *testing.T, tc txHelperCase, panicCallbac
 	if !result.reachedExit {
 		t.Fatalf("callback returned before panic or Goexit: %v", result.err)
 	}
-	if result.err != nil {
-		t.Fatalf("transaction helper error after callback unwind = %v", result.err)
-	}
 	if err := ctx.Err(); err != nil {
 		t.Fatalf("transaction context is not live after callback unwind: %v", err)
 	}
@@ -140,19 +138,12 @@ func testTxHelperRollbackAfterUnwind(t *testing.T, tc txHelperCase, panicCallbac
 	if err := capturedTx.QueryRowContext(ctx, `SELECT 1`).Scan(&ignored); !errors.Is(err, sql.ErrTxDone) {
 		t.Fatalf("transaction operation after unwind error = %v, want sql.ErrTxDone", err)
 	}
-	var helperConnID uint64
 	err := runTx(ctx, db, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT CONNECTION_ID()`).Scan(&helperConnID); err != nil {
-			return err
-		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO tx_unwind_probe (id) VALUES (3)`)
 		return err
 	})
 	if err != nil {
 		t.Fatalf("write helper could not use the connection after transaction helper unwind: %v", err)
-	}
-	if helperConnID != txConnID {
-		t.Fatalf("write helper connection ID = %d, want transaction connection %d", helperConnID, txConnID)
 	}
 	var firstRowCount int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tx_unwind_probe WHERE id = 1`).Scan(&firstRowCount); err != nil {

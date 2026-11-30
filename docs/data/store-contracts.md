@@ -52,7 +52,7 @@ River の `InsertTx` のように同じ tx でジョブを投入すると、DB �
 
 文が失敗したら、tx をロールバックしてからエラーを返す。MySQL は文が失敗した後も tx が続くので、ロールバックせずに返すと途中までの書き込みが commit されうる。
 
-MySQL の書き込みやスナップショット読み取りで、コールバックが `panic` や `runtime.Goexit` で中断した場合も tx をロールバックする。
+MySQL の書き込み用とスナップショット読み取り用の tx ヘルパーは、コールバックが `panic` や `runtime.Goexit` で中断した場合も tx をロールバックする。コールバックがエラーを返したときだけロールバックすると、中断した tx は ctx が終わるまで接続を占有する。
 
 一意違反・排他制約違反は `ErrConflict`、対象が無いときは `ErrNotFound` に写す。DB 固有のエラーコードや `pgx.ErrNoRows` を呼び出し側へ漏らすと、別の実装が同じ契約を満たせなくなる。
 
@@ -60,7 +60,7 @@ MySQL の `RETURNING` は使わず、書き込み後に同じ tx で必要な値
 
 <details><summary>根拠</summary>
 
-- 両ヘルパーのロールバックは `TestTxHelpersRollbackAfterPanic` と `TestTxHelpersRollbackAfterGoexit` で検査する。
+- `runTx` と `runSnapshotTx` のロールバックは `TestTxHelpersRollbackAfterPanic` と `TestTxHelpersRollbackAfterGoexit` で検査する。ctx が終わると tx がロールバックされるのは、`database/sql` の `DB.BeginTx` のドキュメントによる。
 
 </details>
 
