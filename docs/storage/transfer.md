@@ -152,49 +152,49 @@ deleted への確定は、コピー自身の置き場の行をロックして行
 
 ### 実装境界
 
-再開と原本照合は、同じ pending copy の進捗行を共有する。責務と状態の所有者を表に示す。
+転送の責務は別のコンポーネントに分けず、今の境界を保つ。どの責務も pending のコピーの進捗の行（lease・世代・保存した長さ）を共有し、いつ保存し、snooze し、失敗として数えるかは worker が決める。送信のループや原本照合の読み取りだけを切り出しても、これらの判断は呼び出し側に残り、契約が増えるだけである。
 
-| 責務 | 永続状態 | 依存境界 | 共有不変条件 | 根拠 |
+| 責務 | 永続状態 | 依存境界 | 共有する不変条件 | 根拠 |
 |---|---|---|---|---|
-| 選択・予約 | asset 世代、pending copy | reconcile、store の `PrepareMediaAssetTransfer` | 現行配置で再判定 | A |
-| 公開 | asset / copy 世代、状態、サイズ、SHA-256 | 両 store の完了 transaction | 世代・配置・サイズ・digest を再判定 | B |
-| 進捗 lease | owner UUID、`WriterGeneration`、handoff | 両 store、共有 planner | clean handoff のみ再開。checkpoint 更新は owner と世代で fence | C |
-| 原本の再開 | temp、offset、hash state | worker、FS、進捗 store API | fsync 後に checkpoint を保存 | D |
-| 派生物の再開 | offset、hash state、upload state | worker、`RangeReader`、`Resumable` | 宣言サイズと digest を検査して完了 | E |
-| SHA-256 測定 | offset、hash state、asset の SHA-256 | worker、`RecordObservedMediaAssetSHA256` | 未知値に現行 asset 世代の観測だけを書き込む | F |
-| 原本の不一致照合 | offset、hash state、`verifying_source` | worker、source reader、進捗 store API | clean handoff は再開。原本を保持し、不一致は照合後に一度記録 | G |
-| 所有・回収 | owned key、abandoned upload | worker、delete reconcile、置き場 API | pending 回収の原本は temp と同 inode。派生は owned key のみ。配置再判定で最後の desired copy を保持。upload は gone まで | H |
+| 選択・予約 | 論理資産の世代、pending のコピー | reconcile、両 DB の store | desired でない置き場への予約を拒む | A |
+| 公開 | 論理資産とコピーの世代、状態、サイズ、SHA-256 | 両 DB の完了 transaction | 世代・配置・サイズ・SHA-256 を判定し直す | B |
+| 進捗の lease | lease の持ち主、進捗の行の世代、引き継ぎの状態 | 両 DB の store、両 DB 共通の lease 判定 | きれいな引き継ぎだけ再開する。保存は持ち主と世代が合うときだけ通す | C |
+| 原本の再開 | 保存した長さ、SHA-256 の途中状態、temp | worker、FS 置き場、進捗の store | 保存は fsync の後だけ | D |
+| 派生物の再開 | 保存した長さ、送信状態 | worker、範囲読みの転送元、再開できる宛先 | 宣言サイズと SHA-256 を検査して完了 | E |
+| SHA-256 の測定 | 保存した長さ、SHA-256 の途中状態、論理資産の SHA-256 | worker、両 DB の store | SHA-256 が未知で世代が同じ論理資産にだけ書く | F |
+| 原本の不一致の照合 | 保存した長さ、SHA-256 の途中状態、照合中の印 | worker、転送元の読み、進捗の store | 原本は残し、失敗は照合後に数える | G |
+| 宛先の回収 | 所有記録のあるキー、temp | worker、削除 reconcile、置き場の API | 自分が作った宛先だけを消す | H |
+| 送信状態の掃除 | 掃除待ちの送信状態 | worker、置き場の破棄 API | gone と答えるまで記録を残す | I |
+| 外れた配置の削除 | コピーの状態と作成時刻 | 削除 reconcile | desired に実体ありのコピーがあるときだけ消す | J |
 
-`derived_generation` は論理資産の世代である。`WriterGeneration` は進捗行の書き手世代である。owner UUID は lease の持ち主を識別する。`CompleteMediaAssetTransfer` は owner と `WriterGeneration` を受け取らない。進捗 lease による完了 fence ではない。完了 transaction は現在の asset / copy 世代、配置、サイズ、digest を再判定してから active 化する。
-
-`objstore.Resumable.ContinueUpload(ctx, state, src)` は `(newState, offset, error)` を返す。offset は置き場に残ったバイト数である。worker は保存済み offset から source reader を開き、戻った state と offset を checkpoint に使う。error に応じて snooze や失敗記録も選ぶ。slice 切れで保存した offset が宣言サイズと同じ場合も、次の試行は source の余分なバイトを検査する。この経路には ContinueUpload の契約と worker の両方が関わる。byte loop の移動だけでは checkpoint の所有者は変わらない。
-
-原本照合には既に `hashSourceFrom` がある。別 component に移すなら slice context、source opener、offset、size、hash state を入力にする。出力には読んだ長さ、hash state、digest、pause / complete の区別が要る。呼び出し側には `verifying_source`、lease、checkpoint、照合後の失敗計数が残る。helper を移すだけでは連携する状態変更は減らず、新しい契約だけが増える。このため、責務を別 component に分割せず現行境界を保つ。
+論理資産の世代と、進捗の行の世代（試行の世代）と、lease の持ち主は別物である。公開の transaction は lease を見ず、その中で論理資産とコピーの世代・配置・サイズ・SHA-256 を判定し直してから active にする。lease が守るのは途中経過の保存だけである。
 
 <details><summary>根拠</summary>
 
-- A: 候補選択と宛先予約: `TestStorageTransferStoreContract/StorageTransferDestination`
-- B: 配置再判定: `TransferCompletionRejectsChangedDesiredStore`
-- B: asset 世代とサイズ再判定: `TransferCompletionRejectsChangedAssetGeneration`、`TransferCompletionRejectsChangedAssetSize`
-- B: copy 世代再判定: `TransferCompletionRejectsChangedCopyGeneration`
-- B: digest mismatch の拒否: `TestCompleteMediaAssetTransferRejectsChangedSHA`
-- C: shared lease planner: `TestPlanTransferProgressLease`
-- C: 古い owner / 世代の checkpoint 拒否: `TransferProgressZombieSaveIsRejected`
-- C: owner の期限切れ後の checkpoint 拒否: `TransferProgressSaveAfterOwnLeaseExpiryIsRejected`
-- D: FS temp の clean resume: `TestStorageTransferWorkerResumesSavedProgressWithoutReadingSourcePrefix`
-- D: temp 長さ不一致からの再開: `TestStorageTransferWorkerRestartsWhenSavedTempLengthDiffers`
-- E: upload の slice 再開: `TestStorageTransferWorkerResumesDerivedUploadAcrossSlices`
-- E: 保存済みサイズ境界での余剰バイト検査: `checkResumableSourceLengthAtSavedSize`
-- E: サイズ不一致を slice 後に記録: `TestStorageTransferWorkerRestartsAfterSourceLengthMismatch`
-- F: 未知 SHA の測定: `TestStorageTransferWorkerMeasuresUnknownSourceAcrossSlicesBeforeAdopting`
-- F: 現行世代だけへの SHA 記録: `RecordObservedMediaAssetSHA256WritesOnlyUnknownCurrentGeneration`
-- G: clean handoff 後の原本照合: `TestStorageTransferWorkerResumesSourceVerificationAfterHandoff`
-- G: 照合後の一度だけの失敗計数: `TestStorageTransferWorkerVerifiesMismatchAcrossSlicesBeforeCountingFailure`
-- G: 原本を残して分類する完了処理: `finishSourceVerification`
-- H: pending 回収で事前の物理キーを保持: `TestDeleteReconcilePreservesPreexistingDestinationAfterPendingTransferReclaim`
-- H: 自分の temp だけを片付け、他の書き手の宛先を保つ: `TestStorageTransferWorkerCopiesAndAdopts`
-- H: desired copy が無ければ候補を prunable にしない: `TestMediaAssetCopyPrunable/no_desired_copy_is_not_prunable`
-- H: abandoned upload を gone まで保持: `TestStorageTransferWorkerKeepsAbandonedUploadUntilStoreReportsGone`
+- A: 予約時に desired でない置き場への予約を拒む: `TestStorageTransferStoreContract/TransferCompletionAndOwnership`
+- A: 候補の列挙: `TestStorageTransferStoreContract/StorageTransferDestination`
+- B: 配置の再判定: `TestStorageTransferStoreContract/TransferCompletionRejectsChangedDesiredStore`
+- B: 論理資産の世代の再判定: `TestStorageTransferStoreContract/TransferCompletionRejectsChangedAssetGeneration`
+- B: 論理資産のサイズの再判定: `TestStorageTransferStoreContract/TransferCompletionRejectsChangedAssetSize`
+- B: コピーの世代の再判定: `TestStorageTransferStoreContract/TransferCompletionRejectsChangedCopyGeneration`
+- B: SHA-256 の不一致を両 DB で拒む: `TestStorageTransferStoreContract/TransferCompletionAndOwnership`（sha_mismatch）
+- B: 記録済みの SHA-256 との不一致を PostgreSQL で拒む: `TestCompleteMediaAssetTransferRejectsChangedSHA`
+- C: 両 DB 共通の lease 判定: `TestPlanTransferProgressLease`
+- C: 古い持ち主・世代の保存と、持ち主の期限切れ後の保存の拒否: 下の「不要になったコピーの回収」の根拠にある
+- D: 保存された位置からの続き: 下の「不要になったコピーの回収」の根拠にある
+- D: 長さの合わない引き継ぎは失敗として 1 回数え、次の試行は世代を上げて取り直す: 下の「不要になったコピーの回収」の根拠にある
+- E: slice をまたいで送り、完了する: `TestStorageTransferWorkerResumesDerivedUploadAcrossSlices`
+- E: 保存したサイズで余剰バイトを検査: `TestStoreContract` のサブテスト「resumable upload checks source length from saved size」（fsstore・s3store）
+- E: サイズ不一致は slice の後に記録: `TestStorageTransferWorkerRestartsAfterSourceLengthMismatch`
+- F: 未知の SHA-256 を slice ごとに測る: `TestStorageTransferWorkerMeasuresUnknownSourceAcrossSlicesBeforeAdopting`
+- F: 未知で世代が同じ論理資産にだけ書く: `TestStorageTransferStoreContract/RecordObservedMediaAssetSHA256WritesOnlyUnknownCurrentGeneration`
+- G: きれいな引き継ぎの後、照合を保存した位置から再開する: `TestStorageTransferWorkerResumesSourceVerificationAfterHandoff`
+- G: 失敗は照合の後に 1 回だけ数え、宛先の破損と転送元の不一致を分類する: `TestStorageTransferWorkerVerifiesMismatchAcrossSlicesBeforeCountingFailure`
+- G: 転送元の不一致では原本を消さない: `TestStorageTransferWorkerReportsOriginalMismatchWithoutDeletingSource`
+- H: 宛先の回収で、事前からあった宛先を守る: `TestDeleteReconcilePreservesPreexistingDestinationAfterPendingTransferReclaim`
+- H: 自分の temp の片付けと、他の書き手の宛先の採用: 下の「不要になったコピーの回収」の根拠にある
+- I: 送信状態の掃除で、gone と答えるまで記録を残す: `TestStorageTransferWorkerKeepsAbandonedUploadUntilStoreReportsGone`
+- J: desired に実体ありのコピーがなければ消さない: `TestMediaAssetCopyPrunable/no_desired_copy_is_not_prunable`
 
 </details>
 
