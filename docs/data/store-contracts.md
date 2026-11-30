@@ -288,6 +288,8 @@ streamer のハンドラは `MediaServing` を受け取る。worker のジョブ
 
 エンコード worker は、現在の keep 区間・録画時刻・通知対象を `MediaReconcile` から読む。通知対象に purged の録画を含めるのは、エンコードの完了・失敗を webhook で通知するとき、purged 後でも局名と番組名を載せるためである。
 
+未解決: `MediaReconcile` は encode、thumbnail / seek_tiles、rel_path 名前空間の検査が使うメソッドを 1 つの interface に持ち、利用側はどれもこの広い型を受けている。これらは同じ media_assets の状態を読むが、変更理由は異なる。`internal/store` の中で利用側の用途ごとに割る。分け方と名前は、各利用側が実際に呼ぶメソッドから実装時に決める。
+
 チャプターから keep を作る導出は、store に 1 つだけ置く。エンコード計画、公開時の再確認、作り直し要求（`RequestCutRebuild`）が同じ導出を使う。写しが複数あると、一部だけ直ったときに 3 つの判定がずれる。
 
 ingest の転送前確認は `IngestPrecheck` に分ける。転送前確認が 'deleting' の行も衝突に数えるのは、`state = 'active'` に絞ると、'deleting' の行が使っている `rel_path` を ingest が上書きするためである。その結果、「DB は active、実体は別番組」の状態が再び生まれる。転送前に衝突を見落としても、`CommitOriginal` が `ErrConflict` で拒む。
