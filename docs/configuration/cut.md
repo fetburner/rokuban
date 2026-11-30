@@ -33,7 +33,7 @@
 
 `media_asset_cuts` の行は証拠にしない。catalog の rescue は encoded を戻すが、この行は戻さない。`.g{n}` / `.u{n}` は過去の profile がカット版だったかどうかを識別するために使い、keep 区間を復元するものではない。
 
-未解決: FS から FS へ派生物を移した後で、移行先の catalog から rescue すると、転送元の tombstone が無いので、その名前の `cut` の証拠は残らない。catalog は置き場のコピー行しか書き出さないためである。S3 宛ての転送では、FS 側の catalog に転送元の tombstone が載るので、この穴は無い。
+FS から FS へ派生物を移した後で、移行先の catalog から rescue すると、転送元の tombstone が無いので、その名前の `cut` の証拠は残らない。catalog は置き場のコピー行しか書き出さないためである。このとき `cut` は比べないので、`cut` の意味を変えた設定は拒まれない。これは既知の限界として残す。S3 宛ての転送では、FS 側の catalog に転送元の tombstone が載るので、この限界は無い。keep 区間を catalog に載せない判断と、rescue 後のカット版への影響は、[storage/rescue.md](../storage/rescue.md) §catalog エクスポートにある。
 
 次の属性は 2 を満たさないので含めない。
 
