@@ -53,7 +53,7 @@ const (
 type ThumbnailReconcileWorker struct {
 	Enqueuer jobq.Enqueuer
 	// Media はサムネイル・シークタイルの列挙の読み取り契約。nil は reconcile を呼ばない部分テストでのみ許容する。
-	Media    store.MediaReconcile
+	Media    store.ThumbnailReconcileMedia
 	RowLimit int32
 
 	// Markers は全件パスの完走時刻を記録する。nil は記録を呼ばない部分テストでのみ許容する。

@@ -93,7 +93,7 @@ const (
 type EncodeReconcileWorker struct {
 	Enqueuer jobq.Enqueuer
 	// Media は encode reconcile の列挙の読み取り契約。nil は reconcile を呼ばない部分テストでのみ許容する。
-	Media store.MediaReconcile
+	Media store.EncodeReconcileMedia
 
 	// Profiles は現在の encode.profiles（config.EncodeConfig）。desired の
 	// 絞り込みに名前だけを使う（ffmpeg は起動しない）。

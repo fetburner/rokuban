@@ -23,7 +23,7 @@ import (
 // 仕事を始める前に拒否して、移行漏れをその場で発見できるようにする（streamer は
 // 選択中 store の `media_asset_copies.rel_path` を読んで配信するが、書きはしない）。thumbnail と seek_tiles は
 // `thumbnails/` 配下の別の名前空間なので検査対象にしない。
-func ValidateMediaAssetRelPathNamespace(ctx context.Context, media store.MediaReconcile) error {
+func ValidateMediaAssetRelPathNamespace(ctx context.Context, media store.MediaAssetRelPathNamespaceReader) error {
 	violation, err := media.FindInvalidMediaAssetRelPath(ctx)
 	if err != nil {
 		return fmt.Errorf("checking media_asset_copies rel_path namespace: %w", err)

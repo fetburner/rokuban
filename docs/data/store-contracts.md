@@ -284,11 +284,15 @@ MySQL はスナップショットの行ロックを `FOR UPDATE` で取り、同
 
 メディアとストレージの読み取りは、利用側ごとの契約に分ける。DB の行型を利用側へ広げないためである。
 
-streamer のハンドラは `MediaServing` を受け取る。worker のジョブは `MediaReconcile` と `StorageObservation` を、API のハンドラは `MediaReader` と `StorageObservation` を受け取る。worker は、エンコード計画の比較材料と再計算の候補を `MediaReconcile` から読む。置き場単位の観測と孤児・実体無しの候補は `StorageObservation` に記録する。API は同じ interface から観測値を読む。api ロールと worker ロールの起動時の検査も `MediaReconcile` を使う。実装はどれも `pgstore.Media` が持つ。streamer や API が SQL の行型を知ると、配信してよい行や読み取りの条件が利用側に散らばる。
+streamer のハンドラは `MediaServing` を受け取る。API のハンドラは `MediaReader` と `StorageObservation` を受け取る。各契約は `pgstore.Media` と `mysqlstore.Media` が実装する。
 
-エンコード worker は、現在の keep 区間・録画時刻・通知対象を `MediaReconcile` から読む。通知対象に purged の録画を含めるのは、エンコードの完了・失敗を webhook で通知するとき、purged 後でも局名と番組名を載せるためである。
+worker の処理は用途別 interface を受け取る。encode worker と encode reconcile は `EncodeWorkerMedia` と `EncodeReconcileMedia` を使う。thumbnail worker と reconcile は `ThumbnailWorkerMedia` と `ThumbnailReconcileMedia` を使う。seek tiles worker は `SeekTilesMedia` を使う。
 
-未解決: `MediaReconcile` は encode、thumbnail / seek_tiles、rel_path 名前空間の検査が使うメソッドを 1 つの interface に持ち、利用側はどれもこの広い型を受けている。これらは同じ media_assets の状態を読むが、変更理由は異なる。`internal/store` の中で利用側の用途ごとに割る。分け方と名前は、各利用側が実際に呼ぶメソッドから実装時に決める。
+profile の意味を調べる起動時検査は `EncodeProfileMeaningReader` を使う。`rel_path` 名前空間の検査は `MediaAssetRelPathNamespaceReader` を使う。worker は置き場単位の観測、孤児、実体無しの候補を `StorageObservation` に記録する。
+
+`MediaReconcile` は契約テストの fixture と起動時の store wiring が使う、メディア処理・reconcile・起動時検査の合成契約として残す。個々の worker と検査関数は用途別の interface だけを受け取る。複数の利用側で同じ理由により変わる原本入力、録画時刻、全置き場からの一括選択、thumbnail 再選択候補、派生世代の読み取りは、それぞれの共有 interface を埋め込む。
+
+エンコード worker は `EncodeWorkerMedia` から現在の公開状態、通知対象、原本を読む。encode reconcile は `RecordingEncodeTimesReader` を使ってジョブの締切計算に必要な録画時刻を読む。通知対象に purged の録画を含めるのは、エンコードの完了・失敗を webhook で通知するとき、purged 後でも局名と番組名を載せるためである。
 
 チャプターから keep を作る導出は、store に 1 つだけ置く。エンコード計画、公開時の再確認、作り直し要求（`RequestCutRebuild`）が同じ導出を使う。写しが複数あると、一部だけ直ったときに 3 つの判定がずれる。
 
@@ -306,7 +310,13 @@ MySQL の `orphan_files` と `media_asset_transfer_objects` は `rel_path` を `
 
 <details><summary>根拠</summary>
 
-- 契約: `internal/store.MediaServing` / `MediaReconcile` / `IngestPrecheck` / `MediaReader` / `StorageObservation`
+- 契約: `MediaServing` / `MediaReader` / `StorageObservation` / `IngestPrecheck`
+- worker の契約: `EncodeWorkerMedia` / `EncodeReconcileMedia` / `EncodeProfileMeaningReader`
+- worker の契約: `ThumbnailWorkerMedia` / `ThumbnailReconcileMedia` / `SeekTilesMedia`
+- 起動時検査の契約: `MediaAssetRelPathNamespaceReader`
+- 共有する読み取り: `ActiveOriginalMediaAssetReader` / `RecordingEncodeTimesReader`
+- 共有する読み取り: `OriginalStoresReader` / `ThumbnailReselectCandidateReader` / `DerivedMediaAssetGenerationReader`
+- メディア処理と起動時検査を束ねる契約: `MediaReconcile`
 - エンコード進捗の契約: `internal/store.EncodeProgressReporter`
 - PostgreSQL 実装: `internal/store/pgstore.Media`
 - MySQL の資産の一意性: `00008_reservations.sql`

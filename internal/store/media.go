@@ -81,6 +81,12 @@ type OriginalLocator interface {
 	// OriginalStore は録画の active な原本のコピーがある置き場を返す。
 	// 複数あれば置き場名順で先頭を返す。無ければ ErrNotFound を返す。
 	OriginalStore(ctx context.Context, recordingID int64) (string, error)
+	OriginalStoresReader
+}
+
+// OriginalStoresReader は reconcile が読み取りジョブを積む置き場を一括で選ぶ契約である。
+// 自身の置き場の束縛を無視して全置き場から選ぶ。バッチ読み取りの規則を変更するときは、これを使う reconcile も同時に変わる。
+type OriginalStoresReader interface {
 	// OriginalStores は recordingIDs のうち active な原本のコピーがある録画の置き場を、1 回の問い合わせで返す。
 	// コピーが無い録画は結果に含めない。reconcile が候補の件数に比例して問い合わせないために使う。
 	OriginalStores(ctx context.Context, recordingIDs []int64) (map[int64]string, error)
@@ -207,56 +213,121 @@ type RecordingNotifySubject struct {
 	Title string
 }
 
-// MediaReconcile は worker のメディア処理入力、media_assets の reconcile と profile 検証の読み取り契約である。
-type MediaReconcile interface {
-	// OriginalLocator は reconcile が読み取りジョブを積む置き場を選ぶのに使う。
-	OriginalLocator
-	// GetCurrentCutKeep は確認済みチャプターから現在の keep 区間を導出する。
-	// 所有状態と区間は同じ時点の 1 回の読み取りで返す。
-	// 確認されていなければ owned=false、purged の録画なら ErrNotFound を返す。
-	// 検査: contracttest.RunMedia の「current cut keep is derived from owned chapters」（導出）と「current cut keep reads ownership and spans from one snapshot」（同じ時点）。
-	GetCurrentCutKeep(ctx context.Context, recordingID int64) (keep []chapters.Range, owned bool, err error)
+// ActiveOriginalMediaAssetReader は encode、thumbnail、seek tiles が共有する原本入力の読み取り契約である。
+// active な原本を入力に使う点は同じなので、可視性の条件が変わるときはこれらの利用側も同時に変わる。
+type ActiveOriginalMediaAssetReader interface {
+	// GetActiveOriginalMediaAsset はメディア処理の入力に使う active な原本を返す。
+	GetActiveOriginalMediaAsset(ctx context.Context, recordingID int64) (MediaAsset, error)
+}
+
+// RecordingEncodeTimesReader は encode の候補列挙と投入に使う録画時刻の読み取り契約である。
+// 両方が同じ締切計算の入力を使うため、この読み取りを共有する。
+type RecordingEncodeTimesReader interface {
 	// GetRecordingEncodeTimes はエンコード締切の計算に使う録画時刻を返す。
 	// 録画が無ければ ErrNotFound を返す。
 	GetRecordingEncodeTimes(ctx context.Context, recordingID int64) (RecordingEncodeTimes, error)
+}
+
+// ThumbnailReselectCandidateReader は thumbnail worker と reconcile が共有する再選択候補の読み取り契約である。
+// 両方が同じ候補行を共通の再選択判定へ渡すため、この列挙を共有する。
+type ThumbnailReselectCandidateReader interface {
+	// ListThumbnailReselectCandidates は既存サムネイルの再選択候補を返す。
+	ListThumbnailReselectCandidates(ctx context.Context, page MediaReconcilePage) ([]ThumbnailReselectCandidate, error)
+}
+
+// DerivedMediaAssetGenerationReader は thumbnail と seek tiles が共有する派生アセット世代の読み取り契約である。
+// 世代の予約規則は両方に共通し、片方だけが変わることはない。
+type DerivedMediaAssetGenerationReader interface {
+	// GetDerivedMediaAssetGeneration は派生アセットの最大割当済み世代を返す。
+	// 回収済みコピーの世代も含む。kind の行が無ければ found=false を返す。
+	GetDerivedMediaAssetGeneration(ctx context.Context, recordingID int64, kind string) (generation int64, found bool, err error)
+}
+
+// EncodeWorkerMedia は encode worker が使うメディア読み取り契約である。
+type EncodeWorkerMedia interface {
+	ActiveOriginalMediaAssetReader
 	// GetRecordingNotifySubject はエンコード通知に載せる局と番組名を返す。
 	// purged の録画も返し、録画が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「encode notify subject includes purged recordings」。
 	GetRecordingNotifySubject(ctx context.Context, recordingID int64) (RecordingNotifySubject, error)
-	// GetActiveOriginalMediaAsset はメディア処理の入力に使う active な原本を返す。
-	GetActiveOriginalMediaAsset(ctx context.Context, recordingID int64) (MediaAsset, error)
-	// HasActiveThumbnailMediaAsset は active なサムネイルがあれば true を返す。
-	HasActiveThumbnailMediaAsset(ctx context.Context, recordingID int64) (bool, error)
-	// HasActiveSeekTilesMediaAsset は active なシークタイルがあれば true を返す。
-	HasActiveSeekTilesMediaAsset(ctx context.Context, recordingID int64) (bool, error)
 	// GetEncodedPublishState は desired、作り直し要求、encoded 行と必要なカット版の状態を、
 	// ロックを取らずに同じ時点の値として返す（エンコード前の判定用）。
 	// cut=true なら encoded 行の凍結 keep も読む。includeCurrentCut=true かつ profile が
 	// desired のときだけ、現在の章所有と keep 区間も読む（要求に由来しないカット版ジョブ用）。
 	// 検査: contracttest.RunMedia の「encoded publish state reads every field from one snapshot」（同じ時点であることと、途中で行う書き込みを待たせないこと）。
 	GetEncodedPublishState(ctx context.Context, recordingID int64, profile string, cut, includeCurrentCut bool) (EncodedPublishState, error)
+}
+
+// EncodeReconcileMedia は encode reconcile が候補、方針、時刻、置き場を読む契約である。
+type EncodeReconcileMedia interface {
+	OriginalStoresReader
+	RecordingEncodeTimesReader
+	// GetCurrentCutKeep は確認済みチャプターから現在の keep 区間を導出する。
+	// 所有状態と区間は同じ時点の 1 回の読み取りで返す。
+	// 確認されていなければ owned=false、purged の録画なら ErrNotFound を返す。
+	// 検査: contracttest.RunMedia の「current cut keep is derived from owned chapters」（導出）と「current cut keep reads ownership and spans from one snapshot」（同じ時点）。
+	GetCurrentCutKeep(ctx context.Context, recordingID int64) (keep []chapters.Range, owned bool, err error)
 	// ListMissingEncodeProfiles は不足と満たされていない作り直しを合わせた候補をページ単位で返す。
 	ListMissingEncodeProfiles(ctx context.Context, params MissingEncodeProfilesParams) ([]MissingEncodeProfile, error)
 	// ListUnsatisfiableEncodeProfiles は現在の設定に無い desired profile と録画数を返す。
 	ListUnsatisfiableEncodeProfiles(ctx context.Context, knownProfiles []string) ([]EncodeProfileCount, error)
 	// ListCutAwaitingReview は確認待ちの cut profile と録画数を返す。
 	ListCutAwaitingReview(ctx context.Context, profiles []string) ([]EncodeProfileCount, error)
+}
+
+// EncodeProfileMeaningReader は起動時に encode profile の意味を検査する証拠の読み取り契約である。
+type EncodeProfileMeaningReader interface {
 	// ListEncodedMeaningEvidence は過去の encoded と作り直し要求から意味の証拠を返す。
 	ListEncodedMeaningEvidence(ctx context.Context) ([]EncodedMeaningEvidence, error)
+}
+
+// ThumbnailWorkerMedia は thumbnail worker が入力、既存資産、再選択候補を読む契約である。
+type ThumbnailWorkerMedia interface {
+	ActiveOriginalMediaAssetReader
+	ThumbnailReselectCandidateReader
+	DerivedMediaAssetGenerationReader
+	// HasActiveThumbnailMediaAsset は active なサムネイルがあれば true を返す。
+	HasActiveThumbnailMediaAsset(ctx context.Context, recordingID int64) (bool, error)
+}
+
+// ThumbnailReconcileMedia は thumbnail reconcile がサムネイル・seek tiles の候補と置き場を読む契約である。
+type ThumbnailReconcileMedia interface {
+	OriginalStoresReader
+	ThumbnailReselectCandidateReader
 	// ListMissingThumbnailRecordings はサムネイルが無い録画をページ単位で返す。
 	ListMissingThumbnailRecordings(ctx context.Context, page MediaReconcilePage) ([]int64, error)
-	// ListThumbnailReselectCandidates は既存サムネイルの再選択候補を返す。
-	ListThumbnailReselectCandidates(ctx context.Context, page MediaReconcilePage) ([]ThumbnailReselectCandidate, error)
-	// GetDerivedMediaAssetGeneration は派生アセットの最大割当済み世代を返す。
-	// 回収済みコピーの世代も含む。kind の行が無ければ found=false を返す。
-	GetDerivedMediaAssetGeneration(ctx context.Context, recordingID int64, kind string) (generation int64, found bool, err error)
 	// ListMissingSeekTilesRecordings はシークタイルが無い録画をページ単位で返す。
 	ListMissingSeekTilesRecordings(ctx context.Context, page MediaReconcilePage) ([]int64, error)
+}
+
+// SeekTilesMedia は seek tiles worker が原本と世代を読む契約である。
+type SeekTilesMedia interface {
+	ActiveOriginalMediaAssetReader
+	DerivedMediaAssetGenerationReader
+	// HasActiveSeekTilesMediaAsset は active なシークタイルがあれば true を返す。
+	HasActiveSeekTilesMediaAsset(ctx context.Context, recordingID int64) (bool, error)
+}
+
+// MediaAssetRelPathNamespaceReader は worker 起動時の rel_path 名前空間検査に使う契約である。
+type MediaAssetRelPathNamespaceReader interface {
 	// FindInvalidMediaAssetRelPath は予約されたサイト名空間の外にある原本または encoded を返す。
 	// 違反が無ければ nil, nil を返す。見るのは deleted でない original と encoded のコピーだけで、thumbnails/ の名前空間に置くサムネイルとシークタイルは見ない。sites// のような空の site 成分も違反に数える。
 	// 検査: contracttest.RunMedia の「namespace guard accepts site paths and rejects malformed ones」、「namespace guard rejects unprefixed originals and encoded files」、
 	// 「namespace guard leaves thumbnails and seek tiles to their own namespace」。
 	FindInvalidMediaAssetRelPath(ctx context.Context) (*MediaAssetRelPathViolation, error)
+}
+
+// MediaReconcile はメディア処理、reconcile、起動時検査の契約を束ねる fixture と bootstrap 用の合成契約である。
+// worker の各処理と検査関数は用途別の interface を受け取る。
+type MediaReconcile interface {
+	OriginalLocator
+	EncodeWorkerMedia
+	EncodeReconcileMedia
+	EncodeProfileMeaningReader
+	ThumbnailWorkerMedia
+	ThumbnailReconcileMedia
+	SeekTilesMedia
+	MediaAssetRelPathNamespaceReader
 }
 
 // IngestPrecheck は転送前の冪等性・衝突確認に使う読み取り契約である。

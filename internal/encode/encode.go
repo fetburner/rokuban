@@ -105,7 +105,7 @@ type EncodeWorker struct {
 	Stores
 
 	// Media はエンコード計画と原本の読み取り契約。nil は該当経路を呼ばない部分テストでのみ許容する。
-	Media     store.MediaReconcile
+	Media     store.EncodeWorkerMedia
 	Publisher store.MediaPublish
 	// Objects は派生物の置き場。実装差は objstore に閉じ、公開は ObjectPublisher の pending → active で行う。
 	Objects         objstore.Store
@@ -1184,7 +1184,7 @@ func parseFFmpegProgress(r io.Reader, log *slog.Logger, onProgress func(time.Dur
 	}
 }
 
-func newEncodeJobArgs(ctx context.Context, media store.MediaReconcile, recordingID int64, storeName, profile string, profiles config.EncodeConfig) (jobs.EncodeJobArgs, error) {
+func newEncodeJobArgs(ctx context.Context, media store.RecordingEncodeTimesReader, recordingID int64, storeName, profile string, profiles config.EncodeConfig) (jobs.EncodeJobArgs, error) {
 	if storeName == "" {
 		return jobs.EncodeJobArgs{}, errNoActiveOriginal
 	}

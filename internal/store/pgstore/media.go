@@ -152,13 +152,25 @@ func (s *Media) RequireAdoptedStoreRows(ctx context.Context) error {
 }
 
 var (
-	_ store.MediaServing       = (*Media)(nil)
-	_ store.MediaReconcile     = (*Media)(nil)
-	_ store.IngestPrecheck     = (*Media)(nil)
-	_ store.MediaDelete        = (*Media)(nil)
-	_ store.MediaReader        = (*Media)(nil)
-	_ store.TSScan             = (*Media)(nil)
-	_ store.StorageObservation = (*Media)(nil)
+	_ store.MediaServing                      = (*Media)(nil)
+	_ store.ActiveOriginalMediaAssetReader    = (*Media)(nil)
+	_ store.RecordingEncodeTimesReader        = (*Media)(nil)
+	_ store.OriginalStoresReader              = (*Media)(nil)
+	_ store.ThumbnailReselectCandidateReader  = (*Media)(nil)
+	_ store.DerivedMediaAssetGenerationReader = (*Media)(nil)
+	_ store.EncodeWorkerMedia                 = (*Media)(nil)
+	_ store.EncodeReconcileMedia              = (*Media)(nil)
+	_ store.EncodeProfileMeaningReader        = (*Media)(nil)
+	_ store.ThumbnailWorkerMedia              = (*Media)(nil)
+	_ store.ThumbnailReconcileMedia           = (*Media)(nil)
+	_ store.SeekTilesMedia                    = (*Media)(nil)
+	_ store.MediaAssetRelPathNamespaceReader  = (*Media)(nil)
+	_ store.MediaReconcile                    = (*Media)(nil)
+	_ store.IngestPrecheck                    = (*Media)(nil)
+	_ store.MediaDelete                       = (*Media)(nil)
+	_ store.MediaReader                       = (*Media)(nil)
+	_ store.TSScan                            = (*Media)(nil)
+	_ store.StorageObservation                = (*Media)(nil)
 )
 
 func servingAsset(row sqlcgen.GetOriginalMediaAssetForServingRow) store.MediaAsset {
