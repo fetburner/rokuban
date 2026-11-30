@@ -145,6 +145,10 @@ VALUES (?, ?, ?, 1)`, recordingID, kind, profile))
 			t.Helper()
 			return transferContractCopy(t, db, assetID, storeName, relPath, state, generation)
 		},
+		SetCopyRelPath: func(t *testing.T, copyID int64, relPath string) {
+			t.Helper()
+			execFixture(t, db, `UPDATE media_asset_copies SET rel_path = ? WHERE id = ?`, relPath, copyID)
+		},
 		MarkCopyMissing: func(t *testing.T, copyID int64) {
 			t.Helper()
 			execFixture(t, db, `INSERT INTO missing_media_assets (media_asset_copy_id) VALUES (?)`, copyID)

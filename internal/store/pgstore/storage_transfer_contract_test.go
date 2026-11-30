@@ -104,6 +104,10 @@ VALUES ($1, $2, $3, $4, $5) RETURNING id`, assetID, storeName, relPath, generati
 				}
 				return copyID
 			},
+			SetCopyRelPath: func(t *testing.T, copyID int64, relPath string) {
+				t.Helper()
+				execTransferFixture(t, pool, `UPDATE media_asset_copies SET rel_path = $2 WHERE id = $1`, copyID, relPath)
+			},
 			MarkCopyMissing: func(t *testing.T, copyID int64) {
 				t.Helper()
 				execTransferFixture(t, pool, `INSERT INTO missing_media_assets (media_asset_copy_id) VALUES ($1)`, copyID)

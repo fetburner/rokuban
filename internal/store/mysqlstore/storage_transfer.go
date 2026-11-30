@@ -593,7 +593,7 @@ func transferObjectPath(sourcePath, token string) string {
 	lastSlash := strings.LastIndexByte(sourcePath, '/')
 	prefix := sourcePath[:lastSlash+1]
 	lastDot := strings.LastIndexByte(sourcePath, '.')
-	if lastDot <= lastSlash {
+	if lastDot <= lastSlash || lastDot == len(sourcePath)-1 {
 		return prefix + token
 	}
 	return prefix + token + sourcePath[lastDot:]

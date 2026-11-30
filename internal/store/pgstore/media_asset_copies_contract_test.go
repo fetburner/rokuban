@@ -310,27 +310,6 @@ func inPlaceEncodedInput(relPath string, size int64) store.InPlaceInput {
 	}
 }
 
-func TestRegisterInPlaceNewAssetTakesGenerationFromPath(t *testing.T) {
-	pool := testutil.SetupDB(t)
-	ctx := context.Background()
-	media := testMedia(pool, dbtest.StoreName, "")
-	res, err := media.RegisterInPlace(ctx, inPlaceEncodedInput("encoded/show.g8.mp4", 100))
-	if err != nil {
-		t.Fatalf("registering generation 8: %v", err)
-	}
-	var derived, copyGeneration int64
-	if err := pool.QueryRow(ctx, `
-SELECT a.derived_generation, c.generation
-FROM media_assets a JOIN media_asset_copies c ON c.media_asset_id = a.id
-WHERE a.id = $1`, res.AssetIDs[0]).Scan(&derived, &copyGeneration); err != nil {
-		t.Fatalf("reading generations: %v", err)
-	}
-	if derived != 8 || copyGeneration != 8 {
-		t.Fatalf("logical/copy generation = %d/%d, want 8/8", derived, copyGeneration)
-	}
-	assertCopyState(t, pool, res.AssetIDs[0], dbtest.StoreName, "active")
-}
-
 func TestRegisterInPlaceSamePathActiveReregistrationChangesNothing(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
