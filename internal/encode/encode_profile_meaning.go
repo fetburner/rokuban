@@ -52,7 +52,7 @@ import (
 // 71.4 ms。現在のクエリのプランは seq scan 3 本と hash join・hash semi join、DISTINCT の
 // HashAggregate。旧クエリは seq scan 2 本と hash join、HashAggregate。現在のクエリは tombstone の行の分だけ
 // 返す行が 2 倍（20 万行）になる。
-func CheckEncodeProfileMeaning(ctx context.Context, media store.MediaReconcile, enc config.EncodeConfig) error {
+func CheckEncodeProfileMeaning(ctx context.Context, media store.EncodeProfileMeaningReader, enc config.EncodeConfig) error {
 	rows, err := media.ListEncodedMeaningEvidence(ctx)
 	if err != nil {
 		return fmt.Errorf("listing encoded meaning evidence: %w", err)

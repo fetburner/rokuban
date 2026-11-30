@@ -51,7 +51,7 @@ const (
 // EncodeWorker の doc コメント参照。
 type ThumbnailWorker struct {
 	// Media はサムネイル入力の読み取り契約。nil は該当経路を呼ばない部分テストでのみ許容する。
-	Media           store.MediaReconcile
+	Media           store.ThumbnailWorkerMedia
 	Objects         objstore.Store
 	ObjectPublisher store.DerivedMediaPublisher
 	MediaDir        string

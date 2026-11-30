@@ -12,7 +12,21 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 )
 
-var _ store.MediaReconcile = (*Media)(nil)
+var (
+	_ store.ActiveOriginalMediaAssetReader    = (*Media)(nil)
+	_ store.RecordingEncodeTimesReader        = (*Media)(nil)
+	_ store.OriginalStoresReader              = (*Media)(nil)
+	_ store.ThumbnailReselectCandidateReader  = (*Media)(nil)
+	_ store.DerivedMediaAssetGenerationReader = (*Media)(nil)
+	_ store.EncodeWorkerMedia                 = (*Media)(nil)
+	_ store.EncodeReconcileMedia              = (*Media)(nil)
+	_ store.EncodeProfileMeaningReader        = (*Media)(nil)
+	_ store.ThumbnailWorkerMedia              = (*Media)(nil)
+	_ store.ThumbnailReconcileMedia           = (*Media)(nil)
+	_ store.SeekTilesMedia                    = (*Media)(nil)
+	_ store.MediaAssetRelPathNamespaceReader  = (*Media)(nil)
+	_ store.MediaReconcile                    = (*Media)(nil)
+)
 
 // inList は col が values のどれかに等しい述語を返す。空の並びは偽（Postgres の = ANY('{}') と同じ）。
 func inSQL(col string, values []string) (string, []any) {

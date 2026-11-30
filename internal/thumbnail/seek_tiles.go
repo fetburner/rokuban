@@ -61,7 +61,7 @@ const (
 // 失敗したら scratch を捨ててやり直す。部分成果はコミットしない ---
 // 行の存在 = タイルが全部そろっている（不変条件 10）。
 type SeekTilesWorker struct {
-	Media           store.MediaReconcile
+	Media           store.SeekTilesMedia
 	Objects         objstore.Store
 	ObjectPublisher store.DerivedMediaPublisher
 	MediaDir        string
