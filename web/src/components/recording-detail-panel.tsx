@@ -74,17 +74,11 @@ import { nextEpisode } from '@/lib/series'
 import { useMoveRecordingToTrash } from '@/lib/use-recording-trash'
 
 /**
- * ingestDetailText は詳細ページの「取り込み」欄の文言（issue #212）。
+ * ingestDetailText は詳細ページの取り込み欄の文言を組み立てる。
  *
- * 一覧のバッジ（`IngestBadge`）より一段詳しく、分母が取れていれば
- * 「1.2 GB / 3.4 GB」まで出す。**分母が無いときに割合をでっち上げない**
- * （mirakc が record の length を返さない構成があるため。`openapi.yaml` の
- * `IngestProgress.expectedBytes`）。
- *
- * `originalDeleted` をここで言い切れるのは、サーバーが「`kind='original'` の
- * 行が state を問わず存在するか」を見て `committed` を返しているから ---
- * `sizeBytes` の省略だけを見ていた頃は未 ingest と区別できず、未 ingest の
- * 録画に「削除済み」と読める表示が出ていた（issue #211）。
+ * mirakc が record の length を返さない構成では分母が無いため、割合は出さない。
+ * `originalDeleted` は原本行が存在する場合だけ表示する。`sizeBytes` の省略だけでは
+ * 未取り込みと削除済み原本を区別できない。
  */
 function ingestDetailText(display: IngestDisplay): string {
   switch (display.kind) {
@@ -123,26 +117,10 @@ function cmDetectionLabel(state: Recording['cmDetection']['state']): string {
 }
 
 /**
- * RecordingDetail は録画 1 件の詳細本体（プレイヤー・メタデータ・操作）。
- * 単体ページ（`pages/recording-detail.tsx`）が使う。一覧はインライン展開せず、
- * 行本体から単体ページへ移動する（issue #311）。
+ * RecordingDetail は録画 1 件のプレイヤー・メタデータ・操作を表示する。
  *
- * 単体ページはここで行われる削除 / 復元 / 完全削除 / 追加エンコードのどの
- * mutate が成功しても自分自身を再描画したいが、それを prop で 1 段ずつ手渡す
- * 形（例: `onMutated`）は「この部品の下で mutate する者は全員 prop を受け取る」
- * という規律を要求し、守らせる仕組みが無い。実際、最初の実装はこの穴を
- * `RecordingActions` にだけ塞いで `AddEncodeProfilesAction`（`recording-actions.tsx`）
- * を素通しし、単体ページで「追加エンコードを依頼」しても再検証されない不具合になった
- * （issue #232 のレビューで実機再現）。
- *
- * 直し方は prop を増やすことではなく、**単体ページ自身のクエリキーを一覧の
- * invalidate に前方一致させる**（`pages/recording-detail.tsx` の
- * `recordingDetailQueryKey` 参照）。ここに mutater を何人足しても、
- * 各自が今のまま `[recordingsQueryKeyPrefix]` を invalidate するだけで単体ページも
- * 自動的に巻き込まれるので、`RecordingDetail` 自身に配線用の prop は要らない。
- * `components/` に移ってページから 1 hop 遠くなった今も同じ規律が効く ---
- * ここに mutater を足す側は「単体ページへ配線したか」を気にせず、狭いキーを
- * invalidate しない限り自動で巻き込まれる。
+ * 操作の mutation 後に単体ページを再検証する契約は `recordingDetailQueryKey`
+ * （`lib/recording-detail-cache.ts`）が持つ。ここへ配線用の prop を足さない。
  */
 export function RecordingDetail({
   recording,
@@ -1153,34 +1131,14 @@ function defaultDetailTab(): DetailTab {
 }
 
 /**
- * RuleSection は「この録画はどのルールが録ったのか」への導線（issue #230）。
- * 呼び出し側（RecordingDetail）が `recording.ruleId !== undefined` を確認して
- * からマウントするので、ここでは「ある」ことを前提にできる。
+ * RuleSection は録画のルールを共有 `useListRules` キャッシュから解決し、録画ごとの
+ * 個別リクエストを増やさない。一覧に ID が届くまでは `#N` を表示し、届けば名前に
+ * 差し替える（`recording-detail.test.tsx`
+ * 「ルール一覧が未解決の間は #N を出し、解決後にルール名へ差し替わる」）。
  *
- * **ルール名の解決は `useListRules` のキャッシュから引く（単体取得の
- * `GET /api/rules/{id}` / `useGetRule` はあるが使わない）。** `RulesPage` が
- * `useListRules()`（パラメータなし = 常に全件）で一覧を引く設計に既に乗って
- * いるので、録画ごとに個別の 1 件取得を増やす理由がない。`/rules` を
- * 経由していればキャッシュに乗っており、していなければここで引く（後者は
- * 下記の `#N` → ルール名の差し替えとして見える）。同じ `queryKey`
- * （`/api/rules`）の 1 本のクエリで、`ruleId` ごとの取得は発行しない。
- *
- * **`rules.find` が見つからない場合は `#N` 表記に落とす。** これは「ルールが
- * 削除された」ケースではない --- `recordings.rule_id` は `rules` への FK
- * `recordings_rule_id_fkey` が `ON DELETE SET NULL` なので、ルールを削除すると
- * `recordings.rule_id` が NULL になり `Recording.ruleId` 自体が省略され、この
- * セクションごと消える（`#N` へは落ちない）。`#N` に落ちるのは `rules.find`
- * が空を返す間、つまり一覧クエリが未解決 / 失敗（どちらも `query.data` が
- * `undefined`）か、返ってきた一覧にその id がまだ無い（新しく作られたルール等）
- * という一時的な状態。未解決の場合に `#N` → ルール名へ差し替わることは
- * `recording-detail.test.tsx`「ルール一覧が未解決の間は #N を出し、解決後に
- * ルール名へ差し替わる」で固定した。
- *
- * 原則「固有名詞はリンク」（issue #221）に従い、ルールの識別（名前 or
- * `#N`）そのものをリンクテキストにする --- 装飾テキストの隣にリンクを
- * 置く形にしない。名前が重複する場合だけ `#<id>` を名前に添える。リンク先は
- * `/search?ruleId=N`（ルールの実質的な編集画面。`RulesPage` のルール名リンクと
- * 同じ着地先）。
+ * ルールを削除すると FK が `recordings.rule_id` を NULL にし、`Recording.ruleId` が
+ * 省略されるため、セクションごと消える。ルール名（一覧に無い間は `#N`）を
+ * リンクの文言にし、同名のルールがあるときだけ ID を名前に添える。
  */
 function RuleSection({ ruleId }: { ruleId: number }) {
   const query = useListRules()

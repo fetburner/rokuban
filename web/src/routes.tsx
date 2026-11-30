@@ -33,30 +33,15 @@ import { SeriesPage } from './pages/series'
 import { SeriesHubPage } from './pages/series-hub'
 
 const rootRoute = createRootRoute({
-  // 各ルートが `head` で自分の画面名を積むので、ここは「積み忘れ」への保険
-  // （issue #304。子の `head` が無ければこの既定に落ちる。TanStack Router は
-  // 末端から見て最初に見つかったタイトルを使うので、子が定義すればここは
-  // 上書きされる）。
+  // 子ルートの画面名が無い場合に使う製品名の既定値。
   head: () => ({ meta: [{ title: 'Rokuban' }] }),
   component: () => (
     <>
-      {/* HeadContent が各ルートの `head` を実際の <title>/<meta> に描く。React 19
-          はツリーのどこに描いても <head> へ hoist するので、AppShell の中でよい
-          （SSR ではないので位置そのものに意味は無い）。
-          ただし `<HeadContent />` 自身がこの component（root route）の一部
-          なので、子ルートの component がレンダー中に例外を投げ、かつどの
-          ルートも `errorComponent` を持たない場合、この component ごと
-          （`<HeadContent />` も含めて）汎用のフォールバック画面に差し替わり、
-          `document.title` は「積み忘れへの保険」（下記 `head` の既定値）にすら
-          戻らず空文字になる（`<title>` 要素自体が無くなるため。実測: `head`
-          未設定の `errorComponent` 無しルートがレンダーで例外を投げると、
-          コンソールに `Warning: The following error wasn't caught by any
-          route!` が出て body が丸ごと入れ替わる）。今のところどのルートも
-          `errorComponent` を持たないので、この置き換えはどのルートの詳細
-          画面が例外を投げても起こりうる --- 詳細ルートのテスト
-          （`routes.test.tsx`）が、この 28ms 程度の過渡状態でアサーションが
-          偽陽性で通らないよう、レンダーが収束してからの再アサートを入れて
-          いるのはこのため。 */}
+      {/* React 19 は HeadContent の <title>/<meta> を <head> へ移す。rootRoute では
+          AppShell と兄弟に置く。子が例外を投げ、どの route にも errorComponent が無いと
+          root も置き換わり、汎用画面に替わって <title> が消える（未処理 route の警告を実測）。
+          routes.test.tsx は詳細 API に正しい応答を返し、描画後に title を再確認して
+          一時的な title だけで通る偽陽性を防ぐ。 */}
       <HeadContent />
       <AppShell>
         <Outlet />
@@ -66,9 +51,8 @@ const rootRoute = createRootRoute({
 })
 
 /**
- * `/` はホーム（M8-3, issue #242）。番組表は `/programs` へ移設した --- 起動して
- * 最初に見えるのが「これから録るもの」（番組表）ではなく「録れているか・今夜
- * なにが録れるか・見るものはあるか・異常はないか」に 1 画面で答える場所になる。
+ * `/` はホーム。起動時に録画状態・今夜の予約・視聴できる録画・異常を
+ * 1 画面で把握できるようにする。番組表は `/programs` に置く。
  */
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -88,8 +72,6 @@ export type HomePageSearch = { mode?: HomeMode }
 /**
  * 番組表のチャンネル絞り込みは `?service=<Service.id>` に持つ。壊れた
  * 値は `parseProgramsSearch` が要素ごとに落とすので、壊れたリンクでも画面は開く。
- *
- * ルートは `/programs`（M8-3 でホームに `/` を譲った。上記 `homeRoute` 参照）。
  */
 const programsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -105,12 +87,7 @@ const programsRoute = createRoute({
 
 /** SearchPageSearch は `/search` のクエリパラメータ。 */
 export type SearchPageSearch = {
-  /**
-     * 開いたときにルールの条件を下書きへ写す元のルール id（省略可）。
-     * ルール画面が `<Link to="/search" search={{ ruleId }}>` で渡し、検索画面が
-     * `useSearch()` で読む。互いのページを見ずに実装できるよう、消費側の実装
-     * より前にこの型だけ決めておく。
-     */
+  /** ルール画面から検索画面へ条件を渡す元のルール ID。 */
   ruleId?: number
   /**
    * 検索条件そのもの（`ProgramSearchRequest`）。押した検索の結果を URL で
@@ -132,9 +109,8 @@ export type SearchPageSearch = {
 }
 
 /**
- * 検索は番組表とは別のルートに置く。番組表は「EPG を時間軸で眺める」画面だが、
- * 検索は ruler と同じ条件コンパイラを叩く「ルールの条件を試す」画面で、
- * 仕事が違う（issue #24 M2-11）。
+ * 検索は番組表とは別のルートに置く。番組表は EPG を時間軸で眺め、検索は
+ * ruler と同じ条件コンパイラでルールの条件を試すため、役割が異なる。
  */
 const searchRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -144,7 +120,7 @@ const searchRoute = createRoute({
   // 「ruleId 指定なし」の通常の検索フォームとして開ける。
   //
   // **落とす次元にも `undefined` を明示代入する**（`parseRecordingsSearch` /
-  // `/live` の `service` と同じ形。issue #194）。TanStack Router は非 strict
+  // `/live` の `service` と同じ形）。TanStack Router は非 strict
   // モードで `{ ...生の location.search, ...validateSearch の戻り値 }` の順に
   // 合成するので、キーを省略すると生の値（`/search?ruleId=abc` なら文字列
   // `"abc"`）がそのまま残り、`pages/search.tsx` が `ruleId !== undefined` を
@@ -270,35 +246,23 @@ const reservationsRoute = createRoute({
 })
 
 /**
- * 予約詳細のディープリンクは `(site, programId)` を宛先にする（issue #99）。
+ * 予約詳細のディープリンクは `(site, programId)` を宛先にする。
  *
- * 旧 `reservations.id` は ruler の導出削除・再実体化（EPG フリッカー・ルール編集）
- * で変わりうる不安定な値だったので、旧 `/reservations/$reservationId` を宛先に
- * ブックマーク・共有した URL は、予約が再実体化されると 404 になっていた。
- * `(site, programId)` は `reservations` の主キーなので、
- * 予約行が作り直されても同じ URL で引ける
- * （`GET /api/sites/{site}/programs/{programId}/reservation`）。
+ * 予約行は ruler により削除・再実体化されるため、その行 ID を URL に使うと
+ * 共有リンクが 404 になる。放送側から与えられる `(site, programId)` は再実体化後も
+ * 同じ予約を指す。
  */
 const reservationDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/reservations/$site/$programId',
-  // `head` は Awaitable（`loader` が積む `loaderData` を待って動的な値を
-  // 返せる）だが、このルートに `loader` は無い --- 番組名は
-  // `useGetProgramReservation`（react-query。コンポーネント側で取得する）が
-  // 持っていて、`head` からは見えない。今の構成には待てる対象がそもそも無い、
-  // というだけで、`loader` を足せば動的な題名も原理的には積める。ここでは
-  // その架け替え（loader を新設し、コンポーネント側の react-query 取得と
-  // 二重管理させない）をこの issue の範囲外とし、`pages/
-  // reservation-detail.tsx` の `<h1>` と同じ「予約の詳細」という画面の
-  // 識別子に留めた（番組名を積むと、無い間 `undefined · Rokuban` が一瞬出る
-  // ことにもなる。CLAUDE.md テスト規律「非同期の空虚な成功に注意する」と
-  // 同じ穴）。番組名は本文の `<h2>` に任せる。
+  // このルートには loader がなく、番組名はコンポーネント側の react-query が
+  // 取得するため `head` から読めない。タイトルは安定した画面名にし、番組名は本文に出す。
   head: () => ({ meta: [{ title: pageTitle('予約の詳細') }] }),
   component: ReservationDetailPage,
 })
 
 /**
- * 録画検索は `/recordings` に同居する（別ルートにしない。issue #137）。
+ * 録画検索は `/recordings` に同居する（別ルートにしない）。
  * 条件は URL に載せ、リロード・共有・戻るで同じ結果になるようにする。
  * 不正な値は `/search` の `ruleId` と同じ流儀で落とし、壊れたリンクを踏んでも
  * 「その条件なし」で開ける（`lib/recording-search.ts` の `parseRecordingsSearch`）。
@@ -338,16 +302,14 @@ export type RecordingDetailSearch = {
 }
 
 /**
- * 録画単体の遷移先（issue #232 M6-4）。`recordings.id` は ingest（watcher）が
- * 一度作ったら変わらない不可逆な事実の id なので、`/reservations/$site/$programId`
- * （issue #99、旧 `reservations.id` が ruler の再実体化で変わったため id を避けた）と
- * 違って id をそのまま URL に使ってよい。
+ * 録画単体の遷移先。`recordings.id` は作成後に変わらないため URL に使える。
+ * 予約 ID と異なり、導出し直すと変わる値ではない。
  */
 const recordingDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/recordings/$id',
   // 録画 HLS の画質。**落とすときは `undefined` を明示代入する**
-  // （`parseRecordingsSearch` / `/live` と同じ形。issue #194）。TanStack Router は
+  // （`parseRecordingsSearch` / `/live` と同じ形）。TanStack Router は
   // 非 strict モードで `{ ...生の location.search, ...validateSearch の戻り値 }` の
   // 順に合成するので、キーを省略すると生の値（`/recordings/1?liveProfile=` なら
   // 空文字）がそのまま残り、`RecordingDetailSearch` の型が実行時に嘘になる。
@@ -394,7 +356,7 @@ export type LivePageSearch = {
   /** service と組になる site。異なる site の同じ Service.id を区別する。 */
   site?: string
   /**
-   * 画質（`live.profiles` の名前。issue #869）。省略時・未定義のときは既定
+   * 画質（`live.profiles` の名前）。省略時・未定義のときは既定
    * （サーバー側の先頭プロファイル）に落ちる。
    *
    * **値域の検査はここでは書けない。** 選べる名前の一覧は実行時に
@@ -403,33 +365,28 @@ export type LivePageSearch = {
    * `pages/live.tsx` 側で `validLiveProfile`（`lib/live.ts`）が行う。
    */
   profile?: string
-  /** 音声（二重音声の主 / 副。issue #870）。省略時は標準。 */
+  /** 音声（二重音声の主 / 副）。省略時は標準。 */
   audio?: LiveAudioChoice
 }
 
 /**
- * ライブ視聴は独立したルートに置く（issue #92 の着手時コメント）。番組表グリッド
- * は `lg` 以上でしか出ない（`docs/frontend.md`「リストを基本のビューにする」）ため、
- * グリッドの「いま」から入る形にすると入口がモバイルとデスクトップで割れる。
+ * ライブ視聴は独立したルートに置く。番組表グリッドは `lg` 以上にしか出ないため、
+ * グリッド上の「いま」だけを入口にするとモバイルで視聴を始められない。
  */
 const liveRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/live',
-  // 壊れた/古いリンクを踏んでも「チャンネル指定なし」の通常表示（先頭チャンネル）
-  // に落ちる。**SI の 2 値をそのまま運んでいた旧クエリ形式の後方互換は持たない**
-  // （issue #438。`5ab06f8` と同じ判断）--- `LivePageSearch` はそのキーを持たない
-  // ので、旧リンクは「チャンネル指定なし」と同じ扱いになる。
+  // 壊れたリンクや旧形式のリンクは、チャンネル指定なしの通常表示へ落とす。
+  // 旧クエリ形式の `networkId` / `serviceId` は受け付けず、`LivePageSearch` にも含めない。
   //
   // **落とす次元にも `undefined` を明示代入する**（`parseRecordingsSearch` と
-  // 同じ形。issue #194）。TanStack Router は非 strict モードで
+  // 同じ形）。TanStack Router は非 strict モードで
   // `{ ...生の location.search, ...validateSearch の戻り値 }` の順に合成するので、
   // キーを省略すると生の値（`/live?service=abc` なら文字列 `"abc"`）がそのまま
   // 残り、`LivePageSearch` の `service?: number` という型が実行時に嘘になる。
-  // 旧形式の `networkId` / `serviceId` は型から消えたので上書きされず、
-  // 旧ブックマークではアドレスバーに残ったままになる（読者が 1 人も居ないので
-  // 実害は無く、チャンネルを 1 回選べばオブジェクト指定の `search` が丸ごと
-  // 置き換えて消える。実測）。消すために型へ「持たないキー」を書き足すのは、
-  // 落としたはずの旧形式の知識を持ち続けることになるのでしない。
+  // 旧ブックマークのキーは型に無いため URL に残るが、ページは参照しない。
+  // チャンネル選択で object search を置き換えると消える（実測）。消すためだけに
+  // 旧キーを型へ書き足さない。落とした旧形式の知識を型に残すことになる。
   //
   // **`?service=` は `/programs` / `/recordings` と同じ生成スキーマ
   // （`serviceIdSchema`）と同じアダプタ（`validValue` + `asInteger`）で検証する。**
@@ -448,14 +405,9 @@ const liveRoute = createRoute({
     // 値域が閉じている（主 / 副）ので、ここで全部検査できる。
     audio: validLiveAudio(search.audio),
   }),
-  // `pages/live.tsx` の `<PageHeader title="ライブ">` と同じ表記。issue #304 は
-  // Playwright で確認した 6 ルートを挙げているが、`/live` だけ `head` を
-  // 積まないと、`headContentUtils.js` が末端の match から見て最初に見つかった
-  // title を使う仕様上、上記 rootRoute の既定（画面名の付かない製品名だけ）に
-  // 落ちる（実測: ルール → `/live` で `document.title` が rootRoute の既定のまま。「直前の
-  // ルールのタイトルが残る」わけではない --- rootRoute の既定はフロアとして
-  // 必ず勝つ）。それでも画面を名乗れない既定のままにする理由は無いので、
-  // 主要ルートと同じ扱いにする。
+  // `pages/live.tsx` の見出しと同じ表記。TanStack Router は末端から最初に
+  // 見つけた title を使うため、ここを省くと rootRoute の製品名だけになる
+  // （ルールから `/live` への遷移で実測）。
   head: () => ({ meta: [{ title: pageTitle('ライブ') }] }),
   component: LivePage,
 })

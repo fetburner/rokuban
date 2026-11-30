@@ -27,16 +27,10 @@ func recordingQueryRowsToAPI(rows []store.RecordingQueryRow, includeDeletedAt bo
 }
 
 // utcTimePtr は timestamptz の scan 結果を UTC の Location に正規化する。
-//
-// RecordingQuery.List（pgx.QueryExecModeExec で text protocol）は timestamptz を
-// セッションの TimeZone（Postgres の TimeZone GUC。ローカル環境で既定が UTC
-// でないことがある）で Location 付きに decode するが、RecordingQuery.Get
-// （単体、既定の prepared/binary protocol）は time.Unix 経由で decode し
-// プロセスの time.Local を Location に使う。同じ instant でも Location が
-// 違うと `encoding/json` の RFC3339 出力（オフセット部分）が一致しない
-// （issue #366）。両経路が必ず通る recordingFromListFields でここに正規化する
-// ことで、実行モード・セッション TimeZone・プロセス TZ のいずれにも
-// 依存しない wire representation にする。
+// List の text protocol はセッション TimeZone、Get の binary protocol は
+// プロセスの time.Local を Location に使うため、同じ instant でも JSON の RFC3339
+// オフセットが異なりうる。両経路が通る recordingFromListFields で揃える
+// （TestGetRecording_MatchesListElement_AcrossSessionTimeZone）。
 func utcTimePtr(t *time.Time) *time.Time {
 	if t == nil {
 		return nil
@@ -45,51 +39,22 @@ func utcTimePtr(t *time.Time) *time.Time {
 	return &u
 }
 
-// ingestProgressFromFields は原本の取り込み状態を一覧行の素の事実から導出する
-// （issue #212）。**列に焼いた値ではなく毎回の導出**（不変条件 9: 毎パス
-// 作り直せる値は列にしない）。
+// ingestProgressFromFields は一覧行の素の事実から状態を毎回導出する。
+// 判定順は重要である:
 //
-// 優先順位が意味を持つ:
-//
-//  1. 原本 media_asset 行があれば committed。コピーの state='deleted' でも committed の
-//     ままにする --- 「取り込めなかった」と「取り込んだ後に消した」を混同しない
-//     ため（issue #211）。原本が**いま**あるかどうかは Recording.sizeBytes の
-//     有無が答える。原本行を進捗行より先に見るのは、コミット済みの録画に
-//     取り残された進捗行（別経路で原本が登録された場合など）が「取り込み中」を
-//     名乗らないようにするため（真実は media_assets 側。不変条件 5）。
-//  2. **record が canceled / failed で終わっている**（HasAbnormallyEndedRecord）
-//     なら unknown。進捗行より先に見る --- worker は cancel / fail を観測したとき
-//     進捗行を消してから終端するが、その DELETE は失敗してもログだけで続行するので、
-//     行が残りうる。残骸を transferring と読むと、二度と取り込まれない録画が
-//     恒久的に「取り込み中（停滞）」を名乗る
-//  3. 進捗行があれば transferring。バイト数と観測時刻を添える。
-//  4. **ingest ジョブが来るはずの** record 観測だけがあれば pending
-//     （取り込み待ち / 再試行待ち）。録画中も watcher が ingest を投入するので
-//     recording の観測もここに入る。進捗行がまだ無い録画開始直後の数秒は
-//     pending になる。
-//  5. どれでもなければ unknown --- 取り込みが始まった観測が無い。record 自体が
-//     観測されていないか、mirakc の record が failed / canceled になった。
-//     録画中に投入済みの ingest ジョブがあっても、status を failed / canceled と
-//     観測したジョブは進捗行を消してから終端する（internal/ingest/ingest.go の
-//     Work。TestIngestWorker_CanceledOrFailedRecordCancelsJobWithoutRetry）ので、
-//     この分岐へ落ちる。ジョブがまだ観測していない間は 2（transferring）が拾う。
-//
-// **pending は「これから来る」の断定なので、来る根拠が無いものを入れない。**
-// record_sync 行の存在だけを根拠にすると、failed / canceled の録画（ingest が
-// 一度も投入されず、record_sync 行は消えない）が永久に「取り込み待ち」を名乗る
-// --- API に区別の材料が無いまま UI が未来を断定するという、issue #211 が
-// 潰したのと同じ形の誤りになる。
-//
-// 「リトライ中」を pending と区別する値は返さない（openapi.yaml の
-// IngestProgress.state の説明参照）。
+//   - 原本行があれば committed。削除済みコピーや残った進捗行でこれを覆さない。
+//   - record が canceled / failed なら unknown を進捗行より優先する。worker の
+//     best-effort な進捗削除が失敗すると残骸が transferring に見えるため
+//     （TestIngestProgressFromFields、TestIngestWorker_CanceledOrFailedRecordCancelsJobWithoutRetry）。
+//   - 進捗行があれば transferring。取り込み可能な record 観測だけなら pending。
+//     record_sync 行だけでは今後 ingest が走る根拠にならないため、それだけで pending にしない。
+//   - それ以外は unknown。「リトライ中」は別状態として返さない
+//     （openapi.yaml の IngestProgress.state）。
 func ingestProgressFromFields(r store.RecordingQueryRow) IngestProgress {
 	switch {
 	case r.HasOriginalAsset:
 		return IngestProgress{State: Committed}
 	case r.HasAbnormallyEndedRecord:
-		// 取り消し・失敗した record の進捗行は残骸である（上の 2 の説明）。
-		// 原本行の判定より後・進捗行より前に置くのは、コミット済みの録画を
-		// 取り消した場合に原本の存在を優先させるためである。
 		return IngestProgress{State: Unknown}
 	case r.IngestWrittenBytes != nil:
 		written := *r.IngestWrittenBytes
@@ -136,55 +101,19 @@ type encodeAttemptRow struct {
 	State   string `json:"state"`
 }
 
-// encodeJobStatusesFromFields は完了していないエンコードプロファイルの試行
-// 状態を一覧行の素の事実から導出する（issue #316）。**列に焼いた値ではなく
-// 毎回の導出**（不変条件 9: recording_encode_attempts の生の行から
-// state を再構成するだけで、queued かどうかまで含めた最終形は保存しない）。
+// encodeJobStatusesFromFields は未完了プロファイルの試行状態を一覧行の事実から導出する。
+// 完了済みプロファイルは省き、試行行があれば観測した state を返す。ごみ箱の録画は
+// reconcile の対象外で、削除後に既存の試行が終わるかを api ロールは知れない
+// （不変条件 1）ので、試行行も含めて状態全体を省く
+// （TestListRecordingsEncodeStatus_TrashOmitsEncodeStatus）。
 //
-// 対象は `encodeProfiles`（desired）のうち、完了済み（観測された encoded
-// アセット。引数 done）にまだ現れていないプロファイルだけ。完了した
-// プロファイルはここに出さない --- `encodedAssets` の存在が「完了」を
-// 表すので、同じ情報を 2 つの配列で主張しない。
+// 試行行が無いプロファイルは、reconcile が投入できるときだけ queued にする。設定が
+// 注入されていて profile が無ければ省き、試行行がある場合は過去の観測を返す
+// （TestListRecordingsEncodeStatus_UnknownProfileOmittedWhenConfigured）。`profiles.known` が
+// nil なら設定は不明として membership 判定を省く。試行行がなく、チャプターが未所有の
+// cut profile は awaiting_review にする（TestEncodeJobStatusesFromFields）。
 //
-//   - `recording_encode_attempts` に行があれば、その `state`（running/failed）
-//     をそのまま使う
-//   - 行が無ければ `queued`（試行がまだ始まっていない） --- ただし「来る根拠」が
-//     無いものは queued と名乗らせない（下記 2 点。docs/recording/ingest-followup.md
-//     §5.6 が `pending` に課した規律と同じ）
-//
-// 「来る根拠」が無いので queued を出さない 2 パターン:
-//
-//  1. ごみ箱の録画（r.DeletedAt が非 nil）。EncodeReconcileWorker の
-//     ListMissingEncodeProfiles は view encodable_recordings でごみ箱を除いて
-//     おり、ごみ箱の録画に reconcile から encode ジョブは投入されない
-//     （internal/db/queries/encode_reconcile.sql 参照）。EncodedAssets/プレイヤーを
-//     trash で出さないのと揃え、**running/failed の行が既にあっても
-//     （削除前に始まっていた試行）試行状態を丸ごと省略する** --- 削除後に
-//     その試行が本当に終わるかは api ロールには分からない（不変条件 1: api は
-//     worker に問い合わせない）。実装は先頭の DeletedAt ガード 1 つで、
-//     TestListRecordingsEncodeStatus_TrashOmitsEncodeStatus（running な試行行
-//     付き）と TestEncodeJobStatusesFromFields の「ごみ箱の録画は試行行が
-//     あっても丸ごと省略」が固定している。
-//  2. knownProfiles が non-nil（api ロールが config.encode.profiles を注入
-//     している）で、そのプロファイルが現在の config に存在しない。設定から
-//     消えたプロファイルは encode reconcile が投入対象から外している
-//     恒久的に満たせない集合（`ListUnsatisfiableEncodeProfiles` が
-//     数えているのと同じ集合）なので、試行行が無いものは省略する。ただし
-//     running/failed の行が既にあれば設定に残っていなくてもそのまま出す ---
-//     過去の観測は「来る」という断定ではないので規律の対象外
-//     （TestListRecordingsEncodeStatus_UnknownProfileOmittedWhenConfigured）。
-//     knownProfiles が nil（テストの部分構成などで注入が無い）ときはこの判定を
-//     スキップする（既存の「nil = 検証オフ」規約と揃える）。
-//
-// cutProfiles は `cut: true` のプロファイル名の集合（nil なら判定しない）。
-// **cut プロファイルで所有の行が無いものは `awaiting_review`** にする ---
-// `queued`（ジョブが来る）とは別の主張で、投入側が実際に候補から外している
-// （encode_reconcile.sql の同じ述語）。試行行が既にあればそちらを優先する ---
-// 過去の観測（running/failed）は確認の有無に関わらず事実である。
-//
-// 戻り値は desired の並び順を保つ（TestEncodeJobStatusesFromFields_PreservesDesiredOrder。
-// 試行行の map を回して組み立てると順序が非決定になるので、EncodeProfiles を
-// 回す実装であることをテストが押さえている）。
+// desired の順序を保つ（TestEncodeJobStatusesFromFields_PreservesDesiredOrder）。
 func encodeJobStatusesFromFields(r store.RecordingQueryRow, done []string, profiles profileSets) ([]EncodeJobStatus, error) {
 	if len(r.EncodeProfiles) == 0 {
 		return nil, nil
@@ -215,10 +144,7 @@ func encodeJobStatusesFromFields(r store.RecordingQueryRow, done []string, profi
 			continue
 		}
 		if s, ok := attempts[profile]; ok {
-			// 未知の state は queued に倒さず省略する。queued は「これから来る」
-			// という断定（上記 2 パターンの規律そのもの）なので、意味の分からない
-			// 観測を一番強い主張に写すのが一番危ない。recording_encode_attempts の
-			// CHECK 制約が running/failed に絞っているので現状は到達不能。
+			// 未知の state は「これから来る」という queued に写さず、省略する。
 			switch s {
 			case "running":
 				statuses = append(statuses, EncodeJobStatus{Profile: profile, State: EncodeJobStatusStateRunning})
@@ -311,16 +237,15 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 			Scrambled: r.DropScrambled,
 		}
 	}
-	// 原本の取り込み状態（issue #212）。**常に載せる**（省略しない）---
+	// 原本の取り込み状態。**常に載せる**（省略しない）---
 	// 省略を「取り込み済み」とも「不明」とも読める曖昧な状態にしないため。
 	// 導出の根拠は ingestProgressFromFields の doc コメント参照。
 	ingest := ingestProgressFromFields(r)
 	rec.Ingest = &ingest
 	// ごみ箱の録画（r.DeletedAt が非 nil）では available_encoded_assets を
-	// 出さない --- ごみ箱ではプレイヤーを出さないので値を揃えても使われない
-	// （3d56f92 の理由。性能実測は無い）。一覧（RecordingQuery.List）・単体
-	// （RecordingQuery.Get）のどちらも常に SQL でこの列を連結し、この関数を
-	// 経由するので、判定はここ 1 か所だけで足りる。
+	// 出さない --- ごみ箱ではプレイヤーを出さないので値を揃えても使われない。
+	// 一覧（RecordingQuery.List）・単体（RecordingQuery.Get）のどちらも常に SQL で
+	// この列を連結し、この関数を経由するので、判定はここ 1 か所だけで足りる。
 	if r.DeletedAt != nil {
 		r.AvailableEncodedAssets = nil
 	}
@@ -379,12 +304,12 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 		}
 	}
 	// 凍結された desired 一覧。空なら省略（omitempty）。UI が「追加済み」を
-	// 判定するのに使う（issue #133）。
+	// 判定するのに使う。
 	if len(r.EncodeProfiles) > 0 {
 		profiles := slices.Clone(r.EncodeProfiles)
 		rec.EncodeProfiles = &profiles
 	}
-	// 完了していないエンコードプロファイルの試行状態（issue #316）。空なら
+	// 完了していないエンコードプロファイルの試行状態。空なら
 	// 省略（プロファイル未設定・全プロファイル完了済みのどちらでも省略）。
 	statuses, err := encodeJobStatusesFromFields(r, encodedProfileNames, profiles)
 	if err != nil {
@@ -441,15 +366,15 @@ func cmDetectionFromListFields(r store.RecordingQueryRow) (CMDetection, error) {
 }
 
 // ListRecordings は録画履歴を絞り込み + キーセットページングで返す（既定は
-// program_start_at 降順。issue #136）。trash=true のときごみ箱
+// program_start_at 降順）。trash=true のときごみ箱
 // （deleted_at IS NOT NULL）を返す。trash と各絞り込み条件は直交する。
 //
 // 動的 WHERE ビルダ（pgstore の RecordingQuery.List）を使う。sqlc の静的クエリに
 // しない理由は pgstore の実装コメントを参照（trgm 式 GIN が汎用プランで使われなく
 // なることを避けるため）。
 //
-// api は site に束縛されない（不変条件 1）ため、全サイトの録画を返す
-// （issue #184 M4-12）。各要素の Site で区別する。
+// api は site に束縛されない（不変条件 1）ため、全サイトの録画を返す。
+// 各要素の Site で区別する。
 func (h *Server) ListRecordings(ctx context.Context, req ListRecordingsRequestObject) (ListRecordingsResponseObject, error) {
 	f, errMsg := recordingsFilterFromParams(req.Params)
 	if errMsg != "" {
@@ -487,12 +412,12 @@ func (h *Server) ListRecordings(ctx context.Context, req ListRecordingsRequestOb
 	return ListRecordings200JSONResponse(result), nil
 }
 
-// GetRecording は録画を単体で取得する（issue #232 M6-4。一覧要素と同形）。
+// GetRecording は録画を単体で取得する。一覧要素と同じ形で返す。
 //
 // ごみ箱の録画（deleted_at IS NOT NULL）も 200 で返す --- 一覧の trash=true が
 // 既にメタデータを 200 で返しているため単体 GET だけ厳しくする理由が無い
 // （メディア配信の 404 契約とは別の判断。openapi.yaml の getRecording
-// description 参照）。purged_at が立った tombstone（issue #135）は 404
+// description 参照）。purged_at が立った tombstone は 404
 // （RecordingQuery.Get 参照）。
 func (h *Server) GetRecording(ctx context.Context, req GetRecordingRequestObject) (GetRecordingResponseObject, error) {
 	if h.recordingQuery == nil {
@@ -586,7 +511,7 @@ func (h *Server) RestoreRecording(ctx context.Context, req RestoreRecordingReque
 
 // PurgeRecording は即時物理削除の要求を記録する。
 // recording_purge_requests に行を入れ、未 soft-delete なら deleted_at も立てる。
-// ファイルは消さない（M3-8 の削除 reconcile が拾う）。
+// ファイルは削除 reconcile が消す。
 func (h *Server) PurgeRecording(ctx context.Context, req PurgeRecordingRequestObject) (PurgeRecordingResponseObject, error) {
 	err := h.recordingTrash.RequestPurge(ctx, req.Id)
 	if err != nil {
@@ -603,12 +528,12 @@ func (h *Server) PurgeRecording(ctx context.Context, req PurgeRecordingRequestOb
 // docs/recording/reservation-model.md §4.5「録画開始後の編集」を参照。
 //
 // AppendRecordingEncodeProfiles で追加専用（union + dedup）に書き、全置換は
-// しない --- 誤って他プロファイルの指定を消す事故を避けるため（issue #133
-// 「決めること 3」）。recording_processing_policy（issue #159）に行が無い（未凍結）
+// しない --- 誤って他プロファイルの指定を消す事故を避けるため。
+// recording_processing_policy に行が無い（未凍結）
 // 録画（internal/inplace.Register 経由で作られた原本など、ingest の
 // resolveAndSnapshotEncodePolicy を通らなかったもの）でも、原本が active なら
 // このクエリが既定値 'always' で行を新規に作る --- 「原本が active なのに
-// 事後追加ができない」という issue #133 が解いた問題の再発を避けるため。
+// 事後追加できない状態を作らないため。
 //
 // 原本が active でない（GetActiveOriginalMediaAsset が ErrNoRows --- 削除済み・
 // state='deleting'（unlink 待ち）・そもそも ingest が未完了で original 行が
@@ -843,7 +768,6 @@ func (h *Server) ListRecordingDropStats(ctx context.Context, req ListRecordingDr
 			Scrambled: d.Scrambled,
 			Positions: positions,
 		}
-		// 分類できなかった PID では pidType を省略する（M2-13, issue #24）。
 		if d.PidType != nil && *d.PidType != "" {
 			stat.PidType = d.PidType
 		}
