@@ -6,6 +6,7 @@ import {
   persistPlaybackPosition,
 } from '@/lib/playback-position'
 
+/** PlaybackPositionSession は 1 回の再生元の寿命に対応する位置の状態。 */
 export type PlaybackPositionSession = {
   id: number
   key: string
@@ -15,6 +16,7 @@ export type PlaybackPositionSession = {
   startAt: number | null
 }
 
+/** PlaybackPositionRecovery は、録画の世代切れからの回復に渡す録画先頭からの位置。 */
 export type PlaybackPositionRecovery = {
   recordingId: number | undefined
   positionSeconds: number | undefined
@@ -26,6 +28,7 @@ type ActivePlaybackPositionSession = PlaybackPositionSession & {
   metadataLoaded: boolean
   finalized: boolean
   reportingBlocked: boolean
+  blockedSeconds: number | null
 }
 
 type CarryoverPosition = {
@@ -39,7 +42,7 @@ export function usePlaybackPosition(options: {
 }) {
   const activeSessionRef = useRef<ActivePlaybackPositionSession | null>(null)
   const carryoverRef = useRef<CarryoverPosition | null>(null)
-  const playedRecordingIdentityRef = useRef<string | null>(null)
+  const confirmedRecordingIdentityRef = useRef<string | null>(null)
   const nextSessionIdRef = useRef(0)
   const watchedRequestPendingRef = useRef(false)
   const watchedRequestIdentityRef = useRef<string | null>(null)
@@ -79,6 +82,7 @@ export function usePlaybackPosition(options: {
       metadataLoaded: false,
       finalized: false,
       reportingBlocked: false,
+      blockedSeconds: null,
     }
     activeSessionRef.current = session
     if (watchedRequestIdentityRef.current !== recordingIdentity) {
@@ -103,17 +107,21 @@ export function usePlaybackPosition(options: {
     if (current) current.metadataLoaded = true
   }, [isCurrentKey])
 
-  const markPlaybackStarted = useCallback((key: string) => {
-    const current = isCurrentKey(key)
+  // 録画 identity の位置を確定済みにする。報告を止めたセッションは確定しない。
+  const confirmIdentity = useCallback((current: ActivePlaybackPositionSession) => {
     if (
-      current &&
       !current.reportingBlocked &&
       current.recordingIdentity !== null &&
       current.recordingIdentity !== undefined
     ) {
-      playedRecordingIdentityRef.current = current.recordingIdentity
+      confirmedRecordingIdentityRef.current = current.recordingIdentity
     }
-  }, [isCurrentKey])
+  }, [])
+
+  const markPlaybackStarted = useCallback((key: string) => {
+    const current = isCurrentKey(key)
+    if (current) confirmIdentity(current)
+  }, [confirmIdentity, isCurrentKey])
 
   const readRecoveryPosition = useCallback((key: string, video: HTMLVideoElement | null): number | undefined => {
     const current = isCurrentKey(key)
@@ -121,7 +129,7 @@ export function usePlaybackPosition(options: {
       !video ||
       !current?.isRecordingHLS ||
       current.resumePending !== null ||
-      playedRecordingIdentityRef.current !== current.recordingIdentity
+      confirmedRecordingIdentityRef.current !== current.recordingIdentity
     ) return undefined
     return video.currentTime
   }, [isCurrentKey])
@@ -135,10 +143,13 @@ export function usePlaybackPosition(options: {
     return startAt
   }, [isCurrentKey])
 
-  const clearResumePending = useCallback((key: string) => {
+  /** confirmRecordingPosition は利用者が録画をシークした後に呼ぶ。復元待ちを解き、位置を確定する。 */
+  const confirmRecordingPosition = useCallback((key: string) => {
     const current = isCurrentKey(key)
-    if (current?.isRecordingHLS) current.resumePending = null
-  }, [isCurrentKey])
+    if (!current?.isRecordingHLS) return
+    current.resumePending = null
+    confirmIdentity(current)
+  }, [confirmIdentity, isCurrentKey])
 
   const isResumePending = useCallback((key: string): boolean => {
     const current = isCurrentKey(key)
@@ -150,9 +161,12 @@ export function usePlaybackPosition(options: {
     return current !== null && !current.reportingBlocked && current.resumePending === null
   }, [isCurrentKey])
 
-  const markReportingBlocked = useCallback((key: string) => {
+  // 報告を止める時点の位置を保持する。destroy 後の video.currentTime は 0 に戻るため、後から読まない。
+  const markReportingBlocked = useCallback((key: string, video: HTMLVideoElement | null) => {
     const current = isCurrentKey(key)
-    if (current) current.reportingBlocked = true
+    if (!current) return
+    current.reportingBlocked = true
+    current.blockedSeconds = current.metadataLoaded && video ? video.currentTime : null
   }, [isCurrentKey])
 
   const markFinalized = useCallback((key: string) => {
@@ -181,7 +195,7 @@ export function usePlaybackPosition(options: {
       if (watchedRequestPendingRef.current) return
       watchedRequestPendingRef.current = true
       void persistPlaybackPosition(current.recordingId, write, keepalive).then((saved) => {
-        if (saved && activeSessionRef.current?.recordingId === current.recordingId) onWatchedRef.current?.()
+        if (saved) onWatchedRef.current?.()
         if (!saved) watchedRequestPendingRef.current = false
       })
       return
@@ -200,8 +214,10 @@ export function usePlaybackPosition(options: {
       const recoveredPosition = recovery !== null && recovery.recordingId === current.recordingId
         ? recovery.positionSeconds
         : undefined
-      const seconds = recoveredPosition ?? current.resumePending ??
-        (current.metadataLoaded && video ? video.currentTime : null)
+      const currentSeconds = current.reportingBlocked
+        ? current.blockedSeconds
+        : current.metadataLoaded && video ? video.currentTime : null
+      const seconds = recoveredPosition ?? current.resumePending ?? currentSeconds
       carryoverRef.current = { recordingIdentity: current.recordingIdentity, seconds }
     } else {
       carryoverRef.current = null
@@ -212,7 +228,7 @@ export function usePlaybackPosition(options: {
   return useMemo(() => ({
     beginSession,
     canReportPosition,
-    clearResumePending,
+    confirmRecordingPosition,
     finishSession,
     isCurrent,
     isFinalized,
@@ -227,7 +243,7 @@ export function usePlaybackPosition(options: {
   }), [
     beginSession,
     canReportPosition,
-    clearResumePending,
+    confirmRecordingPosition,
     finishSession,
     isCurrent,
     isFinalized,

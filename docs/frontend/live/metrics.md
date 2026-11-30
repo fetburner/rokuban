@@ -12,7 +12,7 @@ denpa の遅延・バッファ表示に相当するものを持つ。中断予�
 
 <details><summary>根拠</summary>
 
-- 値の取得と受け渡し: `LivePlayer`（`components/live-player.tsx`）、`onDiagnostics` コールバック prop
+- 値の取得: `useHlsSession`（`lib/use-hls-session.ts`）。受け渡し: `LivePlayer`（`components/live-player.tsx`）の `onDiagnostics`
 - 画面配線: `pages/live.tsx` の表示テスト
 
 </details>
@@ -51,7 +51,7 @@ hls.js は、同期点が決まる前の遅延として 0 を返す。NaN は返
 
 - 0 を返す実装: `node_modules/hls.js`（1.6.17）の `LatencyController.get latency()` は `this._latency || 0` を実装している。`_latency` は同期点が決まるまで `null` のまま
 - 前提にしてはならない値: `NaN`。実際に返る値: `0`
-- 欠損として弾く読み取り: `readHlsDiagnostics`（`components/live-player.tsx`）
+- 欠損として弾く読み取り: `readHlsDiagnostics`（`lib/hls-session-decisions.ts`）
 - 欠損値と `NaN` の丸め: `lib/live.test.ts`
 - `hls.latency=0` の欠損扱い: `live-player.test.tsx`「計器: コールバック未設定時は値を読まず、追加や差し替え後は最新のコールバックに通知する」
 

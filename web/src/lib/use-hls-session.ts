@@ -243,7 +243,7 @@ export function useHlsSession(options: {
         const finishFatalError = (handled: boolean) => {
           if (fatalCompletionStarted || !isCurrent()) return
           fatalCompletionStarted = true
-          position.markReportingBlocked(sessionKey)
+          position.markReportingBlocked(sessionKey, video)
           destroyHls()
           stopStallDiagnostics?.()
           if (handled) return

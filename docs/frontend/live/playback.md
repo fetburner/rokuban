@@ -6,9 +6,7 @@
 
 ## 再生セッションの所有
 
-再生処理は、HLS 資源の寿命、再生意図、位置、画面表示の責務を分ける。
-
-`LivePlayer` は操作 UI を描き、再生元からセッション鍵を作る。HLS 資源の寿命、再生意図、録画位置は別々の hook が所有する。
+画面の操作、HLS 資源、再生意図、録画位置は別々の担当が所有する。担当と責務は下の表で示す。
 
 ```mermaid
 flowchart TD
@@ -26,13 +24,11 @@ flowchart TD
 | `usePlaybackRecovery` | 再生中の意図、字幕状態、停滞判定、録画 HLS の 410 引き継ぎを保持する |
 | `usePlaybackPosition` | 録画 HLS の開始位置、世代・画質切替時の持ち越し、位置保存条件を保持する |
 
-`sessionKey` は mode、site、network / service / recording id、source URL、retry generation、録画 HLS の開始位置から作る。同じ source の画質切替でも URL が変われば新しい HLS 資源を作る。録画 id が変わった場合は `usePlaybackPosition` が旧録画の位置を適用しない。
+`sessionKey` は mode、site、network / service / recording id、source URL、retry generation、録画 HLS の開始位置から作る。同じ source の画質切替でも URL が変われば新しい HLS 資源を作る。
 
 setup では sessionKey と一致する回復・位置セッションを始め、AbortController で probe を行い、成功したら hls.js を作って listener と interval を登録する。cleanup は probe を abort し、media listener と interval を外し、hls.js を一度だけ破棄して video source を解放する。イベント、遅延した promise、fatal destroy 後の通知は、sessionKey と生存状態を確かめてから適用する。
 
-音声トラックの変更は現在の hls.js に適用し、HLS 資源を作り直さない。字幕表示と再生意図は切替前の値を recovery が渡す。ライブの自動降格は回復 hook の停滞判定を使うが、録画 HLS には適用しない。録画 HLS の位置持ち越しと世代切替は [録画再生](../recordings/playback.md) に記す。
-
-この分割は hls.js の寿命と再生判断を分けるもので、再生方式は従来通り hls.js である。`RecordingPlayer` と共有する `useChapterPlayback` は章境界の停止・seek を扱い、HLS 資源の寿命や録画 HLS の位置保存とは別の責務である。
+字幕表示と再生意図は切替前の値を recovery が渡す。録画 HLS の位置持ち越しと世代切替は [録画再生](../recordings/playback.md) に記す。
 
 <details><summary>根拠</summary>
 
@@ -40,7 +36,6 @@ setup では sessionKey と一致する回復・位置セッションを始め�
 - HLS 資源と event cleanup: `useHlsSession`（`lib/use-hls-session.ts`）
 - 再生意図と stall tracker: `usePlaybackRecovery`（`lib/use-playback-recovery.ts`）
 - 録画 HLS の位置と保存条件: `usePlaybackPosition`（`lib/use-playback-position.ts`）
-- 章境界の seek と停止: `useChapterPlayback`（`lib/chapter-playback.ts`）
 - StrictMode cleanup: `live-player.test.tsx` の「StrictMode の probe は初回 cleanup で abort され」
 - interval cleanup: 同テストの「診断 callback が無くても session cleanup は HLS の interval を clear する」
 - 古い通知: 同テストの「fatal teardown 後に遅れて届いた LEVEL_LOADED は録画位置を確定しない」と「old session の play() 拒否は新しい録画の再生状態を止めない」
@@ -62,7 +57,7 @@ hls.js は再生画面だけが動的に import する。他の画面の初期�
 
 <details><summary>根拠</summary>
 
-- 動的 import と方式別の非対応表示: `components/live-player.tsx`
+- 動的 import と方式別の非対応表示: `lib/use-hls-session.ts`
 - 独立チャンクの読み込み: `web/e2e/live.mjs`
 - hls.js の型宣言から導出した型: `lib/hls-player.ts`
 - `canPlayType()` が `maybe` でも hls.js を使う: `pages/recording-detail.test.tsx`
@@ -106,7 +101,7 @@ hls.js の致命的エラーは再生を止め、方式に応じたエラー表�
 <details><summary>根拠</summary>
 
 - hls.js の致命的エラー: `Hls.Events.ERROR`、`data.fatal`
-- 停滞の観測: `watchLiveDiagnostics`、`observeStall`
+- 停滞の観測: `lib/use-hls-session.ts` の tick、`lib/use-playback-recovery.ts` の `observePlaybackStall`、`lib/live.ts` の `observeStall`
 - 12 秒の境界、pause と hidden の抑止: `live-player.test.tsx`
 
 </details>

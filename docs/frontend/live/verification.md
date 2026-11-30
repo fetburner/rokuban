@@ -11,6 +11,6 @@ hls.js 経路の確認手順は、[runbook/live.md](../../runbook/live.md) §「
 <details><summary>根拠</summary>
 
 - ブラウザ診断の置き場: `web/e2e/`、`web/e2e/README.md`
-- 経路判定と非対応案内: `Hls.isSupported()`、`components/live-player.tsx`
+- 経路判定と非対応案内: `Hls.isSupported()`、`lib/use-hls-session.ts`
 
 </details>

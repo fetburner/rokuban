@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import type { StallHandling, StallTracker } from '@/lib/live'
 import { createStallTracker, observeStall, readSubtitleVisibility } from '@/lib/live'
 import type { PlaybackMode } from '@/lib/playback-mode'
-import { isPlaybackSessionCurrent, shouldResumePlayback } from '@/lib/playback-recovery'
+import { isPlaybackSessionCurrent, shouldResumePlayback, type PreservedPlaybackState } from '@/lib/playback-recovery'
 
 type PlaybackRecoverySession = {
   key: string
@@ -30,11 +30,7 @@ export function usePlaybackRecovery(options: {
   ) => boolean | Promise<boolean>
 }) {
   const activeSessionRef = useRef<PlaybackRecoverySession | null>(null)
-  const preservedStateRef = useRef<{
-    subtitles: boolean | null
-    playing: boolean
-    recordingId?: number
-  } | null>(null)
+  const preservedStateRef = useRef<PreservedPlaybackState | null>(null)
   const autoPlayPendingRef = useRef(options.autoPlay)
   const pendingRecordingRecoveryRef = useRef<RecordingRecovery | null>(null)
   const recordingHandoffRef = useRef<{

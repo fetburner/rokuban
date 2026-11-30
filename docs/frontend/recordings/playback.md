@@ -44,7 +44,7 @@
 
 録画 API は、profile ごとの master URL を返す。録画中は ingest temp、commit 後は原本を同じ世代の URL で読む。詳細は [API の録画 HLS](../../api/media/playback.md) を参照する。
 
-録画 HLS の hls.js、probe、世代切替の復帰は [ライブ再生セッション](../live/playback.md) の `useHlsSession` と `usePlaybackRecovery` が扱う。`usePlaybackPosition` は録画 HLS の位置持ち越しと保存条件を持ち、同じ録画の profile / URL 切替だけに位置を渡す。別録画には現在の開始位置を使う。
+録画 HLS の hls.js、probe、世代切替の復帰は [ライブ再生セッション](../live/playback.md) の `useHlsSession` と `usePlaybackRecovery` が扱う。`usePlaybackPosition` は録画 HLS の位置持ち越しと保存条件を持ち、同じ録画の profile / URL 切替だけに位置を渡す。別録画には現在の開始位置を使う。世代切れの回復に渡す位置は、その録画で再生を始めたか利用者が明示的にシークした後の位置だけである。どちらも無い場合は位置を渡さず、親は開始位置から作り直す。
 
 世代が期限切れになると playlist 要求は 410 を返す。プレイヤーは録画詳細を再取得し、新しい世代の URL で止まる直前の位置から再開する。世代切り替え中に `hlsPlayback` が空になっても、再生中に最後に得た URL を保持する。新しい世代が届いたら同じ再生元を更新し、録画状態の通知だけでプレイヤーを作り直さない。
 
@@ -58,14 +58,14 @@
 
 画質・音声・字幕・再生速度・PiP は共有操作バーから操作する。録画 HLS の速度は端末ごとの好みに保存し、ライブ視聴には適用しない。
 
-`useChapterPlayback` は録画詳細とライブ画面で使う章境界の seek・停止タイマーを共有する。録画 HLS の位置復元とは独立しており、encoded 再生の位置処理には HLS セッションを使わない。
+`useChapterPlayback` は章境界の seek・停止タイマーを、encoded 再生の `RecordingPlayer` と録画 HLS の `LivePlayer` が共有する。章は録画詳細だけが渡す。録画 HLS の位置復元とは独立しており、encoded 再生の位置処理には HLS セッションを使わない。
 
 ## 検証
 
 ユニットテストと実ブラウザの判定で再生の切り替えを確かめる。
 
-再生元の選択と `hlsPlayback` が空のときのフォールバックは `recording-playback-source.test.ts` で固定する。世代切替の位置保持は `recording-detail.test.tsx` と `web/e2e/recording-playback-timeline.mjs` で固定する。
+再生元の選択と `hlsPlayback` が空のときのフォールバックは `recording-playback-source.test.ts` で固定する。世代切替の位置保持は `recording-detail.test.tsx` と `web/e2e/recording-playback-timeline.mjs` で固定する。録画 HLS の固定長 segment と変換再起動境界は `web/e2e/recording-segmented-vod.mjs` で測る。
 
-同じ録画の profile 切替と別録画の開始位置は、`live-player.test.tsx` の「profile 切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」で固定する。録画 HLS の固定長 segment と変換再起動境界は `web/e2e/recording-segmented-vod.mjs` で測る。
+同じ録画の profile 切替と別録画の開始位置は、`live-player.test.tsx` の「profile 切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」で固定する。停止のまま録画の位置へシークした後の世代切れは、「停止のまま録画の位置へシークした後の世代切れは、そのシーク位置を回復に渡す」で固定する。ライブで再生した後に録画 HLS へ切り替えた場合は、「ライブで再生した後に録画 HLS へ切り替えて停止のままシークしても、世代切れの回復にそのシーク位置を渡す」で固定する。
 
 再生状態の有効な段階と遷移は `recording-playback-state.test.ts` で固定する。最後のエンコード版を削除した後の表示と、遅れて届いた詳細応答の扱いは `recording-detail.test.tsx` で固定する。

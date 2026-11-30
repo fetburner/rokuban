@@ -10,7 +10,7 @@
 | サイトとサービスの同定・選択・リンク | site と service の同定、選択、リンク、能力 API | [selection.md](selection.md) |
 | 画質選択と自動降格 | 画質選択と自動降格 | [quality.md](quality.md) |
 | 音声・字幕・キー操作 | 音声・字幕・キー操作 | [audio.md](audio.md) |
-| ブラウザ再生、HLS セッションの寿命、エラー分類 | 再生能力、probe、HLS 資源の所有と cleanup | [playback.md](playback.md) |
+| ブラウザ再生能力、probe、エラー分類 | 再生能力、probe、エラー分類、HLS 資源の所有と cleanup | [playback.md](playback.md) |
 | 離脱ヒントとセッション表示 | 離脱ヒントとセッション表示 | [sessions.md](sessions.md) |
 | いま放送中は予定であって観測ではない / 録画予約による中断予測 | 予定番組と予約による割り込み | [planning.md](planning.md) |
 | チューナー状態の行 | チューナー射影の表示 | [tuners.md](tuners.md) |
