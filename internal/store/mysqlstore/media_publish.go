@@ -347,11 +347,6 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 		if err != nil {
 			return err
 		}
-		if in.PendingCopy && in.ObservedGeneration == nil && state.EncodedAsset != nil &&
-			!state.EncodedAsset.Active && state.EncodedAsset.DerivedGeneration == in.DerivedGeneration {
-			// 初回の公開で、論理行はこの試行の PreparePendingMediaAssetCopy が作った。別の試行が進めた行ではない。
-			in.ObservedGeneration = &state.EncodedAsset.DerivedGeneration
-		}
 		plan := store.PlanEncodedPublish(in, state, true)
 		if plan.Stale {
 			return stalePublishPlanAfterPendingCopyCheck(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)

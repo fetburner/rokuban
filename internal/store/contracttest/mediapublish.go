@@ -176,6 +176,82 @@ func runDerivedPublicationSkips(t *testing.T, newFixture NewMediaFixture) {
 	})
 }
 
+// newEncodedPendingCopyFixture は、desired な profile h264 と、その実行中のエンコード試行を作る。
+func newEncodedPendingCopyFixture(t *testing.T, newFixture NewMediaFixture) (MediaFixture, int64, string, int32) {
+	t.Helper()
+	f := newFixture(t)
+	id := f.NewRecording(t)
+	profile := "h264"
+	f.SetEncodeProfiles(t, id, []string{profile})
+	attempt := f.BeginEncodeAttempt(t, id, profile)
+	return f, id, profile, attempt
+}
+
+// runEncodedPendingCopyAdoption は、観測時に行が無く、同じ世代の準備が作った論理行だけがあるとき、公開してコピーを active にすることを検査する。
+func runEncodedPendingCopyAdoption(t *testing.T, newFixture NewMediaFixture) {
+	f, id, profile, attempt := newEncodedPendingCopyFixture(t, newFixture)
+	ctx := t.Context()
+	generation := int64(5)
+	relPath := fmt.Sprintf("sites/%s/%d/encoded/pending.g%d.mp4", f.Site, id, generation)
+	primary := f.OpenStore("tokyo")
+	preparePendingCopy(t, primary, store.PendingMediaAssetCopy{
+		RecordingID: id, Kind: store.AssetKindEncoded, Profile: &profile,
+		RelPath: relPath, SizeBytes: 1, DerivedGeneration: generation,
+	})
+
+	publishCalls := 0
+	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
+		RecordingID: id, Profile: profile, Attempt: attempt,
+		RelPath: relPath, SizeBytes: 1, DerivedGeneration: generation, PendingCopy: true,
+	}, func() error { publishCalls++; return nil })
+	if err != nil || !published || publishCalls != 1 {
+		t.Fatalf("matching pending encoded publish = (%v, %v), callback calls %d; want one committed callback", published, err, publishCalls)
+	}
+	asset, err := f.Serving.GetEncodedMediaAssetForServing(ctx, id, profile)
+	if err != nil {
+		t.Fatalf("published encoded asset is not visible: %v", err)
+	}
+	snapshot := f.ReadMediaAsset(t, asset.ID)
+	if snapshot.DerivedGeneration != generation || snapshot.CopyStates[relPath] != "active" || snapshot.ActiveCopies != 1 {
+		t.Fatalf("published pending asset = %+v, want generation %d with one active copy at %q", snapshot, generation, relPath)
+	}
+}
+
+// runEncodedPendingCopyDifferentGenerationSkips は、別の世代の準備が先に論理行を作っていたら、公開を飛ばすことを検査する。
+func runEncodedPendingCopyDifferentGenerationSkips(t *testing.T, newFixture NewMediaFixture) {
+	f, id, profile, attempt := newEncodedPendingCopyFixture(t, newFixture)
+	ctx := t.Context()
+	olderGeneration := int64(5)
+	preparedGeneration := int64(6)
+	olderPath := fmt.Sprintf("sites/%s/%d/encoded/pending.g%d.mp4", f.Site, id, olderGeneration)
+	relPath := fmt.Sprintf("sites/%s/%d/encoded/pending.g%d.mp4", f.Site, id, preparedGeneration)
+	primary := f.OpenStore("tokyo")
+	preparePendingCopy(t, primary, store.PendingMediaAssetCopy{
+		RecordingID: id, Kind: store.AssetKindEncoded, Profile: &profile,
+		RelPath: olderPath, SizeBytes: 1, DerivedGeneration: olderGeneration,
+	})
+	requireLiveCopy(t, primary, olderPath, true)
+	preparePendingCopy(t, primary, store.PendingMediaAssetCopy{
+		RecordingID: id, Kind: store.AssetKindEncoded, Profile: &profile,
+		RelPath: relPath, SizeBytes: 1, DerivedGeneration: preparedGeneration, ReserveNewGeneration: true,
+	})
+	requireLiveCopy(t, primary, olderPath, true)
+	requireLiveCopy(t, primary, relPath, true)
+
+	publishCalls := 0
+	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
+		RecordingID: id, Profile: profile, Attempt: attempt,
+		RelPath: relPath, SizeBytes: 1, DerivedGeneration: preparedGeneration, PendingCopy: true,
+	}, func() error { publishCalls++; return nil })
+	if err != nil || published || publishCalls != 0 {
+		t.Fatalf("different-generation pending encoded publish = (%v, %v), callback calls %d; want a skip without publishing", published, err, publishCalls)
+	}
+	requireLiveCopy(t, primary, relPath, true)
+	if _, err := f.Serving.GetEncodedMediaAssetForServing(ctx, id, profile); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("encoded asset after skipped publication = %v, want ErrNotFound", err)
+	}
+}
+
 // runEncodedCutSerializesWithChapterEdits は、cut 版の公開が同じ録画のチャプター編集と直列化することを検査する。
 // publish 関数の中で編集を始め、公開の tx が終わるまで編集が先へ進まないことを見る。
 func runEncodedCutSerializesWithChapterEdits(t *testing.T, newFixture NewMediaFixture) {
