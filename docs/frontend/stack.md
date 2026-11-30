@@ -25,11 +25,13 @@
 
 ## TypeScript の型検査
 
-コンパイル時の型検査は、実行時入力の検証と併用する。
+コンパイル時の型検査は実行時入力の検証と併用する。
 
 アプリと Node の両方で `strict`・`noImplicitReturns`・`noUncheckedIndexedAccess` を明示する。`noImplicitReturns` は計測時点で違反が無く、修正なしで将来の戻り値漏れを検出できる。`noUncheckedIndexedAccess` は配列・添字の境界で要素の存在確認を求める。
 
-`exactOptionalPropertyTypes` は見送る。計測では番組ごとの上書き PATCH に省略と `undefined` の混同が見つからず、既存コード全体を修正する根拠がなかった。省略したフィールドは「変更しない」、解除は `reset` で表す。
+両フラグが効いていることは、`web/src/test/compiler-flags.ts`（アプリ）と `web/tests/compiler-flags.ts`（Node）が検査する。どちらもフラグが無ければ通ってしまう書き方に `@ts-expect-error` を付けてあり、フラグを外すと TS2578（未使用の `@ts-expect-error`）で型検査が落ちる。各ファイルの export は他から参照されないが、消すとこの検査も無くなる。
+
+`exactOptionalPropertyTypes` は見送る。TypeScript 6.0.3 で有効にして測ると、手書きコードで 134 件、テストで 26 件の診断が出た。一方、上書き PATCH が省略と `undefined` を取り違えている箇所は見つからず、既存コード全体を直す根拠がなかった。PATCH で省略したフィールドの意味は [reservation-model.md](../recording/reservation-model.md) §overrides API の形が決める。
 
 ## 技術選定の決め手
 

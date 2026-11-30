@@ -950,8 +950,15 @@ describe('RecordingDetailPage', () => {
     )
     await screen.findByTestId('player-controls')
     const afterProgramme = screen.getByTestId('recorded-after-program')
-    expect(parseFloat(requireValue(afterProgramme.getAttribute('style')!.match(/left:\s*([^;]+)/)![1]))).toBeCloseTo(99.89, 2)
-    expect(parseFloat(requireValue(afterProgramme.getAttribute('style')!.match(/width:\s*([^;]+)/)![1]))).toBeCloseTo(0.11, 2)
+    const stylePercent = (property: 'left' | 'width') =>
+      parseFloat(
+        requireValue(
+          new RegExp(`${property}:\\s*([^;]+)`).exec(afterProgramme.getAttribute('style') ?? '')?.[1],
+          `style の ${property}`,
+        ),
+      )
+    expect(stylePercent('left')).toBeCloseTo(99.89, 2)
+    expect(stylePercent('width')).toBeCloseTo(0.11, 2)
 
     await selectDetailTab('番組')
     expect(screen.queryByText('実録画開始')).not.toBeInTheDocument()

@@ -79,12 +79,13 @@ describe('customInstance', () => {
   })
 })
 
+// 上書き PATCH の body に何を入れるかは呼び出し側が決める。ここで固定するのは、渡した body と送る JSON のフィールドが一致する点である。
 describe('generated PATCH client', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  it('keeps omitted override fields absent and preserves zero, empty arrays, and resets', async () => {
+  it('渡した body をそのまま JSON にし、省略したフィールドは足さず、0・空配列・reset は落とさない', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
     vi.stubGlobal('fetch', fetchMock)
 

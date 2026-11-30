@@ -212,13 +212,13 @@ function ChapterDraftEditor({
   const selectedBoundaryMeaning = selectedBoundary === null ? '' : (() => {
     const boundaryMs = Math.round(selectedBoundary * 1000)
     const indexes = chapterSpanIndexesAtBoundary(draft, selectedBoundary)
-    const spans = indexes.flatMap((index) => {
+    const spansAtBoundary = indexes.flatMap((index) => {
       const span = draft[index]
       return span ? [span] : []
     })
-    const coversBefore = spans.some((span) => span.endMs === boundaryMs)
-    const coversAfter = spans.some((span) => span.startMs === boundaryMs)
-    return spans.map((span) => {
+    const coversBefore = spansAtBoundary.some((span) => span.endMs === boundaryMs)
+    const coversAfter = spansAtBoundary.some((span) => span.startMs === boundaryMs)
+    return spansAtBoundary.map((span) => {
       const label = span.label || (span.cut ? 'CM' : '区間')
       const starts = span.startMs === boundaryMs
       const mainMeaning = span.cut && !(starts ? coversBefore : coversAfter)

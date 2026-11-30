@@ -2127,8 +2127,8 @@ describe('複数サイトの検索結果（issue #531）', () => {
     expect(rows).toHaveLength(2)
     expect(within(requireValue(rows[0])).getByText(siteA)).toBeInTheDocument()
     expect(within(requireValue(rows[1])).getByText(siteB)).toBeInTheDocument()
-    await expandProgramRow(rows[0] as HTMLElement)
-    await expandProgramRow(rows[1] as HTMLElement)
+    await expandProgramRow(requireValue(rows[0]))
+    await expandProgramRow(requireValue(rows[1]))
     expect(within(requireValue(rows[0])).getByRole('button', { name: '予約' })).toBeInTheDocument()
     expect(within(requireValue(rows[1])).getByRole('button', { name: '取消' })).toBeInTheDocument()
 
