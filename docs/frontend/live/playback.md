@@ -4,6 +4,52 @@
 
 ライブ視聴と録画 HLS は hls.js で再生する。ライブを再生する前にプレイリストを probe して HTTP 層の失敗を分類し、再生中は hls.js の致命的エラーと再生位置の停滞を扱う。録画 HLS の選択、世代切替、位置復元は [録画再生](../recordings/playback.md) に記す。
 
+## 再生セッションの所有
+
+再生処理は、HLS 資源の寿命、再生意図、位置、画面表示の責務を分ける。
+
+`LivePlayer` は操作 UI を描き、再生元からセッション鍵を作る。HLS 資源の寿命、再生意図、録画位置は別々の hook が所有する。
+
+```mermaid
+flowchart TD
+  UI[LivePlayer と LiveErrorMessage の UI] --> KEY[再生元から作る sessionKey]
+  KEY --> SESSION[useHlsSession の probe と HLS 資源]
+  SESSION --> RECOVERY[usePlaybackRecovery の再生意図と復帰]
+  SESSION --> POSITION[usePlaybackPosition の録画位置]
+```
+
+| 所有者 | 責務 |
+|---|---|
+| `LivePlayer` | 操作 UI、セッション鍵と画面に渡すエラー分類を組み立てる |
+| `LiveErrorMessage` | unreachable / capacity / other の案内と本文を表示する |
+| `useHlsSession` | probe の AbortController、hls.js、media / HLS listener、診断 interval を作成し破棄する |
+| `usePlaybackRecovery` | 再生中の意図、字幕状態、停滞判定、録画 HLS の 410 引き継ぎを保持する |
+| `usePlaybackPosition` | 録画 HLS の開始位置、世代・画質切替時の持ち越し、位置保存条件を保持する |
+
+`sessionKey` は mode、site、network / service / recording id、source URL、retry generation、録画 HLS の開始位置から作る。同じ source の画質切替でも URL が変われば新しい HLS 資源を作る。録画 id が変わった場合は `usePlaybackPosition` が旧録画の位置を適用しない。
+
+setup では sessionKey と一致する回復・位置セッションを始め、AbortController で probe を行い、成功したら hls.js を作って listener と interval を登録する。cleanup は probe を abort し、media listener と interval を外し、hls.js を一度だけ破棄して video source を解放する。イベント、遅延した promise、fatal destroy 後の通知は、sessionKey と生存状態を確かめてから適用する。
+
+音声トラックの変更は現在の hls.js に適用し、HLS 資源を作り直さない。字幕表示と再生意図は切替前の値を recovery が渡す。ライブの自動降格は回復 hook の停滞判定を使うが、録画 HLS には適用しない。録画 HLS の位置持ち越しと世代切替は [録画再生](../recordings/playback.md) に記す。
+
+この分割は hls.js の寿命と再生判断を分けるもので、再生方式は従来通り hls.js である。`RecordingPlayer` と共有する `useChapterPlayback` は章境界の停止・seek を扱い、HLS 資源の寿命や録画 HLS の位置保存とは別の責務である。
+
+<details><summary>根拠</summary>
+
+- `sessionKey` の構成: `createPlaybackSessionKey`（`lib/playback-session.ts`）
+- HLS 資源と event cleanup: `useHlsSession`（`lib/use-hls-session.ts`）
+- 再生意図と stall tracker: `usePlaybackRecovery`（`lib/use-playback-recovery.ts`）
+- 録画 HLS の位置と保存条件: `usePlaybackPosition`（`lib/use-playback-position.ts`）
+- 章境界の seek と停止: `useChapterPlayback`（`lib/chapter-playback.ts`）
+- StrictMode cleanup: `live-player.test.tsx` の「StrictMode の probe は初回 cleanup で abort され」
+- interval cleanup: 同テストの「診断 callback が無くても session cleanup は HLS の interval を clear する」
+- 古い通知: 同テストの「fatal teardown 後に遅れて届いた LEVEL_LOADED は録画位置を確定しない」と「old session の play() 拒否は新しい録画の再生状態を止めない」
+- 位置持ち越し: `live-player.test.tsx` の「profile 切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」
+- 停止中の切替: 同テストの「paused の録画 HLS を profile 切替しても canplay では再開しない」と `playback-session.test.ts`
+- エラー案内: `live-error-message.test.tsx` の unreachable / capacity の表示検証
+
+</details>
+
 ## hls.js の読み込みと非対応表示
 
 hls.js は再生画面だけが動的に import する。他の画面の初期バンドルには含めない。ビルドで独立チャンクになることを確認する。
