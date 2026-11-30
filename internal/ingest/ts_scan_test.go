@@ -87,6 +87,7 @@ func TestTSScan_StatisticsAreWrittenAfterIngestCommit(t *testing.T) {
 	tempPath := filepath.Join(filepath.Dir(fullPath), ".rokuban-ingest-test")
 	testutil.RequireNoError(t, os.WriteFile(tempPath, data, 0o600), "writing ingest temporary file")
 	seedIngestTempForCommit(t, pool, recordingID, mediaDir, tempPath)
+	lease := acquireTestWriterLease(t, pool, recordingID)
 	testutil.RequireNoError(t, (&IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}).commit(
 		context.Background(), stagedRecording{
 			recordingID: recordingID,
@@ -94,7 +95,7 @@ func TestTSScan_StatisticsAreWrittenAfterIngestCommit(t *testing.T) {
 			tempPath:    tempPath,
 			fullPath:    fullPath,
 			size:        int64(len(data)),
-		}, writerLease{recordingID: recordingID},
+		}, lease,
 	), "IngestWorker.commit")
 
 	var assetID int64

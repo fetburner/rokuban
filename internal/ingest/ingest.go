@@ -58,9 +58,11 @@ const (
 	ingestCheckpointCleanupTimeout = 5 * time.Second
 )
 
-// stagedRecording is a verified original ready for the publication transaction.
-// relPath is the store-relative canonical key; tempPath and fullPath are their
-// resolved filesystem paths and intentionally remain separate from that key.
+// stagedRecording は、書き込みを終えて公開を待つ原本候補である。
+// sha256 は temp に書いた内容の SHA-256 で、producer の値と照合済みとは限らない
+// （照合を省いた経路と、link 済み再試行で temp を全量読み直した経路がある）。
+// relPath は store 相対の canonical キー、fullPath はそれを MediaDir で解決した絶対パスである。
+// tempPath は公開元の writer temp の絶対パスで、canonical とは別のファイルを指す。
 type stagedRecording struct {
 	recordingID int64
 	relPath     string
@@ -70,12 +72,11 @@ type stagedRecording struct {
 	sha256      []byte
 }
 
-// writerLease identifies the ingest owner and fencing generation accepted by
-// the checkpoint store for a single recording.
+// writerLease は、commit が store に示す writer の所有者と fencing 世代である。
+// 対象の録画は stagedRecording.recordingID が決め、lease 側には持たせない。
 type writerLease struct {
-	recordingID int64
-	owner       uuid.UUID
-	generation  int64
+	owner      uuid.UUID
+	generation int64
 }
 
 func ingestCheckpointLeaseTTL() time.Duration { return ingestCheckpointLeaseDuration }
@@ -657,7 +658,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 			fullPath:    fullPath,
 			size:        size,
 			sha256:      digest,
-		}, writerLease{recordingID: recordingID, owner: owner, generation: checkpoint.WriterGeneration}, log, result)
+		}, writerLease{owner: owner, generation: checkpoint.WriterGeneration}, log, result)
 	}
 	if tempState != nil {
 		oldTempPath, resolveErr := mediapath.Resolve(w.MediaDir, tempState.TempRelPath)
@@ -678,7 +679,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 				fullPath:    fullPath,
 				size:        size,
 				sha256:      digest,
-			}, writerLease{recordingID: recordingID, owner: owner, generation: checkpoint.WriterGeneration}, log, result)
+			}, writerLease{owner: owner, generation: checkpoint.WriterGeneration}, log, result)
 		}
 	}
 	checkpoint, tempPath, tempRelPath, f, offset, err := w.openIngestWriterFile(
@@ -859,7 +860,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 		fullPath:    fullPath,
 		size:        offset,
 		sha256:      hasher.Sum(nil),
-	}, writerLease{recordingID: recordingID, owner: owner, generation: checkpoint.WriterGeneration}, log, result)
+	}, writerLease{owner: owner, generation: checkpoint.WriterGeneration}, log, result)
 }
 
 // linkedIngestFinalHandoff は、link 済みの writer temp について最終 handoff が保存されていれば、
@@ -1313,15 +1314,20 @@ func (w *IngestWorker) determineRelPath(args jobs.IngestJobArgs, record *mirakc.
 // 進捗行は原本の行と同じ tx で消す。コミット = DB 行なので、原本の行が生まれる瞬間に進捗行が消え、
 // 「原本があるのに取り込み中」という中間状態が読み手から見えない。
 //
-// 公開は fsink.PublishLink で、宛先に別のファイルがあれば fsink.ErrForeignDestination で止まる。
-// そのとき tx は rollback され、temp も canonical も変わらない。link 後の fsync / DB commit が
-// 失敗した場合も canonical file は消さず、temp も残す（呼び出し側が commit 成功後にだけ unlink する）。
+// 公開は fsink.PublishLink で、宛先を置き換えない。宛先に別のファイルがあるとき、
+// size と SHA-256 が staged と一致すれば既存の canonical を採用して先へ進み、
+// 一致しなければ fsink.ErrForeignDestination で止まる。止まったとき tx は rollback され、
+// temp も canonical も変わらない。link 後の fsync / DB commit が失敗した場合も
+// canonical file は消さず、temp も残す（呼び出し側が commit 成功後にだけ unlink する）。
 // 次の試行は temp と canonical が同じ inode であることを見て、転送せずにこの関数だけをやり直す。
 // link 前の失敗では、中身の不一致や record の cancel / fail と確定した場合だけ呼び出し側が
-// tempPath を消し、それ以外は次の試行へ残す。
+// staged.tempPath を消し、それ以外は次の試行へ残す。
+//
+// lease がゼロ値（generation が 0 以下か owner が uuid.Nil）なら、ファイルにも DB にも触らずにエラーを返す。
+// store は generation 0 のとき lease を照合しないので、ここで止めないと fencing が効かない。
 func (w *IngestWorker) commit(ctx context.Context, staged stagedRecording, lease writerLease) error {
-	if staged.recordingID != lease.recordingID {
-		return store.ErrIngestCheckpointLeaseLost
+	if lease.generation <= 0 || lease.owner == uuid.Nil {
+		return fmt.Errorf("recording %d has no writer lease (owner %s, generation %d)", staged.recordingID, lease.owner, lease.generation)
 	}
 	deps := w.dependencies()
 	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "publishing original"); err != nil {
