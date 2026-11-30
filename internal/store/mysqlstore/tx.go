@@ -20,6 +20,7 @@ func runTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
 	if err != nil {
 		return fmt.Errorf("beginning MySQL transaction: %w", err)
 	}
+	defer func() { _ = tx.Rollback() }()
 	if err := fn(tx); err != nil {
 		rollbackErr := tx.Rollback()
 		if rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
@@ -110,8 +111,8 @@ func runSnapshotTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) erro
 	if err != nil {
 		return fmt.Errorf("beginning MySQL snapshot transaction: %w", err)
 	}
+	defer func() { _ = tx.Rollback() }()
 	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
 		return err
 	}
 	if err := tx.Commit(); err != nil {
