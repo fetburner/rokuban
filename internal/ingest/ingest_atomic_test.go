@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -264,8 +265,13 @@ func runCanonicalOrphanSurvives(
 	install(t, pool, w, func() { close(publicationStarted) }, releasePublication)
 	commitDone := make(chan error, 1)
 	go func() {
-		commitDone <- w.commit(ctx, recordingID, relPath, tempPath, fullPath,
-			int64(len(content)), nil, uuid.Nil, 0)
+		commitDone <- w.commit(ctx, stagedRecording{
+			recordingID: recordingID,
+			relPath:     relPath,
+			tempPath:    tempPath,
+			fullPath:    fullPath,
+			size:        int64(len(content)),
+		}, writerLease{recordingID: recordingID})
 	}()
 
 	waitCommit := func() error {
@@ -334,6 +340,138 @@ INSERT INTO orphan_files (store, rel_path, first_seen) VALUES ($1, $2, $3)`, dbt
 	if orphanCount != 1 {
 		t.Errorf("canonical orphan record count after reconcile = %d, want 1", orphanCount)
 	}
+}
+
+func TestIngestWorker_CommitForwardsStagedTargetAndLease(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SetupDB(t)
+	if pool == nil {
+		return
+	}
+
+	ctx := context.Background()
+	mediaDir := t.TempDir()
+	recordingID := dbtest.Recording(t, pool)
+	owner := uuid.New()
+	checkpoint, acquired, err := pgstoretest.Media(pool).AcquireIngestCheckpoint(ctx, recordingID, owner, ingestCheckpointLeaseTTL())
+	if err != nil || !acquired {
+		t.Fatalf("acquiring lease for recording %d = (%+v, %t, %v), want acquired", recordingID, checkpoint, acquired, err)
+	}
+
+	content := []byte("verified staged original")
+	digest := sha256.Sum256(content)
+	relPath := "sites/default/staged-target/original.m2ts"
+	fullPath := filepath.Join(mediaDir, filepath.FromSlash(relPath))
+	tempPath := filepath.Join(filepath.Dir(fullPath), ".rokuban-ingest-test")
+	testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755), "creating staged recording directory")
+	testutil.RequireNoError(t, os.WriteFile(tempPath, content, 0o600), "writing staged temp")
+	seedIngestTempForCommit(t, pool, recordingID, mediaDir, tempPath)
+
+	worker := &IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
+	testutil.RequireNoError(t, worker.commit(ctx, stagedRecording{
+		recordingID: recordingID,
+		relPath:     relPath,
+		tempPath:    tempPath,
+		fullPath:    fullPath,
+		size:        int64(len(content)),
+		sha256:      digest[:],
+	}, writerLease{
+		recordingID: recordingID,
+		owner:       owner,
+		generation:  checkpoint.WriterGeneration,
+	}), "committing staged recording")
+
+	var gotSize, gotGeneration int64
+	var gotDigest []byte
+	testutil.RequireNoError(t, pool.QueryRow(ctx, `
+SELECT size_bytes, sha256, ingest_generation
+FROM media_assets WHERE recording_id = $1 AND kind = 'original'`, recordingID,
+	).Scan(&gotSize, &gotDigest, &gotGeneration), "reading committed original metadata")
+	if gotSize != int64(len(content)) || !bytes.Equal(gotDigest, digest[:]) || gotGeneration != 1 {
+		t.Errorf("committed original metadata = (size %d, sha256 %x, generation %d), want (%d, %x, 1)", gotSize, gotDigest, gotGeneration, len(content), digest)
+	}
+	var gotRelPath, gotState string
+	testutil.RequireNoError(t, pool.QueryRow(ctx, `
+SELECT rel_path, state FROM media_asset_copies c
+JOIN media_assets a ON a.id = c.media_asset_id
+WHERE a.recording_id = $1 AND a.kind = 'original'`, recordingID,
+	).Scan(&gotRelPath, &gotState), "reading committed original copy")
+	if gotRelPath != relPath || gotState != "active" {
+		t.Errorf("committed copy = (%q, %q), want (%q, active)", gotRelPath, gotState, relPath)
+	}
+	if got, err := os.ReadFile(fullPath); err != nil || !bytes.Equal(got, content) {
+		t.Errorf("canonical file = (%q, %v), want staged bytes", got, err)
+	}
+	if !fsink.SameFile(tempPath, fullPath) {
+		t.Errorf("published canonical file is not the staged temp inode")
+	}
+}
+
+func TestIngestWorker_CommitRejectsStaleOrForeignLease(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SetupDB(t)
+	if pool == nil {
+		return
+	}
+
+	ctx := context.Background()
+	mediaDir := t.TempDir()
+	stagedID := dbtest.Recording(t, pool)
+	leaseID := dbtest.Recording(t, pool)
+	content := []byte("staged bytes for the first recording")
+	relPath := "sites/default/target-a/original.m2ts"
+	fullPath := filepath.Join(mediaDir, filepath.FromSlash(relPath))
+	tempPath := filepath.Join(filepath.Dir(fullPath), ".rokuban-ingest-test")
+	testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755), "creating staged recording directory")
+	testutil.RequireNoError(t, os.WriteFile(tempPath, content, 0o600), "writing staged temp")
+	seedIngestTempForCommit(t, pool, stagedID, mediaDir, tempPath)
+
+	owner := uuid.New()
+	checkpoint, acquired, err := pgstoretest.Media(pool).AcquireIngestCheckpoint(ctx, leaseID, owner, ingestCheckpointLeaseTTL())
+	if err != nil || !acquired {
+		t.Fatalf("acquiring lease for recording %d = (%+v, %t, %v), want acquired", leaseID, checkpoint, acquired, err)
+	}
+	stagedCheckpoint, acquired, err := pgstoretest.Media(pool).AcquireIngestCheckpoint(ctx, stagedID, owner, ingestCheckpointLeaseTTL())
+	if err != nil || !acquired || stagedCheckpoint.WriterGeneration != checkpoint.WriterGeneration {
+		t.Fatalf("acquiring matching owner/generation for staged recording %d = (%+v, %t, %v), want generation %d", stagedID, stagedCheckpoint, acquired, err, checkpoint.WriterGeneration)
+	}
+
+	worker := &IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
+	staged := stagedRecording{
+		recordingID: stagedID,
+		relPath:     relPath,
+		tempPath:    tempPath,
+		fullPath:    fullPath,
+		size:        int64(len(content)),
+	}
+	err = worker.commit(ctx, staged, writerLease{
+		recordingID: stagedID,
+		owner:       owner,
+		generation:  stagedCheckpoint.WriterGeneration + 1,
+	})
+	if !errors.Is(err, store.ErrIngestCheckpointLeaseLost) {
+		t.Fatalf("commit with stale writer generation = %v, want lease-lost error", err)
+	}
+	if _, err := os.Stat(fullPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canonical path after stale lease = %v, want no file", err)
+	}
+
+	err = worker.commit(ctx, staged, writerLease{
+		recordingID: leaseID,
+		owner:       owner,
+		generation:  stagedCheckpoint.WriterGeneration,
+	})
+	if !errors.Is(err, store.ErrIngestCheckpointLeaseLost) {
+		t.Fatalf("commit with recording %d's lease for staged recording %d = %v, want lease-lost error", leaseID, stagedID, err)
+	}
+	if _, err := os.Stat(fullPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("canonical path after mismatched lease = %v, want no file", err)
+	}
+	if got, err := os.ReadFile(tempPath); err != nil || !bytes.Equal(got, content) {
+		t.Errorf("staged temp after mismatched lease = (%q, %v), want original bytes", got, err)
+	}
+	assertIngestAssetCount(t, pool, stagedID, 0)
+	assertIngestAssetCount(t, pool, leaseID, 0)
 }
 
 // TestIngestWorker_CommitStopPointsKeepMirakcRecord は、公開プロトコルの 4 つの
