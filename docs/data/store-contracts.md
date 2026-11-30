@@ -12,6 +12,10 @@
 
 pgstore はドメインごとの struct（pool を持つ）で、そのドメインの interface をまとめて実装する。利用側は使う interface だけを個別のフィールドで持ち（`jobq.Enqueuer` と同じ形）、全 interface を束ねた集約 struct は作らない。集約 struct は、利用側が使わない契約まで依存に含めてしまう。
 
+`MediaReconcile` は encode、thumbnail / seek_tiles、名前空間検査を 1 つの interface に含み、現行の利用側もこの広い型を受ける。これらは同じ media_assets の状態を扱うが、変更理由は異なる。
+
+未解決: 利用側の依存型を、実際に呼ぶメソッドまで狭める。interface の分割軸と名前は実装時に利用側の理由から決める。これは Go の型境界だけを変え、各メソッドのトランザクション境界は保つ。
+
 置き場は `internal/store` である。1 パッケージにするのは、エラーとドメイン型を全ドメインで共有するためである。契約パッケージは pgx と `sqlcgen` を import せず、depguard がこれを検査する。
 
 PR の CI が回すテストの選定を狭めることは、契約を分ける理由にしない。adapter の pgstore は全ドメインの契約を実装し、store を使うパッケージのテストの多くは `pgstoretest` を通して pgstore を import する。そのため、契約をドメインごとに分けても、1 つのドメインの契約を変えるだけでそれらのテストが選ばれる。
