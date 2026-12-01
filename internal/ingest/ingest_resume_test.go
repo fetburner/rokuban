@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
 	"github.com/fetburner/rokuban/internal/fsink"
+	"github.com/fetburner/rokuban/internal/jobq"
 	jobqfaketest "github.com/fetburner/rokuban/internal/jobq/jobqfake/testutil"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/mirakc"
@@ -276,5 +278,173 @@ func TestIngestWorker_RejectsSymlinkedCleanHandoff(t *testing.T) {
 	}
 	if info, err := os.Lstat(tempPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("original handoff path = (%v, %v), want preserved symlink", info, err)
+	}
+}
+
+type pacedIngestResponseWriter struct {
+	http.ResponseWriter
+	chunkSize int
+	delay     time.Duration
+}
+
+func (w *pacedIngestResponseWriter) Write(p []byte) (int, error) {
+	total := 0
+	for len(p) > 0 {
+		n := min(len(p), w.chunkSize)
+		written, err := w.ResponseWriter.Write(p[:n])
+		total += written
+		p = p[written:]
+		if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		if err != nil {
+			return total, err
+		}
+		if len(p) > 0 {
+			time.Sleep(w.delay)
+		}
+	}
+	return total, nil
+}
+
+func TestIngestWorker_SnoozesAndResumesSameJobFromCheckpoint(t *testing.T) {
+	data := makeTSData(700)
+	contentPath := "test/sliced-transfer.m2ts"
+	expectedHash := sha256Hex(data)
+	var rangeMu sync.Mutex
+	var offsets []int64
+	var deleteAttempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
+			rangeMu.Lock()
+			offsets = append(offsets, mirakctest.RangeOffset(r))
+			rangeMu.Unlock()
+			mirakctest.WriteRecordStream(&pacedIngestResponseWriter{ResponseWriter: w, chunkSize: 8 * 1024, delay: 10 * time.Millisecond}, r, data)
+		case r.Method == http.MethodHead && strings.HasSuffix(r.URL.Path, "/stream"):
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/"):
+			record := mirakc.Record{
+				Recording: mirakc.RecordInfo{Status: "finished", Options: mirakc.Options{ContentPath: strPtr(contentPath)}},
+				Content:   mirakc.ContentInfo{Path: "/recording/" + contentPath, Sha256: &expectedHash},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(record)
+		case r.Method == http.MethodDelete:
+			deleteAttempts.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mirakc.RecordRemovalResult{RecordRemoved: true, ContentRemoved: true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	pool := testutil.SetupDB(t)
+	if pool == nil {
+		return
+	}
+	recordingID := dbtest.Recording(t, pool)
+	const recordID = "rec-sliced-transfer"
+	insertTestRecordSync(t, pool, recordingID, recordID)
+	mediaDir := t.TempDir()
+	newWorker := func() *IngestWorker {
+		w := &IngestWorker{
+			Publisher:     pgstoretest.Media(pool),
+			MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
+			Config:        Config{StallTimeout: time.Second},
+			Stores: Stores{
+				RecordTarget: pgstoretest.Recordings(pool),
+				Precheck:     pgstoretest.Media(pool),
+			},
+			MediaDir: mediaDir,
+			deps:     fastIngestDependencies(),
+		}
+		w.deps.transferSlice = 100 * time.Millisecond
+		w.CMDetectionStore = pgstoretest.Analysis(pool)
+		return w
+	}
+	worker := newWorker()
+	job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
+
+	firstErr := jobqfaketest.RunWorkerOnce(context.Background(), worker, job)
+	if _, ok := jobq.SnoozeDelay(firstErr); !ok {
+		t.Fatalf("first Work() error = %v, want slice snooze", firstErr)
+	}
+	tempPath := ingestTestTempFilePath(t, pool, mediaDir, recordingID, "default", recordID)
+	firstTemp, err := os.ReadFile(tempPath)
+	testutil.RequireNoError(t, err, "reading temp after first slice")
+	if len(firstTemp) == 0 || len(firstTemp) >= len(data) {
+		t.Fatalf("first slice temp size = %d, want a nonempty partial transfer of %d bytes", len(firstTemp), len(data))
+	}
+	var handedOff bool
+	var checkpointOffset int64
+	var hashState []byte
+	testutil.RequireNoError(t, pool.QueryRow(context.Background(), `
+SELECT handed_off, offset_bytes, hash_state
+FROM recording_ingest_checkpoints WHERE recording_id = $1`, recordingID).Scan(&handedOff, &checkpointOffset, &hashState), "reading DB checkpoint after first slice")
+	if !handedOff || checkpointOffset != int64(len(firstTemp)) || len(hashState) == 0 {
+		t.Fatalf("DB checkpoint after first slice = (handed_off=%t, offset=%d, hash state %d bytes), want clean handoff at %d", handedOff, checkpointOffset, len(hashState), len(firstTemp))
+	}
+	firstTempRelPath, firstTempGeneration, ok := readIngestTempGeneration(t, pool, recordingID)
+	if !ok {
+		t.Fatal("ingest temp state was not recorded after the first transfer slice")
+	}
+	wantFirstTempRelPath, err := ingestTempRelPath(mediaDir, tempPath)
+	testutil.RequireNoError(t, err, "building expected first temp_rel_path")
+	if firstTempRelPath != wantFirstTempRelPath {
+		t.Errorf("temp_rel_path after first slice = %q, want %q", firstTempRelPath, wantFirstTempRelPath)
+	}
+	if firstTempGeneration <= 0 {
+		t.Fatalf("temp_generation after first slice = %d, want a positive sequence value", firstTempGeneration)
+	}
+	// Resume through a fresh worker to model a process restart. The only generation
+	// source for this attempt is the persisted progress row.
+	worker = newWorker()
+
+	completed := false
+	for slice := 1; slice <= 5; slice++ {
+		err := jobqfaketest.RunWorkerOnce(context.Background(), worker, job)
+		if err == nil {
+			completed = true
+			break
+		}
+		if _, ok := jobq.SnoozeDelay(err); !ok {
+			t.Fatalf("resumed Work() error = %v, want another slice snooze or completion", err)
+		}
+	}
+	if !completed {
+		t.Fatal("same job did not complete within five resumed slices")
+	}
+	var committedGeneration int64
+	testutil.RequireNoError(t, pool.QueryRow(context.Background(),
+		`SELECT COALESCE(ingest_generation, 0) FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,
+		recordingID).Scan(&committedGeneration), "reading committed original ingest generation")
+	if committedGeneration != firstTempGeneration {
+		t.Fatalf("committed ingest_generation = %d, want the same byte generation %d across clean handoff", committedGeneration, firstTempGeneration)
+	}
+	canonicalPath := filepath.Join(mediaDir, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID)))
+	got, err := os.ReadFile(canonicalPath)
+	testutil.RequireNoError(t, err, "reading committed canonical file")
+	if !bytes.Equal(got, data) {
+		t.Fatal("committed file differs from the single source byte stream")
+	}
+	if gotHash := sha256Hex(got); gotHash != expectedHash {
+		t.Fatalf("committed SHA-256 = %s, want %s", gotHash, expectedHash)
+	}
+	rangeMu.Lock()
+	gotOffsets := slices.Clone(offsets)
+	rangeMu.Unlock()
+	if len(gotOffsets) < 2 || gotOffsets[0] != 0 || gotOffsets[1] != int64(len(firstTemp)) {
+		t.Errorf("Range offsets across slice resume = %v, want first resume at %d", gotOffsets, len(firstTemp))
+	}
+	if got := deleteAttempts.Load(); got != 1 {
+		t.Errorf("DeleteRecord attempts = %d, want 1 after final commit", got)
+	}
+	var checkpointRows int
+	testutil.RequireNoError(t, pool.QueryRow(context.Background(), `SELECT count(*) FROM recording_ingest_checkpoints WHERE recording_id = $1`, recordingID).Scan(&checkpointRows), "counting DB checkpoints after commit")
+	if checkpointRows != 0 {
+		t.Errorf("DB checkpoint rows after commit = %d, want 0", checkpointRows)
 	}
 }
