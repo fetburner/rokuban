@@ -26,16 +26,16 @@ import (
 // だけを比べる。転送は印を運ばないので、証拠は同じ世代の全コピー（tombstone を含む）
 // から読む（ListEncodedMeaningEvidence）。作り直し要求の行は cut の証拠で、container は比べない。
 //
-// 呼び出すのは、cut の設定を読むロール（api と worker）の起動時で、HTTP の待ち受けと
-// ジョブの購読より前である。api は自分の設定で cut かを判定して作り直し要求を書き、
-// desired を凍結する。worker は ingest の凍結・encode_reconcile・encode で読む。
-// 片方だけで拒むと、起動したもう片方が食い違った設定で書く。api なら作り直し要求の
-// 行を、worker なら食い違った意味の encoded を書く。api が書いた要求行は cut の
-// 証拠なので、設定を cut: false のままにすると、次に起動するプロセスは（api も
-// worker も）ここで拒む。要求行は満たされても残る（消すのは api だけ）ので、証拠は
-// 消えない。未充足の要求がある間は until_encoded の原本を消さない
-// （until_encoded_deletable_originals）。config.Load は DB を読めないので、DB に
-// 繋いだ直後に置く。
+// 呼び出すのは全ロールの起動時で、HTTP の待ち受けとジョブの購読より前である。
+// OpenAPI の生成ルートはロールに関係なく全プロセスに登録されるので、どのロールも、
+// 作り直しの操作（ReencodeRecordingProfile）で自分の設定から cut かを判定して要求行を書き、
+// 録画の desired を凍結しうる。worker は ingest の凍結・encode_reconcile・encode でも cut を読む。
+// 一部のロールだけが拒むと、拒まなかったロールが食い違った設定で書く。書かれるのは要求行で、
+// worker なら食い違った意味の encoded も加わる。要求行は cut の証拠なので、設定を
+// cut: false のままにすると、次に起動するプロセスは（どのロールも）ここで拒む。
+// 要求行は満たされても残る（消すのは api だけ）ので、証拠は消えない。未充足の要求がある間は
+// until_encoded の原本を消さない（until_encoded_deletable_originals）。config.Load は DB を
+// 読めないので、DB に繋いだ直後に置く。
 //
 // 要求行を書くとき、api は自分の設定で cut かを確かめるだけで、DB にある過去の証拠
 // とは照合しない。ローリング更新の間、cut: true の api が、証拠の無い名前に

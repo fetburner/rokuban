@@ -467,10 +467,9 @@ func writeCutProfileConfig(t *testing.T, cut bool) (path, addr string) {
 	return path, addr
 }
 
-// cut の設定を読む api と worker は、同じ名前のまま cut を反転させた設定を、DB に
-// 繋いだ直後に拒む（encode.CheckEncodeProfileMeaning）。片方だけが拒むと、起動した
-// もう片方が食い違った設定で書く。api なら作り直し要求の行を、worker なら食い違った
-// 意味の encoded を書く。合う設定では、api も encode worker も同じ検査を通って起動する。
+// 同じ名前のまま cut を反転させた設定を、watcher・streamer・notifier・worker・api の
+// 各ロールが DB に繋いだ直後に拒むことを確かめる。合う設定で起動することは、
+// encode worker と api だけで確かめる。
 func TestServerCmd_RejectsEncodeProfileWithChangedMeaning(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	seedCutEncodedAsset(t, pool)
@@ -479,8 +478,11 @@ func TestServerCmd_RejectsEncodeProfileWithChangedMeaning(t *testing.T) {
 	for _, args := range [][]string{
 		{"--roles", "worker", "--sites=", "--queues=encode"},
 		{"--roles", "api", "--sites", "home"},
+		{"--roles", "watcher", "--sites", "home"},
+		{"--roles", "streamer", "--sites", "home"},
+		{"--roles", "notifier"},
 	} {
-		// 検査を通ってしまうと api も worker も待ち続けるので、時間で畳んで
+		// 検査を通ってしまうとどのロールも待ち続けるので、時間で畳んで
 		// 「拒まなかった」として落とす。
 		runCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		err := runServerCmdWithContext(t, runCtx, flipped, args...)

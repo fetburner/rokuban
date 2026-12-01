@@ -474,13 +474,10 @@ func runServer(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("validating media asset rel_path namespace: %w", err)
 		}
 	}
-	if slices.Contains(roles, "api") || slices.Contains(roles, "worker") {
-		// cut の設定を読む両ロールで、待ち受けとジョブの購読より前に拒む
-		// （CheckEncodeProfileMeaning のコメント参照）。DB を読むだけなので、
-		// api が mirakc にもファイルシステムにも依存しないことは変わらない。
-		if err := encode.CheckEncodeProfileMeaning(ctx, mediaStore, cfg.Encode); err != nil {
-			return fmt.Errorf("validating encode profile meaning: %w", err)
-		}
+	// 全ロールで、待ち受けとジョブの購読より前に拒む（理由は CheckEncodeProfileMeaning のコメント）。
+	// DB を読むだけなので、api が mirakc にもファイルシステムにも依存しないことは変わらない。
+	if err := encode.CheckEncodeProfileMeaning(ctx, mediaStore, cfg.Encode); err != nil {
+		return fmt.Errorf("validating encode profile meaning: %w", err)
 	}
 
 	// 汎用 webhook（M3-11）。URL 空なら no-op。worker（record_sweep）と
@@ -702,7 +699,11 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		//
 		// **`live.enabled` で絞らない。** 返すのは定義の写しそのもので、
 		// 無効でも profiles が書かれていれば返る（有効かどうかは capabilities）。
-		LiveProfiles:        liveProfileSummaries(cfg.Live.Profiles),
+		LiveProfiles: liveProfileSummaries(cfg.Live.Profiles),
+
+		// EncodeProfileNames と CutProfileNames もロールで囲わない。LiveProfiles と同じく、
+		// config 由来の値と入力検証が応答したプロセスのロールで変わってはならないため
+		// （`TestServerEncodeProfiles_RoleIndependent`）。
 		EncodeProfileNames:  cfg.Encode.ProfileNames(),
 		CutProfileNames:     cfg.Encode.CutProfileNames(),
 		RecordingHLSEnabled: cfg.RecordingHLS.Enabled,
