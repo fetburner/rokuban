@@ -502,8 +502,9 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	}
 
 	var insertOnly jobq.Enqueuer
-	if slices.Contains(roles, "api") || slices.Contains(roles, "notifier") ||
-		(workerAdapter == nil && slices.Contains(roles, "watcher")) {
+	// insert-only は、worker の adapter が無いプロセスと、件数の口を出す notifier が持つ。
+	// 生成された書き込みルートは全ロールに登録されるので、worker の adapter が無ければロールにかかわらず投入が要る。
+	if workerAdapter == nil || slices.Contains(roles, "notifier") {
 		enqueuer, closeAdapter, err := newInsertOnlyEnqueuer(ctx, cfg, pool)
 		if err != nil {
 			return err
@@ -511,18 +512,17 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		defer closeJobAdapter(closeAdapter)
 		insertOnly = enqueuer
 	}
-	// キュー件数は既存の insert-only adapter からだけ取得する。routerEnqueuer の worker / streamer fallback は、件数の出どころにしない。
+	// 件数取得を実装する adapter だけを公開する。River と asynq のどちらも件数を HTTP で出す。
 	counter, _ := insertOnly.(jobq.DeliverableCounter)
-	watcherEnqueuer := newWatcherEnqueuer(insertOnly, workerAdapter)
-	routerEnqueuer, closeRouterEnqueuer, err := newRouterEnqueuer(ctx, cfg, pool, insertOnly, workerAdapter)
-	if err != nil {
-		return err
+	// watcher と、全ロールに登録される生成ルートは、worker の adapter があればそれで、無ければ insert-only で積む。
+	enqueuer := insertOnly
+	if workerAdapter != nil {
+		enqueuer = workerAdapter
 	}
-	defer closeJobAdapter(closeRouterEnqueuer)
 
 	slog.Info("starting server", "roles", roles)
 	eg, egCtx := errgroup.WithContext(ctx)
-	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, noRecordingHLS, routerEnqueuer, counter)
+	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, noRecordingHLS, enqueuer, counter)
 	if err != nil {
 		return err
 	}
@@ -555,7 +555,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	superviseSingletons(egCtx, roles, bound, eg, pool, watcherEnqueuer, webhookClient)
+	superviseSingletons(egCtx, roles, bound, eg, pool, enqueuer, webhookClient)
 
 	err = eg.Wait()
 	stop()
