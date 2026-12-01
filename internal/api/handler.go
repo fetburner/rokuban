@@ -56,11 +56,12 @@ type Server struct {
 
 	// encodeProfiles は config に定義されたエンコードプロファイル名の集合。
 	// ルール保存時の encodeProfiles 存在検証に使う（issue #64）。
-	// 空（未注入）なら名前検証をスキップする（テストの部分構成を許す）。
+	// nil（未注入）なら名前検証をスキップする（テストの部分構成を許す）。空 map なら全名が未知になる
+	// （TestCreateRule_UnknownEncodeProfile / TestNewRouterEmptyEncodeProfileNamesRejectsEveryProfile）。
 	encodeProfiles map[string]struct{}
 
 	// cutProfiles は `cut: true` のプロファイル名の集合。encodeProfiles と同じ
-	// く空（未注入）なら「cut の規則を検査しない」。cut だけの選択を拒否する
+	// く nil（未注入）なら「cut の規則を検査しない」。cut だけの選択を拒否する
 	// 判定（cutselect.ValidateCutSelection）と、`awaiting_review` の導出に使う。
 	cutProfiles map[string]struct{}
 
@@ -77,17 +78,34 @@ type Server struct {
 	capabilities Capabilities
 }
 
-// NewServer は Server を生成する。enqueuer はジョブ投入の契約で、実行エンジンを
-// api から隠す。nil ならジョブ投入が必要な操作は投入を省略する（RouterConfig.Enqueuer 参照）。
-// sites が空なら store.DefaultSite の 1 要素とみなす（テストの部分構成を許す。既存の
-// 「site が空なら store.DefaultSite」規約を集合に持ち上げただけで新しい規約ではない）。
-// encodeProfileNames は config.encode.profiles の名前一覧（未知名の 400 判定用。
-// nil/空なら検証をスキップする）。一覧 API にも同じ順序で載せる。
-// liveProfiles は config.live.profiles の公開用一覧。設定順を保持する。
-// caps はこのデプロイで有効なオプション機能（GET /api/capabilities）。ゼロ値
-// （すべて無効）は config の既定と一致する。
-// cutProfileNames は config.encode.profiles のうち `cut: true` の名前一覧。
-// encodeProfileNames と同じく nil なら cut の規則を検査しない（テストの部分構成）。
+// ServerSettings は、NewServer に渡す表示・入力検証の設定を束ねる。
+// ストア契約は NewServer の個別引数に残し、この値にはまとめない。
+type ServerSettings struct {
+	// Sites は site レジストリの定義順一覧。
+	Sites []string
+	// EncodeProfileNames は config.encode.profiles の名前一覧。
+	// nil は未知名の検証を省略し、non-nil の空一覧はすべての名前を未知として扱う。
+	// TestCreateRule_UnknownEncodeProfile と TestNewRouterEmptyEncodeProfileNamesRejectsEveryProfile がこの差を固定する。
+	EncodeProfileNames []string
+	// CutProfileNames は config.encode.profiles のうち `cut: true` の名前一覧。
+	// nil は cut 選択の検証を省略する。空一覧は cut プロファイルが無い設定を表す。
+	CutProfileNames []string
+	// LiveProfiles は config.live.profiles の公開用一覧。設定順を保持する。
+	LiveProfiles []LiveProfileSummary
+	// Capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities）。
+	Capabilities Capabilities
+}
+
+// NewServer は Server を生成する。表示・入力検証の設定は ServerSettings の名前付きフィールドで渡す。
+// 長い位置引数列の対応を明示できる。NewServer 内で既定 site の補完、検証用集合の作成、
+// liveProfiles のコピーをまとめて行い、NewRouter に内部初期化を重複させないため、
+// 生成後の代入で Server を構成する形にはしない。ストア契約は個別引数のままにし、
+// 設定全体の RouterConfig は渡さない。
+// enqueuer はジョブ投入の契約で、実行エンジンを api から隠す。nil ならジョブ投入が必要な操作は投入を省略する（RouterConfig.Enqueuer 参照）。
+// settings.Sites が空なら store.DefaultSite の 1 要素とみなす（既存の部分構成向け規約。
+// TestListSites_DefaultsToDefaultSiteWhenUnconfigured を参照）。
+// settings.LiveProfiles は設定順を保ってコピーする（TestNewRouterPassesServerSettings）。
+// settings.Capabilities のゼロ値はすべて無効で config の既定と一致する。
 // cmStationStore は局の CM ロゴ状態の永続化契約。cmDetectionStore は CM 再試行の永続化契約。
 // chapterStore / playbackStore / recordingTrash / recordingQuery / tunerReader / capacityStore / reservationStore / ruleStore はそれぞれの永続化契約。
 // labelRules は分類ルールの永続化契約。breakerAdmin はサーキットブレーカー一覧と手動再開の永続化契約。
@@ -96,8 +114,8 @@ type Server struct {
 // mediaReader はエンコード待ち行列とドロップ統計の読み取り契約、storageObservation はストレージ残量の観測契約。
 // ready は /readyz が呼ぶ DB の確認関数で、nil なら /readyz は 503 を返す。
 // nil は該当操作を呼ばない部分テストでのみ許容する。
-func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdits, cmStationStore store.CMStation, cmDetectionStore store.CMDetection, playbackStore store.PlaybackState, recordingTrash store.RecordingTrash, recordingQuery store.RecordingQuery, tunerReader store.TunerReader, capacityStore store.Capacity, reservationStore store.Reservations, ruleStore store.Rules, labelRules store.LabelRules, breakerAdmin store.BreakerAdmin, epgReader store.EPGReader, programSearch store.ProgramSearch, encodePolicy store.EncodePolicy, dedupe store.RulerDedupe, mediaReader store.MediaReader, storageObservation store.StorageObservation, enqueuer jobq.Enqueuer, sites []string, encodeProfileNames []string, cutProfileNames []string, liveProfiles []LiveProfileSummary, caps Capabilities) *Server {
-	siteNames := sites
+func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdits, cmStationStore store.CMStation, cmDetectionStore store.CMDetection, playbackStore store.PlaybackState, recordingTrash store.RecordingTrash, recordingQuery store.RecordingQuery, tunerReader store.TunerReader, capacityStore store.Capacity, reservationStore store.Reservations, ruleStore store.Rules, labelRules store.LabelRules, breakerAdmin store.BreakerAdmin, epgReader store.EPGReader, programSearch store.ProgramSearch, encodePolicy store.EncodePolicy, dedupe store.RulerDedupe, mediaReader store.MediaReader, storageObservation store.StorageObservation, enqueuer jobq.Enqueuer, settings ServerSettings) *Server {
+	siteNames := settings.Sites
 	if len(siteNames) == 0 {
 		siteNames = []string{store.DefaultSite}
 	}
@@ -109,18 +127,18 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 	// 本番の server.go は ProfileNames()（常に non-nil）を渡すので検証が常に効く。
 	var profiles map[string]struct{}
 	var names []string
-	if encodeProfileNames != nil {
-		profiles = make(map[string]struct{}, len(encodeProfileNames))
-		names = make([]string, 0, len(encodeProfileNames))
-		for _, n := range encodeProfileNames {
+	if settings.EncodeProfileNames != nil {
+		profiles = make(map[string]struct{}, len(settings.EncodeProfileNames))
+		names = make([]string, 0, len(settings.EncodeProfileNames))
+		for _, n := range settings.EncodeProfileNames {
 			profiles[n] = struct{}{}
 			names = append(names, n)
 		}
 	}
 	var cut map[string]struct{}
-	if cutProfileNames != nil {
-		cut = make(map[string]struct{}, len(cutProfileNames))
-		for _, n := range cutProfileNames {
+	if settings.CutProfileNames != nil {
+		cut = make(map[string]struct{}, len(settings.CutProfileNames))
+		for _, n := range settings.CutProfileNames {
 			cut[n] = struct{}{}
 		}
 	}
@@ -131,8 +149,8 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 		sites: siteSet, siteNames: siteNames,
 		encodeProfiles: profiles, encodeProfileNames: names,
 		cutProfiles:  cut,
-		liveProfiles: append([]LiveProfileSummary(nil), liveProfiles...),
-		capabilities: caps,
+		liveProfiles: append([]LiveProfileSummary(nil), settings.LiveProfiles...),
+		capabilities: settings.Capabilities,
 	}
 }
 

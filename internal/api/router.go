@@ -111,13 +111,14 @@ type RouterConfig struct {
 
 	// EncodeProfileNames は config.encode.profiles の名前一覧。
 	// ルール create/update と予約 overrides で encodeProfiles に未知名があれば 400 にする
-	// （issue #64）。空/nil なら名前検証をスキップする（テストの部分構成を許す）。
+	// （issue #64）。nil なら名前検証をスキップする（テストの部分構成を許す）。
+	// non-nil の空一覧では、渡された名前はすべて未知として扱う。
 	EncodeProfileNames []string
 
 	// CutProfileNames は config.encode.profiles のうち `cut: true` の名前一覧。
 	// recording_hls.enabled=false での cut だけの選択を 400 で拒否し（cutselect.ValidateCutSelection）、
 	// `EncodeJobStatus.state = awaiting_review` の導出にも使う。
-	// 空/nil なら cut の規則を検査しない（テストの部分構成を許す）。
+	// nil なら cut 選択の検証を省略する（テストの部分構成を許す）。空一覧は cut プロファイル無しを表す。
 	CutProfileNames []string
 
 	// LiveProfiles は config.live.profiles の表示用一覧。GET /api/live-profiles に出す
@@ -207,9 +208,13 @@ func NewRouter(cfg RouterConfig) http.Handler {
 
 	handler := NewServer(cfg.Ready, cfg.ChapterStore, cfg.CMStationStore, cfg.CMDetectionStore, cfg.PlaybackStateStore, cfg.RecordingTrashStore, cfg.RecordingQuery,
 		cfg.TunerReader, cfg.CapacityStore, cfg.ReservationStore, cfg.RuleStore, cfg.LabelRules, cfg.BreakerAdmin, cfg.EPGReader, cfg.ProgramSearch,
-		cfg.EncodePolicyStore, cfg.Dedupe, cfg.MediaReader, cfg.StorageObservation, cfg.Enqueuer, cfg.Sites, cfg.EncodeProfileNames,
-		cfg.CutProfileNames, cfg.LiveProfiles,
-		Capabilities{Live: cfg.LiveEnabled, CmDetect: cfg.CMDetectEnabled})
+		cfg.EncodePolicyStore, cfg.Dedupe, cfg.MediaReader, cfg.StorageObservation, cfg.Enqueuer, ServerSettings{
+			Sites:              cfg.Sites,
+			EncodeProfileNames: cfg.EncodeProfileNames,
+			CutProfileNames:    cfg.CutProfileNames,
+			LiveProfiles:       cfg.LiveProfiles,
+			Capabilities:       Capabilities{Live: cfg.LiveEnabled, CmDetect: cfg.CMDetectEnabled},
+		})
 	handler.originalLocator = cfg.OriginalLocator
 	handler.storageStores = make(map[string]struct{}, len(cfg.StorageStoreNames))
 	for _, name := range cfg.StorageStoreNames {
