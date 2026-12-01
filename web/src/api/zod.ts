@@ -139,6 +139,7 @@ export const listRulesResponseOneTextMatchesItemNegateDefault = false;
 export const listRulesResponseOneGenresItemMin = 0;
 export const listRulesResponseOneGenresItemMax = 15;
 
+export const listRulesResponseOneTimesItemWeekdaysMin = 1;
 export const listRulesResponseOneTimesItemWeekdaysMax = 127;
 
 export const listRulesResponseOneTimesItemStartSecMin = 0;
@@ -179,7 +180,7 @@ export const ListRulesResponseItem = zod.object({
   "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "genres": zod.array(zod.int().min(listRulesResponseOneGenresItemMin).max(listRulesResponseOneGenresItemMax)).optional().describe('genre lv1'),
   "times": zod.array(zod.object({
-  "weekdays": zod.int().min(1).max(listRulesResponseOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
+  "weekdays": zod.int().min(listRulesResponseOneTimesItemWeekdaysMin).max(listRulesResponseOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
   "startSec": zod.int().min(listRulesResponseOneTimesItemStartSecMin).max(listRulesResponseOneTimesItemStartSecMax),
   "endSec": zod.int().min(listRulesResponseOneTimesItemEndSecMin).max(listRulesResponseOneTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
 })).optional(),
@@ -209,6 +210,7 @@ export const createRuleBodyTextMatchesItemNegateDefault = false;
 export const createRuleBodyGenresItemMin = 0;
 export const createRuleBodyGenresItemMax = 15;
 
+export const createRuleBodyTimesItemWeekdaysMin = 1;
 export const createRuleBodyTimesItemWeekdaysMax = 127;
 
 export const createRuleBodyTimesItemStartSecMin = 0;
@@ -249,7 +251,7 @@ export const CreateRuleBody = zod.object({
   "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "genres": zod.array(zod.int().min(createRuleBodyGenresItemMin).max(createRuleBodyGenresItemMax)).optional().describe('genre lv1'),
   "times": zod.array(zod.object({
-  "weekdays": zod.int().min(1).max(createRuleBodyTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
+  "weekdays": zod.int().min(createRuleBodyTimesItemWeekdaysMin).max(createRuleBodyTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
   "startSec": zod.int().min(createRuleBodyTimesItemStartSecMin).max(createRuleBodyTimesItemStartSecMax),
   "endSec": zod.int().min(createRuleBodyTimesItemEndSecMin).max(createRuleBodyTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
 })).optional(),
@@ -270,6 +272,7 @@ export const createRuleResponseOneTextMatchesItemNegateDefault = false;
 export const createRuleResponseOneGenresItemMin = 0;
 export const createRuleResponseOneGenresItemMax = 15;
 
+export const createRuleResponseOneTimesItemWeekdaysMin = 1;
 export const createRuleResponseOneTimesItemWeekdaysMax = 127;
 
 export const createRuleResponseOneTimesItemStartSecMin = 0;
@@ -310,7 +313,7 @@ export const CreateRuleResponse = zod.object({
   "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "genres": zod.array(zod.int().min(createRuleResponseOneGenresItemMin).max(createRuleResponseOneGenresItemMax)).optional().describe('genre lv1'),
   "times": zod.array(zod.object({
-  "weekdays": zod.int().min(1).max(createRuleResponseOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
+  "weekdays": zod.int().min(createRuleResponseOneTimesItemWeekdaysMin).max(createRuleResponseOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
   "startSec": zod.int().min(createRuleResponseOneTimesItemStartSecMin).max(createRuleResponseOneTimesItemStartSecMax),
   "endSec": zod.int().min(createRuleResponseOneTimesItemEndSecMin).max(createRuleResponseOneTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
 })).optional(),
@@ -343,6 +346,7 @@ export const getRuleResponseOneTextMatchesItemNegateDefault = false;
 export const getRuleResponseOneGenresItemMin = 0;
 export const getRuleResponseOneGenresItemMax = 15;
 
+export const getRuleResponseOneTimesItemWeekdaysMin = 1;
 export const getRuleResponseOneTimesItemWeekdaysMax = 127;
 
 export const getRuleResponseOneTimesItemStartSecMin = 0;
@@ -383,7 +387,7 @@ export const GetRuleResponse = zod.object({
   "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "genres": zod.array(zod.int().min(getRuleResponseOneGenresItemMin).max(getRuleResponseOneGenresItemMax)).optional().describe('genre lv1'),
   "times": zod.array(zod.object({
-  "weekdays": zod.int().min(1).max(getRuleResponseOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
+  "weekdays": zod.int().min(getRuleResponseOneTimesItemWeekdaysMin).max(getRuleResponseOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
   "startSec": zod.int().min(getRuleResponseOneTimesItemStartSecMin).max(getRuleResponseOneTimesItemStartSecMax),
   "endSec": zod.int().min(getRuleResponseOneTimesItemEndSecMin).max(getRuleResponseOneTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
 })).optional(),
@@ -416,6 +420,7 @@ export const updateRuleBodyTextMatchesItemNegateDefault = false;
 export const updateRuleBodyGenresItemMin = 0;
 export const updateRuleBodyGenresItemMax = 15;
 
+export const updateRuleBodyTimesItemWeekdaysMin = 1;
 export const updateRuleBodyTimesItemWeekdaysMax = 127;
 
 export const updateRuleBodyTimesItemStartSecMin = 0;
@@ -456,7 +461,7 @@ export const UpdateRuleBody = zod.object({
   "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "genres": zod.array(zod.int().min(updateRuleBodyGenresItemMin).max(updateRuleBodyGenresItemMax)).optional().describe('genre lv1'),
   "times": zod.array(zod.object({
-  "weekdays": zod.int().min(1).max(updateRuleBodyTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
+  "weekdays": zod.int().min(updateRuleBodyTimesItemWeekdaysMin).max(updateRuleBodyTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
   "startSec": zod.int().min(updateRuleBodyTimesItemStartSecMin).max(updateRuleBodyTimesItemStartSecMax),
   "endSec": zod.int().min(updateRuleBodyTimesItemEndSecMin).max(updateRuleBodyTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
 })).optional(),
@@ -477,6 +482,7 @@ export const updateRuleResponseOneTextMatchesItemNegateDefault = false;
 export const updateRuleResponseOneGenresItemMin = 0;
 export const updateRuleResponseOneGenresItemMax = 15;
 
+export const updateRuleResponseOneTimesItemWeekdaysMin = 1;
 export const updateRuleResponseOneTimesItemWeekdaysMax = 127;
 
 export const updateRuleResponseOneTimesItemStartSecMin = 0;
@@ -517,7 +523,7 @@ export const UpdateRuleResponse = zod.object({
   "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "genres": zod.array(zod.int().min(updateRuleResponseOneGenresItemMin).max(updateRuleResponseOneGenresItemMax)).optional().describe('genre lv1'),
   "times": zod.array(zod.object({
-  "weekdays": zod.int().min(1).max(updateRuleResponseOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
+  "weekdays": zod.int().min(updateRuleResponseOneTimesItemWeekdaysMin).max(updateRuleResponseOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
   "startSec": zod.int().min(updateRuleResponseOneTimesItemStartSecMin).max(updateRuleResponseOneTimesItemStartSecMax),
   "endSec": zod.int().min(updateRuleResponseOneTimesItemEndSecMin).max(updateRuleResponseOneTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
 })).optional(),
@@ -865,6 +871,7 @@ export const searchProgramsBodyTextMatchesItemNegateDefault = false;
 export const searchProgramsBodyGenresItemMin = 0;
 export const searchProgramsBodyGenresItemMax = 15;
 
+export const searchProgramsBodyTimesItemWeekdaysMin = 1;
 export const searchProgramsBodyTimesItemWeekdaysMax = 127;
 
 export const searchProgramsBodyTimesItemStartSecMin = 0;
@@ -895,7 +902,7 @@ export const SearchProgramsBody = zod.object({
   "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "genres": zod.array(zod.int().min(searchProgramsBodyGenresItemMin).max(searchProgramsBodyGenresItemMax)).optional(),
   "times": zod.array(zod.object({
-  "weekdays": zod.int().min(1).max(searchProgramsBodyTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
+  "weekdays": zod.int().min(searchProgramsBodyTimesItemWeekdaysMin).max(searchProgramsBodyTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
   "startSec": zod.int().min(searchProgramsBodyTimesItemStartSecMin).max(searchProgramsBodyTimesItemStartSecMax),
   "endSec": zod.int().min(searchProgramsBodyTimesItemEndSecMin).max(searchProgramsBodyTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
 })).optional(),
@@ -933,6 +940,7 @@ export const ListProgramsParams = zod.object({
   "site": zod.string().describe('mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ\nしか持たないため、この site と組にしないと資源が一意に定まらない\n（issue #31）。api プロセス自身は特定の site に束縛されない\n（不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は\n「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが\nレジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い\nsite のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は\n404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各\nエンドポイントの description・レスポンス定義を参照）。存在する site の\n一覧は `GET /api/sites` で取得できる。\n')
 })
 
+export const listProgramsQueryServiceItemMin = 1;
 export const listProgramsQueryServiceItemMax = 6553565535;
 
 
@@ -940,7 +948,7 @@ export const listProgramsQueryServiceItemMax = 6553565535;
 export const ListProgramsQueryParams = zod.object({
   "start": zod.iso.datetime({"offset":true}).describe('時間窓の開始（この時刻より後に終わる番組が対象）'),
   "end": zod.iso.datetime({"offset":true}).describe('時間窓の終了（この時刻より前に始まる番組が対象）。start からの幅は最大 7 日'),
-  "service": zod.array(zod.int().min(1).max(listProgramsQueryServiceItemMax)).optional().describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\n')
+  "service": zod.array(zod.int().min(listProgramsQueryServiceItemMin).max(listProgramsQueryServiceItemMax)).optional().describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\n')
 })
 
 export const ListProgramsResponseItem = zod.object({
@@ -1190,11 +1198,13 @@ export const listRecordingsQueryGenreItemMin = 0;
 export const listRecordingsQueryGenreItemMax = 15;
 
 export const listRecordingsQuerySiteItemRegExp = new RegExp('^[a-z0-9](?:[_-]?[a-z0-9])*$');
+export const listRecordingsQueryServiceItemMin = 1;
 export const listRecordingsQueryServiceItemMax = 6553565535;
 
 export const listRecordingsQueryOrderDefault = `desc`;
 export const listRecordingsQueryTrashDefault = false;
 export const listRecordingsQueryLimitDefault = 50;
+export const listRecordingsQueryLimitMin = 1;
 export const listRecordingsQueryLimitMax = 200;
 
 
@@ -1205,7 +1215,7 @@ export const ListRecordingsQueryParams = zod.object({
   "genre": zod.array(zod.int().min(listRecordingsQueryGenreItemMin).max(listRecordingsQueryGenreItemMax)).optional().describe('genre_lv1（ジャンル大分類）との重なり。複数指定可'),
   "channelType": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "site": zod.array(zod.string().regex(listRecordingsQuerySiteItemRegExp)).optional().describe('mirakc サイト名。複数指定は OR。site 名の構文は\n`config.mirakcs` レジストリと同じ（`internal/config` の\n`mirakcSiteNamePattern`）。レジストリに無い名前を渡してもエラーには\nせず 0 件になる --- 絞り込みは「あるものから選ぶ」操作なので、\n存在しない値の指定は空の結果として素直に読める。\n'),
-  "service": zod.array(zod.int().min(1).max(listRecordingsQueryServiceItemMax)).optional().describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\n\n**site は含めない**（`site` パラメータが別軸）。他の絞り込み軸と\n同じく「軸内は OR、軸間は AND」で、`?site=tokyo&service=400101` は\n「tokyo の BS 101」を意味する。\n'),
+  "service": zod.array(zod.int().min(listRecordingsQueryServiceItemMin).max(listRecordingsQueryServiceItemMax)).optional().describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\n\n**site は含めない**（`site` パラメータが別軸）。他の絞り込み軸と\n同じく「軸内は OR、軸間は AND」で、`?site=tokyo&service=400101` は\n「tokyo の BS 101」を意味する。\n'),
   "status": zod.enum(['recording', 'finished', 'canceled', 'failed']).optional().describe('recordings.status の CHECK と一致させた 4 値（\'canceled\' は issue #130 で\nCHECK に追加済み）。\n\n`status=failed` は通常一覧（`trash=false`）に限り supersede 済みの\nfailed 行を返さない。本物の record が観測されて置き換わった擬似\nfailed 行を「録画失敗」として返さないため（ホームの警告が偽陽性を\n出し続けるのを防ぐ）。無条件一覧・`trash=true` は履歴として両行を残す。\n'),
   "encodeState": zod.enum(['queued', 'running', 'awaiting_review']).optional().describe('`queued` / `running` はエンコード待機列の状態。`queued` は現在の desired で\n未観測のプロファイルがあり実行中の試行が無い録画、`running` は実行中の試行が\nある録画で、`GET /api/encode-queue` と同じ行から導出する。1 本に両方の行が\nあれば両方の絞り込みに現れる。`awaiting_review` は、確認待ちの cut プロファイルが\nある録画で、待機列とは別の述語から録画単位で導出する。\n'),
   "source": zod.enum(['rule', 'manual', 'unattributed']).optional(),
@@ -1215,7 +1225,7 @@ export const ListRecordingsQueryParams = zod.object({
   "to": zod.iso.datetime({"offset":true}).optional().describe('program_start_at がこの時刻未満'),
   "order": zod.enum(['desc', 'asc']).default(listRecordingsQueryOrderDefault),
   "trash": zod.boolean().default(listRecordingsQueryTrashDefault).describe('true のときごみ箱（論理削除済み）を返す'),
-  "limit": zod.int().min(1).max(listRecordingsQueryLimitMax).default(listRecordingsQueryLimitDefault),
+  "limit": zod.int().min(listRecordingsQueryLimitMin).max(listRecordingsQueryLimitMax).default(listRecordingsQueryLimitDefault),
   "before": zod.iso.datetime({"offset":true}).optional().describe('キーセットカーソル。前ページ最後の要素の startAt。beforeId と対で使う'),
   "beforeId": zod.int().optional().describe('キーセットカーソル。前ページ最後の要素の id。before と対で使う')
 })
@@ -1352,6 +1362,7 @@ export const listRecordingShelvesQueryGenreItemMin = 0;
 export const listRecordingShelvesQueryGenreItemMax = 15;
 
 export const listRecordingShelvesQuerySiteItemRegExp = new RegExp('^[a-z0-9](?:[_-]?[a-z0-9])*$');
+export const listRecordingShelvesQueryServiceItemMin = 1;
 export const listRecordingShelvesQueryServiceItemMax = 6553565535;
 
 
@@ -1363,7 +1374,7 @@ export const ListRecordingShelvesQueryParams = zod.object({
   "genre": zod.array(zod.int().min(listRecordingShelvesQueryGenreItemMin).max(listRecordingShelvesQueryGenreItemMax)).optional().describe('genre_lv1（ジャンル大分類）との重なり。複数指定可'),
   "channelType": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "site": zod.array(zod.string().regex(listRecordingShelvesQuerySiteItemRegExp)).optional().describe('mirakc サイト名。複数指定は OR。`GET /api/recordings` の `site` と同じ'),
-  "service": zod.array(zod.int().min(1).max(listRecordingShelvesQueryServiceItemMax)).optional().describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\nsite は含めない（`GET /api/recordings` の `service` と同じ）\n'),
+  "service": zod.array(zod.int().min(listRecordingShelvesQueryServiceItemMin).max(listRecordingShelvesQueryServiceItemMax)).optional().describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\nsite は含めない（`GET /api/recordings` の `service` と同じ）\n'),
   "status": zod.enum(['recording', 'finished', 'canceled', 'failed']).optional(),
   "source": zod.enum(['rule', 'manual', 'unattributed']).optional(),
   "ruleId": zod.int().optional().describe('特定ルール由来の録画に絞る'),
@@ -1744,11 +1755,12 @@ export const AddRecordingEncodeProfilesParams = zod.object({
   "id": zod.int()
 })
 
+export const addRecordingEncodeProfilesBodyProfilesMin = 1;
 
 
 
 export const AddRecordingEncodeProfilesBody = zod.object({
-  "profiles": zod.array(zod.string()).min(1).describe('追加したいエンコードプロファイル名（config.encode.profiles に定義された\n名前のみ許可。未知名は 400）。既存の recording_processing_policy.encode_profiles には\n**追加専用**（union + dedup）で書かれ、全置換にはならない --- 既存の\n指定を消す事故を避けるため。空配列は 400。\n')
+  "profiles": zod.array(zod.string()).min(addRecordingEncodeProfilesBodyProfilesMin).describe('追加したいエンコードプロファイル名（config.encode.profiles に定義された\n名前のみ許可。未知名は 400）。既存の recording_processing_policy.encode_profiles には\n**追加専用**（union + dedup）で書かれ、全置換にはならない --- 既存の\n指定を消す事故を避けるため。空配列は 400。\n')
 })
 
 export const AddRecordingEncodeProfilesResponse = zod.void()
@@ -1997,23 +2009,33 @@ export const DeleteRecordingChapterEditsResponse = zod.void()
 /**
  * @summary List learned CM logos and station detection failures
  */
+export const listCMLogosResponseCodedWidthMin = 1;
 
+export const listCMLogosResponseCodedHeightMin = 1;
 
 export const listCMLogosResponseLogoAreaXMin = 0;
 
 export const listCMLogosResponseLogoAreaYMin = 0;
 
+export const listCMLogosResponseLogoAreaWMin = 1;
 
+export const listCMLogosResponseLogoAreaHMin = 1;
 
+export const listCMLogosResponseLogoAreaCodedWidthMin = 1;
 
+export const listCMLogosResponseLogoAreaCodedHeightMin = 1;
 
 export const listCMLogosResponseCandidateXMin = 0;
 
 export const listCMLogosResponseCandidateYMin = 0;
 
+export const listCMLogosResponseCandidateWMin = 1;
 
+export const listCMLogosResponseCandidateHMin = 1;
 
+export const listCMLogosResponseCandidateCodedWidthMin = 1;
 
+export const listCMLogosResponseCandidateCodedHeightMin = 1;
 
 
 
@@ -2028,8 +2050,8 @@ export const ListCMLogosResponseItem = zod.object({
   "pendingCount": zod.int().describe('Number of recordings that still need CM detection.'),
   "detectedCount": zod.int().describe('Number of recordings with a CM detection result.'),
   "redetectableCount": zod.int().describe('Detected recordings whose original media is still active.'),
-  "codedWidth": zod.int().min(1).optional().describe('Coded width of the learned logo, if one is present.'),
-  "codedHeight": zod.int().min(1).optional().describe('Coded height of the learned logo, if one is present.'),
+  "codedWidth": zod.int().min(listCMLogosResponseCodedWidthMin).optional().describe('Coded width of the learned logo, if one is present.'),
+  "codedHeight": zod.int().min(listCMLogosResponseCodedHeightMin).optional().describe('Coded height of the learned logo, if one is present.'),
   "learnedAt": zod.iso.datetime({"offset":true}).optional(),
   "previewPng": zod.string().optional(),
   "lastFailureStage": zod.string().nullish().describe('The stage of the most recent failure that still needs attention, if known.'),
@@ -2037,10 +2059,10 @@ export const ListCMLogosResponseItem = zod.object({
   "logoArea": zod.object({
   "x": zod.int().min(listCMLogosResponseLogoAreaXMin),
   "y": zod.int().min(listCMLogosResponseLogoAreaYMin),
-  "w": zod.int().min(1),
-  "h": zod.int().min(1),
-  "codedWidth": zod.int().min(1),
-  "codedHeight": zod.int().min(1),
+  "w": zod.int().min(listCMLogosResponseLogoAreaWMin),
+  "h": zod.int().min(listCMLogosResponseLogoAreaHMin),
+  "codedWidth": zod.int().min(listCMLogosResponseLogoAreaCodedWidthMin),
+  "codedHeight": zod.int().min(listCMLogosResponseLogoAreaCodedHeightMin),
   "updatedAt": zod.iso.datetime({"offset":true})
 }).optional(),
   "candidate": zod.object({
@@ -2050,10 +2072,10 @@ export const ListCMLogosResponseItem = zod.object({
   "previewPng": zod.string().optional(),
   "x": zod.int().min(listCMLogosResponseCandidateXMin),
   "y": zod.int().min(listCMLogosResponseCandidateYMin),
-  "w": zod.int().min(1),
-  "h": zod.int().min(1),
-  "codedWidth": zod.int().min(1),
-  "codedHeight": zod.int().min(1),
+  "w": zod.int().min(listCMLogosResponseCandidateWMin),
+  "h": zod.int().min(listCMLogosResponseCandidateHMin),
+  "codedWidth": zod.int().min(listCMLogosResponseCandidateCodedWidthMin),
+  "codedHeight": zod.int().min(listCMLogosResponseCandidateCodedHeightMin),
   "recordingId": zod.int().nullish(),
   "attemptedAt": zod.iso.datetime({"offset":true})
 }).optional()
@@ -2084,21 +2106,26 @@ export const putCMLogoAreaBodyXMin = 0;
 
 export const putCMLogoAreaBodyYMin = 0;
 
+export const putCMLogoAreaBodyWMin = 1;
 
+export const putCMLogoAreaBodyHMin = 1;
 
+export const putCMLogoAreaBodyCodedWidthMin = 1;
 
+export const putCMLogoAreaBodyCodedHeightMin = 1;
 
+export const putCMLogoAreaBodyRecordingIdMin = 1;
 
 
 
 export const PutCMLogoAreaBody = zod.object({
   "x": zod.int().min(putCMLogoAreaBodyXMin),
   "y": zod.int().min(putCMLogoAreaBodyYMin),
-  "w": zod.int().min(1),
-  "h": zod.int().min(1),
-  "codedWidth": zod.int().min(1),
-  "codedHeight": zod.int().min(1),
-  "recordingId": zod.int().min(1)
+  "w": zod.int().min(putCMLogoAreaBodyWMin),
+  "h": zod.int().min(putCMLogoAreaBodyHMin),
+  "codedWidth": zod.int().min(putCMLogoAreaBodyCodedWidthMin),
+  "codedHeight": zod.int().min(putCMLogoAreaBodyCodedHeightMin),
+  "recordingId": zod.int().min(putCMLogoAreaBodyRecordingIdMin)
 })
 
 export const PutCMLogoAreaResponse = zod.void()
@@ -2238,6 +2265,7 @@ export const previewCapacityOveragesBodyOneTextMatchesItemNegateDefault = false;
 export const previewCapacityOveragesBodyOneGenresItemMin = 0;
 export const previewCapacityOveragesBodyOneGenresItemMax = 15;
 
+export const previewCapacityOveragesBodyOneTimesItemWeekdaysMin = 1;
 export const previewCapacityOveragesBodyOneTimesItemWeekdaysMax = 127;
 
 export const previewCapacityOveragesBodyOneTimesItemStartSecMin = 0;
@@ -2246,6 +2274,7 @@ export const previewCapacityOveragesBodyOneTimesItemStartSecMax = 86400;
 export const previewCapacityOveragesBodyOneTimesItemEndSecMin = 0;
 export const previewCapacityOveragesBodyOneTimesItemEndSecMax = 86400;
 
+export const previewCapacityOveragesBodyTwoRuleIdMin = 1;
 
 
 
@@ -2269,13 +2298,13 @@ export const PreviewCapacityOveragesBody = zod.object({
   "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
   "genres": zod.array(zod.int().min(previewCapacityOveragesBodyOneGenresItemMin).max(previewCapacityOveragesBodyOneGenresItemMax)).optional(),
   "times": zod.array(zod.object({
-  "weekdays": zod.int().min(1).max(previewCapacityOveragesBodyOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
+  "weekdays": zod.int().min(previewCapacityOveragesBodyOneTimesItemWeekdaysMin).max(previewCapacityOveragesBodyOneTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
   "startSec": zod.int().min(previewCapacityOveragesBodyOneTimesItemStartSecMin).max(previewCapacityOveragesBodyOneTimesItemStartSecMax),
   "endSec": zod.int().min(previewCapacityOveragesBodyOneTimesItemEndSecMin).max(previewCapacityOveragesBodyOneTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
 })).optional(),
   "sites": zod.array(zod.string()).optional().describe('絞り込み条件。空または省略 = 全サイト（`GET /api/recordings` の `?site=` と 同じ軸の規約: 軸内は OR、他の絞り込み軸とは AND）。指定した site 名は レジストリに存在する必要がある。')
 }).describe('ルール条件の条件部分と同じ形。rulequery.Conditions に写像される。\n検索対象のサイトは `sites`（空または省略 = 全サイト）が決める。\n').and(zod.object({
-  "ruleId": zod.int().min(1).optional().describe('既存ルールを編集する場合の ID。省略時は新規ルールとして扱う。')
+  "ruleId": zod.int().min(previewCapacityOveragesBodyTwoRuleIdMin).optional().describe('既存ルールを編集する場合の ID。省略時は新規ルールとして扱う。')
 }))
 
 export const PreviewCapacityOveragesResponseItem = zod.object({
