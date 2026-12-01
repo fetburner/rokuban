@@ -703,6 +703,8 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		// **`live.enabled` で絞らない。** 返すのは定義の写しそのもので、
 		// 無効でも profiles が書かれていれば返る（有効かどうかは capabilities）。
 		LiveProfiles:        liveProfileSummaries(cfg.Live.Profiles),
+		EncodeProfileNames:  cfg.Encode.ProfileNames(),
+		CutProfileNames:     cfg.Encode.CutProfileNames(),
 		RecordingHLSEnabled: cfg.RecordingHLS.Enabled,
 		OriginalLocator:     mediaStore,
 		StorageStoreNames:   storageStoreNames,
@@ -715,8 +717,6 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		}
 		routerCfg.DistFS = distFS
 		routerCfg.Enqueuer = enqueuer
-		routerCfg.EncodeProfileNames = cfg.Encode.ProfileNames()
-		routerCfg.CutProfileNames = cfg.Encode.CutProfileNames()
 	}
 
 	var mounters api.Mounters
