@@ -160,15 +160,17 @@ export function RecordingFilters({
  * `replace` で navigate する）。
  *
  * 外部からの変更（条件クリア・戻る・別条件からのリンク）に追従するため、
- * `value` prop が変わったら下書きを同期する。
+ * `value` prop が変わったら下書きをレンダー中に同期する（React の「prop が変わったときに
+ * state を調整する」形）。
  */
 function KeywordField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [draft, setDraft] = useState(value)
+  const [syncedValue, setSyncedValue] = useState(value)
   const wide = useMediaQuery(mdMediaQuery)
-
-  useEffect(() => {
+  if (value !== syncedValue) {
+    setSyncedValue(value)
     setDraft(value)
-  }, [value])
+  }
 
   useEffect(() => {
     if (draft === value) return
