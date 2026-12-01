@@ -16,20 +16,19 @@ var version = "dev"
 
 // Server は予約 API のハンドラ実装。oapi-codegen の StrictServerInterface を満たす。
 type Server struct {
-	recordingPlayback recordingPlaybackConfig
-	ready             func(context.Context) error
-	chapterStore      store.ChapterEdits
-	cmStationStore    store.CMStation
-	cmDetectionStore  store.CMDetection
-	playbackStore     store.PlaybackState
-	recordingTrash    store.RecordingTrash
-	recordingQuery    store.RecordingQuery
-	tunerReader       store.TunerReader
-	capacityStore     store.Capacity
-	reservationStore  store.Reservations
-	ruleStore         store.Rules
-	labelRules        store.LabelRules
-	breakerAdmin      store.BreakerAdmin
+	ready            func(context.Context) error
+	chapterStore     store.ChapterEdits
+	cmStationStore   store.CMStation
+	cmDetectionStore store.CMDetection
+	playbackStore    store.PlaybackState
+	recordingTrash   store.RecordingTrash
+	recordingQuery   store.RecordingQuery
+	tunerReader      store.TunerReader
+	capacityStore    store.Capacity
+	reservationStore store.Reservations
+	ruleStore        store.Rules
+	labelRules       store.LabelRules
+	breakerAdmin     store.BreakerAdmin
 	// originalLocator は録画の原本のコピーがある置き場を引く。置き場ごとの URL と、置き場で修飾するキューの選択に使う。
 	originalLocator store.OriginalLocator
 	// storageStores は config.storage.stores に定義された置き場名。
@@ -68,8 +67,11 @@ type Server struct {
 	// encodeProfileNames は定義順の名前一覧（GET /api/encode-profiles 用。issue #68）。
 	encodeProfileNames []string
 
-	// liveProfiles は定義順のライブプロファイル一覧（GET /api/live-profiles 用。issue #869）。
+	// liveProfiles は定義順のライブプロファイル一覧。GET /api/live-profiles（issue #869）と recordingPlayback() が読む。
 	liveProfiles []LiveProfileSummary
+
+	// recordingHLSEnabled の意味は ServerSettings.RecordingHLSEnabled に書く。
+	recordingHLSEnabled bool
 
 	// capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities 用。
 	// issue #209）。ゼロ値は「すべて無効」で、config の既定（live.enabled: false）と
@@ -94,13 +96,11 @@ type ServerSettings struct {
 	// nil と空一覧のこの挙動は未検証。
 	CutProfileNames []string
 	// LiveProfiles は config.live.profiles の公開用一覧。NewServer は設定順を保ち、
-	// Height の値も含めて深くコピーする。このコピーは GET /api/live-profiles と録画 HLS URL の
-	// 両方で使うため、生成後に呼び出し元が設定を書き換えても 2 つの応答は一致する
-	// （順序は TestListLiveProfiles、コピーは TestListLiveProfiles_CopiedAtConstruction が検査する）。
+	// Height の値も含めて深くコピーする（順序は TestListLiveProfiles、コピーは
+	// TestListLiveProfiles_CopiedAtConstruction が検査する）。
 	LiveProfiles []LiveProfileSummary
-	// RecordingHLSEnabled は config.recording_hls.enabled。NewServer はこの値と
-	// LiveProfiles のコピーから録画 HLS URL を同時に設定し、一覧と同じ名前・順序を使う
-	// （TestListLiveProfiles_CopiedAtConstruction）。
+	// RecordingHLSEnabled は config.recording_hls.enabled。録画 HLS URL の公開と、
+	// cut だけのプロファイル選択を許すかの判定に使う。
 	RecordingHLSEnabled bool
 	// Capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities）。
 	// ゼロ値はすべて無効で、config の既定と一致する。
@@ -108,12 +108,6 @@ type ServerSettings struct {
 }
 
 // NewServer は Server を生成する。表示と入力検証の設定は settings で名前を付けて渡す。
-// 録画 HLS の有効設定も settings で受け取り、コピーした live profile 一覧から同時に
-// recordingPlayback を作る。これにより GET /api/live-profiles と録画一覧の URL は同じ
-// 設定時点のプロファイル名と順序を使う（TestListLiveProfiles_CopiedAtConstruction）。
-// NewRouter が handler.liveProfiles から設定すれば同じコピーを共有できるが、NewServer を
-// 直接使う呼び出し元では再生設定が抜け、関連する初期化も分かれる。constructor に集め、
-// どちらの入口でもこの不変条件を保つ。
 // settings の値は、NewRouter が originalLocator などを生成後に代入するのと同じ形にはしない。
 // 生成後に代入すると、NewServer がこれらの値から作る既定 site の補完・検証用の集合・
 // LiveProfiles のコピーを、NewRouter 側でも書くことになるためである。
@@ -161,15 +155,15 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 		}
 	}
 	return &Server{
-		recordingPlayback: recordingPlaybackConfig{enabled: settings.RecordingHLSEnabled, profiles: liveProfiles},
-		ready:             ready, chapterStore: chapterStore, cmStationStore: cmStationStore, cmDetectionStore: cmDetectionStore, playbackStore: playbackStore, recordingTrash: recordingTrash, recordingQuery: recordingQuery,
+		ready: ready, chapterStore: chapterStore, cmStationStore: cmStationStore, cmDetectionStore: cmDetectionStore, playbackStore: playbackStore, recordingTrash: recordingTrash, recordingQuery: recordingQuery,
 		tunerReader: tunerReader, capacityStore: capacityStore, reservationStore: reservationStore, ruleStore: ruleStore, labelRules: labelRules, breakerAdmin: breakerAdmin, epgReader: epgReader, programSearch: programSearch,
 		encodePolicy: encodePolicy, dedupe: dedupe, mediaReader: mediaReader, storageObservation: storageObservation, enqueuer: enqueuer,
 		sites: siteSet, siteNames: siteNames,
 		encodeProfiles: profiles, encodeProfileNames: names,
-		cutProfiles:  cut,
-		liveProfiles: liveProfiles,
-		capabilities: settings.Capabilities,
+		cutProfiles:         cut,
+		liveProfiles:        liveProfiles,
+		recordingHLSEnabled: settings.RecordingHLSEnabled,
+		capabilities:        settings.Capabilities,
 	}
 }
 
@@ -177,6 +171,12 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 // 返す（profileSets 型の doc コメント参照）。
 func (h *Server) profileSets() profileSets {
 	return profileSets{known: h.encodeProfiles, cut: h.cutProfiles}
+}
+
+// recordingPlayback は録画 HLS の再生設定を、呼ぶたびに h.liveProfiles から組み立てる。
+// そのため録画 HLS URL は GET /api/live-profiles と同じ名前・順序を使う（TestListLiveProfiles_CopiedAtConstruction）。
+func (h *Server) recordingPlayback() recordingPlaybackConfig {
+	return recordingPlaybackConfig{enabled: h.recordingHLSEnabled, profiles: h.liveProfiles}
 }
 
 // knownSite は site がこのプロセスの応答対象レジストリに存在するかを返す。

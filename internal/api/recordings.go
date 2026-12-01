@@ -405,7 +405,7 @@ func (h *Server) ListRecordings(ctx context.Context, req ListRecordingsRequestOb
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings: %w", err)
 	}
-	result, err := recordingQueryRowsToAPI(rows, f.Trash, h.profileSets(), h.recordingPlayback)
+	result, err := recordingQueryRowsToAPI(rows, f.Trash, h.profileSets(), h.recordingPlayback())
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings: %w", err)
 	}
@@ -430,7 +430,7 @@ func (h *Server) GetRecording(ctx context.Context, req GetRecordingRequestObject
 		}
 		return nil, fmt.Errorf("getting recording %d: %w", req.Id, err)
 	}
-	rec, err := recordingFromListFields(fields, true, h.profileSets(), h.recordingPlayback)
+	rec, err := recordingFromListFields(fields, true, h.profileSets(), h.recordingPlayback())
 	if err != nil {
 		return nil, fmt.Errorf("getting recording %d: %w", req.Id, err)
 	}

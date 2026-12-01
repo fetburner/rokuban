@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/fetburner/rokuban/internal/store"
@@ -55,8 +56,7 @@ func TestListLiveProfiles_CopiedAtConstruction(t *testing.T) {
 		c.RecordingQuery = liveProfileRecordingQuery{}
 	})
 
-	// Mutate the original slice after NewRouter has built its handler. Names and order
-	// must remain aligned between the public profile list and recording playback URLs.
+	// NewRouter の後で、元のスライスの名前・順序・Height を書き換える。
 	profiles[0].Name = "mutated-high"
 	profiles[1].Name = "mutated-low"
 	profiles[0], profiles[1] = profiles[1], profiles[0]
@@ -70,10 +70,10 @@ func TestListLiveProfiles_CopiedAtConstruction(t *testing.T) {
 		t.Errorf("live profile names = [%q, %q], want [high, low]", gotProfiles[0].Name, gotProfiles[1].Name)
 	}
 	if gotProfiles[0].Height == nil || *gotProfiles[0].Height != 720 {
-		t.Errorf("live profile height[0] = %v, want 720", gotProfiles[0].Height)
+		t.Errorf("live profile height[0] = %s, want 720", heightText(gotProfiles[0].Height))
 	}
 	if gotProfiles[1].Height == nil || *gotProfiles[1].Height != 480 {
-		t.Errorf("live profile height[1] = %v, want 480", gotProfiles[1].Height)
+		t.Errorf("live profile height[1] = %s, want 480", heightText(gotProfiles[1].Height))
 	}
 
 	recordings := GetJSON[[]Recording](t, srv.URL+"/api/recordings")
@@ -87,6 +87,14 @@ func TestListLiveProfiles_CopiedAtConstruction(t *testing.T) {
 	if !reflect.DeepEqual(recordings[0].HlsPlayback, wantPlayback) {
 		t.Errorf("recording hlsPlayback = %#v, want %#v", recordings[0].HlsPlayback, wantPlayback)
 	}
+}
+
+// heightText は height を失敗メッセージに出す形にする。nil のときは nil と出す。
+func heightText(h *int) string {
+	if h == nil {
+		return "nil"
+	}
+	return strconv.Itoa(*h)
 }
 
 type liveProfileRecordingQuery struct{}
