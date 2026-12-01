@@ -11,7 +11,7 @@ import (
 // 2 つ目を拒むので、NewWorkers が 1 つでも預けていれば、ここで落ちる。
 func TestNewWorkersRegistersNoRiverBuilder(t *testing.T) {
 	t.Parallel()
-	registry := NewWorkers(&Deps{NotificationPruner: fakeRiverCheckPruner{}})
+	registry := NewWorkers(&RegistrationConfig{NotificationPruner: fakeRiverCheckPruner{}})
 	kinds := registry.ZeroArgs()
 	if len(kinds) == 0 {
 		t.Fatal("NewWorkers registered no kinds")

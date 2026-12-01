@@ -24,10 +24,11 @@ func TestNewWorkersTSScanUsesStoreScopedMedia(t *testing.T) {
 
 	unscopedErr := errors.New("unscoped TS scan store called")
 	scopedErr := errors.New("store-scoped TS scan store called")
-	registry := NewWorkers(&Deps{
+	registry := NewWorkers(&RegistrationConfig{
 		UnscopedTSScan: tsscan.ReconcileStores{Media: tsScanRouteStore{err: unscopedErr}},
-		PerStore: map[string]*StoreDeps{
-			"tokyo": {MediaStoreName: "tokyo", TSScan: tsscan.ScanStores{Media: tsScanRouteStore{err: scopedErr}}},
+		Mounts:         mustTestMountSetNames(t, "tokyo"),
+		StoreWorkers: map[string]*StoreWorkerConfig{
+			"tokyo": {Mount: testMountedStore("tokyo", ""), TSScan: tsscan.ScanStores{Media: tsScanRouteStore{err: scopedErr}}},
 		},
 	})
 

@@ -11,6 +11,7 @@ import (
 	"github.com/fetburner/rokuban/internal/config"
 	"github.com/fetburner/rokuban/internal/ingest"
 	"github.com/fetburner/rokuban/internal/jobs"
+	"github.com/fetburner/rokuban/internal/storemarker"
 )
 
 // storeFlagName は `server` サブコマンドのプロセスが置き場をマウントするフラグ名。
@@ -176,23 +177,31 @@ func resolveCommandStore(cmd *cobra.Command, storage config.StorageConfig) (name
 // root を返す。置き場をマウントするのは worker と streamer だけ。api・notifier・watcher は置き場を
 // 持たないので、FS 置き場が複数あっても `--stores` を要求しない（効かない `--stores` の指定は
 // validateStoreBinding が拒む）。
-func resolveMountedStores(cmd *cobra.Command, cfg *config.Config, roles, queues []string, once bool) ([]string, map[string]string, error) {
+func resolveMountedStores(cmd *cobra.Command, cfg *config.Config, roles, queues []string, once bool) (storemarker.MountSet, error) {
 	var mounted []string
 	if slices.Contains(roles, "worker") || slices.Contains(roles, "streamer") {
 		var err error
 		mounted, err = resolveStoreBinding(cmd, cfg.Storage)
 		if err != nil {
-			return nil, nil, err
+			return storemarker.MountSet{}, err
 		}
 	}
 	if err := validateStoreBinding(roles, cmd.Flags().Changed(storeFlagName), cfg.Storage, mounted, queues, once); err != nil {
-		return nil, nil, err
+		return storemarker.MountSet{}, err
 	}
 	roots, err := cfg.Storage.StoreRoots(mounted)
 	if err != nil {
-		return nil, nil, fmt.Errorf("--%s: %w", storeFlagName, err)
+		return storemarker.MountSet{}, fmt.Errorf("--%s: %w", storeFlagName, err)
 	}
-	return mounted, roots, nil
+	stores := make([]storemarker.MountedStore, len(mounted))
+	for i, name := range mounted {
+		stores[i] = storemarker.MountedStore{Name: name, Root: roots[name]}
+	}
+	mounts, err := storemarker.NewMountSet(stores)
+	if err != nil {
+		return storemarker.MountSet{}, fmt.Errorf("resolving --%s: %w", storeFlagName, err)
+	}
+	return mounts, nil
 }
 
 // probeIngestStorageAtStartup は、ingest を引く worker について、マウントした全ての置き場の root で
@@ -220,4 +229,18 @@ func probeIngestStorageAtStartup(roles, queues []string, roots map[string]string
 		}
 	}
 	return true, nil
+}
+
+// resolveServerMounts は server 起動時の MountSet 解決と、ingest を購読する worker の
+// startup probe をまとめる。probe の対象 root は MountSet からのみ導出する。
+func resolveServerMounts(cmd *cobra.Command, cfg *config.Config, roles, queues []string, once bool) (storemarker.MountSet, bool, error) {
+	mounts, err := resolveMountedStores(cmd, cfg, roles, queues, once)
+	if err != nil {
+		return storemarker.MountSet{}, false, err
+	}
+	probed, err := probeIngestStorageAtStartup(roles, queues, mounts.Roots())
+	if err != nil {
+		return storemarker.MountSet{}, false, err
+	}
+	return mounts, probed, nil
 }

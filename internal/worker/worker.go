@@ -9,19 +9,21 @@ import (
 	"github.com/fetburner/rokuban/internal/ingest"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
+	"github.com/fetburner/rokuban/internal/mediapublish"
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/reconciler"
 	"github.com/fetburner/rokuban/internal/ruler"
 	"github.com/fetburner/rokuban/internal/storagemaint"
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/thumbnail"
 	"github.com/fetburner/rokuban/internal/tsscan"
 	"github.com/fetburner/rokuban/internal/watcher"
 	"github.com/fetburner/rokuban/internal/webhook"
 )
 
-// Deps は各ワーカーに注入する依存。
+// RegistrationConfig は worker registry 全体の組み立てに必要な依存を持つ。
 //
 // 方針: 1 つのドメインだけが使う依存を足す・変えるときは、同じ種類（設定値か永続化の契約）が
 // 2 つ以上あるなら、そのドメインの型（Config・…Stores）に束ねて 1 フィールドで運ぶ。1 つ以下なら
@@ -29,7 +31,7 @@ import (
 // worker パッケージ内のワーカー（EpgSync・TunerSync など）は対象外とする。ドメインが worker そのものなので、
 // 値を運ぶだけの段が無い。
 // ts scan は契約が 1 つずつだが、置き場に束ねない契約と束ねた契約を型で区別するために束ねている。
-type Deps struct {
+type RegistrationConfig struct {
 	// Enqueuer は後続ジョブの投入に使う。worker と queue adapter の構築順の循環は
 	// jobq.Deferred を渡して切る。
 	Enqueuer jobq.Enqueuer
@@ -63,7 +65,7 @@ type Deps struct {
 	// この組み合わせ自体を防ぐ）。
 	MirakcClients map[string]*mirakc.Client
 	// UnscopedCMDetectionStore は CM 検出 worker・reconcile の永続化契約。置き場ごとの worker は
-	// StoreDeps の値を使い、この値は置き場に束ねない reconcile が使う。StoreDeps.CMDetectionStore と
+	// StoreWorkerConfig の値を使い、この値は置き場に束ねない reconcile が使う。StoreWorkerConfig.CMDetectionStore と
 	// build 内で取り違えないよう、置き場に束ねないことを名前で示す。
 	UnscopedCMDetectionStore store.CMDetection
 	// TunerStore はチューナー同期の永続化契約。
@@ -75,30 +77,25 @@ type Deps struct {
 	// NotificationPruner は MySQL の通知表の掃除。PostgreSQL 構成では nil で、notify_prune を登録しない。
 	NotificationPruner store.NotificationPruner
 	// UnscopedMediaReconcile は置き場に束ねない reconcile の永続化契約。
-	// thumbnail / encode の周期 reconcile が使う値は意図的に未束縛である。StoreDeps.MediaReconcile と
+	// thumbnail / encode の周期 reconcile が使う値は意図的に未束縛である。StoreWorkerConfig.MediaReconcile と
 	// build 内で取り違えないよう、置き場に束ねないことを名前で示す。
 	UnscopedMediaReconcile store.MediaReconcile
 	// DerivedObjectStoreName は配置方針の派生物の宛先で、削除 reconcile が使う。
 	DerivedObjectStoreName string
 	StorageObjects         map[string]objstore.Store
 	// UnscopedStorageTransfer は置き場に束ねない transfer reconcile の永続化契約。
-	// StoreDeps.DeleteReconcile.StorageTransfer と build 内で取り違えないよう、置き場に束ねないことを名前で示す。
+	// StoreWorkerConfig.DeleteReconcile.StorageTransfer と build 内で取り違えないよう、置き場に束ねないことを名前で示す。
 	UnscopedStorageTransfer store.StorageTransfer
 	StorageTransferPolicy   config.StorageConfig
-	StorageRoots            map[string]string
+	Mounts                  storemarker.MountSet
 	// UnscopedTSScan は置き場に束ねない TS scan reconcile の永続化契約。
-	// StoreDeps.TSScan（tsscan.ScanStores）を直接代入すると型が合わずコンパイルが落ちる。ただし両者の
+	// StoreWorkerConfig.TSScan（tsscan.ScanStores）を直接代入すると型が合わずコンパイルが落ちる。ただし両者の
 	// 基底型は同じなので、tsscan.ScanStores(...) のような型変換では通る。取り違えを実際に検出するのは
 	// TestNewWorkersTSScanUsesStoreScopedMedia である。
 	UnscopedTSScan tsscan.ReconcileStores
-	// PerStore は、マウントした FS 置き場ごとに束ねた StoreDeps（置き場の名前から）。
-	// root・名前と置き場に束ねた store（MediaReconcile など）を置き場ごとに持つ。
-	// 空なら置き場で修飾したワーカーは登録されず、その kind のジョブは置き場の不一致で失敗する。
-	// このトップレベルの store は置き場に束ねず、DB だけを触る reconcile が使う。
-	PerStore map[string]*StoreDeps
-	// MountedStores はマウントした FS 置き場の名前を `--stores` の順で持つ。ingest が規則で
-	// 選べなかったときに書く先頭の置き場を決める（名前順ではない。内容は PerStore と同じ集合）。
-	MountedStores []string
+	// StoreWorkers は各マウントに束ねた DB 契約を持つ。Mounts が列挙と順序の正本であり、
+	// この map に余分なキーがあっても route は worker を作らない。
+	StoreWorkers map[string]*StoreWorkerConfig
 	// OriginalLocator は reconcile が読み取りジョブを積む置き場の選択に使う。置き場に束ねない。
 	OriginalLocator store.OriginalLocator
 	// IngestStores は ingest が書き込む置き場を規則から選ぶ契約。
@@ -147,16 +144,12 @@ type Deps struct {
 	Cleanup config.CleanupConfig
 }
 
-// StoreDeps は、1 つの置き場に束ねた root・名前・store だけを持つ。
-// 置き場（store）に束ねた依存で、build がプロセス共通の Deps と対で受け取るので、この名前にした。
-// Deps を複製して値を上書きする形では、置き場に束ねた store の代入漏れでも、base の束ねない store が
-// 黙って残ってコンパイルが通る。この型ではその状態を表せない。代入漏れで生じた nil は
+// StoreWorkerConfig は、1 つのマウントに束ねた FS identity と置き場スコープの DB 契約を持つ。
+// RegistrationConfig を複製して上書きする形では、置き場スコープの代入漏れでも unscoped 契約が
+// 黙って残る。この型ではその状態を表せない。代入漏れで生じた nil は
 // TestNewStoreScopedDepsInitializesEveryStoreDependency が検出する。
-type StoreDeps struct {
-	// MediaDir と MediaStoreName は、このワーカー群が束ねた 1 つの置き場の root と名前である。
-	// 置き場で修飾するキューのワーカー（PerStore）と ingest は、置き場ごとの StoreDeps のこの値を使う。
-	MediaDir       string
-	MediaStoreName string
+type StoreWorkerConfig struct {
+	Mount storemarker.MountedStore
 
 	// MediaReconcile は、この置き場に束ねた reconcile の永続化契約。
 	MediaReconcile store.MediaReconcile
@@ -176,16 +169,29 @@ type StoreDeps struct {
 	// Catalog は catalog の export と restore を行う契約。
 	Catalog store.Catalog
 
-	// DerivedMediaPublish は、この置き場で生成した派生物を DB に公開する契約。
-	DerivedMediaPublish store.DerivedMediaPublisher
-	// DerivedPublishObjects と DerivedPublishStoreName は、DB の公開先と同じ物理置き場を指す。
-	DerivedPublishObjects   objstore.Store
-	DerivedPublishStoreName string
+	// DerivedPublish は、この原本マウントから生成した派生物の実際の公開先。
+	// 最終配置方針は RegistrationConfig.DerivedObjectStoreName に別に残る。
+	DerivedPublish *mediapublish.DerivedPublishTarget
 }
 
-// perStore は置き場ごとの StoreDeps を返す。空なら置き場で修飾したワーカーを 1 つも登録しない。
-func (deps *Deps) perStore() map[string]*StoreDeps {
-	return deps.PerStore
+type ingestWorkerConfig struct {
+	storageProbed bool
+	enqueuer      jobq.Enqueuer
+	clients       map[string]*mirakc.Client
+	cmDetect      config.CMDetectConfig
+	encode        config.EncodeConfig
+	settings      ingest.Config
+}
+
+type deleteReconcileWorkerConfig struct {
+	breakers               store.Breakers
+	derivedObjects         objstore.Store
+	derivedObjectStoreName string
+	storageObjects         map[string]objstore.Store
+	transferOverlap        time.Duration
+	cleanup                config.CleanupConfig
+	webhook                *webhook.Client
+	markers                store.LoopMarkers
 }
 
 // NewWorkers は全 kind のワーカーを登録した jobq.Registry を返す。
@@ -194,11 +200,18 @@ func (deps *Deps) perStore() map[string]*StoreDeps {
 // ここは中立な jobq.Register だけを呼ぶ。River の登録（型引数つきの builder）は
 // internal/worker/riverbind が、この registry に対して後から預ける。
 // River 以外の adapter は中立な jobq.Registry をそのまま使える。
-func NewWorkers(deps *Deps) *jobq.Registry {
+func NewWorkers(deps *RegistrationConfig) *jobq.Registry {
 	workers := jobq.NewRegistry()
 	registerStoreRoutedWorkers(workers, deps)
-	jobq.Register(workers, newIngestRoute(deps, func(d *Deps, s *StoreDeps) jobq.Worker[jobs.IngestJobArgs] {
-		return newIngestWorker(d, s)
+	jobq.Register(workers, newIngestRoute(ingestRouteConfig{
+		mounts: deps.Mounts, stores: deps.StoreWorkers,
+		chooser: deps.IngestStores, storagePolicy: deps.StorageTransferPolicy,
+	}, func(s *StoreWorkerConfig) jobq.Worker[jobs.IngestJobArgs] {
+		return newIngestWorker(ingestWorkerConfig{
+			storageProbed: deps.IngestStorageProbed,
+			enqueuer:      deps.Enqueuer, clients: deps.MirakcClients,
+			cmDetect: deps.CMDetect, encode: deps.Encode, settings: deps.Ingest,
+		}, s)
 	}))
 	jobq.Register(workers, &encode.EncodeReconcileWorker{
 		Enqueuer: deps.Enqueuer,
@@ -271,7 +284,7 @@ func NewWorkers(deps *Deps) *jobq.Registry {
 	jobq.Register(workers, &storagemaint.StorageTransferWorker{
 		Storage:      deps.UnscopedStorageTransfer,
 		Config:       deps.StorageTransferPolicy,
-		Roots:        deps.StorageRoots,
+		Roots:        deps.Mounts.Roots(),
 		ObjectStores: deps.StorageObjects,
 		ScratchDir:   deps.ScratchDir,
 	})
@@ -279,128 +292,126 @@ func NewWorkers(deps *Deps) *jobq.Registry {
 	return workers
 }
 
-// newIngestWorker はプロセス共通の Deps と置き場の StoreDeps から ingest worker を組み立てる。
-func newIngestWorker(d *Deps, s *StoreDeps) *ingest.IngestWorker {
+// newIngestWorker は ingest 固有のプロセス設定と置き場に束ねた StoreWorkerConfig から worker を組み立てる。
+func newIngestWorker(config ingestWorkerConfig, s *StoreWorkerConfig) *ingest.IngestWorker {
 	return &ingest.IngestWorker{
-		StorageProbed:    d.IngestStorageProbed,
-		Enqueuer:         d.Enqueuer,
-		MirakcClients:    d.MirakcClients,
+		StorageProbed:    config.storageProbed,
+		Enqueuer:         config.enqueuer,
+		MirakcClients:    config.clients,
 		Publisher:        s.MediaPublish,
 		CMDetectionStore: s.CMDetectionStore,
-		MediaDir:         s.MediaDir,
-		MediaStoreName:   s.MediaStoreName,
-		CMDetect:         d.CMDetect,
-		CutProfiles:      d.Encode.CutProfileSet(),
-		Config:           d.Ingest,
+		Mount:            s.Mount,
+		CMDetect:         config.cmDetect,
+		CutProfiles:      config.encode.CutProfileSet(),
+		Config:           config.settings,
 		Stores:           s.Ingest,
 	}
 }
 
 // registerStoreRoutedWorkers は、原本のある置き場に束ねて動くワーカーを登録する。ジョブの置き場を
 // マウントしていないプロセスでは、どれもファイルに触れる前に失敗する（newStoreRoute）。
-func registerStoreRoutedWorkers(workers *jobq.Registry, deps *Deps) {
-	jobq.Register[jobs.EncodeJobArgs](workers, newStoreRoute("encode", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[jobs.EncodeJobArgs] {
+func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig) {
+	deleteConfig := deleteReconcileWorkerConfig{
+		breakers:               deps.Breakers,
+		derivedObjects:         deps.StorageObjects[deps.DerivedObjectStoreName],
+		derivedObjectStoreName: deps.DerivedObjectStoreName,
+		storageObjects:         deps.StorageObjects,
+		transferOverlap:        deps.TransferOverlap,
+		cleanup:                deps.Cleanup,
+		webhook:                deps.Webhook,
+		markers:                deps.LoopMarkers,
+	}
+	jobq.Register[jobs.EncodeJobArgs](workers, newStoreRoute("encode", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.EncodeJobArgs] {
 		return &encode.EncodeWorker{
-			Stores:          s.Encode,
-			Media:           s.MediaReconcile,
-			Publisher:       s.MediaPublish,
-			ObjectPublisher: s.DerivedMediaPublish,
-			Objects:         s.DerivedPublishObjects,
-			MediaDir:        s.MediaDir,
-			MediaStoreName:  s.MediaStoreName,
-			ScratchDir:      d.ScratchDir,
-			FFmpeg:          d.Encode.FFmpeg,
-			FFprobe:         d.Encode.FFprobe,
-			Profiles:        d.Encode,
-			Webhook:         d.Webhook,
+			Stores:        s.Encode,
+			Media:         s.MediaReconcile,
+			Publisher:     s.MediaPublish,
+			DerivedTarget: s.DerivedPublish,
+			Mount:         s.Mount,
+			ScratchDir:    deps.ScratchDir,
+			FFmpeg:        deps.Encode.FFmpeg,
+			FFprobe:       deps.Encode.FFprobe,
+			Profiles:      deps.Encode,
+			Webhook:       deps.Webhook,
 		}
 	}))
-	jobq.Register[jobs.CatalogExportArgs](workers, newStoreRoute("catalog_export", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[jobs.CatalogExportArgs] {
+	jobq.Register[jobs.CatalogExportArgs](workers, newStoreRoute("catalog_export", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CatalogExportArgs] {
 		return &CatalogExportWorker{
 			Store:          s.Catalog,
-			MediaDir:       s.MediaDir,
-			MediaStoreName: s.MediaStoreName,
+			MediaDir:       s.Mount.Root,
+			MediaStoreName: s.Mount.Name,
 		}
 	}))
-	jobq.Register[jobs.ThumbnailJobArgs](workers, newStoreRoute("thumbnail", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[jobs.ThumbnailJobArgs] {
+	jobq.Register[jobs.ThumbnailJobArgs](workers, newStoreRoute("thumbnail", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.ThumbnailJobArgs] {
 		return &thumbnail.ThumbnailWorker{
-			Media:           s.MediaReconcile,
-			ObjectPublisher: s.DerivedMediaPublish,
-			Objects:         s.DerivedPublishObjects,
-			MediaDir:        s.MediaDir,
-			MediaStoreName:  s.MediaStoreName,
-			InputObjects:    d.StorageObjects,
-			ScratchDir:      d.ScratchDir,
-			FFmpeg:          d.Encode.FFmpeg,
-			FFprobe:         d.Encode.FFprobe,
+			Media:         s.MediaReconcile,
+			DerivedTarget: s.DerivedPublish,
+			Mount:         s.Mount,
+			InputObjects:  deps.StorageObjects,
+			ScratchDir:    deps.ScratchDir,
+			FFmpeg:        deps.Encode.FFmpeg,
+			FFprobe:       deps.Encode.FFprobe,
 		}
 	}))
-	jobq.Register[jobs.SeekTilesJobArgs](workers, newStoreRoute("seek_tiles", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[jobs.SeekTilesJobArgs] {
+	jobq.Register[jobs.SeekTilesJobArgs](workers, newStoreRoute("seek_tiles", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.SeekTilesJobArgs] {
 		return &thumbnail.SeekTilesWorker{
-			Media:           s.MediaReconcile,
-			ObjectPublisher: s.DerivedMediaPublish,
-			Objects:         s.DerivedPublishObjects,
-			MediaDir:        s.MediaDir,
-			MediaStoreName:  s.MediaStoreName,
-			ScratchDir:      d.ScratchDir,
-			FFmpeg:          d.Encode.FFmpeg,
-			FFprobe:         d.Encode.FFprobe,
+			Media:         s.MediaReconcile,
+			DerivedTarget: s.DerivedPublish,
+			Mount:         s.Mount,
+			ScratchDir:    deps.ScratchDir,
+			FFmpeg:        deps.Encode.FFmpeg,
+			FFprobe:       deps.Encode.FFprobe,
 		}
 	}))
-	jobq.Register[jobs.CMDetectJobArgs](workers, newStoreRoute("cm_detect", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[jobs.CMDetectJobArgs] {
+	jobq.Register[jobs.CMDetectJobArgs](workers, newStoreRoute("cm_detect", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CMDetectJobArgs] {
 		return &cmdetect.CMDetectWorker{
-			Enqueuer:       d.Enqueuer,
+			Enqueuer:       deps.Enqueuer,
 			DetectionStore: s.CMDetectionStore,
-			MediaDir:       s.MediaDir,
-			StoreName:      s.MediaStoreName,
-			ScratchDir:     d.ScratchDir,
-			CMDetect:       d.CMDetect,
-			FFprobe:        d.Encode.FFprobe,
+			MediaDir:       s.Mount.Root,
+			StoreName:      s.Mount.Name,
+			ScratchDir:     deps.ScratchDir,
+			CMDetect:       deps.CMDetect,
+			FFprobe:        deps.Encode.FFprobe,
 		}
 	}))
-	jobq.Register[jobs.CMLogoCandidateJobArgs](workers, newStoreRoute("cm_logo_candidate", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[jobs.CMLogoCandidateJobArgs] {
+	jobq.Register[jobs.CMLogoCandidateJobArgs](workers, newStoreRoute("cm_logo_candidate", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CMLogoCandidateJobArgs] {
 		return &cmdetect.CMLogoCandidateWorker{
 			Store:      s.CMStationStore,
-			MediaDir:   s.MediaDir,
-			ScratchDir: d.ScratchDir,
-			CMDetect:   d.CMDetect,
-			FFprobe:    d.Encode.FFprobe,
+			MediaDir:   s.Mount.Root,
+			ScratchDir: deps.ScratchDir,
+			CMDetect:   deps.CMDetect,
+			FFprobe:    deps.Encode.FFprobe,
 		}
 	}))
-	jobq.Register[jobs.DeleteReconcileArgs](workers, newStoreRoute("delete_reconcile", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[jobs.DeleteReconcileArgs] {
-		return newDeleteReconcileWorker(d, s)
+	jobq.Register[jobs.DeleteReconcileArgs](workers, newStoreRoute("delete_reconcile", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.DeleteReconcileArgs] {
+		return newDeleteReconcileWorker(deleteConfig, s)
 	}))
-	jobq.Register[jobs.StorageSyncArgs](workers, newStoreRoute("storage_sync", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[jobs.StorageSyncArgs] {
+	jobq.Register[jobs.StorageSyncArgs](workers, newStoreRoute("storage_sync", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.StorageSyncArgs] {
 		return &StorageSyncWorker{
 			Storage:    s.StorageObservation,
-			MediaDir:   s.MediaDir,
-			ScratchDir: d.ScratchDir,
+			MediaDir:   s.Mount.Root,
+			ScratchDir: deps.ScratchDir,
 		}
 	}))
-	jobq.Register[tsscan.ScanArgs](workers, newStoreRoute("ts_scan", deps, deps.perStore(), func(d *Deps, s *StoreDeps) jobq.Worker[tsscan.ScanArgs] {
-		return &tsscan.ScanWorker{ScanStores: s.TSScan, MediaDir: s.MediaDir}
+	jobq.Register[tsscan.ScanArgs](workers, newStoreRoute("ts_scan", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[tsscan.ScanArgs] {
+		return &tsscan.ScanWorker{ScanStores: s.TSScan, MediaDir: s.Mount.Root}
 	}))
 }
 
-// newDeleteReconcileWorker は削除 reconcile worker を Deps と StoreDeps から組み立てる。
-func newDeleteReconcileWorker(deps *Deps, scoped *StoreDeps) *storagemaint.DeleteReconcileWorker {
+// newDeleteReconcileWorker は削除設定と置き場に束ねた StoreWorkerConfig から worker を組み立てる。
+func newDeleteReconcileWorker(config deleteReconcileWorkerConfig, scoped *StoreWorkerConfig) *storagemaint.DeleteReconcileWorker {
 	return &storagemaint.DeleteReconcileWorker{
 		DeleteReconcileStores:      scoped.DeleteReconcile,
-		Breakers:                   deps.Breakers,
+		Breakers:                   config.breakers,
 		Storage:                    scoped.StorageObservation,
-		MediaDir:                   scoped.MediaDir,
-		MediaStoreName:             scoped.MediaStoreName,
-		DerivedObjects:             deps.StorageObjects[deps.DerivedObjectStoreName],
-		FilesystemDerivedPublisher: scoped.DerivedPublishStoreName == scoped.MediaStoreName && scoped.DerivedPublishObjects != nil,
-		DerivedObjectStoreName:     deps.DerivedObjectStoreName,
-		StorageObjects:             deps.StorageObjects,
-		TransferOverlap:            deps.TransferOverlap,
-		TrashRetention:             deps.Cleanup.TrashRetention,
-		OrphanMTimeGrace:           deps.Cleanup.OrphanMTimeGrace,
-		OrphanAge:                  deps.Cleanup.OrphanAge,
-		MaxDeletesPerPass:          deps.Cleanup.MaxDeletesPerPass,
-		MissingAssetAge:            deps.Cleanup.MissingAssetAge,
-		Webhook:                    deps.Webhook,
-		Markers:                    deps.LoopMarkers,
+		Mount:                      scoped.Mount,
+		DerivedObjects:             config.derivedObjects,
+		FilesystemDerivedPublisher: scoped.DerivedPublish != nil && scoped.DerivedPublish.StoreName() == scoped.Mount.Name,
+		DerivedObjectStoreName:     config.derivedObjectStoreName,
+		StorageObjects:             config.storageObjects,
+		TransferOverlap:            config.transferOverlap,
+		Cleanup:                    config.cleanup,
+		Webhook:                    config.webhook,
+		Markers:                    config.markers,
 	}
 }

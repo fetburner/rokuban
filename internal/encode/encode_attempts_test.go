@@ -26,6 +26,7 @@ import (
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/mediaexec"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testexec"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
@@ -96,12 +97,10 @@ func TestEncodeWorker_AttemptRow_ClearedOnSuccess(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      scratchDir,
-		FFmpeg:          ffmpegPath,
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		FFmpeg:     ffmpegPath,
 		Profiles: config.EncodeConfig{
 			FFmpeg: ffmpegPath,
 			Profiles: []config.EncodeProfile{{
@@ -111,6 +110,9 @@ func TestEncodeWorker_AttemptRow_ClearedOnSuccess(t *testing.T) {
 				AudioCodec: "aac",
 			}},
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.EncodeJobArgs{RecordingID: recordingID, Profile: "h264"}
@@ -137,11 +139,12 @@ func TestEncodeWorker_AttemptRow_FailedOnFailure(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Profiles:        config.EncodeConfig{}, // "missing" は未定義 → 失敗する
+		Media: pgstoretest.Media(pool),
+
+		Profiles: config.EncodeConfig{}, // "missing" は未定義 → 失敗する
+		Mount:    storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.EncodeJobArgs{RecordingID: recordingID, Profile: "missing"}
@@ -287,12 +290,10 @@ func TestEncodeWorker_AttemptRow_CtxCanceledRollsBack(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      t.TempDir(),
-		FFmpeg:          slowFFmpeg,
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: t.TempDir(),
+		FFmpeg:     slowFFmpeg,
 		// 実 machine に ffprobe があると probeEncodeDuration が実 ffprobe を
 		// shell out し、cmd.Start() 前の待ちを timeout 上限（3 秒）まで
 		// 引き延ばしうる。存在しないパスにして即失敗させる（上のテスト
@@ -304,6 +305,9 @@ func TestEncodeWorker_AttemptRow_CtxCanceledRollsBack(t *testing.T) {
 				Name: "h264", Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac",
 			}},
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	prior, err := w.beginEncodeAttempt(context.Background(), recordingID, "h264")
 	testutil.RequireNoError(t, err, "w.beginEncodeAttempt")
@@ -380,12 +384,12 @@ func TestEncodeWorker_AttemptLimitDoesNotReadRiverAttempt(t *testing.T) {
 	mediaDir := t.TempDir()
 	recordingID := prepareEncodeInput(t, pool, dbtest.Recording(t, pool), mediaDir, "x/domain-attempt-limit.m2ts", nil, []byte("data"))
 	w := &EncodeWorker{
-		Publisher:       pgstoretest.Media(pool),
-		Stores:          Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
+		Publisher: pgstoretest.Media(pool),
+		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
+		Media:     pgstoretest.Media(pool),
+		Mount:     storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := jobs.EncodeJobArgs{RecordingID: recordingID, Profile: "missing"}
 	for attempt := int32(1); attempt <= 25; attempt++ {
@@ -515,12 +519,12 @@ func TestEncodeWorker_ResetAfterLimitRestartsFromOne(t *testing.T) {
 	testutil.MustExec(t, pool, "inserting into recording_encode_attempts", `INSERT INTO recording_encode_attempts (recording_id, profile, state, error, attempted_at, attempt_count)
 		 VALUES ($1, 'missing', 'failed', 'x', now(), 25)`, recordingID)
 	w := &EncodeWorker{
-		Publisher:       pgstoretest.Media(pool),
-		Stores:          Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
+		Publisher: pgstoretest.Media(pool),
+		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
+		Media:     pgstoretest.Media(pool),
+		Mount:     storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	testutil.RequireNoError(t, pgstoretest.Media(pool).AppendProfiles(context.Background(), recordingID, []string{"missing"}, nil), "resetting the failed attempt")
 	start, err := w.beginEncodeAttempt(context.Background(), recordingID, "missing")
@@ -554,16 +558,17 @@ func TestEncodeWorker_DeadlineCountsFailureAndStopsFFmpeg(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      t.TempDir(),
-		FFmpeg:          ffmpegPath,
-		FFprobe:         "ffprobe",
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: t.TempDir(),
+		FFmpeg:     ffmpegPath,
+		FFprobe:    "ffprobe",
 		Profiles: config.EncodeConfig{Profiles: []config.EncodeProfile{{
 			Name: "h264", Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac",
 		}}},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), encodeDeadline)
 	defer cancel()
@@ -834,12 +839,10 @@ func TestEncodeWorker_WaitDelayExpiredOnSuccess_TreatedAsSuccess(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      scratchDir,
-		FFmpeg:          leakyFFmpeg,
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		FFmpeg:     leakyFFmpeg,
 		// 実 ffprobe を shell out させない（本題である WaitDelay の再現には
 		// 無関係。probeEncodeDuration の失敗は進捗計測を無効にするだけ）。
 		FFprobe: "/nonexistent/ffprobe",
@@ -852,6 +855,9 @@ func TestEncodeWorker_WaitDelayExpiredOnSuccess_TreatedAsSuccess(t *testing.T) {
 				AudioCodec: "aac",
 			}},
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.EncodeJobArgs{RecordingID: recordingID, Profile: "h264"}

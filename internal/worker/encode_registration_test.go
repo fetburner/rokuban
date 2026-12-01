@@ -45,11 +45,13 @@ func TestNewWorkersRegistersEncodeJobs(t *testing.T) {
 	tokyoRoot, nagoyaRoot := t.TempDir(), t.TempDir()
 	testutil.RequireNoError(t, mediapath.WriteStoreMarker(tokyoRoot, "tokyo"), "marking Tokyo root")
 	testutil.RequireNoError(t, mediapath.WriteStoreMarker(nagoyaRoot, "nagoya"), "marking Nagoya root")
-	registry := NewWorkers(&Deps{PerStore: map[string]*StoreDeps{
-		"tokyo":   {MediaDir: tokyoRoot, MediaStoreName: "tokyo", Encode: encode.Stores{Attempts: encodeRouteAttempts{err: tokyoErr}}},
-		"nagoya":  {MediaDir: nagoyaRoot, MediaStoreName: "nagoya", Encode: encode.Stores{Attempts: encodeRouteAttempts{err: nagoyaErr}}},
-		"swapped": {MediaDir: tokyoRoot, MediaStoreName: "swapped", Encode: encode.Stores{Attempts: encodeRouteAttempts{err: tokyoErr}}},
-	}})
+	registry := NewWorkers(&RegistrationConfig{Mounts: mustTestMountSet(t,
+		testMountedStore("tokyo", tokyoRoot), testMountedStore("nagoya", nagoyaRoot), testMountedStore("swapped", tokyoRoot)),
+		StoreWorkers: map[string]*StoreWorkerConfig{
+			"tokyo":   {Mount: testMountedStore("tokyo", tokyoRoot), Encode: encode.Stores{Attempts: encodeRouteAttempts{err: tokyoErr}}},
+			"nagoya":  {Mount: testMountedStore("nagoya", nagoyaRoot), Encode: encode.Stores{Attempts: encodeRouteAttempts{err: nagoyaErr}}},
+			"swapped": {Mount: testMountedStore("swapped", tokyoRoot), Encode: encode.Stores{Attempts: encodeRouteAttempts{err: tokyoErr}}},
+		}})
 
 	for _, tc := range []struct {
 		kind, payload, queue string
@@ -89,13 +91,13 @@ func TestNewWorkersEncodeUsesStoreScopedMedia(t *testing.T) {
 	scopedErr := errors.New("store-scoped media queried")
 	root := t.TempDir()
 	testutil.RequireNoError(t, mediapath.WriteStoreMarker(root, "tokyo"), "marking Tokyo root")
-	registry := NewWorkers(&Deps{
+	registry := NewWorkers(&RegistrationConfig{
 		UnscopedMediaReconcile: encodeRouteMedia{err: unscopedErr},
 		Encode:                 config.EncodeConfig{Profiles: []config.EncodeProfile{{Name: "h264"}}},
-		PerStore: map[string]*StoreDeps{
+		Mounts:                 mustTestMountSet(t, testMountedStore("tokyo", root)),
+		StoreWorkers: map[string]*StoreWorkerConfig{
 			"tokyo": {
-				MediaDir:       root,
-				MediaStoreName: "tokyo",
+				Mount:          testMountedStore("tokyo", root),
 				MediaReconcile: encodeRouteMedia{err: scopedErr},
 				Encode:         encode.Stores{Attempts: encodeRouteAttempts{start: store.EncodeAttemptStart{Count: 1}}},
 			},

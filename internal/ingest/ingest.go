@@ -61,7 +61,7 @@ const (
 // stagedRecording は、書き込みを終えて公開を待つ原本候補である。
 // sha256 は temp に書いた内容の SHA-256 で、producer の値と照合済みとは限らない
 // （照合を省いた経路と、link 済み再試行で temp を全量読み直した経路がある）。
-// relPath は store 相対の canonical キー、fullPath はそれを MediaDir で解決した絶対パスである。
+// relPath は store 相対の canonical キー、fullPath はそれを Mount.Root で解決した絶対パスである。
 // tempPath は公開元の writer temp の絶対パスで、canonical とは別のファイルを指す。
 type stagedRecording struct {
 	recordingID int64
@@ -250,7 +250,7 @@ func (w *IngestWorker) openIngestWriterFile(
 				return checkpoint, "", "", nil, 0, err
 			}
 			if resumed {
-				tempRelPath, relErr := ingestTempRelPath(w.MediaDir, tempPath)
+				tempRelPath, relErr := ingestTempRelPath(w.Mount.Root, tempPath)
 				if relErr != nil {
 					_ = file.Close()
 					return checkpoint, "", "", nil, 0, relErr
@@ -289,7 +289,7 @@ func (w *IngestWorker) openIngestWriterFile(
 			_ = raw.Close()
 			raw = nil
 		}
-		tempRelPath, relErr := ingestTempRelPath(w.MediaDir, tempPath)
+		tempRelPath, relErr := ingestTempRelPath(w.Mount.Root, tempPath)
 		if relErr != nil {
 			_ = file.Close()
 			if raw != nil {
@@ -340,7 +340,7 @@ func (w *IngestWorker) saveIngestWriterHandoff(
 	writerGeneration, offset int64,
 	hasher hash.Hash,
 ) error {
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "saving ingest writer handoff"); err != nil {
+	if err := w.Mount.RequireMarker("saving ingest writer handoff"); err != nil {
 		return err
 	}
 	if err := file.Sync(); err != nil {
@@ -357,7 +357,7 @@ func (w *IngestWorker) saveSyncedIngestWriterHandoff(
 	writerGeneration, offset int64,
 	hasher hash.Hash,
 ) error {
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "saving synced ingest writer handoff"); err != nil {
+	if err := w.Mount.RequireMarker("saving synced ingest writer handoff"); err != nil {
 		return err
 	}
 	if err := file.Close(); err != nil {
@@ -416,8 +416,7 @@ type IngestWorker struct {
 	MirakcClients    map[string]*mirakc.Client
 	Publisher        store.MediaPublish
 	CMDetectionStore store.CMDetection
-	MediaDir         string
-	MediaStoreName   string
+	Mount            storemarker.MountedStore
 	CMDetect         config.CMDetectConfig
 
 	Config
@@ -452,7 +451,7 @@ type IngestWorker struct {
 // 失敗は error で返して次の ingest ジョブに再試行させる。
 // 置き場の名前が空の構成は照合しないので、従来どおり起動時の probe だけに任せる。
 func (w *IngestWorker) ensureStorageProbed() error {
-	if w.MediaStoreName == "" {
+	if w.Mount.Name == "" {
 		return nil
 	}
 	w.probeMu.Lock()
@@ -460,7 +459,7 @@ func (w *IngestWorker) ensureStorageProbed() error {
 	if w.StorageProbed {
 		return nil
 	}
-	if err := probeIngestStorage(w.MediaDir, w.dependencies().fileOps); err != nil {
+	if err := probeIngestStorage(w.Mount.Root, w.dependencies().fileOps); err != nil {
 		return fmt.Errorf("validating ingest storage: %w", err)
 	}
 	w.StorageProbed = true
@@ -520,7 +519,7 @@ func (w *IngestWorker) Work(ctx context.Context, args jobs.IngestJobArgs) (err e
 	if err != nil {
 		return err
 	}
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "starting ingest"); err != nil {
+	if err := w.Mount.RequireMarker("starting ingest"); err != nil {
 		return err
 	}
 	if err := w.ensureStorageProbed(); err != nil {
@@ -596,7 +595,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 		if err != nil {
 			return fmt.Errorf("determining rel_path: %w", err)
 		}
-		if _, err := mediapath.Resolve(w.MediaDir, candidate); err != nil {
+		if _, err := mediapath.Resolve(w.Mount.Root, candidate); err != nil {
 			return fmt.Errorf("resolving candidate ingest rel_path: %w", err)
 		}
 		checkpoint.CanonicalRelPath, err = w.Publisher.ReserveIngestRelPath(ctx, recordingID, owner, candidate)
@@ -605,7 +604,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 		}
 	}
 	relPath := checkpoint.CanonicalRelPath
-	fullPath, err := mediapath.Resolve(w.MediaDir, relPath)
+	fullPath, err := mediapath.Resolve(w.Mount.Root, relPath)
 	if err != nil {
 		return fmt.Errorf("resolving reserved ingest rel_path: %w", err)
 	}
@@ -620,7 +619,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 		return fmt.Errorf("ingest: rel_path %q is already used by another media_asset that has not been deleted (recording_id=%d); refusing to overwrite its file (recording_id=%d)",
 			relPath, conflictRecordingID, recordingID)
 	}
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "creating ingest directory"); err != nil {
+	if err := w.Mount.RequireMarker("creating ingest directory"); err != nil {
 		return err
 	}
 
@@ -660,7 +659,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 		}, writerLease{owner: owner, generation: checkpoint.WriterGeneration}, log, result)
 	}
 	if tempState != nil {
-		oldTempPath, resolveErr := mediapath.Resolve(w.MediaDir, tempState.TempRelPath)
+		oldTempPath, resolveErr := mediapath.Resolve(w.Mount.Root, tempState.TempRelPath)
 		if resolveErr == nil && fsink.SameFile(oldTempPath, fullPath) {
 			// 未解決: 最終 handoff が無い link 済み temp（古い binary が link した場合など）は全量を読んで hash する。
 			// 5 分の Work 時限に収まらない大きさでは、この再試行が終わらず、進捗行が link 済みの temp を指したままになる見込み（未測定）。
@@ -696,7 +695,7 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 		if !removeTemp {
 			return
 		}
-		if markerErr := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "discarding ingest temp"); markerErr != nil {
+		if markerErr := w.Mount.RequireMarker("discarding ingest temp"); markerErr != nil {
 			log.Warn("ingest: skipping temp cleanup because media store marker did not match", "err", markerErr)
 			return
 		}
@@ -908,7 +907,7 @@ func (w *IngestWorker) commitAndFinish(ctx context.Context, client *mirakc.Clien
 
 // removePublishedIngestTemp は commit 済みの temp を消す。失敗はログだけにする。
 func (w *IngestWorker) removePublishedIngestTemp(tempPath string, log *slog.Logger) {
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "removing committed ingest temp"); err != nil {
+	if err := w.Mount.RequireMarker("removing committed ingest temp"); err != nil {
 		log.Warn("ingest: skipping committed temp cleanup because media store marker did not match", "err", err)
 		return
 	}
@@ -921,7 +920,7 @@ func (w *IngestWorker) removeSupersededIngestTempsAfterCommit(dir, site, recordI
 	if writerGeneration <= 0 {
 		return
 	}
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "removing superseded ingest temp generations after commit"); err != nil {
+	if err := w.Mount.RequireMarker("removing superseded ingest temp generations after commit"); err != nil {
 		log.Warn("ingest: skipping superseded temp cleanup because media store marker did not match", "err", err)
 		return
 	}
@@ -1046,7 +1045,7 @@ func (w *IngestWorker) removeLinkedTempAfterCommit(ctx context.Context, recordin
 		log.Warn("ingest: could not read canonical path to clean up a committed temp", "err", err)
 		return
 	}
-	fullPath, err := mediapath.Resolve(w.MediaDir, relPath)
+	fullPath, err := mediapath.Resolve(w.Mount.Root, relPath)
 	if err != nil {
 		log.Warn("ingest: could not resolve canonical path to clean up a committed temp", "err", err)
 		return
@@ -1211,7 +1210,7 @@ func enqueueCMDetectionIfNeeded(ctx context.Context, detectionStore store.CMDete
 // すべて best-effort で、投入失敗はログに残して ingest の成否には影響させない。
 func (w *IngestWorker) enqueueIngestFollowups(ctx context.Context, client *mirakc.Client, recordID string, recordingID int64, log *slog.Logger) {
 	enqueueEncodeReconcileHint(ctx, w.Enqueuer, recordingID)
-	if enqueueErr := enqueueCMDetectionIfNeeded(ctx, w.CMDetectionStore, w.Enqueuer, recordingID, w.MediaStoreName); enqueueErr != nil {
+	if enqueueErr := enqueueCMDetectionIfNeeded(ctx, w.CMDetectionStore, w.Enqueuer, recordingID, w.Mount.Name); enqueueErr != nil {
 		log.Error("ingest: failed to enqueue CM detection job", "recording_id", recordingID, "err", enqueueErr)
 	}
 	var thumbErr error
@@ -1223,7 +1222,7 @@ func (w *IngestWorker) enqueueIngestFollowups(ctx context.Context, client *mirak
 	if thumbErr != nil {
 		log.Error("ingest: failed to enqueue thumbnail reconcile", "recording_id", recordingID, "err", thumbErr)
 	}
-	if enqueueErr := tsscan.EnqueueScan(ctx, w.Enqueuer, recordingID, w.MediaStoreName); enqueueErr != nil {
+	if enqueueErr := tsscan.EnqueueScan(ctx, w.Enqueuer, recordingID, w.Mount.Name); enqueueErr != nil {
 		log.Error("ingest: failed to enqueue TS scan", "recording_id", recordingID, "err", enqueueErr)
 	}
 	if _, err := client.DeleteRecord(ctx, recordID, true); err != nil {
@@ -1329,7 +1328,7 @@ func (w *IngestWorker) commit(ctx context.Context, staged stagedRecording, lease
 		return fmt.Errorf("recording %d has no writer lease (owner %s, generation %d)", staged.recordingID, lease.owner, lease.generation)
 	}
 	deps := w.dependencies()
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "publishing original"); err != nil {
+	if err := w.Mount.RequireMarker("publishing original"); err != nil {
 		return err
 	}
 	return w.Publisher.CommitOriginal(ctx, store.CommitOriginalInput{

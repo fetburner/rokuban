@@ -6,14 +6,17 @@ import (
 	"log/slog"
 	"sort"
 
+	"github.com/fetburner/rokuban/internal/config"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/metrics"
+	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/storemarker"
 )
 
 // storeRoute は、置き場で修飾したキューのジョブを、その置き場に束ねたワーカーへ振り分ける。
 //
-// 置き場ごとのワーカーは MediaDir・MediaStoreName・置き場に束ねた store を持つ 1 つの
+// 置き場ごとのワーカーは MountedStore と置き場に束ねた store を持つ 1 つの
 // 通常のワーカーで、置き場を取り違えて書く余地を持たない。この型は、ジョブが指す置き場を
 // このプロセスがマウントしているかを実行時に照合する二次防御でもある（site の jobs.VerifySite と同じ形）。
 // 一次防御はキュー選択そのもので、置き場 A のキューを購読しない worker は置き場 B のジョブを
@@ -56,12 +59,17 @@ type queueStoreArgs interface {
 	QueueStore() string
 }
 
-// newStoreRoute は置き場ごとにワーカーを作り、Args の QueueStore で振り分ける worker を返す。
-// build にはプロセス共通の Deps と、その置き場の StoreDeps を別々に渡す。
-func newStoreRoute[T queueStoreArgs](kind string, deps *Deps, stores map[string]*StoreDeps, build func(*Deps, *StoreDeps) jobq.Worker[T]) *storeRoute[T] {
+// newStoreRoute は MountSet の各 entry に worker を作り、Args の QueueStore で振り分ける。
+// Build は置き場スコープの設定だけを受け取る。MountSet が順序と物理 identity の正本であり、
+// 別キー・別 mount を指す store 設定から worker は作らない。
+func newStoreRoute[T queueStoreArgs](kind string, mounts storemarker.MountSet, stores map[string]*StoreWorkerConfig, build func(*StoreWorkerConfig) jobq.Worker[T]) *storeRoute[T] {
 	workers := make(map[string]jobq.Worker[T], len(stores))
-	for name, scoped := range stores {
-		workers[name] = build(deps, scoped)
+	for _, mount := range mounts.Stores() {
+		scoped, ok := stores[mount.Name]
+		if !ok || scoped == nil || scoped.Mount != mount {
+			continue
+		}
+		workers[mount.Name] = build(scoped)
 	}
 	return &storeRoute[T]{
 		kind:    kind,
@@ -71,59 +79,47 @@ func newStoreRoute[T queueStoreArgs](kind string, deps *Deps, stores map[string]
 }
 
 // chooseIngestStore は構築済み方針の規則で ingest の置き場を選ぶ。
-func chooseIngestStore(ctx context.Context, deps *Deps, site string) (string, error) {
-	name, err := deps.IngestStores.DesiredOriginalStoreAtIngest(ctx, site)
+func chooseIngestStore(ctx context.Context, chooser store.IngestStoreChooser, site string) (string, error) {
+	name, err := chooser.DesiredOriginalStoreAtIngest(ctx, site)
 	if err != nil {
 		return "", fmt.Errorf("evaluating the original store rules: %w", err)
 	}
 	return name, nil
 }
 
-// newIngestRoute は ingest を、マウントした置き場のうち規則に合う置き場のワーカーへ振り分ける。
-//
-// 書き込み先は、置き場の規則を年齢 0 で評価して一致した置き場のうち、
-// このプロセスがマウントしているものである。無ければ、マウントしている
-// 置き場のうち `--stores` の順で先頭の置き場に書く。規則の評価が失敗した
-// ときも先頭の置き場に書き、Error ログを出す。この書き込み先は
-// TestIngestRouteFallsBackToTheFirstMountedStoreWhenTheRulesFail が固定している。
-//
-// desired との差は転送が埋めるので、原本を失わないよう、置き場を理由に
-// ingest が止まる経路は作らない。規則に一致する置き場が無いときと、
-// 一致した置き場をマウントしていないときは、desired の置き場と実際に
-// 書いた置き場を Warn ログに残す（TestIngestRouteLogsFallbackDestination）。
-//
-// メトリクスにせずログに残すのは、このログが Work の試行 1 回につき
-// 高々 1 回しか出ないからである。転送待ちの積み上がり自体は
-// rokuban_storage_transfer_waiting_assets で見える。ここでは、ingest の
-// 時点で desired と違う置き場に書いたことを、後から特定できれば足りる。
-//
-// 最後の規則が無条件であることは、設定検証が強制する
-// （TestStoragePolicyValidation）。そのため desired が空になるのは、
-// 設定と SQL の評価が食い違ったときだけである。このときも Warn にする。
-//
-// 規則の評価は SQL の関数が行い、ここには規則の写しを置かない。
-// build にはプロセス共通の Deps と、振り分け先の StoreDeps を別々に渡す。
-func newIngestRoute(deps *Deps, build func(*Deps, *StoreDeps) jobq.Worker[jobs.IngestJobArgs]) *storeRoute[jobs.IngestJobArgs] {
-	stores := deps.perStore()
-	workers := make(map[string]jobq.Worker[jobs.IngestJobArgs], len(stores))
-	for name, scoped := range stores {
-		workers[name] = build(deps, scoped)
+// newIngestRoute は ingest を、マウントした置き場のうち規則に合う置き場の worker へ振り分ける。
+// 書き込み先は、マウント集合に含まれる desired store。規則の失敗や未マウント時は
+// MountSet の先頭へ fallback する。順序は CLI で指定された優先順であり、名前順ではない。
+type ingestRouteConfig struct {
+	mounts        storemarker.MountSet
+	stores        map[string]*StoreWorkerConfig
+	chooser       store.IngestStoreChooser
+	storagePolicy config.StorageConfig
+}
+
+func newIngestRoute(config ingestRouteConfig, build func(*StoreWorkerConfig) jobq.Worker[jobs.IngestJobArgs]) *storeRoute[jobs.IngestJobArgs] {
+	workers := make(map[string]jobq.Worker[jobs.IngestJobArgs], len(config.stores))
+	for _, mount := range config.mounts.Stores() {
+		scoped, ok := config.stores[mount.Name]
+		if !ok || scoped == nil || scoped.Mount != mount {
+			continue
+		}
+		workers[mount.Name] = build(scoped)
 	}
-	mounted := deps.MountedStores
+	first, hasMount := config.mounts.First()
 	return &storeRoute[jobs.IngestJobArgs]{
 		kind:    "ingest",
 		workers: workers,
 		pick: func(ctx context.Context, args jobs.IngestJobArgs) (string, error) {
-			if len(mounted) == 0 {
+			if !hasMount {
 				return "", fmt.Errorf("no store is mounted")
 			}
-			if deps.IngestStores != nil && len(deps.StorageTransferPolicy.Originals) > 0 {
-				// 置き場の選択の失敗で ingest を止めない。転送が後で埋めるので、先頭のマウント済みの置き場に書く。
-				name, err := chooseIngestStore(ctx, deps, args.Site)
+			if config.chooser != nil && len(config.storagePolicy.Originals) > 0 {
+				name, err := chooseIngestStore(ctx, config.chooser, args.Site)
 				if err != nil {
 					slog.Error("ingest: choosing the original store failed; writing to the first mounted store",
-						"site", args.Site, "record_id", args.RecordID, "actual_store", mounted[0], "error", err)
-					return mounted[0], nil
+						"site", args.Site, "record_id", args.RecordID, "actual_store", first.Name, "error", err)
+					return first.Name, nil
 				}
 				if _, ok := workers[name]; ok {
 					return name, nil
@@ -132,9 +128,9 @@ func newIngestRoute(deps *Deps, build func(*Deps, *StoreDeps) jobq.Worker[jobs.I
 					"site", args.Site,
 					"record_id", args.RecordID,
 					"desired_store", name,
-					"actual_store", mounted[0])
+					"actual_store", first.Name)
 			}
-			return mounted[0], nil
+			return first.Name, nil
 		},
 	}
 }

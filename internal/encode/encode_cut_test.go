@@ -23,6 +23,7 @@ import (
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testexec"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
@@ -439,14 +440,15 @@ func TestEncodeWorker_ReplacesCutAssetAndRemovesOldPath(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      scratchDir,
-		FFmpeg:          ffmpeg,
-		FFprobe:         filepath.Join(filepath.Dir(ffmpeg), "ffprobe"),
-		Profiles:        config.EncodeConfig{Profiles: []config.EncodeProfile{cutFFmpegProfile()}},
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		FFmpeg:     ffmpeg,
+		FFprobe:    filepath.Join(filepath.Dir(ffmpeg), "ffprobe"),
+		Profiles:   config.EncodeConfig{Profiles: []config.EncodeProfile{cutFFmpegProfile()}},
+		Mount:      storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	// 所有の行を作る（cut は確認済みを前提にする）。
@@ -635,13 +637,14 @@ func TestEncodeWorker_SatisfiedRebuildRequestSkipsWithoutRunningFFmpegAndKeepsRo
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      scratchDir,
-		FFmpeg:          filepath.Join(t.TempDir(), "must-not-run-ffmpeg"),
-		Profiles:        config.EncodeConfig{Profiles: []config.EncodeProfile{profile}},
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		FFmpeg:     filepath.Join(t.TempDir(), "must-not-run-ffmpeg"),
+		Profiles:   config.EncodeConfig{Profiles: []config.EncodeProfile{profile}},
+		Mount:      storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := newCutEncodeJob(recordingID)
 	job.RequestedCutKeep = requestedKeep
@@ -683,13 +686,14 @@ func TestEncodeWorker_SkipsRequestBoundJobWhenRequestIsGone(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      scratchDir,
-		FFmpeg:          filepath.Join(t.TempDir(), "must-not-run-ffmpeg"),
-		Profiles:        config.EncodeConfig{Profiles: []config.EncodeProfile{profile}},
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		FFmpeg:     filepath.Join(t.TempDir(), "must-not-run-ffmpeg"),
+		Profiles:   config.EncodeConfig{Profiles: []config.EncodeProfile{profile}},
+		Mount:      storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := newCutEncodeJob(recordingID)
 	job.RequestedCutKeep = requestJSON

@@ -27,6 +27,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mirakc/mirakctest"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -99,8 +100,8 @@ func TestIngestWorker_InvalidatedTempGetsFreshGeneration(t *testing.T) {
 						RecordTarget: pgstoretest.Recordings(pool),
 						Precheck:     pgstoretest.Media(pool),
 					},
-					MediaDir: mediaDir,
-					deps:     fastIngestDependencies(),
+					Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+					deps:  fastIngestDependencies(),
 				}
 				worker.CMDetectionStore = pgstoretest.Analysis(pool)
 				return worker
@@ -171,8 +172,8 @@ func TestIngestWorker_TempCreatedBeforeProgressKeepsOldGeneration(t *testing.T) 
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
-		deps:     fastIngestDependencies(),
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		deps:  fastIngestDependencies(),
 	}
 	worker.CMDetectionStore = pgstoretest.Analysis(pool)
 

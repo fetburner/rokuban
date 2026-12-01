@@ -18,6 +18,7 @@ import (
 	jobqfaketest "github.com/fetburner/rokuban/internal/jobq/jobqfake/testutil"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -94,17 +95,18 @@ func TestEncodeWorker_PreflightSkipsWithoutRunningFFmpeg(t *testing.T) {
 			job := tt.seed(t, pool, recordingID)
 
 			w := &EncodeWorker{
-				Publisher:       pgstoretest.Media(pool),
-				Stores:          Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
-				MediaDir:        mediaDir,
-				Objects:         testFSObjectStore(mediaDir),
-				ObjectPublisher: pgstoretest.Media(pool),
-				ScratchDir:      scratchDir,
-				FFmpeg:          filepath.Join(t.TempDir(), "must-not-run-ffmpeg"),
+				Publisher: pgstoretest.Media(pool),
+				Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
+
+				ScratchDir: scratchDir,
+				FFmpeg:     filepath.Join(t.TempDir(), "must-not-run-ffmpeg"),
 				Profiles: config.EncodeConfig{Profiles: []config.EncodeProfile{
 					cutFFmpegProfile(),
 					{Name: "h264", Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac"},
 				}},
+				Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+				DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+					pgstoretest.Media(pool)),
 			}
 			w.Media = pgstoretest.Media(pool)
 			assetsBefore := countEncodedAssets(t, pool, recordingID)

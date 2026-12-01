@@ -40,7 +40,6 @@ import (
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/store"
-	"github.com/fetburner/rokuban/internal/storemarker"
 )
 
 // observeDeleteReconcile は削除 reconcile のブレーカー状態を DB の真実から観測する。
@@ -139,17 +138,17 @@ func (w *DeleteReconcileWorker) deleteCandidates(ctx context.Context, c deleteCa
 // DB 行をロックしている間に object store API で削除し、mount marker も削除前後に照合する。
 func (w *DeleteReconcileWorker) reclaimPendingFilesystemDerivedCopy(ctx context.Context, copy store.MediaDeleteAsset, before time.Time) {
 	log := slog.With("media_asset_id", copy.MediaAssetID, "media_asset_copy_id", copy.ID,
-		"store", w.MediaStoreName, "rel_path", copy.RelPath, "source", "pending_reclaim")
+		"store", w.Mount.Name, "rel_path", copy.RelPath, "source", "pending_reclaim")
 	if ctx.Err() != nil {
 		return
 	}
-	objects, err := w.objectsFor(w.MediaStoreName)
+	objects, err := w.objectsFor(w.Mount.Name)
 	if err != nil {
 		log.Error("delete_reconcile: derived object store is not configured", "err", err)
 		return
 	}
 	reclaimed, err := w.MediaPendingReclaim.ReclaimPendingMediaAssetCopy(ctx, copy.ID, before, func(ownedRelPaths []string) error {
-		if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "reclaiming pending derived object"); err != nil {
+		if err := w.Mount.RequireMarker("reclaiming pending derived object"); err != nil {
 			return err
 		}
 		if ownedRelPaths != nil {
@@ -159,7 +158,7 @@ func (w *DeleteReconcileWorker) reclaimPendingFilesystemDerivedCopy(ctx context.
 		} else if err := deletePendingObjectKey(ctx, objects, copy.RelPath, copy.Kind); err != nil {
 			return err
 		}
-		return storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "marking pending derived object deleted")
+		return w.Mount.RequireMarker("marking pending derived object deleted")
 	})
 	if err != nil {
 		log.Error("delete_reconcile: reclaiming pending filesystem derived copy", "err", err)
@@ -179,7 +178,7 @@ func (w *DeleteReconcileWorker) deletePlacementCopy(ctx context.Context, candida
 	if ctx.Err() != nil {
 		return
 	}
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "deleting stale placement copy"); err != nil {
+	if err := w.Mount.RequireMarker("deleting stale placement copy"); err != nil {
 		log.Warn("delete_reconcile: withholding placement deletion because the store marker did not match", "err", err)
 		return
 	}
@@ -200,7 +199,7 @@ func (w *DeleteReconcileWorker) deletePlacementCopy(ctx context.Context, candida
 			return
 		}
 		beforeMediaAssetUnlink(candidate.RelPath)
-		if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "deleting stale derived placement copy"); err != nil {
+		if err := w.Mount.RequireMarker("deleting stale derived placement copy"); err != nil {
 			log.Warn("delete_reconcile: withholding derived placement deletion because the store marker did not match", "err", err)
 			return
 		}
@@ -208,7 +207,7 @@ func (w *DeleteReconcileWorker) deletePlacementCopy(ctx context.Context, candida
 			log.Error("delete_reconcile: deleting stale derived placement object", "err", err)
 			return
 		}
-		if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "marking stale derived placement copy deleted"); err != nil {
+		if err := w.Mount.RequireMarker("marking stale derived placement copy deleted"); err != nil {
 			log.Warn("delete_reconcile: withholding deleted state because the store marker did not match", "err", err)
 			return
 		}
@@ -224,7 +223,7 @@ func (w *DeleteReconcileWorker) deletePlacementCopy(ctx context.Context, candida
 		}
 		return
 	}
-	path, err := mediapath.Resolve(w.MediaDir, candidate.RelPath)
+	path, err := mediapath.Resolve(w.Mount.Root, candidate.RelPath)
 	if err != nil {
 		log.Error("delete_reconcile: rejecting placement rel_path outside the media directory", "err", err)
 		return
@@ -238,7 +237,7 @@ func (w *DeleteReconcileWorker) deletePlacementCopy(ctx context.Context, candida
 		return
 	}
 	beforeMediaAssetUnlink(candidate.RelPath)
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "unlinking stale placement copy"); err != nil {
+	if err := w.Mount.RequireMarker("unlinking stale placement copy"); err != nil {
 		log.Warn("delete_reconcile: withholding placement unlink because the store marker did not match", "err", err)
 		return
 	}
@@ -250,7 +249,7 @@ func (w *DeleteReconcileWorker) deletePlacementCopy(ctx context.Context, candida
 		log.Error("delete_reconcile: syncing directory after placement unlink", "err", err)
 		return
 	}
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "marking stale placement copy deleted"); err != nil {
+	if err := w.Mount.RequireMarker("marking stale placement copy deleted"); err != nil {
 		log.Warn("delete_reconcile: withholding deleted state because the store marker did not match", "err", err)
 		return
 	}
@@ -274,11 +273,11 @@ func (w *DeleteReconcileWorker) reclaimObsoletePendingTransferCopy(ctx context.C
 	if ctx.Err() != nil {
 		return
 	}
-	if w.StorageTransfer == nil || candidate.Store != w.MediaStoreName {
+	if w.StorageTransfer == nil || candidate.Store != w.Mount.Name {
 		log.Error("delete_reconcile: cannot reclaim pending transfer copy outside this worker's store")
 		return
 	}
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "reclaiming obsolete pending transfer copy"); err != nil {
+	if err := w.Mount.RequireMarker("reclaiming obsolete pending transfer copy"); err != nil {
 		log.Warn("delete_reconcile: withholding pending transfer reclaim because the store marker did not match", "err", err)
 		return
 	}
@@ -286,7 +285,7 @@ func (w *DeleteReconcileWorker) reclaimObsoletePendingTransferCopy(ctx context.C
 		w.reclaimObsoletePendingDerivedTransferCopy(ctx, candidate, log)
 		return
 	}
-	path, err := mediapath.Resolve(w.MediaDir, candidate.RelPath)
+	path, err := mediapath.Resolve(w.Mount.Root, candidate.RelPath)
 	if err != nil {
 		log.Error("delete_reconcile: rejecting pending transfer rel_path outside the media directory", "err", err)
 		return
@@ -308,7 +307,7 @@ func (w *DeleteReconcileWorker) reclaimObsoletePendingTransferCopy(ctx context.C
 			if len(ownedRelPaths) != 0 {
 				return fmt.Errorf("original transfer copy %d has derived-object ownership records", candidate.CopyID)
 			}
-			if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "unlinking obsolete pending transfer copy"); err != nil {
+			if err := w.Mount.RequireMarker("unlinking obsolete pending transfer copy"); err != nil {
 				return err
 			}
 			owned := false
@@ -335,7 +334,7 @@ func (w *DeleteReconcileWorker) reclaimObsoletePendingTransferCopy(ctx context.C
 			if err := fsink.SyncParentDir(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("syncing pending transfer directory: %w", err)
 			}
-			if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "marking obsolete pending transfer copy deleted"); err != nil {
+			if err := w.Mount.RequireMarker("marking obsolete pending transfer copy deleted"); err != nil {
 				return err
 			}
 			return nil
@@ -359,15 +358,15 @@ func (w *DeleteReconcileWorker) reclaimObsoletePendingDerivedTransferCopy(ctx co
 	reclaimed, err := w.StorageTransfer.ReclaimObsoletePendingMediaAssetTransferCopy(
 		ctx, candidate,
 		func(ownedRelPaths []string) error {
-			if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "unlinking obsolete pending derived transfer copy"); err != nil {
+			if err := w.Mount.RequireMarker("unlinking obsolete pending derived transfer copy"); err != nil {
 				return err
 			}
 			if err := deleteOwnedTransferObjects(ctx, w.DerivedObjects, candidate.RelPath, candidate.Kind, ownedRelPaths, func() error {
-				return storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "unlinking obsolete pending derived transfer object")
+				return w.Mount.RequireMarker("unlinking obsolete pending derived transfer object")
 			}); err != nil {
 				return err
 			}
-			return storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "marking obsolete pending derived transfer copy deleted")
+			return w.Mount.RequireMarker("marking obsolete pending derived transfer copy deleted")
 		},
 	)
 	if err != nil {
@@ -415,26 +414,26 @@ func pendingTransferDestinationOwnedByTemp(path, tempPath string) (bool, error) 
 // したかどうかを戻さない。
 func (w *DeleteReconcileWorker) deleteMediaAsset(ctx context.Context, t store.MediaDeleteAsset, source string) {
 	log := slog.With("media_asset_id", t.MediaAssetID, "media_asset_copy_id", t.ID, "rel_path", t.RelPath, "source", source)
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "deleting media asset"); err != nil {
+	if err := w.Mount.RequireMarker("deleting media asset"); err != nil {
 		log.Warn("delete_reconcile: withholding asset deletion because media store marker did not match", "err", err)
 		return
 	}
 	if t.Kind != store.AssetKindOriginal {
 		// 派生物は、この worker の FS の置き場の Store で消す。派生物の置き場が S3 でも、
 		// FS の置き場に残る旧いコピーはこの FS の Store を通る。
-		objects, err := w.objectsFor(w.MediaStoreName)
+		objects, err := w.objectsFor(w.Mount.Name)
 		if err != nil {
 			log.Error("delete_reconcile: derived object store is not configured", "err", err)
 			return
 		}
-		w.deleteObjectCopyWithStore(ctx, objects, w.MediaDelete, t, source, w.MediaStoreName,
+		w.deleteObjectCopyWithStore(ctx, objects, w.MediaDelete, t, source, w.Mount.Name,
 			func(operation string) error {
-				return storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, operation)
+				return w.Mount.RequireMarker(operation)
 			})
 		return
 	}
 
-	path, err := mediapath.Resolve(w.MediaDir, t.RelPath)
+	path, err := mediapath.Resolve(w.Mount.Root, t.RelPath)
 	if err != nil {
 		log.Error("delete_reconcile: rejecting rel_path outside the media directory", "err", err)
 		return
@@ -463,7 +462,7 @@ func (w *DeleteReconcileWorker) deleteMediaAsset(ctx context.Context, t store.Me
 		}
 	}
 	beforeMediaAssetUnlink(t.RelPath)
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "unlinking media asset"); err != nil {
+	if err := w.Mount.RequireMarker("unlinking media asset"); err != nil {
 		log.Warn("delete_reconcile: withholding asset unlink because media store marker did not match", "err", err)
 		return
 	}
@@ -477,7 +476,7 @@ func (w *DeleteReconcileWorker) deleteMediaAsset(ctx context.Context, t store.Me
 
 	// ErrNotExist も、unlink の成功と同じくこの 1 回の照合で deleted にしてよいと確かめる。
 	beforeMediaAssetMarkDeleted(t.ID)
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "marking media asset deleted"); err != nil {
+	if err := w.Mount.RequireMarker("marking media asset deleted"); err != nil {
 		log.Warn("delete_reconcile: withholding deleted state because media store marker did not match", "err", err)
 		return
 	}
@@ -531,14 +530,14 @@ func (w *DeleteReconcileWorker) resolveUnqualifiedDeletingAsset(ctx context.Cont
 
 	var statErr error
 	if a.Kind == store.AssetKindOriginal {
-		path, err := mediapath.Resolve(w.MediaDir, a.RelPath)
+		path, err := mediapath.Resolve(w.Mount.Root, a.RelPath)
 		if err != nil {
 			log.Error("delete_reconcile: rejecting rel_path outside the media directory while resolving revert candidate", "err", err)
 			return
 		}
 		_, statErr = os.Stat(path)
 	} else {
-		objects, err := w.objectsFor(w.MediaStoreName)
+		objects, err := w.objectsFor(w.Mount.Name)
 		if err != nil {
 			log.Error("delete_reconcile: derived object store is not configured while resolving revert candidate", "err", err)
 			return
@@ -551,7 +550,7 @@ func (w *DeleteReconcileWorker) resolveUnqualifiedDeletingAsset(ctx context.Cont
 	afterDeletingAssetStat(a.RelPath)
 	if statErr != nil {
 		if errors.Is(statErr, os.ErrNotExist) {
-			if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "confirming deleting media asset is absent"); err != nil {
+			if err := w.Mount.RequireMarker("confirming deleting media asset is absent"); err != nil {
 				log.Warn("delete_reconcile: withholding missing-file decision because media store marker did not match", "err", err)
 				return
 			}
@@ -568,7 +567,7 @@ func (w *DeleteReconcileWorker) resolveUnqualifiedDeletingAsset(ctx context.Cont
 		return
 	}
 
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "reverting deleting media asset"); err != nil {
+	if err := w.Mount.RequireMarker("reverting deleting media asset"); err != nil {
 		log.Warn("delete_reconcile: withholding deleting-state resolution because media store marker did not match", "err", err)
 		return
 	}
@@ -594,7 +593,7 @@ func (w *DeleteReconcileWorker) deleteOrphanFile(relPath string, mtimeGrace time
 		// 直接の呼び出し元が canonical 名を unlink しないための防御として残している。
 		return
 	}
-	path, err := mediapath.Resolve(w.MediaDir, relPath)
+	path, err := mediapath.Resolve(w.Mount.Root, relPath)
 	if err != nil {
 		log.Error("delete_reconcile: rejecting orphan rel_path outside the media directory", "err", err)
 		return
@@ -619,7 +618,7 @@ func (w *DeleteReconcileWorker) deleteOrphanFile(relPath string, mtimeGrace time
 	}
 
 	beforeOrphanFileUnlink(relPath)
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "unlinking orphan file"); err != nil {
+	if err := w.Mount.RequireMarker("unlinking orphan file"); err != nil {
 		log.Warn("delete_reconcile: withholding orphan unlink because media store marker did not match", "err", err)
 		return
 	}
@@ -629,7 +628,7 @@ func (w *DeleteReconcileWorker) deleteOrphanFile(relPath string, mtimeGrace time
 	}
 	afterOrphanFileUnlink(relPath)
 	if !physicallyDeleted {
-		if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "confirming orphan file is absent"); err != nil {
+		if err := w.Mount.RequireMarker("confirming orphan file is absent"); err != nil {
 			log.Warn("delete_reconcile: withholding missing-orphan decision because media store marker did not match", "err", err)
 			return
 		}
@@ -688,7 +687,7 @@ func (w *DeleteReconcileWorker) deleteOrphanIngestTemp(path, relPath string, mti
 		}
 	}
 	beforeOrphanFileUnlink(relPath)
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "unlinking orphan ingest temp"); err != nil {
+	if err := w.Mount.RequireMarker("unlinking orphan ingest temp"); err != nil {
 		log.Warn("delete_reconcile: withholding ingest temp unlink because media store marker did not match", "err", err)
 		return
 	}
@@ -698,7 +697,7 @@ func (w *DeleteReconcileWorker) deleteOrphanIngestTemp(path, relPath string, mti
 	}
 	afterOrphanFileUnlink(relPath)
 	if !physicallyDeleted {
-		if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "confirming ingest temp is absent"); err != nil {
+		if err := w.Mount.RequireMarker("confirming ingest temp is absent"); err != nil {
 			log.Warn("delete_reconcile: withholding missing-temp decision because media store marker did not match", "err", err)
 			return
 		}
@@ -752,7 +751,7 @@ func (w *DeleteReconcileWorker) deleteOrphanTransferTemp(path, relPath string, m
 	}
 
 	beforeOrphanFileUnlink(relPath)
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "unlinking orphan file"); err != nil {
+	if err := w.Mount.RequireMarker("unlinking orphan file"); err != nil {
 		log.Warn("delete_reconcile: withholding orphan unlink because media store marker did not match", "err", err)
 		return
 	}
@@ -762,7 +761,7 @@ func (w *DeleteReconcileWorker) deleteOrphanTransferTemp(path, relPath string, m
 	}
 	afterOrphanFileUnlink(relPath)
 	if !physicallyDeleted {
-		if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "confirming orphan file is absent"); err != nil {
+		if err := w.Mount.RequireMarker("confirming orphan file is absent"); err != nil {
 			log.Warn("delete_reconcile: withholding missing-orphan decision because media store marker did not match", "err", err)
 			return
 		}
@@ -822,7 +821,7 @@ func (w *DeleteReconcileWorker) clearOrphanFileRecord(relPath string, size int64
 // clearAbsentOrphanRecord は Stat / open が ErrNotExist だった孤児の記録を、目印を照合してから消す。
 // 目印が合わない置き場では「無い」が別の置き場の観測かもしれないので、記録を消さない。
 func (w *DeleteReconcileWorker) clearAbsentOrphanRecord(relPath string, log *slog.Logger) {
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "confirming orphan file is absent"); err != nil {
+	if err := w.Mount.RequireMarker("confirming orphan file is absent"); err != nil {
 		log.Warn("delete_reconcile: withholding missing-orphan decision because media store marker did not match", "err", err)
 		return
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/mirakc/mirakctest"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 	"github.com/fetburner/rokuban/internal/tsscan"
 )
@@ -88,7 +89,7 @@ func TestTSScan_StatisticsAreWrittenAfterIngestCommit(t *testing.T) {
 	testutil.RequireNoError(t, os.WriteFile(tempPath, data, 0o600), "writing ingest temporary file")
 	seedIngestTempForCommit(t, pool, recordingID, mediaDir, tempPath)
 	lease := acquireTestWriterLease(t, pool, recordingID)
-	testutil.RequireNoError(t, (&IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}).commit(
+	testutil.RequireNoError(t, (&IngestWorker{Publisher: pgstoretest.Media(pool), Mount: storemarker.MountedStore{Name: "", Root: mediaDir}, Stores: Stores{Precheck: pgstoretest.Media(pool)}}).commit(
 		context.Background(), stagedRecording{
 			recordingID: recordingID,
 			relPath:     relPath,
@@ -165,7 +166,7 @@ func TestIngestFollowupEnqueuesTSScanAndCMDetectionHints(t *testing.T) {
 	fake.SetRecords([]mirakc.Record{{ID: "edge-1290"}})
 
 	enqueuer := jobqfaketest.NewRecordingEnqueuer()
-	w := &IngestWorker{Publisher: pgstoretest.Media(pool), Enqueuer: enqueuer, MediaDir: mediaDir, MediaStoreName: dbtest.StoreName, CMDetectionStore: pgstoretest.Analysis(pool), Stores: Stores{Precheck: pgstoretest.Media(pool)}}
+	w := &IngestWorker{Publisher: pgstoretest.Media(pool), Enqueuer: enqueuer, Mount: storemarker.MountedStore{Name: dbtest.StoreName, Root: mediaDir}, CMDetectionStore: pgstoretest.Analysis(pool), Stores: Stores{Precheck: pgstoretest.Media(pool)}}
 	w.enqueueIngestFollowups(context.Background(), mirakc.NewClient(fake.URL(), nil), "edge-1290", recordingID,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	var deleteFound bool

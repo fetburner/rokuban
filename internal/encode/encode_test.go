@@ -31,6 +31,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/streamer"
 	"github.com/fetburner/rokuban/internal/testexec"
 	"github.com/fetburner/rokuban/internal/testutil"
@@ -490,17 +491,18 @@ func TestEncodeWorker_RemovesStaleScratchForRecordingProfile(t *testing.T) {
 	thumbnail := mk(fmt.Sprintf("thumbnail/%d-abc", recordingID))
 
 	w := &EncodeWorker{
-		Publisher:       pgstoretest.Media(pool),
-		Stores:          Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      scratchDir,
-		FFmpeg:          ffmpegPath,
+		Publisher: pgstoretest.Media(pool),
+		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
+		Media:     pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		FFmpeg:     ffmpegPath,
 		Profiles: config.EncodeConfig{FFmpeg: ffmpegPath, Profiles: []config.EncodeProfile{{
 			Name: "h264", Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac",
 		}}},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := jobs.EncodeJobArgs{RecordingID: recordingID, Profile: "h264"}
 	if err := jobqfaketest.RunWorkerOnce(context.Background(), w, job); err != nil {
@@ -539,12 +541,10 @@ func TestEncodeWorker_SuccessAndIdempotent(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      scratchDir,
-		FFmpeg:          ffmpegPath,
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		FFmpeg:     ffmpegPath,
 		Profiles: config.EncodeConfig{
 			FFmpeg: ffmpegPath,
 			Profiles: []config.EncodeProfile{{
@@ -554,6 +554,9 @@ func TestEncodeWorker_SuccessAndIdempotent(t *testing.T) {
 				AudioCodec: "aac",
 			}},
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.EncodeJobArgs{RecordingID: recordingID, Profile: "h264"}
@@ -637,12 +640,10 @@ func TestEncodeWorker_FiresEncodeFinishedWebhook(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      scratchDir,
-		FFmpeg:          ffmpegPath,
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		FFmpeg:     ffmpegPath,
 		Profiles: config.EncodeConfig{
 			FFmpeg: ffmpegPath,
 			Profiles: []config.EncodeProfile{{
@@ -653,6 +654,9 @@ func TestEncodeWorker_FiresEncodeFinishedWebhook(t *testing.T) {
 			}},
 		},
 		Webhook: client,
+		Mount:   storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.EncodeJobArgs{RecordingID: recordingID, Profile: "h264"}
@@ -715,12 +719,13 @@ func TestEncodeWorker_FiresEncodeFailedWebhook(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Profiles:        config.EncodeConfig{}, // "missing" プロファイルは未定義 → 失敗する
-		Webhook:         client,
+		Media: pgstoretest.Media(pool),
+
+		Profiles: config.EncodeConfig{}, // "missing" プロファイルは未定義 → 失敗する
+		Webhook:  client,
+		Mount:    storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.EncodeJobArgs{RecordingID: recordingID, Profile: "missing"}
@@ -809,14 +814,15 @@ func TestEncodeWorker_CtxCanceled_DoesNotFireWebhook(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
+		Media: pgstoretest.Media(pool),
+
 		Profiles: config.EncodeConfig{Profiles: []config.EncodeProfile{{
 			Name: "h264", Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac",
 		}}},
 		Webhook: client,
+		Mount:   storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1022,8 +1028,10 @@ func TestDerivedFSStorePublishesRealEncodeAndThumbnail(t *testing.T) {
 	}
 
 	thumbnailWorker := &thumbnail.ThumbnailWorker{
-		Media: pgstoretest.Media(pool), Objects: objects, ObjectPublisher: pgstoretest.Media(pool),
-		MediaDir: mediaDir, ScratchDir: t.TempDir(), FFmpeg: ffmpeg, FFprobe: ffprobe,
+		Media:      pgstoretest.Media(pool),
+		ScratchDir: t.TempDir(), FFmpeg: ffmpeg, FFprobe: ffprobe,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, objects, pgstoretest.Media(pool)),
 	}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), thumbnailWorker, jobs.ThumbnailJobArgs{RecordingID: recordingID}), "real thumbnail Work")
 	thumbnail, err := pgstoretest.Media(pool).GetThumbnailMediaAssetForServing(context.Background(), recordingID)

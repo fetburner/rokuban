@@ -103,7 +103,7 @@ func registryNames(registry []config.MirakcSite) []string {
 //
 // **watcher** と **worker** はどちらも 1 プロセスが N site を束縛できる
 // （issue #532。watcher は site ごとに goroutine + advisory lock を持ち
-// （server.go、watcherLockName）、worker は Deps.MirakcClients /
+// （server.go、watcherLockName）、worker は RegistrationConfig.MirakcClients /
 // jobq.WorkerSpec の物理キューと定期ジョブが site ごとの展開になったため）。
 // そのため、束縛サイト数そのものに対する上限・下限の検査はここには無い ---
 // 残るのは次の 1 つだけ:
@@ -111,7 +111,7 @@ func registryNames(registry []config.MirakcSite) []string {
 // **worker が 0 サイト（中央プロセス）で site 束縛キューを要求する構成は
 // 起動エラーのまま**。`jobs.RequiresSiteBinding` が true（`worker.queues` が
 // 空、または ingest/epg/reconciler/watcher のいずれかを含む）なら、届く
-// site 単位のジョブは Deps.MirakcClients が空 map のため jobs.VerifySite が必ず
+// site 単位のジョブは RegistrationConfig.MirakcClients が空 map のため jobs.VerifySite が必ず
 // 拒み、全滅して再試行し続けるだけの構成になる。0 サイトの worker を許すのは
 // `worker.queues` を ruler/encode/thumbnail/cleanup/storage 等の site 非依存
 // キューに絞ったときだけ（site が 0 件でも、これらのキューの

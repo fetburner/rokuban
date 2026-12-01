@@ -8,6 +8,7 @@ import (
 
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -34,8 +35,8 @@ func TestPublishEncodedCallsBeforeEncodeObjectPutOnlyBeforeTheBodyPut(t *testing
 		testutil.RequireNoError(t, os.WriteFile(path, []byte(body), 0o600), "os.WriteFile")
 	}
 	w := &EncodeWorker{
-		Objects: testFSObjectStore(mediaDir), ObjectPublisher: &putCommitPublisher{},
-		MediaDir: mediaDir, MediaStoreName: "tokyo",
+		Mount:         storemarker.MountedStore{Name: "tokyo", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget("tokyo", testFSObjectStore(mediaDir), &putCommitPublisher{}),
 	}
 	calls := 0
 	previous := beforeEncodeObjectPut

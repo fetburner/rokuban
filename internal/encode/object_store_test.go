@@ -67,9 +67,7 @@ func TestObjectEncodeRetryAfterInterruptedPublishUsesNewGeneration(t *testing.T)
 	testutil.RequireNoError(t, err, "building retry encoded key")
 
 	worker := newH264Worker(env.pool, mediaDir, t.TempDir(), installCountingFFmpeg(t))
-	worker.MediaStoreName = dbtest.StoreName
-	worker.Objects = env.objects
-	worker.ObjectPublisher = env.media
+	worker.DerivedTarget = mustTestDerivedPublishTarget(objectStoreName, env.objects, env.media)
 	worker.Media = env.media
 	worker.Attempts = env.media
 

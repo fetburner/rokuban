@@ -32,6 +32,7 @@ import (
 	"github.com/fetburner/rokuban/internal/objstore/fsstore"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -414,7 +415,7 @@ func TestDeleteReconcilePlacementDeletionRemovesEncodedSubtitleSidecar(t *testin
 	worker := DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(pool, "test-store")}, Storage: media,
 		Breakers: pgstore.NewBreakers(pool),
-		MediaDir: roots["test-store"], StorageObjects: testStorageObjects(t, "test-store", roots["test-store"]), MediaStoreName: "test-store", TransferOverlap: time.Hour,
+		Mount:    storemarker.MountedStore{Name: "test-store", Root: roots["test-store"]}, StorageObjects: testStorageObjects(t, "test-store", roots["test-store"]), TransferOverlap: time.Hour,
 		DerivedObjects: objects["archive"],
 	}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work")
@@ -466,8 +467,8 @@ func TestDeleteReconcileReclaimsObsoletePendingFSCopyAndAllowsPurge(t *testing.T
 	worker := DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(pool, "archive"), MediaPendingReclaim: media, DerivedObjectDeleteStores: derivedDeleteStores}, Storage: media,
 		Breakers: pgstore.NewBreakers(pool),
-		MediaDir: roots["archive"], StorageObjects: testStorageObjects(t, "archive", roots["archive"]), MediaStoreName: "archive", TrashRetention: time.Hour,
-		OrphanAge: time.Hour, OrphanMTimeGrace: time.Minute,
+		Mount:    storemarker.MountedStore{Name: "archive", Root: roots["archive"]}, StorageObjects: testStorageObjects(t, "archive", roots["archive"]), Cleanup: config.CleanupConfig{TrashRetention: time.Hour, OrphanAge: time.Hour, OrphanMTimeGrace: time.Minute},
+
 		DerivedObjects: objects["archive"], DerivedObjectStoreName: "archive",
 	}
 	deletedBefore := promtestutil.ToFloat64(metrics.DeleteReconcileDeleted.WithLabelValues("pending_transfer_reclaim"))
@@ -546,7 +547,7 @@ func TestDeleteReconcilePreservesPreexistingDestinationAfterPendingTransferRecla
 	deleteWorker := DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: deleteMedia, StorageTransfer: deleteMedia, RecordingPurge: pgstore.NewRecordings(pool, "archive"), MediaPendingReclaim: deleteMedia}, Storage: deleteMedia,
 		Breakers: pgstore.NewBreakers(pool),
-		MediaDir: roots["archive"], StorageObjects: testStorageObjects(t, "archive", roots["archive"]), MediaStoreName: "archive",
+		Mount:    storemarker.MountedStore{Name: "archive", Root: roots["archive"]}, StorageObjects: testStorageObjects(t, "archive", roots["archive"]),
 		DerivedObjects: objects["archive"], DerivedObjectStoreName: "archive",
 	}
 	testutil.RequireNoError(t, deleteWorker.Work(context.Background(), jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work")
@@ -606,7 +607,7 @@ func TestDeleteReconcileRetriesPendingReclaimWhenSubtitleRemovalFails(t *testing
 	worker := DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: deleteMedia, StorageTransfer: deleteMedia, RecordingPurge: pgstore.NewRecordings(pool, "archive"), MediaPendingReclaim: media}, Storage: deleteMedia,
 		Breakers: pgstore.NewBreakers(pool),
-		MediaDir: roots["archive"], StorageObjects: testStorageObjects(t, "archive", roots["archive"]), MediaStoreName: "archive",
+		Mount:    storemarker.MountedStore{Name: "archive", Root: roots["archive"]}, StorageObjects: testStorageObjects(t, "archive", roots["archive"]),
 		DerivedObjects: objects["archive"], DerivedObjectStoreName: "archive",
 	}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work with unremovable subtitle")
@@ -1245,7 +1246,7 @@ func TestStorageTransferWorkerRejectsOldFingerprintAndNewPolicyKeepsAValidCopy(t
 	deleteWorker := DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(pool, "test-store")}, Storage: media,
 		Breakers: pgstore.NewBreakers(pool),
-		MediaDir: roots["test-store"], StorageObjects: testStorageObjects(t, "test-store", roots["test-store"]), MediaStoreName: "test-store", TransferOverlap: time.Hour,
+		Mount:    storemarker.MountedStore{Name: "test-store", Root: roots["test-store"]}, StorageObjects: testStorageObjects(t, "test-store", roots["test-store"]), TransferOverlap: time.Hour,
 	}
 	testutil.RequireNoError(t, deleteWorker.Work(context.Background(), jobs.DeleteReconcileArgs{}), "deleting stale source copy")
 	if fileExists(filepath.Join(roots["test-store"], "sites/default/transfer/source.ts")) {
@@ -1602,7 +1603,7 @@ func TestDeleteReconcileReclaimsPendingOriginalAfterUntilEncoded(t *testing.T) {
 		worker := &DeleteReconcileWorker{
 			DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(pool, storeName), DerivedObjectDeleteStores: derivedDeleteStores}, Storage: media,
 			Breakers: pgstore.NewBreakers(pool),
-			MediaDir: roots[storeName], StorageObjects: testStorageObjects(t, storeName, roots[storeName]), MediaStoreName: storeName, TrashRetention: time.Hour,
+			Mount:    storemarker.MountedStore{Name: storeName, Root: roots[storeName]}, StorageObjects: testStorageObjects(t, storeName, roots[storeName]), Cleanup: config.CleanupConfig{TrashRetention: time.Hour},
 			DerivedObjects: objects["archive"], DerivedObjectStoreName: "archive",
 		}
 		if storeName == "archive" {
@@ -2129,7 +2130,7 @@ func TestTransferTempOrphanCleanupFollowsProgressGeneration(t *testing.T) {
 		candidates = append(candidates, candidate{relPath: relPath, aged: c.aged, keep: c.keep})
 	}
 	worker := DeleteReconcileWorker{
-		Storage: media, MediaDir: roots["archive"], MediaStoreName: "archive",
+		Storage: media, Mount: storemarker.MountedStore{Name: "archive", Root: roots["archive"]},
 		StorageObjects: testStorageObjects(t, "archive", roots["archive"]),
 	}
 	for _, c := range candidates {

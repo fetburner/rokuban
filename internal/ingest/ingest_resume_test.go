@@ -28,6 +28,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/mirakc/mirakctest"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -136,7 +137,7 @@ func TestIngestWorker_UncleanRestartUsesRangeZeroAndKeepsVisibleTemp(t *testing.
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	args := jobs.IngestJobArgs{Site: "default", RecordID: "rec-resume"}
@@ -261,7 +262,7 @@ func TestIngestWorker_RejectsSymlinkedCleanHandoff(t *testing.T) {
 		t.Fatalf("second Acquire = (%+v, %t, %v), want resumed handoff", checkpoint, acquired, err)
 	}
 
-	w := &IngestWorker{MediaDir: mediaDir, Publisher: media}
+	w := &IngestWorker{Mount: storemarker.MountedStore{Name: "", Root: mediaDir}, Publisher: media}
 	checkpoint, openedPath, _, file, offset, err := w.openIngestWriterFile(
 		ctx, dir, "default", "rec-symlink", recordingID, secondOwner, checkpoint,
 	)
@@ -358,8 +359,8 @@ func TestIngestWorker_SnoozesAndResumesSameJobFromCheckpoint(t *testing.T) {
 				RecordTarget: pgstoretest.Recordings(pool),
 				Precheck:     pgstoretest.Media(pool),
 			},
-			MediaDir: mediaDir,
-			deps:     fastIngestDependencies(),
+			Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+			deps:  fastIngestDependencies(),
 		}
 		w.deps.transferSlice = 100 * time.Millisecond
 		w.CMDetectionStore = pgstoretest.Analysis(pool)

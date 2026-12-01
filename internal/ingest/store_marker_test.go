@@ -16,6 +16,7 @@ import (
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -34,9 +35,8 @@ func TestIngestWorkerWithholdsWhenStoreMarkerDoesNotMatch(t *testing.T) {
 				testutil.RequireNoError(t, mediapath.WriteStoreMarker(mediaDir, tc.writeStore), "mediapath.WriteStoreMarker")
 			}
 			worker := &IngestWorker{
-				MirakcClients:  map[string]*mirakc.Client{"tokyo": nil},
-				MediaDir:       mediaDir,
-				MediaStoreName: "tokyo",
+				MirakcClients: map[string]*mirakc.Client{"tokyo": nil},
+				Mount:         storemarker.MountedStore{Name: "tokyo", Root: mediaDir},
 			}
 			before := promtestutil.ToFloat64(metrics.StoreMarkerMismatch.WithLabelValues("tokyo"))
 			err := worker.Work(context.Background(), jobs.IngestJobArgs{Site: "tokyo"})
@@ -84,7 +84,7 @@ func TestIngestWriterHandoffWithholdsCheckpointWhenMarkerDisappears(t *testing.T
 	testutil.RequireNoError(t, err, "os.OpenFile")
 	defer func() { _ = file.Close() }()
 	capture := &ingestCheckpointSaveCapture{}
-	worker := &IngestWorker{Publisher: capture, MediaDir: mediaDir, MediaStoreName: "tokyo"}
+	worker := &IngestWorker{Publisher: capture, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}}
 	metricBefore := promtestutil.ToFloat64(metrics.StoreMarkerMismatch.WithLabelValues("tokyo"))
 	mismatchStoreMarker(t, mediaDir, "missing")
 	err = worker.saveIngestWriterHandoff(context.Background(), file, 1, uuid.New(), 1, int64(len("partial ingest data")), nil)
@@ -118,8 +118,7 @@ func TestIngestWorkerProbesStorageAfterMarkerCheckAndRetriesFailure(t *testing.T
 		Stores: Stores{
 			RecordTarget: target,
 		},
-		MediaDir:       mediaDir,
-		MediaStoreName: "tokyo",
+		Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir},
 	}
 	args := jobs.IngestJobArgs{Site: "tokyo", RecordID: "r1"}
 
@@ -194,8 +193,7 @@ func TestIngestWorkerDeferredProbeUsesWorkerFileOperations(t *testing.T) {
 				Stores: Stores{
 					RecordTarget: target,
 				},
-				MediaDir:       mediaDir,
-				MediaStoreName: "tokyo",
+				Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir},
 			}
 			tc.inject(worker)
 			args := jobs.IngestJobArgs{Site: "tokyo", RecordID: "r1"}
@@ -238,9 +236,9 @@ func TestIngestWorkerSkipsStorageProbeAlreadyDoneAtStartup(t *testing.T) {
 		Stores: Stores{
 			RecordTarget: target,
 		},
-		MediaDir:       mediaDir,
-		MediaStoreName: "tokyo",
-		StorageProbed:  true,
+		Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir},
+
+		StorageProbed: true,
 	}
 	if err := worker.Work(context.Background(), jobs.IngestJobArgs{Site: "tokyo", RecordID: "r1"}); err == nil || strings.Contains(err.Error(), "validating ingest storage") {
 		t.Fatalf("Work() error = %v, want the lookup error without a probe", err)

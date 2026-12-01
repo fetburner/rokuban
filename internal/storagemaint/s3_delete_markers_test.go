@@ -11,6 +11,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -116,7 +117,7 @@ func TestDeleteMarkersOnS3(t *testing.T) {
 			testutil.RequireNoError(t, mediapath.WriteStoreMarker(dir, "fs-a"), "mediapath.WriteStoreMarker")
 			empty := &emptyDeleteStores{stopped: tc.stopped}
 			markers := &selectiveMarkers{reject: tc.reject}
-			w := &DeleteReconcileWorker{MediaDir: dir, MediaStoreName: "fs-a", DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: empty, RecordingPurge: empty}, Storage: empty, Breakers: empty, Markers: markers}
+			w := &DeleteReconcileWorker{Mount: storemarker.MountedStore{Name: "fs-a", Root: dir}, DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: empty, RecordingPurge: empty}, Storage: empty, Breakers: empty, Markers: markers}
 			var countedObjects *listCountingObjectStore
 			if !tc.absent {
 				w.DerivedObjectStoreName = "s3-a"

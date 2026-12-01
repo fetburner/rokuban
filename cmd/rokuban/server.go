@@ -26,6 +26,7 @@ import (
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobq/queuecounthttp"
 	"github.com/fetburner/rokuban/internal/jobs"
+	"github.com/fetburner/rokuban/internal/mediapublish"
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/notifier"
@@ -248,7 +249,7 @@ func newServerCmd() *cobra.Command {
 		"mirakc sites this process is bound to (comma-separated). "+
 			"Omit to bind to the registry's sole entry; pass an empty value to run unbound (central process)")
 	// --stores も同じ「起動形態」の軸（resolveStoreBinding）。どの FS 置き場を
-	// マウントするかで、worker が引く置き場の物理キューと StorageRoots が決まる。
+	// マウントするかで、worker が引く置き場の物理キューと MountSet が決まる。
 	cmd.Flags().StringSlice(storeFlagName, nil,
 		"fs stores this process mounts (comma-separated). Omit to mount the sole fs store; "+
 			"pass an empty value to mount none")
@@ -437,14 +438,12 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	if err := validateSiteBinding(roles, bound, queues); err != nil {
 		return err
 	}
-	mounted, roots, err := resolveMountedStores(cmd, cfg, roles, queues, once)
+	mountSet, ingestStorageProbed, err := resolveServerMounts(cmd, cfg, roles, queues, once)
 	if err != nil {
 		return err
 	}
-	ingestStorageProbed, err := probeIngestStorageAtStartup(roles, queues, roots)
-	if err != nil {
-		return err
-	}
+	mounted := mountSet.Names()
+	roots := mountSet.Roots()
 
 	ctx, stop := installSignalHandler(cmd.Context())
 	defer stop()
@@ -487,7 +486,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 
 	var workerAdapter workerQueue
 	if slices.Contains(roles, "worker") {
-		base, deferred, err := newWorkerDeps(ctx, cfg, storagePolicy, bound, mounted, roots, queues, pool, webhookClient, ingestStorageProbed)
+		base, deferred, err := newWorkerDeps(ctx, cfg, storagePolicy, bound, mountSet, queues, pool, webhookClient, ingestStorageProbed)
 		if err != nil {
 			return err
 		}
@@ -825,19 +824,19 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 	return newProductionHTTPServer(cfg.Server.Listen, handler), nil
 }
 
-// newWorkerDeps は worker ロール用の worker.Deps と、adapter を後から差し込む Enqueuer を組み立てる。
+// newWorkerDeps は worker ロール用の worker.RegistrationConfig と、adapter を後から差し込む Enqueuer を組み立てる。
 // サイトごとの mirakc クライアントをここで作る。
-func newWorkerDeps(ctx context.Context, cfg *config.Config, storagePolicy store.StoragePolicy, bound []config.MirakcSite, mounted []string, roots map[string]string, queues []string, pool *dbHandle, webhookClient *webhook.Client, ingestStorageProbed bool) (*worker.Deps, *jobq.Deferred, error) {
+func newWorkerDeps(ctx context.Context, cfg *config.Config, storagePolicy store.StoragePolicy, bound []config.MirakcSite, mounts storemarker.MountSet, queues []string, pool *dbHandle, webhookClient *webhook.Client, ingestStorageProbed bool) (*worker.RegistrationConfig, *jobq.Deferred, error) {
 	// until_encoded の原本の削除判定は storage.derived を使う。
 	mediaStore := pool.MediaUnboundWithPolicy(storagePolicy)
 	storageObjects := make(map[string]objstore.Store)
-	for _, name := range sortedKeys(roots) {
-		objects, err := newObjectStore(ctx, name, cfg.Storage.Stores[name], roots[name], false)
+	for _, mounted := range mounts.Stores() {
+		objects, err := newObjectStore(ctx, mounted.Name, cfg.Storage.Stores[mounted.Name], mounted.Root, false)
 		if err != nil {
 			return nil, nil, err
 		}
 		if objects != nil {
-			storageObjects[name] = objects
+			storageObjects[mounted.Name] = objects
 		}
 	}
 	derivedObjects, err := newDerivedObjects(ctx, cfg.Storage, storageObjects)
@@ -883,7 +882,7 @@ func newWorkerDeps(ctx context.Context, cfg *config.Config, storagePolicy store.
 	tunerStore := pool.Tuners()
 	analysisStore := pool.CMStations("")
 	recordingStore := pool.RecordingWrites()
-	base := &worker.Deps{
+	base := &worker.RegistrationConfig{
 		Enqueuer:                 deferred,
 		EPGSync:                  pool.EPG(),
 		RulerInputBumper:         pool.Reservations(),
@@ -903,8 +902,7 @@ func newWorkerDeps(ctx context.Context, cfg *config.Config, storagePolicy store.
 		StorageObjects:           storageObjects,
 		UnscopedStorageTransfer:  mediaStore,
 		StorageTransferPolicy:    cfg.Storage,
-		StorageRoots:             roots,
-		MountedStores:            mounted,
+		Mounts:                   mounts,
 		UnscopedTSScan:           tsscan.ReconcileStores{Media: mediaStore},
 		OriginalLocator:          mediaStore,
 		IngestStores:             mediaStore,
@@ -931,22 +929,22 @@ func newWorkerDeps(ctx context.Context, cfg *config.Config, storagePolicy store.
 		Webhook:                  webhookClient,
 		Cleanup:                  cfg.Cleanup,
 	}
-	base.PerStore, err = newPerStoreWorkerDeps(pool, cfg, storagePolicy, roots, storageObjects)
+	base.StoreWorkers, err = newPerStoreWorkerDeps(pool, cfg, storagePolicy, mounts, storageObjects)
 	if err != nil {
 		return nil, nil, err
 	}
 	return base, deferred, nil
 }
 
-// newPerStoreWorkerDeps は、サーバーがマウントした FS 置き場ごとに worker.StoreDeps を作る。
-func newPerStoreWorkerDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.StoragePolicy, roots map[string]string, storageObjects map[string]objstore.Store) (map[string]*worker.StoreDeps, error) {
-	perStore := make(map[string]*worker.StoreDeps, len(roots))
-	for _, name := range sortedKeys(roots) {
-		deps, err := newStoreScopedDeps(pool, cfg, storagePolicy, name, roots[name], storageObjects)
+// newPerStoreWorkerDeps は、サーバーがマウントした FS 置き場ごとに worker.StoreWorkerConfig を作る。
+func newPerStoreWorkerDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.StoragePolicy, mounts storemarker.MountSet, storageObjects map[string]objstore.Store) (map[string]*worker.StoreWorkerConfig, error) {
+	perStore := make(map[string]*worker.StoreWorkerConfig, len(mounts.Stores()))
+	for _, mounted := range mounts.Stores() {
+		deps, err := newStoreScopedDeps(pool, cfg, storagePolicy, mounted, storageObjects)
 		if err != nil {
 			return nil, err
 		}
-		perStore[name] = deps
+		perStore[mounted.Name] = deps
 	}
 	return perStore, nil
 }
@@ -966,15 +964,15 @@ func newDerivedObjects(ctx context.Context, storage config.StorageConfig, mounte
 	return newObjectStore(ctx, storage.Derived, derived, "", false)
 }
 
-// newStoreScopedDeps は、置き場 name に束ねた worker.StoreDeps を新しく組み立てる。
+// newStoreScopedDeps は、置き場 name に束ねた worker.StoreWorkerConfig を新しく組み立てる。
 // 置き場で修飾するキューのワーカーと ingest がこの値を使う。
-func newStoreScopedDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.StoragePolicy, name, root string, storageObjects map[string]objstore.Store) (*worker.StoreDeps, error) {
+func newStoreScopedDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.StoragePolicy, mounted storemarker.MountedStore, storageObjects map[string]objstore.Store) (*worker.StoreWorkerConfig, error) {
+	name := mounted.Name
 	mediaStore := pool.MediaInStore(name, storagePolicy)
 	analysisStore := pool.CMStations(name)
 	recordingStore := pool.RecordingWrites()
-	scoped := &worker.StoreDeps{
-		MediaDir:       root,
-		MediaStoreName: name,
+	scoped := &worker.StoreWorkerConfig{
+		Mount:          mounted,
 		MediaReconcile: mediaStore,
 		MediaPublish:   mediaStore,
 		Encode: encode.Stores{
@@ -1005,9 +1003,11 @@ func newStoreScopedDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.
 			publishName = name
 		}
 		if objects := storageObjects[publishName]; objects != nil {
-			scoped.DerivedPublishStoreName = publishName
-			scoped.DerivedPublishObjects = objects
-			scoped.DerivedMediaPublish = pool.MediaForDerivedStore(publishName, name, storagePolicy)
+			target, err := mediapublish.NewDerivedPublishTarget(publishName, objects, pool.MediaForDerivedStore(publishName, name, storagePolicy))
+			if err != nil {
+				return nil, fmt.Errorf("configuring derived media publish target for input store %q and output store %q: %w", name, publishName, err)
+			}
+			scoped.DerivedPublish = target
 		}
 	}
 

@@ -401,7 +401,7 @@ func TestNewWorkerSpec_NoSites(t *testing.T) {
 func TestNewWorkerSpec_PeriodicKindsResolveInWorkerRegistry(t *testing.T) {
 	cfg := workerSpecTestConfig(t)
 	cfg.CMDetect.Enabled = true
-	registry := worker.NewWorkers(&worker.Deps{})
+	registry := worker.NewWorkers(&worker.RegistrationConfig{})
 	if err := newWorkerSpec(cfg, cfg.Registry(), cfg.Storage.FSStoreNames(), nil).CheckKinds(registry); err != nil {
 		t.Fatalf("CheckKinds: %v", err)
 	}

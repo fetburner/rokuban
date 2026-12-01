@@ -12,6 +12,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -147,7 +148,7 @@ func TestDeleteMediaAssetWithholdsUnlinkWhenMarkerDisappears(t *testing.T) {
 			testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o755), "os.MkdirAll")
 			testutil.RequireNoError(t, os.WriteFile(path, []byte("original"), 0o600), "os.WriteFile")
 			mediaDelete := &markerTestMediaDelete{}
-			worker := &DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: mediaDelete}, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo"}
+			worker := &DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: mediaDelete}, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir)}
 			previous := beforeMediaAssetUnlink
 			beforeMediaAssetUnlink = func(string) { mismatchStoreMarker(t, mediaDir, state) }
 			t.Cleanup(func() { beforeMediaAssetUnlink = previous })
@@ -180,7 +181,7 @@ func TestDeleteMediaAssetWithholdsMarkDeletedWhenMarkerDisappears(t *testing.T) 
 			testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o755), "os.MkdirAll")
 			testutil.RequireNoError(t, os.WriteFile(path, []byte("original"), 0o600), "os.WriteFile")
 			mediaDelete := &markerTestMediaDelete{}
-			worker := &DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: mediaDelete}, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo"}
+			worker := &DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: mediaDelete}, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir)}
 			previous := beforeMediaAssetMarkDeleted
 			beforeMediaAssetMarkDeleted = func(int64) { mismatchStoreMarker(t, mediaDir, state) }
 			t.Cleanup(func() { beforeMediaAssetMarkDeleted = previous })
@@ -213,7 +214,7 @@ func TestStoreMarkerMismatchWithholdsMissingAssetAndOrphanActions(t *testing.T) 
 				activeAssets: []store.ActiveMediaAsset{{ID: 17, RelPath: "sites/tokyo/missing.ts"}},
 				agedOrphans:  []string{filepath.ToSlash(relPath)},
 			}
-			worker := &DeleteReconcileWorker{Storage: storage, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo", DerivedObjects: testFSObjectStore(mediaDir)}
+			worker := &DeleteReconcileWorker{Storage: storage, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), DerivedObjects: testFSObjectStore(mediaDir)}
 			metricBefore := promtestutil.ToFloat64(metrics.StoreMarkerMismatch.WithLabelValues("tokyo"))
 			// 実体無しの記録（walk の結果 → DB）。
 			if _, err := worker.reconcileMissingAssets(context.Background(), nil); err == nil {
@@ -261,7 +262,7 @@ func TestMissingAssetRecordRechecksStoreMarkerImmediatelyBeforeWrite(t *testing.
 				activeAssets: []store.ActiveMediaAsset{{ID: 18, RelPath: "sites/tokyo/missing.ts"}},
 				onListActive: func() { mismatchStoreMarker(t, mediaDir, state) },
 			}
-			worker := &DeleteReconcileWorker{Storage: storage, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo", DerivedObjects: testFSObjectStore(mediaDir)}
+			worker := &DeleteReconcileWorker{Storage: storage, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), DerivedObjects: testFSObjectStore(mediaDir)}
 			metricBefore := promtestutil.ToFloat64(metrics.StoreMarkerMismatch.WithLabelValues("tokyo"))
 			if _, err := worker.reconcileMissingAssets(context.Background(), nil); err == nil {
 				t.Fatal("reconcileMissingAssets() succeeded after the marker changed")
@@ -288,7 +289,7 @@ func TestOrphanUnlinkRechecksStoreMarkerImmediatelyBeforeRemoval(t *testing.T) {
 			old := time.Now().Add(-time.Minute)
 			testutil.RequireNoError(t, os.Chtimes(fullPath, old, old), "os.Chtimes")
 			storage := &markerTestStorageObservation{}
-			worker := &DeleteReconcileWorker{Storage: storage, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo", DerivedObjects: testFSObjectStore(mediaDir)}
+			worker := &DeleteReconcileWorker{Storage: storage, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), DerivedObjects: testFSObjectStore(mediaDir)}
 			previous := beforeOrphanFileUnlink
 			beforeOrphanFileUnlink = func(string) { mismatchStoreMarker(t, mediaDir, state) }
 			t.Cleanup(func() { beforeOrphanFileUnlink = previous })
@@ -318,7 +319,7 @@ func TestDeleteMediaAssetWithholdsMarkDeletedAfterErrNotExistWhenMarkerDisappear
 			testutil.RequireNoError(t, mediapath.WriteStoreMarker(mediaDir, "tokyo"), "mediapath.WriteStoreMarker")
 			// ファイルは最初から無い。unlink は ErrNotExist になる。
 			mediaDelete := &markerTestMediaDelete{}
-			worker := &DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: mediaDelete}, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo"}
+			worker := &DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: mediaDelete}, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir)}
 			previous := beforeMediaAssetMarkDeleted
 			beforeMediaAssetMarkDeleted = func(int64) { mismatchStoreMarker(t, mediaDir, state) }
 			t.Cleanup(func() { beforeMediaAssetMarkDeleted = previous })
@@ -357,7 +358,7 @@ func TestResolveDeletingAssetWithholdsDecisionWhenMarkerDisappearsAfterStat(t *t
 					testutil.RequireNoError(t, os.WriteFile(path, []byte("original"), 0o600), "os.WriteFile")
 				}
 				mediaDelete := &markerTestMediaDelete{}
-				worker := &DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: mediaDelete}, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo"}
+				worker := &DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: mediaDelete}, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir)}
 				previous := afterDeletingAssetStat
 				afterDeletingAssetStat = func(string) { mismatchStoreMarker(t, mediaDir, state) }
 				t.Cleanup(func() { afterDeletingAssetStat = previous })
@@ -389,7 +390,7 @@ func TestOrphanAbsentAfterUnlinkWithholdsRecordWhenMarkerDisappears(t *testing.T
 			old := time.Now().Add(-time.Minute)
 			testutil.RequireNoError(t, os.Chtimes(fullPath, old, old), "os.Chtimes")
 			storage := &markerTestStorageObservation{}
-			worker := &DeleteReconcileWorker{Storage: storage, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo", DerivedObjects: testFSObjectStore(mediaDir)}
+			worker := &DeleteReconcileWorker{Storage: storage, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), DerivedObjects: testFSObjectStore(mediaDir)}
 			// 再確認の後に別の誰かがファイルを消す。unlink は ErrNotExist になる。
 			previousBefore := beforeOrphanFileUnlink
 			beforeOrphanFileUnlink = func(string) {
@@ -425,7 +426,7 @@ func TestOrphanCandidateRecordRechecksStoreMarkerAfterWalk(t *testing.T) {
 			old := time.Now().Add(-time.Hour)
 			testutil.RequireNoError(t, os.Chtimes(stray, old, old), "os.Chtimes")
 			storage := &markerTestStorageObservation{onListKnown: func() { mismatchStoreMarker(t, mediaDir, state) }}
-			worker := &DeleteReconcileWorker{Storage: storage, MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "tokyo", mediaDir), MediaStoreName: "tokyo"}
+			worker := &DeleteReconcileWorker{Storage: storage, Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir}, StorageObjects: testStorageObjects(t, "tokyo", mediaDir)}
 			metricBefore := promtestutil.ToFloat64(metrics.StoreMarkerMismatch.WithLabelValues("tokyo"))
 
 			if _, err := worker.reconcileOrphanCandidates(context.Background(), time.Second); err == nil {
