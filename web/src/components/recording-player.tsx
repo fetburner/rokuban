@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -281,30 +282,24 @@ export function RecordingPlayer({
     [chapters, chapterEditing, playingCut],
   )
   const [editorDraftSpans, setEditorDraftSpans] = useState<ChapterSpan[]>(chapters ?? [])
-  const navigateToRecordingRef = useRef(onNavigateToRecording)
-  navigateToRecordingRef.current = onNavigateToRecording
-  const nextEpisodeRef = useRef(nextEpisode)
-  nextEpisodeRef.current = nextEpisode
-
   const advanceToNext = (id: number) => {
     autoplayRecordingRef.current = id
-    navigateToRecordingRef.current?.(id, true)
+    onNavigateToRecording?.(id, true)
   }
-  const advanceToNextRef = useRef(advanceToNext)
-  advanceToNextRef.current = advanceToNext
+  // タイマーを張り直さずに、発火時点の最新の遷移手段で進む（テスト「待っている間に遷移先の関数を差し替えると新しい方だけが、元の時刻に呼ばれる」）。
+  const autoAdvanceTo = useEffectEvent((id: number) => advanceToNext(id))
+  const nextEpisodeId = nextEpisode?.id
+  const canNavigate = onNavigateToRecording !== undefined
 
   useEffect(() => {
-    if (!endCardOpen || nextEpisodeRef.current === undefined || navigateToRecordingRef.current === undefined) return
+    if (!endCardOpen || nextEpisodeId === undefined || !canNavigate) return
     const interval = window.setInterval(() => setCountdownSeconds((seconds) => Math.max(0, seconds - 1)), 1000)
-    const timeout = window.setTimeout(() => {
-      const nextId = nextEpisodeRef.current?.id
-      if (nextId !== undefined) advanceToNextRef.current(nextId)
-    }, AUTO_ADVANCE_SECONDS * 1000)
+    const timeout = window.setTimeout(() => autoAdvanceTo(nextEpisodeId), AUTO_ADVANCE_SECONDS * 1000)
     return () => {
       window.clearInterval(interval)
       window.clearTimeout(timeout)
     }
-  }, [endCardOpen, nextEpisode?.id])
+  }, [endCardOpen, nextEpisodeId, canNavigate])
 
   // 暗い映像の上の固定色のボタン。テーマのボタンは明るい地を前提にしていて、黒いカード上では読めない。
   const cardButton =
@@ -522,12 +517,6 @@ export function RecordingPlayer({
     }
   }, [activePlaybackRate, chapterEditing, recordingId, saveActivePlaybackRate, selectedProfile, setActivePlaybackRate])
 
-  // 再生できる版が無いときは呼び出し側（録画詳細）が空状態を出す。ここには来ない。
-  if (profiles.length === 0) return null
-
-  const selectedMedia = media.encoded.find((m) => m.profile === selectedProfile)
-  // 空文字の src は、ページ自身の URL を再要求しうるので、取れないときは属性ごと省く。
-  const src = selectedMedia?.url
   const updatePlayedFraction = (video: HTMLVideoElement) => {
     const known = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
     setPlayed((previous) => ({
@@ -548,6 +537,18 @@ export function RecordingPlayer({
     previousSecondsRef.current = seconds
     updatePlayedFraction(video)
   }
+  // jumpToRef への代入は layout effect で行う。hook なので early return より前に置く
+  // （そのため updatePlayedFraction と jumpTo もここで定義する）。
+  useLayoutEffect(() => {
+    jumpToRef.current = jumpTo
+  })
+
+  // 再生できる版が無いときは呼び出し側（録画詳細）が空状態を出す。ここには来ない。
+  if (profiles.length === 0) return null
+
+  const selectedMedia = media.encoded.find((m) => m.profile === selectedProfile)
+  // 空文字の src は、ページ自身の URL を再要求しうるので、取れないときは属性ごと省く。
+  const src = selectedMedia?.url
   // 境界を見る操作だけは整数 ms をフレーム表示区間の中央へ写す（通す / 通さないの理由は
   // `chapterBoundaryMsToSeekSeconds`）。
   const seekToChapterBoundary = (boundaryMs: number) => {
@@ -560,7 +561,6 @@ export function RecordingPlayer({
     pendingBoundarySeekMsRef.current = null
     jumpTo(chapterBoundaryMsToSeekSeconds(boundaryMs))
   }
-  jumpToRef.current = jumpTo
   const jumpChapter = (direction: 'next' | 'prev') => {
     const target = chapterJumpTarget(chapterSpans, currentSeconds, direction)
     if (target !== undefined) seekToChapterBoundary(Math.round(target * 1000))

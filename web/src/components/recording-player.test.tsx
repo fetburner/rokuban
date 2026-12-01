@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react'
+import { useState, type ComponentProps, type ReactElement } from 'react'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { requireValue } from '@/test/require-value'
@@ -6,6 +6,7 @@ import { requireValue } from '@/test/require-value'
 import { RecordingPlayer as RecordingPlayerBase } from '@/components/recording-player'
 import { FRAME_SECONDS } from '@/lib/chapters'
 import { recordingMedia } from '@/test/recording-media'
+import { renderInRouter } from '@/test/router'
 
 /**
  * RecordingPlayer は API の `Recording.media` を `encodedAssets` と同じ順で組み立てて渡す。
@@ -683,6 +684,62 @@ describe('RecordingPlayer の再生操作', () => {
     expect(requestFullscreen).not.toHaveBeenCalled()
     expect(video.currentTime).toBe(50)
     expect(video.muted).toBe(false)
+  })
+})
+
+describe('RecordingPlayer の終端カードの自動遷移', () => {
+  const asset = [{ profile: 'h264', sizeBytes: 123 }]
+  const nextEpisode = { id: 42, title: '次の回', startAt: '2026-01-01T00:00:00Z', thumbnailUrl: '' }
+
+  /** 終端カードは Link を含むので、ルーターの中で描く。ルーターは非同期に出るため、video を待ってから偽タイマーにする。 */
+  async function renderEnded(ui: ReactElement) {
+    const view = renderInRouter(ui)
+    await waitFor(() => expect(view.container.querySelector('video')).not.toBeNull())
+    vi.useFakeTimers()
+    fireEvent.ended(view.container.querySelector('video')!)
+    return view
+  }
+
+  it('終端から 3 秒後に次の録画へ 1 回だけ進む', async () => {
+    stubSuccessfulAPI()
+    const onNavigate = vi.fn()
+    await renderEnded(
+      <RecordingPlayer recordingId={31} encodedAssets={asset} nextEpisode={nextEpisode} onNavigateToRecording={onNavigate} />,
+    )
+
+    act(() => vi.advanceTimersByTime(2999))
+    expect(onNavigate).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+
+    expect(onNavigate).toHaveBeenCalledOnce()
+    expect(onNavigate).toHaveBeenCalledWith(42, true)
+  })
+
+  it('待っている間に遷移先の関数を差し替えると新しい方だけが、元の時刻に呼ばれる', async () => {
+    stubSuccessfulAPI()
+    const before = vi.fn()
+    const after = vi.fn()
+    /** 親が遷移先の関数を差し替える（ボタンは差し替えの起点。アプリで親が再描画されるのと同じ経路）。 */
+    function Host() {
+      const [navigate, setNavigate] = useState<ComponentProps<typeof RecordingPlayerBase>['onNavigateToRecording']>(() => before)
+      return (
+        <>
+          <button type="button" onClick={() => setNavigate(() => after)}>差し替え</button>
+          <RecordingPlayer recordingId={31} encodedAssets={asset} nextEpisode={nextEpisode} onNavigateToRecording={navigate} />
+        </>
+      )
+    }
+    const { getByRole } = await renderEnded(<Host />)
+
+    act(() => vi.advanceTimersByTime(2000))
+    fireEvent.click(getByRole('button', { name: '差し替え' }))
+    act(() => vi.advanceTimersByTime(999))
+    expect(after).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1))
+
+    expect(before).not.toHaveBeenCalled()
+    expect(after).toHaveBeenCalledOnce()
+    expect(after).toHaveBeenCalledWith(42, true)
   })
 })
 

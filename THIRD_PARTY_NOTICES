@@ -9414,11 +9414,11 @@ SOFTWARE.
 
 
 Component: @tanstack/query-core
-Version: 5.108.0
+Version: 5.108.4
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/query-core/-/query-core-5.108.0.tgz
+Source: https://registry.npmjs.org/@tanstack/query-core/-/query-core-5.108.4.tgz
 Upstream: https://github.com/TanStack/query
 
 ----- LICENSE (license text) -----
@@ -9446,11 +9446,11 @@ SOFTWARE.
 
 
 Component: @tanstack/react-query
-Version: 5.108.0
+Version: 5.108.4
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/react-query/-/react-query-5.108.0.tgz
+Source: https://registry.npmjs.org/@tanstack/react-query/-/react-query-5.108.4.tgz
 Upstream: https://github.com/TanStack/query
 
 ----- LICENSE (license text) -----
@@ -9542,11 +9542,11 @@ SOFTWARE.
 
 
 Component: @tanstack/react-virtual
-Version: 3.14.26
+Version: 3.14.28
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.26.tgz
+Source: https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.28.tgz
 Upstream: https://github.com/TanStack/virtual
 
 ----- LICENSE (license text) -----
@@ -9638,11 +9638,11 @@ SOFTWARE.
 
 
 Component: @tanstack/virtual-core
-Version: 3.19.11
+Version: 3.19.13
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.11.tgz
+Source: https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.13.tgz
 Upstream: https://github.com/TanStack/virtual
 
 ----- LICENSE (license text) -----
@@ -10006,11 +10006,11 @@ For more information, please refer to <http://unlicense.org/>
 
 
 Component: lucide-react
-Version: 1.75.0
+Version: 1.83.0
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2026 Lucide Icons and Contributors / Copyright (c) 2013-present Cole Bemis
 License: ISC
-Source: https://registry.npmjs.org/lucide-react/-/lucide-react-1.75.0.tgz
+Source: https://registry.npmjs.org/lucide-react/-/lucide-react-1.83.0.tgz
 Upstream: https://github.com/lucide-icons/lucide
 
 ----- LICENSE (license text) -----
@@ -10224,11 +10224,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 Component: tailwind-merge
-Version: 3.7.0
+Version: 3.7.1
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021 Dany Castillo
 License: MIT
-Source: https://registry.npmjs.org/tailwind-merge/-/tailwind-merge-3.7.0.tgz
+Source: https://registry.npmjs.org/tailwind-merge/-/tailwind-merge-3.7.1.tgz
 Upstream: https://github.com/dcastil/tailwind-merge
 
 ----- LICENSE.md (license text) -----

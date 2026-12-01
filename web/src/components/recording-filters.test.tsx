@@ -150,6 +150,24 @@ describe('RecordingFilters キーワード', () => {
     expect(onChangeCalls).toHaveLength(1)
     expect(requireValue(onChangeCalls[0]).q).toBeUndefined()
   })
+
+  it('親から渡す q が外部で変わると下書きが追随し、その同期では onChange を呼ばない', () => {
+    globalThis.fetch = vi.fn(() => Promise.resolve(jsonResponse([]))) as unknown as typeof fetch
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
+    const onChange = vi.fn()
+    const filters = (q: string) => (
+      <QueryClientProvider client={queryClient}>
+        <RecordingFilters search={{ q }} onChange={onChange} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(filters('ニュース'))
+
+    rerender(filters('ドラマ'))
+
+    expect(screen.getByRole('searchbox', { name: '番組名・説明で検索' })).toHaveValue('ドラマ')
+    vi.advanceTimersByTime(1000)
+    expect(onChange).not.toHaveBeenCalled()
+  })
 })
 
 describe('RecordingFilters チップ', () => {
