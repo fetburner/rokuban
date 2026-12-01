@@ -86,12 +86,10 @@ type RouterConfig struct {
 	// （issue #184 M4-12）。
 	Sites []string
 
-	// Enqueuer が非 nil なら、ルール作成/更新/削除のヒント投入に使う。api は
-	// jobq の投入契約だけを持ち、ジョブ実行エンジンに依存しない。待機列の要約と
-	// 録画一覧の encodeState 絞り込みはドメイン表から導出する
-	// （TestGetEncodeQueueSummaryFromDomainState）
-	// （不変条件: api は mirakc に問い合わせず ffmpeg も実行しない）。
-	// nil はジョブ投入を使わない API テストの部分構成だけで許容する。
+	// Enqueuer は、書き込みハンドラが commit 後にヒントのジョブを積むために使う。
+	// 生成ルートは全ロールで登録されるので、サーバーも全ロールでこれを渡す。
+	// api は jobq の投入契約だけを持ち、ジョブ実行エンジンに依存しない。nil は
+	// ジョブ投入を使わない API テストの部分構成だけで許容する。
 	Enqueuer jobq.Enqueuer
 
 	// DistFS が非 nil なら SPA を配信する。

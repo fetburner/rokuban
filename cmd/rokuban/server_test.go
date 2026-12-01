@@ -1538,6 +1538,54 @@ worker:
 	waitForCompletedRulerPassJobs(t, pool, []string{"home", "other"}, readServerLog)
 }
 
+// TestServerRuleHintEnqueue_RoleIndependent は api の有無に関わらず、POST /api/rules が
+// commit 後に ruler_pass を積むことを実際の runServer 経路で確認する。worker は cleanup
+// だけを購読させ、投入した ruler_pass が先に消化されるのを防ぐ。
+//
+// 壊し方: buildHTTPServer で routerCfg.Enqueuer の代入を api ロールの分岐へ戻す。
+// api を含まない各行では 201 の後に ruler_pass が見つからず、以下のアサーションが失敗する。
+// 2 つ目: runServer で insert-only を作る条件を main の形（api・notifier・worker の無い watcher）に戻すと、streamer 行で ruler_pass が見つからず失敗する。
+func TestServerRuleHintEnqueue_RoleIndependent(t *testing.T) {
+	for _, role := range []struct {
+		name      string
+		extraArgs []string
+	}{
+		{name: "api"},
+		{name: "notifier"},
+		{name: "worker", extraArgs: []string{"--sites=default", "--queues=cleanup"}},
+		{name: "streamer"},
+	} {
+		t.Run(role.name, func(t *testing.T) {
+			pool := testutil.SetupDB(t)
+			base := startTestServerWithPool(t, role.name, "worker:\n  periodic_jobs: false\n", pool, role.extraArgs...)
+
+			request, err := http.NewRequest(http.MethodPost, base+"/api/rules", strings.NewReader(`{"name":"role-hint","sites":["default"]}`))
+			if err != nil {
+				t.Fatalf("creating POST /api/rules request: %v", err)
+			}
+			request.Header.Set("Content-Type", "application/json")
+			client := &http.Client{Timeout: time.Second}
+			response, err := client.Do(request)
+			if err != nil {
+				t.Fatalf("POST /api/rules (roles=%s): %v", role.name, err)
+			}
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusCreated {
+				t.Fatalf("POST /api/rules (roles=%s) status = %d, want 201", role.name, response.StatusCode)
+			}
+
+			row := riveradaptertest.MustSingleRiverJobOfKind(t, context.Background(), pool, jobs.RulerPassArgs{}.Kind())
+			args := riveradaptertest.MustDecodeRiverJobArgs[jobs.RulerPassArgs](t, row)
+			if args.Site != "default" {
+				t.Errorf("ruler_pass site (roles=%s) = %q, want default", role.name, args.Site)
+			}
+			if string(row.State) != "available" {
+				t.Errorf("ruler_pass state (roles=%s) = %q, want available", role.name, row.State)
+			}
+		})
+	}
+}
+
 func assertReadyzOK(t *testing.T, client *http.Client, baseURL string, readServerLog func() string) {
 	t.Helper()
 	response, err := client.Get(baseURL + "/readyz")

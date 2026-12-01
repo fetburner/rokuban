@@ -502,8 +502,9 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	}
 
 	var insertOnly jobq.Enqueuer
-	if slices.Contains(roles, "api") || slices.Contains(roles, "notifier") ||
-		(workerAdapter == nil && slices.Contains(roles, "watcher")) {
+	// insert-only は、worker の adapter が無いプロセスと、件数の口を出す notifier が持つ。
+	// 生成された書き込みルートは全ロールに登録されるので、worker の adapter が無ければロールにかかわらず投入が要る。
+	if workerAdapter == nil || slices.Contains(roles, "notifier") {
 		enqueuer, closeAdapter, err := newInsertOnlyEnqueuer(ctx, cfg, pool)
 		if err != nil {
 			return err
@@ -513,14 +514,15 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	}
 	// 件数取得を実装する adapter だけを公開する。River と asynq のどちらも件数を HTTP で出す。
 	counter, _ := insertOnly.(jobq.DeliverableCounter)
-	watcherEnqueuer := insertOnly
+	// watcher と、全ロールに登録される生成ルートは、worker の adapter があればそれで、無ければ insert-only で積む。
+	enqueuer := insertOnly
 	if workerAdapter != nil {
-		watcherEnqueuer = workerAdapter
+		enqueuer = workerAdapter
 	}
 
 	slog.Info("starting server", "roles", roles)
 	eg, egCtx := errgroup.WithContext(ctx)
-	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, noRecordingHLS, insertOnly, counter)
+	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, noRecordingHLS, enqueuer, counter)
 	if err != nil {
 		return err
 	}
@@ -553,7 +555,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	superviseSingletons(egCtx, roles, bound, eg, pool, watcherEnqueuer, webhookClient)
+	superviseSingletons(egCtx, roles, bound, eg, pool, enqueuer, webhookClient)
 
 	err = eg.Wait()
 	stop()
@@ -717,8 +719,10 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			return nil, fmt.Errorf("embedded dist/ not found: %w", err)
 		}
 		routerCfg.DistFS = distFS
-		routerCfg.Enqueuer = enqueuer
 	}
+	// 生成された書き込みルートは全プロセスに登録されるため、commit 後のヒントも全ロールで積めるようにする。
+	// config 由来の LiveEnabled と同じく、ロール分岐の中には置かない。
+	routerCfg.Enqueuer = enqueuer
 
 	var mounters api.Mounters
 	var liveStreamers liveSites

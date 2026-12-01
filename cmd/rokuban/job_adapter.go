@@ -41,7 +41,7 @@ func newWorkerClientConfig(cfg *config.Config, bound []config.MirakcSite, mounte
 	}
 }
 
-// newInsertOnlyEnqueuer は api / watcher / enqueue CLI の投入と notifier の件数取得に使う adapter を作る。
+// newInsertOnlyEnqueuer は、worker の adapter が無いサーバーの投入（watcher と HTTP の書き込みヒント）、enqueue CLI の投入、notifier の件数取得に使う adapter を作る。
 func newInsertOnlyEnqueuer(ctx context.Context, cfg *config.Config, pool *dbHandle) (jobq.Enqueuer, func() error, error) {
 	return newJobAdapter(ctx, cfg, pool, nil, workerClientConfig{})
 }
