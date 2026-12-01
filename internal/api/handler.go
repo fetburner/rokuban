@@ -54,14 +54,15 @@ type Server struct {
 	// 指定しなかったときの既定の投入先。issue #184）。
 	siteNames []string
 
-	// encodeProfiles は config に定義されたエンコードプロファイル名の集合。
-	// ルール保存時の encodeProfiles 存在検証に使う（issue #64）。
-	// 空（未注入）なら名前検証をスキップする（テストの部分構成を許す）。
+	// encodeProfiles は ServerSettings.EncodeProfileNames から作る名前の集合。
+	// ルール保存時の encodeProfiles 存在検証に使う（issue #64）。nil と空 map の意味は
+	// ServerSettings.EncodeProfileNames に書く。
 	encodeProfiles map[string]struct{}
 
-	// cutProfiles は `cut: true` のプロファイル名の集合。encodeProfiles と同じ
-	// く空（未注入）なら「cut の規則を検査しない」。cut だけの選択を拒否する
-	// 判定（cutselect.ValidateCutSelection）と、`awaiting_review` の導出に使う。
+	// cutProfiles は ServerSettings.CutProfileNames から作る `cut: true` の名前の集合。
+	// cut だけの選択を拒否する判定（cutselect.ValidateCutSelection）、作り直し
+	// （ReencodeRecordingProfile）の cut 判定、`awaiting_review` の導出に使う。
+	// nil と空 map の意味は ServerSettings.CutProfileNames に書く。
 	cutProfiles map[string]struct{}
 
 	// encodeProfileNames は定義順の名前一覧（GET /api/encode-profiles 用。issue #68）。
@@ -77,17 +78,36 @@ type Server struct {
 	capabilities Capabilities
 }
 
-// NewServer は Server を生成する。enqueuer はジョブ投入の契約で、実行エンジンを
-// api から隠す。nil ならジョブ投入が必要な操作は投入を省略する（RouterConfig.Enqueuer 参照）。
-// sites が空なら store.DefaultSite の 1 要素とみなす（テストの部分構成を許す。既存の
-// 「site が空なら store.DefaultSite」規約を集合に持ち上げただけで新しい規約ではない）。
-// encodeProfileNames は config.encode.profiles の名前一覧（未知名の 400 判定用。
-// nil/空なら検証をスキップする）。一覧 API にも同じ順序で載せる。
-// liveProfiles は config.live.profiles の公開用一覧。設定順を保持する。
-// caps はこのデプロイで有効なオプション機能（GET /api/capabilities）。ゼロ値
-// （すべて無効）は config の既定と一致する。
-// cutProfileNames は config.encode.profiles のうち `cut: true` の名前一覧。
-// encodeProfileNames と同じく nil なら cut の規則を検査しない（テストの部分構成）。
+// ServerSettings は、NewServer に渡す表示・入力検証の設定を束ねる。
+// ストア契約は NewServer の個別引数に残し、この値にはまとめない。
+type ServerSettings struct {
+	// Sites は site レジストリの定義順一覧。空なら store.DefaultSite の 1 要素とみなす
+	// （TestListSites_DefaultsToDefaultSiteWhenUnconfigured）。
+	Sites []string
+	// EncodeProfileNames は config.encode.profiles の名前一覧。
+	// nil なら未知名の検証を省く。non-nil の空一覧なら、どの名前も未知として 400 にする
+	// （TestCreateRule_UnknownEncodeProfile が両方を検査する）。
+	EncodeProfileNames []string
+	// CutProfileNames は config.encode.profiles のうち `cut: true` の名前一覧。
+	// nil なら cut の検査を省く。cut だけの選択を拒否する判定も、作り直しで cut でない名前を 400 にする判定も行わない。
+	// 空一覧は cut プロファイルが無い設定を表し、作り直しはどの名前も 400 にする。
+	// nil と空一覧のこの挙動は未検証。
+	CutProfileNames []string
+	// LiveProfiles は config.live.profiles の公開用一覧。NewServer は設定順を保ってコピーし、
+	// GET /api/live-profiles はそのコピーを返す（順序は TestListLiveProfiles、
+	// コピーは TestListLiveProfiles_CopiedAtConstruction が検査する）。
+	LiveProfiles []LiveProfileSummary
+	// Capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities）。
+	// ゼロ値はすべて無効で、config の既定と一致する。
+	Capabilities Capabilities
+}
+
+// NewServer は Server を生成する。表示と入力検証の設定は settings で名前を付けて渡す。
+// settings の値は、NewRouter が originalLocator などを生成後に代入するのと同じ形にはしない。
+// 生成後に代入すると、NewServer がこれらの値から作る既定 site の補完・検証用の集合・
+// LiveProfiles のコピーを、NewRouter 側でも書くことになるためである。
+// ストア契約は個別の引数のままにし、RouterConfig 全体は渡さない。
+// enqueuer はジョブ投入の契約で、実行エンジンを api から隠す。nil ならジョブ投入が必要な操作は投入を省略する（RouterConfig.Enqueuer 参照）。
 // cmStationStore は局の CM ロゴ状態の永続化契約。cmDetectionStore は CM 再試行の永続化契約。
 // chapterStore / playbackStore / recordingTrash / recordingQuery / tunerReader / capacityStore / reservationStore / ruleStore はそれぞれの永続化契約。
 // labelRules は分類ルールの永続化契約。breakerAdmin はサーキットブレーカー一覧と手動再開の永続化契約。
@@ -96,8 +116,8 @@ type Server struct {
 // mediaReader はエンコード待ち行列とドロップ統計の読み取り契約、storageObservation はストレージ残量の観測契約。
 // ready は /readyz が呼ぶ DB の確認関数で、nil なら /readyz は 503 を返す。
 // nil は該当操作を呼ばない部分テストでのみ許容する。
-func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdits, cmStationStore store.CMStation, cmDetectionStore store.CMDetection, playbackStore store.PlaybackState, recordingTrash store.RecordingTrash, recordingQuery store.RecordingQuery, tunerReader store.TunerReader, capacityStore store.Capacity, reservationStore store.Reservations, ruleStore store.Rules, labelRules store.LabelRules, breakerAdmin store.BreakerAdmin, epgReader store.EPGReader, programSearch store.ProgramSearch, encodePolicy store.EncodePolicy, dedupe store.RulerDedupe, mediaReader store.MediaReader, storageObservation store.StorageObservation, enqueuer jobq.Enqueuer, sites []string, encodeProfileNames []string, cutProfileNames []string, liveProfiles []LiveProfileSummary, caps Capabilities) *Server {
-	siteNames := sites
+func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdits, cmStationStore store.CMStation, cmDetectionStore store.CMDetection, playbackStore store.PlaybackState, recordingTrash store.RecordingTrash, recordingQuery store.RecordingQuery, tunerReader store.TunerReader, capacityStore store.Capacity, reservationStore store.Reservations, ruleStore store.Rules, labelRules store.LabelRules, breakerAdmin store.BreakerAdmin, epgReader store.EPGReader, programSearch store.ProgramSearch, encodePolicy store.EncodePolicy, dedupe store.RulerDedupe, mediaReader store.MediaReader, storageObservation store.StorageObservation, enqueuer jobq.Enqueuer, settings ServerSettings) *Server {
+	siteNames := settings.Sites
 	if len(siteNames) == 0 {
 		siteNames = []string{store.DefaultSite}
 	}
@@ -105,22 +125,20 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 	for _, s := range siteNames {
 		siteSet[s] = struct{}{}
 	}
-	// nil スライス = 検証オフ（テストの部分構成）。空スライス = 定義ゼロで全名が未知。
-	// 本番の server.go は ProfileNames()（常に non-nil）を渡すので検証が常に効く。
 	var profiles map[string]struct{}
 	var names []string
-	if encodeProfileNames != nil {
-		profiles = make(map[string]struct{}, len(encodeProfileNames))
-		names = make([]string, 0, len(encodeProfileNames))
-		for _, n := range encodeProfileNames {
+	if settings.EncodeProfileNames != nil {
+		profiles = make(map[string]struct{}, len(settings.EncodeProfileNames))
+		names = make([]string, 0, len(settings.EncodeProfileNames))
+		for _, n := range settings.EncodeProfileNames {
 			profiles[n] = struct{}{}
 			names = append(names, n)
 		}
 	}
 	var cut map[string]struct{}
-	if cutProfileNames != nil {
-		cut = make(map[string]struct{}, len(cutProfileNames))
-		for _, n := range cutProfileNames {
+	if settings.CutProfileNames != nil {
+		cut = make(map[string]struct{}, len(settings.CutProfileNames))
+		for _, n := range settings.CutProfileNames {
 			cut[n] = struct{}{}
 		}
 	}
@@ -131,8 +149,8 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 		sites: siteSet, siteNames: siteNames,
 		encodeProfiles: profiles, encodeProfileNames: names,
 		cutProfiles:  cut,
-		liveProfiles: append([]LiveProfileSummary(nil), liveProfiles...),
-		capabilities: caps,
+		liveProfiles: append([]LiveProfileSummary(nil), settings.LiveProfiles...),
+		capabilities: settings.Capabilities,
 	}
 }
 

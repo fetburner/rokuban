@@ -228,7 +228,8 @@ func TestRulesCRUD(t *testing.T) {
 }
 
 // encodeProfiles に config に無い名前があると 400 になること（issue #64）。
-// 既知名は通ることも両方向で確認する。
+// 既知名は通ることも両方向で確認する。EncodeProfileNames が nil なら検証を省き、
+// non-nil の空一覧ならどの名前も未知として 400 になることも、この関数で区別して固定する。
 func TestCreateRule_UnknownEncodeProfile(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -285,6 +286,31 @@ func TestCreateRule_UnknownEncodeProfile(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("without EncodeProfileNames status = %d, want 201 (validation skipped)", resp.StatusCode)
+	}
+
+	// EncodeProfileNames が non-nil の空一覧なら、どの名前も未知として 400（nil と区別する）
+	srv3 := NewTestServer(t, pool, func(c *RouterConfig) {
+		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)
+		c.EncodeProfileNames = []string{}
+	})
+	raw, _ = json.Marshal(map[string]any{
+		"name":           "with-profile-under-empty-list",
+		"encodeProfiles": []string{"h264"},
+	})
+	resp, err = http.Post(srv3.URL+"/api/rules", "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty EncodeProfileNames status = %d, want 400", resp.StatusCode)
+	}
+	var emptyErr ErrorResponse
+	if err := json.NewDecoder(resp.Body).Decode(&emptyErr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(emptyErr.Error, "unknown encode profile") {
+		t.Errorf("empty EncodeProfileNames error = %q, want mention of unknown encode profile", emptyErr.Error)
 	}
 }
 
