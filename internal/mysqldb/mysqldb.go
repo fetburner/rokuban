@@ -74,7 +74,7 @@ func PoolConfig(dsn string) (*mysql.Config, error) {
 	if cfg.Params == nil {
 		cfg.Params = make(map[string]string)
 	}
-	// go-sql-driver v1.10.1 の照合順序表に `utf8mb4_0900_as_cs` がなく、mysql.Charset で指定すると接続が unknown collation で失敗する。
+	// go-sql-driver v1.11.0 の照合順序表に `utf8mb4_0900_as_cs` がなく、mysql.Charset で指定すると接続が unknown collation で失敗する。
 	// 公開されたシステム変数用 DSN パラメーターで設定し、TestOpenPoolEnforcesConnectionSettings が接続値を検査する。
 	cfg.Params["collation_connection"] = "'" + connectionCollation + "'"
 	cfg.Params["transaction_isolation"] = "'" + connectionIsolation + "'"

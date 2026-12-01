@@ -306,7 +306,9 @@ kubectl create job --from=cronjob/rokuban-enqueue-encode-reconcile encode-reconc
 
 ## asynq の回復を測り直す
 
-asynq の版を上げたら、Redis の喪失と切断からの回復を測り直す。lease と回収の巡回の間隔は asynq の公開設定ではなく、版で変わりうる。前回の値は [operations/k8s-availability.md](../operations/k8s-availability.md) §Redis の喪失と切断 にある。
+asynq・go-redis・Redis のいずれかの版を上げたら、Redis の喪失と切断からの回復を測り直す。前回の値は [operations/k8s-availability.md](../operations/k8s-availability.md) §Redis の喪失と切断 にある。
+
+lease と回収の巡回の間隔は asynq の公開設定ではなく、版で変わりうる。go-redis の既定のタイムアウトと再試行も、切断中に lease の延長が止まる時点に関わる。
 
 ### 環境
 
