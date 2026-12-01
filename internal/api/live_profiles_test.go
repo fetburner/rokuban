@@ -1,7 +1,11 @@
 package api
 
 import (
+	"context"
+	"reflect"
 	"testing"
+
+	"github.com/fetburner/rokuban/internal/store"
 )
 
 // intPtr は optional な height を組み立てるための小さなヘルパ。
@@ -36,20 +40,69 @@ func TestListLiveProfiles(t *testing.T) {
 	}
 }
 
-// TestListLiveProfiles_CopiedAtConstruction は、RouterConfig.LiveProfiles に渡した一覧を
-// ルーター生成後に書き換えても、GET /api/live-profiles が生成時の内容を返すことを見る。
-// NewServer がこの一覧をコピーして持つことを固定する。
+// TestListLiveProfiles_CopiedAtConstruction は RouterConfig.LiveProfiles を
+// NewRouter の後で書き換えても、一覧と録画 HLS URL が同じ設定時点の順序と名前を使うことを見る。
+// Height はポインタ先の値もコピーし、設定側の書き換えから応答を独立させる。
 func TestListLiveProfiles_CopiedAtConstruction(t *testing.T) {
-	profiles := []LiveProfileSummary{{Name: "high", Height: intPtr(720)}}
+	highHeight, lowHeight := 720, 480
+	profiles := []LiveProfileSummary{
+		{Name: "high", Height: &highHeight},
+		{Name: "low", Height: &lowHeight},
+	}
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.LiveProfiles = profiles
+		c.RecordingHLSEnabled = true
+		c.RecordingQuery = liveProfileRecordingQuery{}
 	})
-	profiles[0].Name = "mutated"
 
-	body := GetJSON[[]LiveProfileSummary](t, srv.URL+"/api/live-profiles")
-	if len(body) != 1 || body[0].Name != "high" {
-		t.Errorf("live profiles = %+v, want [high]", body)
+	// Mutate the original slice after NewRouter has built its handler. Names and order
+	// must remain aligned between the public profile list and recording playback URLs.
+	profiles[0].Name = "mutated-high"
+	profiles[1].Name = "mutated-low"
+	profiles[0], profiles[1] = profiles[1], profiles[0]
+	highHeight = 1080
+
+	gotProfiles := GetJSON[[]LiveProfileSummary](t, srv.URL+"/api/live-profiles")
+	if len(gotProfiles) != 2 {
+		t.Fatalf("live profiles = %+v, want 2 entries", gotProfiles)
 	}
+	if gotProfiles[0].Name != "high" || gotProfiles[1].Name != "low" {
+		t.Errorf("live profile names = [%q, %q], want [high, low]", gotProfiles[0].Name, gotProfiles[1].Name)
+	}
+	if gotProfiles[0].Height == nil || *gotProfiles[0].Height != 720 {
+		t.Errorf("live profile height[0] = %v, want 720", gotProfiles[0].Height)
+	}
+	if gotProfiles[1].Height == nil || *gotProfiles[1].Height != 480 {
+		t.Errorf("live profile height[1] = %v, want 480", gotProfiles[1].Height)
+	}
+
+	recordings := GetJSON[[]Recording](t, srv.URL+"/api/recordings")
+	if len(recordings) != 1 {
+		t.Fatalf("recordings = %d, want 1", len(recordings))
+	}
+	wantPlayback := []RecordingHLSPlayback{
+		{Profile: "high", MasterUrl: "/api/media/stores/archive/recordings/42/hls/v9/high/master.m3u8"},
+		{Profile: "low", MasterUrl: "/api/media/stores/archive/recordings/42/hls/v9/low/master.m3u8"},
+	}
+	if !reflect.DeepEqual(recordings[0].HlsPlayback, wantPlayback) {
+		t.Errorf("recording hlsPlayback = %#v, want %#v", recordings[0].HlsPlayback, wantPlayback)
+	}
+}
+
+type liveProfileRecordingQuery struct{}
+
+func (liveProfileRecordingQuery) List(_ context.Context, _ store.RecordingFilter) ([]store.RecordingQueryRow, error) {
+	generation := int64(9)
+	storeName := "archive"
+	return []store.RecordingQueryRow{{ID: 42, HLSGeneration: &generation, HLSStore: &storeName}}, nil
+}
+
+func (liveProfileRecordingQuery) Get(_ context.Context, _ int64) (store.RecordingQueryRow, error) {
+	return store.RecordingQueryRow{}, nil
+}
+
+func (liveProfileRecordingQuery) Shelves(_ context.Context, _ store.RecordingFilter) ([]store.RecordingShelf, error) {
+	return nil, nil
 }
 
 // TestListLiveProfiles_EmptyWhenNotConfigured は未定義（`live.enabled: false` を含む）の

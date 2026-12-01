@@ -208,18 +208,18 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	handler := NewServer(cfg.Ready, cfg.ChapterStore, cfg.CMStationStore, cfg.CMDetectionStore, cfg.PlaybackStateStore, cfg.RecordingTrashStore, cfg.RecordingQuery,
 		cfg.TunerReader, cfg.CapacityStore, cfg.ReservationStore, cfg.RuleStore, cfg.LabelRules, cfg.BreakerAdmin, cfg.EPGReader, cfg.ProgramSearch,
 		cfg.EncodePolicyStore, cfg.Dedupe, cfg.MediaReader, cfg.StorageObservation, cfg.Enqueuer, ServerSettings{
-			Sites:              cfg.Sites,
-			EncodeProfileNames: cfg.EncodeProfileNames,
-			CutProfileNames:    cfg.CutProfileNames,
-			LiveProfiles:       cfg.LiveProfiles,
-			Capabilities:       Capabilities{Live: cfg.LiveEnabled, CmDetect: cfg.CMDetectEnabled},
+			Sites:               cfg.Sites,
+			EncodeProfileNames:  cfg.EncodeProfileNames,
+			CutProfileNames:     cfg.CutProfileNames,
+			LiveProfiles:        cfg.LiveProfiles,
+			RecordingHLSEnabled: cfg.RecordingHLSEnabled,
+			Capabilities:        Capabilities{Live: cfg.LiveEnabled, CmDetect: cfg.CMDetectEnabled},
 		})
 	handler.originalLocator = cfg.OriginalLocator
 	handler.storageStores = make(map[string]struct{}, len(cfg.StorageStoreNames))
 	for _, name := range cfg.StorageStoreNames {
 		handler.storageStores[name] = struct{}{}
 	}
-	handler.recordingPlayback = recordingPlaybackConfig{enabled: cfg.RecordingHLSEnabled, profiles: cfg.LiveProfiles}
 	strict := NewStrictHandlerWithOptions(handler, nil, StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: writeRequestError,
 	})

@@ -93,16 +93,27 @@ type ServerSettings struct {
 	// 空一覧は cut プロファイルが無い設定を表し、作り直しはどの名前も 400 にする。
 	// nil と空一覧のこの挙動は未検証。
 	CutProfileNames []string
-	// LiveProfiles は config.live.profiles の公開用一覧。NewServer は設定順を保ってコピーし、
-	// GET /api/live-profiles はそのコピーを返す（順序は TestListLiveProfiles、
-	// コピーは TestListLiveProfiles_CopiedAtConstruction が検査する）。
+	// LiveProfiles は config.live.profiles の公開用一覧。NewServer は設定順を保ち、
+	// Height の値も含めて深くコピーする。このコピーは GET /api/live-profiles と録画 HLS URL の
+	// 両方で使うため、生成後に呼び出し元が設定を書き換えても 2 つの応答は一致する
+	// （順序は TestListLiveProfiles、コピーは TestListLiveProfiles_CopiedAtConstruction が検査する）。
 	LiveProfiles []LiveProfileSummary
+	// RecordingHLSEnabled は config.recording_hls.enabled。NewServer はこの値と
+	// LiveProfiles のコピーから録画 HLS URL を同時に設定し、一覧と同じ名前・順序を使う
+	// （TestListLiveProfiles_CopiedAtConstruction）。
+	RecordingHLSEnabled bool
 	// Capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities）。
 	// ゼロ値はすべて無効で、config の既定と一致する。
 	Capabilities Capabilities
 }
 
 // NewServer は Server を生成する。表示と入力検証の設定は settings で名前を付けて渡す。
+// 録画 HLS の有効設定も settings で受け取り、コピーした live profile 一覧から同時に
+// recordingPlayback を作る。これにより GET /api/live-profiles と録画一覧の URL は同じ
+// 設定時点のプロファイル名と順序を使う（TestListLiveProfiles_CopiedAtConstruction）。
+// NewRouter が handler.liveProfiles から設定すれば同じコピーを共有できるが、NewServer を
+// 直接使う呼び出し元では再生設定が抜け、関連する初期化も分かれる。constructor に集め、
+// どちらの入口でもこの不変条件を保つ。
 // settings の値は、NewRouter が originalLocator などを生成後に代入するのと同じ形にはしない。
 // 生成後に代入すると、NewServer がこれらの値から作る既定 site の補完・検証用の集合・
 // LiveProfiles のコピーを、NewRouter 側でも書くことになるためである。
@@ -117,6 +128,13 @@ type ServerSettings struct {
 // ready は /readyz が呼ぶ DB の確認関数で、nil なら /readyz は 503 を返す。
 // nil は該当操作を呼ばない部分テストでのみ許容する。
 func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdits, cmStationStore store.CMStation, cmDetectionStore store.CMDetection, playbackStore store.PlaybackState, recordingTrash store.RecordingTrash, recordingQuery store.RecordingQuery, tunerReader store.TunerReader, capacityStore store.Capacity, reservationStore store.Reservations, ruleStore store.Rules, labelRules store.LabelRules, breakerAdmin store.BreakerAdmin, epgReader store.EPGReader, programSearch store.ProgramSearch, encodePolicy store.EncodePolicy, dedupe store.RulerDedupe, mediaReader store.MediaReader, storageObservation store.StorageObservation, enqueuer jobq.Enqueuer, settings ServerSettings) *Server {
+	liveProfiles := append([]LiveProfileSummary(nil), settings.LiveProfiles...)
+	for i := range liveProfiles {
+		if liveProfiles[i].Height != nil {
+			height := *liveProfiles[i].Height
+			liveProfiles[i].Height = &height
+		}
+	}
 	siteNames := settings.Sites
 	if len(siteNames) == 0 {
 		siteNames = []string{store.DefaultSite}
@@ -143,13 +161,14 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 		}
 	}
 	return &Server{
-		ready: ready, chapterStore: chapterStore, cmStationStore: cmStationStore, cmDetectionStore: cmDetectionStore, playbackStore: playbackStore, recordingTrash: recordingTrash, recordingQuery: recordingQuery,
+		recordingPlayback: recordingPlaybackConfig{enabled: settings.RecordingHLSEnabled, profiles: liveProfiles},
+		ready:             ready, chapterStore: chapterStore, cmStationStore: cmStationStore, cmDetectionStore: cmDetectionStore, playbackStore: playbackStore, recordingTrash: recordingTrash, recordingQuery: recordingQuery,
 		tunerReader: tunerReader, capacityStore: capacityStore, reservationStore: reservationStore, ruleStore: ruleStore, labelRules: labelRules, breakerAdmin: breakerAdmin, epgReader: epgReader, programSearch: programSearch,
 		encodePolicy: encodePolicy, dedupe: dedupe, mediaReader: mediaReader, storageObservation: storageObservation, enqueuer: enqueuer,
 		sites: siteSet, siteNames: siteNames,
 		encodeProfiles: profiles, encodeProfileNames: names,
 		cutProfiles:  cut,
-		liveProfiles: append([]LiveProfileSummary(nil), settings.LiveProfiles...),
+		liveProfiles: liveProfiles,
 		capabilities: settings.Capabilities,
 	}
 }
