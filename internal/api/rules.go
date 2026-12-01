@@ -147,7 +147,7 @@ func (h *Server) DeleteRule(ctx context.Context, req DeleteRuleRequestObject) (D
 //
 // cut の規則も同じ規約で、h.cutProfiles が nil なら検査しない。cut プロファイルが
 // 1 つも定義されていない構成では cutselect.ValidateCutSelection 自体が何も主張しない。
-// h.recordingPlayback.enabled は config.recording_hls.enabled そのもの。
+// h.recordingHLSEnabled は config.recording_hls.enabled そのもの。
 func (h *Server) validateEncodeProfiles(names []string) error {
 	if err := h.validateEncodeProfileNames(names); err != nil {
 		return err
@@ -160,7 +160,7 @@ func (h *Server) validateCutSelection(names []string) error {
 	if h.cutProfiles == nil {
 		return nil
 	}
-	return cutselect.ValidateCutSelection(names, h.cutProfiles, h.recordingPlayback.enabled)
+	return cutselect.ValidateCutSelection(names, h.cutProfiles, h.recordingHLSEnabled)
 }
 
 // validateEncodeProfileNames は名前だけの検査（空名・未知名）。cut の選択規則は見ない。
