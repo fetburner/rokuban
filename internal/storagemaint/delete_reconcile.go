@@ -70,7 +70,7 @@ const (
 // 拾い直すので、途中失敗しても残骸は蓄積しない。
 //
 // mirakc の basedir には一切触れない（不変条件。ここで扱うのは Rokuban 自身の
-// MediaDir 配下のファイルのみ）。
+// Mount.Root 配下のファイルのみ）。
 //
 // DeleteReconcileArgs は mirakc site を持たない。物理処理と削除ブレーカーは
 // worker が担当する FS 置き場に従属するため、Mount.Name をブレーカーの

@@ -438,12 +438,15 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	if err := validateSiteBinding(roles, bound, queues); err != nil {
 		return err
 	}
-	mountSet, ingestStorageProbed, err := resolveServerMounts(cmd, cfg, roles, queues, once)
+	mountSet, err := resolveMountedStores(cmd, cfg, roles, queues, once)
 	if err != nil {
 		return err
 	}
 	mounted := mountSet.Names()
-	roots := mountSet.Roots()
+	ingestStorageProbed, err := probeIngestStorageAtStartup(roles, queues, mountSet.Roots())
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := installSignalHandler(cmd.Context())
 	defer stop()
@@ -520,7 +523,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 
 	slog.Info("starting server", "roles", roles)
 	eg, egCtx := errgroup.WithContext(ctx)
-	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, roots, pool, eg, noRecordingHLS, insertOnly, counter)
+	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, noRecordingHLS, insertOnly, counter)
 	if err != nil {
 		return err
 	}
@@ -902,7 +905,6 @@ func newWorkerDeps(ctx context.Context, cfg *config.Config, storagePolicy store.
 		StorageObjects:           storageObjects,
 		UnscopedStorageTransfer:  mediaStore,
 		StorageTransferPolicy:    cfg.Storage,
-		Mounts:                   mounts,
 		UnscopedTSScan:           tsscan.ReconcileStores{Media: mediaStore},
 		OriginalLocator:          mediaStore,
 		IngestStores:             mediaStore,
@@ -937,14 +939,15 @@ func newWorkerDeps(ctx context.Context, cfg *config.Config, storagePolicy store.
 }
 
 // newPerStoreWorkerDeps は、サーバーがマウントした FS 置き場ごとに worker.StoreWorkerConfig を作る。
-func newPerStoreWorkerDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.StoragePolicy, mounts storemarker.MountSet, storageObjects map[string]objstore.Store) (map[string]*worker.StoreWorkerConfig, error) {
-	perStore := make(map[string]*worker.StoreWorkerConfig, len(mounts.Stores()))
+// 返す順は mounts.Stores() の順（`--stores` の順）である。
+func newPerStoreWorkerDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.StoragePolicy, mounts storemarker.MountSet, storageObjects map[string]objstore.Store) ([]*worker.StoreWorkerConfig, error) {
+	perStore := make([]*worker.StoreWorkerConfig, 0, len(mounts.Stores()))
 	for _, mounted := range mounts.Stores() {
 		deps, err := newStoreScopedDeps(pool, cfg, storagePolicy, mounted, storageObjects)
 		if err != nil {
 			return nil, err
 		}
-		perStore[mounted.Name] = deps
+		perStore = append(perStore, deps)
 	}
 	return perStore, nil
 }

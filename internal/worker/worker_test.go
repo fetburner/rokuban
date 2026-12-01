@@ -54,9 +54,8 @@ func TestNewWorkersInjectsIngestPrecheck(t *testing.T) {
 	registry := NewWorkers(&RegistrationConfig{
 		MirakcClients: singleSiteClients(store.DefaultSite, mirakc.NewClient(fake.URL(), nil)),
 		Enqueuer:      newRecordingEnqueuer(),
-		Mounts:        mustTestMountSet(t, testMountedStore(dbtest.StoreName, mediaDir)),
 		Ingest:        ingest.Config{StallTimeout: time.Second},
-		StoreWorkers: map[string]*StoreWorkerConfig{dbtest.StoreName: {
+		StoreWorkers: []*StoreWorkerConfig{{
 			Mount:        testMountedStore(dbtest.StoreName, mediaDir),
 			MediaPublish: media,
 			Ingest: ingest.Stores{

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/fetburner/rokuban/internal/config"
 	jobqfaketest "github.com/fetburner/rokuban/internal/jobq/jobqfake/testutil"
@@ -68,15 +67,10 @@ func TestNewWorkersRegistersStorageMaintenanceJobs(t *testing.T) {
 		Breakers:                deleteRouteBreakers{errs: map[string]error{"tokyo": tokyoErr, "nagoya": nagoyaErr}},
 		UnscopedStorageTransfer: transferRegistrationStore{reconcileErr: reconcileErr, transferErr: transferErr},
 		StorageTransferPolicy:   policy,
-		Mounts: mustTestMountSet(t,
-			testMountedStore("tokyo", tokyoRoot),
-			testMountedStore("nagoya", nagoyaRoot),
-			testMountedStore("swapped", tokyoRoot),
-		),
-		StoreWorkers: map[string]*StoreWorkerConfig{
-			"tokyo":   {Mount: testMountedStore("tokyo", tokyoRoot)},
-			"nagoya":  {Mount: testMountedStore("nagoya", nagoyaRoot)},
-			"swapped": {Mount: testMountedStore("swapped", tokyoRoot)},
+		StoreWorkers: []*StoreWorkerConfig{
+			{Mount: testMountedStore("tokyo", tokyoRoot)},
+			{Mount: testMountedStore("nagoya", nagoyaRoot)},
+			{Mount: testMountedStore("swapped", tokyoRoot)},
 		},
 	})
 
@@ -108,27 +102,5 @@ func TestNewWorkersRegistersStorageMaintenanceJobs(t *testing.T) {
 				t.Fatalf("Work error = %v, want %q", err, tc.wantMessage)
 			}
 		})
-	}
-}
-
-func TestDeleteWorkerReceivesCleanupConfigIntactAndSeparateTransferOverlap(t *testing.T) {
-	t.Parallel()
-	wantCleanup := config.CleanupConfig{
-		TrashRetention: 19 * time.Hour, OrphanMTimeGrace: 7 * time.Minute,
-		OrphanAge: 11 * time.Hour, MaxDeletesPerPass: 37, MissingAssetAge: 5 * time.Hour,
-	}
-	wantOverlap := 13 * time.Hour
-	mount := testMountedStore("archive", "/mounted/archive")
-	got := newDeleteReconcileWorker(deleteReconcileWorkerConfig{
-		cleanup: wantCleanup, transferOverlap: wantOverlap,
-	}, &StoreWorkerConfig{Mount: mount})
-	if got.Cleanup != wantCleanup {
-		t.Fatalf("DeleteReconcileWorker.Cleanup = %+v, want intact config %+v", got.Cleanup, wantCleanup)
-	}
-	if got.TransferOverlap != wantOverlap {
-		t.Fatalf("DeleteReconcileWorker.TransferOverlap = %s, want separate %s", got.TransferOverlap, wantOverlap)
-	}
-	if got.Mount != mount {
-		t.Fatalf("DeleteReconcileWorker.Mount = %+v, want %+v", got.Mount, mount)
 	}
 }

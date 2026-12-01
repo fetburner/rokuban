@@ -15,7 +15,6 @@ import (
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/store"
-	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -30,12 +29,12 @@ func (w recordingStoreWorker) Work(context.Context, jobs.EncodeJobArgs) error {
 	return nil
 }
 
-func newTestEncodeRoute(t *testing.T, calls *[]string, stores ...string) *storeRoute[jobs.EncodeJobArgs] {
-	perStore := make(map[string]*StoreWorkerConfig, len(stores))
+func newTestEncodeRoute(calls *[]string, stores ...string) *storeRoute[jobs.EncodeJobArgs] {
+	perStore := make([]*StoreWorkerConfig, 0, len(stores))
 	for _, name := range stores {
-		perStore[name] = &StoreWorkerConfig{Mount: testMountedStore(name, "")}
+		perStore = append(perStore, &StoreWorkerConfig{Mount: testMountedStore(name, "")})
 	}
-	return newStoreRoute("encode", mustTestMountSetNames(t, stores...), perStore, func(d *StoreWorkerConfig) jobq.Worker[jobs.EncodeJobArgs] {
+	return newStoreRoute("encode", perStore, func(d *StoreWorkerConfig) jobq.Worker[jobs.EncodeJobArgs] {
 		return recordingStoreWorker{store: d.Mount.Name, calls: calls}
 	})
 }
@@ -44,7 +43,7 @@ func newTestEncodeRoute(t *testing.T, calls *[]string, stores ...string) *storeR
 func TestStoreRouteRunsTheWorkerBoundToTheJobsStore(t *testing.T) {
 	t.Parallel()
 	var calls []string
-	route := newTestEncodeRoute(t, &calls, "tokyo", "takamatsu")
+	route := newTestEncodeRoute(&calls, "tokyo", "takamatsu")
 	testutil.RequireNoError(t, route.Work(context.Background(), jobs.EncodeJobArgs{Store: "takamatsu", RecordingID: 1, Profile: "p"}), "Work")
 	testutil.RequireNoError(t, route.Work(context.Background(), jobs.EncodeJobArgs{Store: "tokyo", RecordingID: 2, Profile: "p"}), "Work")
 	if got, want := strings.Join(calls, ","), "takamatsu,tokyo"; got != want {
@@ -55,7 +54,7 @@ func TestStoreRouteRunsTheWorkerBoundToTheJobsStore(t *testing.T) {
 // マウントしていない置き場のジョブは、ファイルシステムに触れる前に失敗にし、メトリクスを出す。
 func TestStoreRouteFailsAndCountsAJobForAnUnmountedStore(t *testing.T) {
 	var calls []string
-	route := newTestEncodeRoute(t, &calls, "tokyo")
+	route := newTestEncodeRoute(&calls, "tokyo")
 	before := promtestutil.ToFloat64(metrics.StoreRouteMismatches.WithLabelValues("encode", "takamatsu"))
 	err := route.Work(context.Background(), jobs.EncodeJobArgs{Store: "takamatsu", RecordingID: 1, Profile: "p"})
 	if err == nil || !strings.Contains(err.Error(), `store "takamatsu" is not among this worker's mounted stores [tokyo]`) {
@@ -69,43 +68,11 @@ func TestStoreRouteFailsAndCountsAJobForAnUnmountedStore(t *testing.T) {
 	}
 }
 
-func TestStoreRouteDoesNotBuildWorkersFromMismatchedOrExtraStoreConfigs(t *testing.T) {
-	t.Parallel()
-	mounts := []storemarker.MountedStore{
-		testMountedStore("tokyo", "/mounted/tokyo"),
-		testMountedStore("nagoya", "/mounted/nagoya"),
-	}
-	stores := map[string]*StoreWorkerConfig{
-		"tokyo":  {Mount: testMountedStore("tokyo", "/different/tokyo")},
-		"nagoya": {Mount: mounts[1]},
-		"osaka":  {Mount: testMountedStore("osaka", "/extra/osaka")},
-	}
-	var built, called []string
-	route := newStoreRoute("encode", mustTestMountSet(t, mounts...), stores, func(scoped *StoreWorkerConfig) jobq.Worker[jobs.EncodeJobArgs] {
-		built = append(built, scoped.Mount.Name)
-		return recordingStoreWorker{store: scoped.Mount.Name, calls: &called}
-	})
-	if got, want := strings.Join(built, ","), "nagoya"; got != want {
-		t.Fatalf("built workers = %q, want only matching mount %q", got, want)
-	}
-	if err := route.Work(context.Background(), jobs.EncodeJobArgs{Store: "nagoya", RecordingID: 1, Profile: "p"}); err != nil {
-		t.Fatalf("Work(nagoya): %v", err)
-	}
-	for _, name := range []string{"tokyo", "osaka"} {
-		if err := route.Work(context.Background(), jobs.EncodeJobArgs{Store: name, RecordingID: 2, Profile: "p"}); err == nil {
-			t.Errorf("Work(%s) succeeded, want route rejection", name)
-		}
-	}
-	if got, want := strings.Join(called, ","), "nagoya"; got != want {
-		t.Fatalf("called workers = %q, want only matching mount %q", got, want)
-	}
-}
-
 // 空の置き場（投入側の選び損ね）はどの置き場の名前にも一致しない。
 func TestStoreRouteRejectsAnEmptyStore(t *testing.T) {
 	t.Parallel()
 	var calls []string
-	route := newTestEncodeRoute(t, &calls, "tokyo")
+	route := newTestEncodeRoute(&calls, "tokyo")
 	if err := route.Work(context.Background(), jobs.EncodeJobArgs{RecordingID: 1, Profile: "p"}); err == nil || len(calls) != 0 {
 		t.Fatalf("Work error = %v, calls = %v; want an error and no worker call", err, calls)
 	}
@@ -129,15 +96,12 @@ func (w ingestRecorder) Work(context.Context, jobs.IngestJobArgs) error {
 
 func newTestIngestRoute(t *testing.T, calls *[]string, names []string, chooser store.IngestStoreChooser, policy config.StorageConfig) *storeRoute[jobs.IngestJobArgs] {
 	t.Helper()
-	stores := make(map[string]*StoreWorkerConfig, len(names))
-	mounts := make([]storemarker.MountedStore, len(names))
-	for i, name := range names {
-		mount := testMountedStore(name, "")
-		mounts[i] = mount
-		stores[name] = &StoreWorkerConfig{Mount: mount}
+	stores := make([]*StoreWorkerConfig, 0, len(names))
+	for _, name := range names {
+		stores = append(stores, &StoreWorkerConfig{Mount: testMountedStore(name, "")})
 	}
 	return newIngestRoute(ingestRouteConfig{
-		mounts: mustTestMountSet(t, mounts...), stores: stores, chooser: chooser, storagePolicy: policy,
+		stores: stores, chooser: chooser, storagePolicy: policy,
 	}, func(scoped *StoreWorkerConfig) jobq.Worker[jobs.IngestJobArgs] {
 		return ingestRecorder{store: scoped.Mount.Name, calls: calls}
 	})

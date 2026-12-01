@@ -18,15 +18,6 @@ func TestMountSetKeepsCanonicalOrderedIdentityWithoutMutableAliases(t *testing.T
 	if got, want := set.Names(), []string{"tokyo", "nagoya"}; !slices.Equal(got, want) {
 		t.Fatalf("Names() = %v, want %v", got, want)
 	}
-	if got, ok := set.First(); !ok || got != (MountedStore{Name: "tokyo", Root: "/mnt/tokyo"}) {
-		t.Fatalf("First() = (%+v, %t), want first configured mount", got, ok)
-	}
-	if got, ok := set.Lookup("nagoya"); !ok || got != (MountedStore{Name: "nagoya", Root: "/mnt/nagoya"}) {
-		t.Fatalf("Lookup(nagoya) = (%+v, %t), want configured mount", got, ok)
-	}
-	if _, ok := set.Lookup("replaced"); ok {
-		t.Fatal("Lookup(replaced) succeeded after caller mutated the input slice")
-	}
 	roots := set.Roots()
 	roots["tokyo"] = "/mutated"
 	if got := set.Roots()["tokyo"]; got != "/mnt/tokyo" {
@@ -38,9 +29,6 @@ func TestMountSetAllowsEmptyDBOnlyConfiguration(t *testing.T) {
 	set, err := NewMountSet(nil)
 	if err != nil {
 		t.Fatalf("NewMountSet(nil): %v", err)
-	}
-	if got, ok := set.First(); ok || got != (MountedStore{}) {
-		t.Fatalf("First() for empty set = (%+v, %t), want no mount", got, ok)
 	}
 	if len(set.Names()) != 0 || len(set.Roots()) != 0 || len(set.Stores()) != 0 {
 		t.Fatal("empty MountSet returned a non-empty view")

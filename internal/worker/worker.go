@@ -87,15 +87,16 @@ type RegistrationConfig struct {
 	// StoreWorkerConfig.DeleteReconcile.StorageTransfer と build 内で取り違えないよう、置き場に束ねないことを名前で示す。
 	UnscopedStorageTransfer store.StorageTransfer
 	StorageTransferPolicy   config.StorageConfig
-	Mounts                  storemarker.MountSet
 	// UnscopedTSScan は置き場に束ねない TS scan reconcile の永続化契約。
 	// StoreWorkerConfig.TSScan（tsscan.ScanStores）を直接代入すると型が合わずコンパイルが落ちる。ただし両者の
 	// 基底型は同じなので、tsscan.ScanStores(...) のような型変換では通る。取り違えを実際に検出するのは
 	// TestNewWorkersTSScanUsesStoreScopedMedia である。
 	UnscopedTSScan tsscan.ReconcileStores
-	// StoreWorkers は各マウントに束ねた DB 契約を持つ。Mounts が列挙と順序の正本であり、
-	// この map に余分なキーがあっても route は worker を作らない。
-	StoreWorkers map[string]*StoreWorkerConfig
+	// StoreWorkers は、このプロセスがマウントした置き場ごとの設定で、--stores の順に並ぶ。
+	// 先頭は、ingest が規則で置き場を選べなかったときの書き込み先になる（名前順ではない）。
+	// 名前の一意性は構成の根（cmd）で storemarker.NewMountSet が保証する。空なら、置き場で修飾した
+	// ワーカーは登録されず、その kind のジョブは置き場の不一致で失敗する。
+	StoreWorkers []*StoreWorkerConfig
 	// OriginalLocator は reconcile が読み取りジョブを積む置き場の選択に使う。置き場に束ねない。
 	OriginalLocator store.OriginalLocator
 	// IngestStores は ingest が書き込む置き場を規則から選ぶ契約。
@@ -204,7 +205,7 @@ func NewWorkers(deps *RegistrationConfig) *jobq.Registry {
 	workers := jobq.NewRegistry()
 	registerStoreRoutedWorkers(workers, deps)
 	jobq.Register(workers, newIngestRoute(ingestRouteConfig{
-		mounts: deps.Mounts, stores: deps.StoreWorkers,
+		stores:  deps.StoreWorkers,
 		chooser: deps.IngestStores, storagePolicy: deps.StorageTransferPolicy,
 	}, func(s *StoreWorkerConfig) jobq.Worker[jobs.IngestJobArgs] {
 		return newIngestWorker(ingestWorkerConfig{
@@ -281,10 +282,14 @@ func NewWorkers(deps *RegistrationConfig) *jobq.Registry {
 		Storage:  deps.UnscopedStorageTransfer,
 		Config:   deps.StorageTransferPolicy,
 	})
+	roots := make(map[string]string, len(deps.StoreWorkers))
+	for _, s := range deps.StoreWorkers {
+		roots[s.Mount.Name] = s.Mount.Root
+	}
 	jobq.Register(workers, &storagemaint.StorageTransferWorker{
 		Storage:      deps.UnscopedStorageTransfer,
 		Config:       deps.StorageTransferPolicy,
-		Roots:        deps.Mounts.Roots(),
+		Roots:        roots,
 		ObjectStores: deps.StorageObjects,
 		ScratchDir:   deps.ScratchDir,
 	})
@@ -321,7 +326,7 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 		webhook:                deps.Webhook,
 		markers:                deps.LoopMarkers,
 	}
-	jobq.Register[jobs.EncodeJobArgs](workers, newStoreRoute("encode", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.EncodeJobArgs] {
+	jobq.Register[jobs.EncodeJobArgs](workers, newStoreRoute("encode", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.EncodeJobArgs] {
 		return &encode.EncodeWorker{
 			Stores:        s.Encode,
 			Media:         s.MediaReconcile,
@@ -335,14 +340,14 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 			Webhook:       deps.Webhook,
 		}
 	}))
-	jobq.Register[jobs.CatalogExportArgs](workers, newStoreRoute("catalog_export", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CatalogExportArgs] {
+	jobq.Register[jobs.CatalogExportArgs](workers, newStoreRoute("catalog_export", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CatalogExportArgs] {
 		return &CatalogExportWorker{
 			Store:          s.Catalog,
 			MediaDir:       s.Mount.Root,
 			MediaStoreName: s.Mount.Name,
 		}
 	}))
-	jobq.Register[jobs.ThumbnailJobArgs](workers, newStoreRoute("thumbnail", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.ThumbnailJobArgs] {
+	jobq.Register[jobs.ThumbnailJobArgs](workers, newStoreRoute("thumbnail", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.ThumbnailJobArgs] {
 		return &thumbnail.ThumbnailWorker{
 			Media:         s.MediaReconcile,
 			DerivedTarget: s.DerivedPublish,
@@ -353,7 +358,7 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 			FFprobe:       deps.Encode.FFprobe,
 		}
 	}))
-	jobq.Register[jobs.SeekTilesJobArgs](workers, newStoreRoute("seek_tiles", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.SeekTilesJobArgs] {
+	jobq.Register[jobs.SeekTilesJobArgs](workers, newStoreRoute("seek_tiles", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.SeekTilesJobArgs] {
 		return &thumbnail.SeekTilesWorker{
 			Media:         s.MediaReconcile,
 			DerivedTarget: s.DerivedPublish,
@@ -363,7 +368,7 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 			FFprobe:       deps.Encode.FFprobe,
 		}
 	}))
-	jobq.Register[jobs.CMDetectJobArgs](workers, newStoreRoute("cm_detect", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CMDetectJobArgs] {
+	jobq.Register[jobs.CMDetectJobArgs](workers, newStoreRoute("cm_detect", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CMDetectJobArgs] {
 		return &cmdetect.CMDetectWorker{
 			Enqueuer:       deps.Enqueuer,
 			DetectionStore: s.CMDetectionStore,
@@ -374,7 +379,7 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 			FFprobe:        deps.Encode.FFprobe,
 		}
 	}))
-	jobq.Register[jobs.CMLogoCandidateJobArgs](workers, newStoreRoute("cm_logo_candidate", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CMLogoCandidateJobArgs] {
+	jobq.Register[jobs.CMLogoCandidateJobArgs](workers, newStoreRoute("cm_logo_candidate", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CMLogoCandidateJobArgs] {
 		return &cmdetect.CMLogoCandidateWorker{
 			Store:      s.CMStationStore,
 			MediaDir:   s.Mount.Root,
@@ -383,17 +388,17 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 			FFprobe:    deps.Encode.FFprobe,
 		}
 	}))
-	jobq.Register[jobs.DeleteReconcileArgs](workers, newStoreRoute("delete_reconcile", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.DeleteReconcileArgs] {
+	jobq.Register[jobs.DeleteReconcileArgs](workers, newStoreRoute("delete_reconcile", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.DeleteReconcileArgs] {
 		return newDeleteReconcileWorker(deleteConfig, s)
 	}))
-	jobq.Register[jobs.StorageSyncArgs](workers, newStoreRoute("storage_sync", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.StorageSyncArgs] {
+	jobq.Register[jobs.StorageSyncArgs](workers, newStoreRoute("storage_sync", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.StorageSyncArgs] {
 		return &StorageSyncWorker{
 			Storage:    s.StorageObservation,
 			MediaDir:   s.Mount.Root,
 			ScratchDir: deps.ScratchDir,
 		}
 	}))
-	jobq.Register[tsscan.ScanArgs](workers, newStoreRoute("ts_scan", deps.Mounts, deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[tsscan.ScanArgs] {
+	jobq.Register[tsscan.ScanArgs](workers, newStoreRoute("ts_scan", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[tsscan.ScanArgs] {
 		return &tsscan.ScanWorker{ScanStores: s.TSScan, MediaDir: s.Mount.Root}
 	}))
 }

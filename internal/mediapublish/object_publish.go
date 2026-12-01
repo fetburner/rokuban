@@ -29,24 +29,21 @@ const generatedObjectCleanupTimeout = 10 * time.Second
 // GuardOperationPutObject は、guard に渡す本体の Put の前の操作名。呼び出し側がこの Put だけを見分けるのに使う。
 const GuardOperationPutObject = "putting generated object"
 
-// DerivedPublishTarget is the concrete output selected for generated media:
-// its logical store name, object store, and DB publisher. The target is scoped
-// to the output. A worker's mounted input store and the configured final
-// placement are separate values.
+// DerivedPublishTarget は、生成ジョブが派生物を物理保存して DB に公開する宛先である。
+// 置き場の名前・objstore・DB の公開契約を一組で持つ。原本を読むマウントや、
+// 配置方針が決める最終的な派生物の置き場とは別の値である。
 //
-// The name and opaque interfaces are assembled together, but this type cannot
-// prove that the interfaces actually refer to that name. The command wiring
-// owns that correspondence and its integration tests.
+// 型が保証するのは 3 つが揃っていることまでで、objstore と DB の契約が本当にその名前の
+// 置き場を指すかは証明できない。この対応は cmd の配線とそのテストが担う。
 type DerivedPublishTarget struct {
 	storeName string
 	objects   objstore.Store
 	publisher store.DerivedMediaPublisher
 }
 
-// NewDerivedPublishTarget bundles a complete output target. The all-empty case
-// is the explicit absence used when the configured filesystem output is not
-// mounted. It checks presence, but the opaque interfaces' scopes remain the
-// responsibility of command wiring and its integration tests.
+// NewDerivedPublishTarget は、3 つが揃った公開先を返す。3 つとも空なら公開先なしとして
+// (nil, nil) を返す。派生物の FS の置き場をこのプロセスがマウントしていない構成で使う。
+// 一部だけが空、または typed nil の interface を渡すと error を返す。
 func NewDerivedPublishTarget(storeName string, objects objstore.Store, publisher store.DerivedMediaPublisher) (*DerivedPublishTarget, error) {
 	if storeName == "" && nilInterface(objects) && nilInterface(publisher) {
 		return nil, nil
@@ -70,7 +67,7 @@ func nilInterface(value any) bool {
 	}
 }
 
-// StoreName is the configured name of the output store.
+// StoreName は出力先の置き場の設定上の名前を返す。
 func (t *DerivedPublishTarget) StoreName() string {
 	if t == nil {
 		return ""
@@ -78,7 +75,7 @@ func (t *DerivedPublishTarget) StoreName() string {
 	return t.storeName
 }
 
-// Objects is the object store used for generated output.
+// Objects は生成物の出力に使う object store を返す。
 func (t *DerivedPublishTarget) Objects() objstore.Store {
 	if t == nil {
 		return nil
@@ -86,7 +83,7 @@ func (t *DerivedPublishTarget) Objects() objstore.Store {
 	return t.objects
 }
 
-// Publisher is the DB contract that commits generated output.
+// Publisher は生成物を確定させる DB の契約を返す。
 func (t *DerivedPublishTarget) Publisher() store.DerivedMediaPublisher {
 	if t == nil {
 		return nil

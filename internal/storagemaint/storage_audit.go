@@ -12,7 +12,7 @@
 // エイジング済みの公開前孤児は、名前の分類と mtime の再確認を経て、削除候補として
 // 選定に差し出す。
 //
-// ファイル操作は MediaDir の走査（読み取りのみ）と、公開前孤児の候補に対する stat だけで、
+// ファイル操作は Mount.Root の走査（読み取りのみ）と、公開前孤児の候補に対する stat だけで、
 // flock・unlink はしない。ファイル操作の全体表は delete_execute.go の冒頭にある。
 
 package storagemaint
@@ -68,7 +68,7 @@ func (w *DeleteReconcileWorker) reconcileDeleteObservations(ctx context.Context,
 	return nil
 }
 
-// reconcileOrphanCandidates は MediaDir を走査し、この置き場の media_asset_copies に
+// reconcileOrphanCandidates は Mount.Root を走査し、この置き場の media_asset_copies に
 // 参照されていないファイルを孤児候補として orphan_files に記録する。
 // mtime が新しいファイル（OrphanMTimeGrace 以内）は候補にしない。
 // 既に孤児でなくなった（登録された、またはファイルが消えた）行は掃除する。

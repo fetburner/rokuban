@@ -37,10 +37,9 @@ func TestNewWorkersRegistersCMJobs(t *testing.T) {
 	unscopedErr := errors.New("unscoped analysis store called")
 	registry := NewWorkers(&RegistrationConfig{
 		UnscopedCMDetectionStore: cmDetectionRouteStore{err: unscopedErr},
-		Mounts:                   mustTestMountSetNames(t, "tokyo", "nagoya"),
-		StoreWorkers: map[string]*StoreWorkerConfig{
-			"tokyo":  {Mount: testMountedStore("tokyo", ""), CMDetectionStore: cmDetectionRouteStore{err: tokyoErr}, CMStationStore: cmStationRouteStore{err: tokyoErr}},
-			"nagoya": {Mount: testMountedStore("nagoya", ""), CMDetectionStore: cmDetectionRouteStore{err: nagoyaErr}, CMStationStore: cmStationRouteStore{err: nagoyaErr}},
+		StoreWorkers: []*StoreWorkerConfig{
+			{Mount: testMountedStore("tokyo", ""), CMDetectionStore: cmDetectionRouteStore{err: tokyoErr}, CMStationStore: cmStationRouteStore{err: tokyoErr}},
+			{Mount: testMountedStore("nagoya", ""), CMDetectionStore: cmDetectionRouteStore{err: nagoyaErr}, CMStationStore: cmStationRouteStore{err: nagoyaErr}},
 		},
 	})
 

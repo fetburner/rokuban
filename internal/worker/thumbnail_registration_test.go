@@ -36,12 +36,10 @@ func TestNewWorkersRegistersThumbnailJobs(t *testing.T) {
 	testutil.RequireNoError(t, mediapath.WriteStoreMarker(nagoyaRoot, "nagoya"), "marking Nagoya root")
 	registry := NewWorkers(&RegistrationConfig{
 		UnscopedMediaReconcile: thumbnailRouteMedia{err: unscopedErr},
-		Mounts: mustTestMountSet(t,
-			testMountedStore("tokyo", tokyoRoot), testMountedStore("nagoya", nagoyaRoot), testMountedStore("swapped", tokyoRoot)),
-		StoreWorkers: map[string]*StoreWorkerConfig{
-			"tokyo":   {Mount: testMountedStore("tokyo", tokyoRoot), MediaReconcile: thumbnailRouteMedia{err: tokyoErr}},
-			"nagoya":  {Mount: testMountedStore("nagoya", nagoyaRoot), MediaReconcile: thumbnailRouteMedia{err: nagoyaErr}},
-			"swapped": {Mount: testMountedStore("swapped", tokyoRoot), MediaReconcile: thumbnailRouteMedia{err: tokyoErr}},
+		StoreWorkers: []*StoreWorkerConfig{
+			{Mount: testMountedStore("tokyo", tokyoRoot), MediaReconcile: thumbnailRouteMedia{err: tokyoErr}},
+			{Mount: testMountedStore("nagoya", nagoyaRoot), MediaReconcile: thumbnailRouteMedia{err: nagoyaErr}},
+			{Mount: testMountedStore("swapped", tokyoRoot), MediaReconcile: thumbnailRouteMedia{err: tokyoErr}},
 		},
 	})
 

@@ -154,7 +154,6 @@ FROM media_assets a WHERE a.id = $1`, assetID, relPath); err != nil {
 	base := &worker.RegistrationConfig{
 		Breakers:                pgstore.NewBreakers(pool),
 		StorageObjects:          objects,
-		Mounts:                  mustTestMountSet(t, []string{"test-store"}, roots),
 		UnscopedStorageTransfer: pgstore.NewMediaUnboundWithPolicy(pool, policy),
 		StorageTransferPolicy:   cfg.Storage,
 		TransferOverlap:         cfg.Storage.Transfer.Overlap,
@@ -165,7 +164,7 @@ FROM media_assets a WHERE a.id = $1`, assetID, relPath); err != nil {
 		t.Fatal(err)
 	}
 	base.DerivedObjectStoreName = cfg.Storage.Derived
-	base.StoreWorkers = map[string]*worker.StoreWorkerConfig{"test-store": scoped}
+	base.StoreWorkers = []*worker.StoreWorkerConfig{scoped}
 	registry := worker.NewWorkers(base)
 	if err := registry.Work(ctx, jobs.DeleteReconcileArgs{Store: "test-store"}); err != nil {
 		t.Fatalf("delete reconcile for test-store: %v", err)
@@ -275,19 +274,18 @@ FROM media_assets a WHERE a.id = $1`, assetID, copy.name, copy.relPath); err != 
 		Breakers:                pgstore.NewBreakers(pool),
 		DerivedObjectStoreName:  cfg.Storage.Derived,
 		StorageObjects:          map[string]objstore.Store{"test-store": fsObjects, "s3-b": derivedObjects},
-		Mounts:                  mustTestMountSet(t, []string{"test-store"}, map[string]string{"test-store": fsRoot}),
 		UnscopedStorageTransfer: media,
 		StorageTransferPolicy:   cfg.Storage,
 		TransferOverlap:         cfg.Storage.Transfer.Overlap,
 		Cleanup:                 config.CleanupConfig{MaxDeletesPerPass: 100},
 	}
-	perStore, err := newPerStoreWorkerDeps(&dbHandle{pg: pool}, cfg, newPolicy, base.Mounts, base.StorageObjects)
+	perStore, err := newPerStoreWorkerDeps(&dbHandle{pg: pool}, cfg, newPolicy, mustTestMountSet(t, []string{"test-store"}, map[string]string{"test-store": fsRoot}), base.StorageObjects)
 	if err != nil {
 		t.Fatal(err)
 	}
 	perStoreNames := make([]string, 0, len(perStore))
-	for name := range perStore {
-		perStoreNames = append(perStoreNames, name)
+	for _, s := range perStore {
+		perStoreNames = append(perStoreNames, s.Mount.Name)
 	}
 	slices.Sort(perStoreNames)
 	// 変異候補: configured S3 置き場にも StoreWorkerConfig を作ると、下の key assertion に s3-a/s3-b が加わって失敗する。
@@ -321,10 +319,10 @@ FROM media_assets a WHERE a.id = $1`, assetID, copy.name, copy.relPath); err != 
 }
 
 // TestWorkerWithoutMountsRefusesStorelessJobs は、置き場を 1 つもマウントしていないワーカー
-// （--stores 無し相当で PerStore が空）に、置き場の無い旧ジョブが来たとき、空の MediaDir で
+// （--stores 無し相当で StoreWorkers が空）に、置き場の無い旧ジョブが来たとき、空の root で
 // 実行されず置き場の不一致として失敗し、メトリクスが増えることを確かめる。
 func TestWorkerWithoutMountsRefusesStorelessJobs(t *testing.T) {
-	registry := worker.NewWorkers(&worker.RegistrationConfig{StoreWorkers: map[string]*worker.StoreWorkerConfig{}})
+	registry := worker.NewWorkers(&worker.RegistrationConfig{StoreWorkers: []*worker.StoreWorkerConfig{}})
 	before := promtestutil.ToFloat64(metrics.StoreRouteMismatches.WithLabelValues("delete_reconcile", ""))
 
 	if err := registry.Work(context.Background(), jobs.DeleteReconcileArgs{}); err == nil {

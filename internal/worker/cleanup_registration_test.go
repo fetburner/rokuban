@@ -127,9 +127,8 @@ func TestRegistrationPassesCleanupConfigAndSeparateTransferOverlapToDeleteWorker
 	breakers := &cleanupRegistrationBreakers{}
 	registry := NewWorkers(&RegistrationConfig{
 		Breakers: breakers, Cleanup: cleanup, TransferOverlap: overlap,
-		Mounts: mustTestMountSet(t, mount),
-		StoreWorkers: map[string]*StoreWorkerConfig{
-			mount.Name: {
+		StoreWorkers: []*StoreWorkerConfig{
+			{
 				Mount: mount, StorageObservation: storage,
 				DeleteReconcile: store.DeleteReconcileStores{MediaDelete: mediaDelete},
 			},

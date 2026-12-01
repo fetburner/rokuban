@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -118,8 +119,7 @@ func TestGeneratedMediaPublishesToFilesystem(t *testing.T) {
 			registry := worker.NewWorkers(&worker.RegistrationConfig{
 				Encode: cfg.Encode, ScratchDir: cfg.Storage.ScratchDir,
 				StorageObjects: objects, DerivedObjectStoreName: cfg.Storage.Derived,
-				Mounts:       mustTestMountSet(t, []string{dbtest.StoreName}, map[string]string{dbtest.StoreName: root}),
-				StoreWorkers: map[string]*worker.StoreWorkerConfig{dbtest.StoreName: scoped},
+				StoreWorkers: []*worker.StoreWorkerConfig{scoped},
 			})
 			for _, args := range []jobq.Args{
 				jobs.EncodeJobArgs{RecordingID: 42, Profile: "web", Store: dbtest.StoreName},
@@ -170,8 +170,7 @@ func TestStoreScopedDepsAllowsAnUnmountedDerivedFilesystemTarget(t *testing.T) {
 	}
 	// Registration remains valid when this process does not subscribe to generation jobs.
 	_ = worker.NewWorkers(&worker.RegistrationConfig{
-		Mounts:       mustTestMountSet(t, []string{dbtest.StoreName}, map[string]string{dbtest.StoreName: root}),
-		StoreWorkers: map[string]*worker.StoreWorkerConfig{dbtest.StoreName: scoped},
+		StoreWorkers: []*worker.StoreWorkerConfig{scoped},
 	})
 }
 
@@ -192,7 +191,14 @@ func TestSeekTilesTargetKeepsInputAndOutputDatabaseScopesSeparate(t *testing.T) 
 	})
 	deps, _, err := newWorkerDeps(ctx, cfg, policy, nil, mounts, []string{"thumbnail"}, &dbHandle{pg: pool}, nil, false)
 	testutil.RequireNoError(t, err, "building worker dependencies")
-	sourceScoped := deps.StoreWorkers[dbtest.StoreName]
+	names := make([]string, 0, len(deps.StoreWorkers))
+	for _, s := range deps.StoreWorkers {
+		names = append(names, s.Mount.Name)
+	}
+	if want := []string{dbtest.StoreName, "archive"}; !slices.Equal(names, want) {
+		t.Fatalf("store workers = %v, want --stores order %v", names, want)
+	}
+	sourceScoped := deps.StoreWorkers[0]
 	if sourceScoped == nil || sourceScoped.DerivedPublish == nil {
 		t.Fatal("source worker has no derived publish target")
 	}

@@ -230,17 +230,3 @@ func probeIngestStorageAtStartup(roles, queues []string, roots map[string]string
 	}
 	return true, nil
 }
-
-// resolveServerMounts は server 起動時の MountSet 解決と、ingest を購読する worker の
-// startup probe をまとめる。probe の対象 root は MountSet からのみ導出する。
-func resolveServerMounts(cmd *cobra.Command, cfg *config.Config, roles, queues []string, once bool) (storemarker.MountSet, bool, error) {
-	mounts, err := resolveMountedStores(cmd, cfg, roles, queues, once)
-	if err != nil {
-		return storemarker.MountSet{}, false, err
-	}
-	probed, err := probeIngestStorageAtStartup(roles, queues, mounts.Roots())
-	if err != nil {
-		return storemarker.MountSet{}, false, err
-	}
-	return mounts, probed, nil
-}
