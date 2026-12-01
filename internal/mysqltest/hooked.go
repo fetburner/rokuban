@@ -116,7 +116,7 @@ func (c *hookConnector) Driver() driver.Driver {
 
 // hookConn は内側の接続の optional interface を転送する。
 // 内側が実装しない interface には、ErrSkip（database/sql の既定の経路へ落とす）か既定の値で応答する。
-// go-sql-driver v1.10.1 の mysqlConn は、ここで転送する interface をすべて実装しており、既定の応答は通らない。
+// go-sql-driver v1.11.0 の mysqlConn は、ここで転送する interface をすべて実装しており、既定の応答は通らない。
 type hookConn struct {
 	inner driver.Conn
 	hook  *selectHook
@@ -268,11 +268,33 @@ func (s *hookStmt) CheckNamedValue(nv *driver.NamedValue) error {
 }
 
 // wrapRows は SELECT の結果を、閉じた後に hook へ知らせる rows で包む。SELECT 以外は包まない。
+//
+// 内側が driver.RowsColumnScanner を実装するとき、database/sql は Next を呼ばず NextRow と ScanColumn を
+// 使う（Go 1.27 の driver の契約）。そこで hookColumnRows は両方を内側へ転送する。転送しないと、
+// SELECT が旧来の Next の経路を通り、本番の変換経路を検査しなくなる。
 func wrapRows(rows driver.Rows, query string, hook *selectHook) driver.Rows {
 	if !isSelect(query) {
 		return rows
 	}
+	if sc, ok := rows.(driver.RowsColumnScanner); ok {
+		return &hookColumnRows{hookRows: hookRows{inner: rows, hook: hook}, scanner: sc}
+	}
 	return &hookRows{inner: rows, hook: hook}
+}
+
+// hookColumnRows は driver.RowsColumnScanner を実装する内側の結果を包む。
+// NextRow と ScanColumn は内側へ転送し、Close は hookRows と同じく hook へ知らせる。
+type hookColumnRows struct {
+	hookRows
+	scanner driver.RowsColumnScanner
+}
+
+func (r *hookColumnRows) NextRow() error {
+	return r.scanner.NextRow()
+}
+
+func (r *hookColumnRows) ScanColumn(scanCtx driver.ScanContext, index int, dest any) error {
+	return r.scanner.ScanColumn(scanCtx, index, dest)
 }
 
 // hookRows は内側の結果を読み、Close の後に最初の SELECT として hook へ知らせる。
