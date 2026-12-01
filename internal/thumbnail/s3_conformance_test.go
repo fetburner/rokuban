@@ -20,6 +20,7 @@ import (
 	"github.com/fetburner/rokuban/internal/objstore/s3store"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -80,9 +81,9 @@ func TestS3ThumbnailReselectionReadsEncodedInputFromS3(t *testing.T) {
 	local := testFSObjectStore(mediaDir)
 	verifiedRemoteInput := false
 	worker := &ThumbnailWorker{
-		Media: media, Objects: local, ObjectPublisher: media, MediaDir: mediaDir,
-		InputObjects:   map[string]objstore.Store{objectStoreName: objects, dbtest.StoreName: local},
-		MediaStoreName: dbtest.StoreName, ScratchDir: t.TempDir(),
+		Media:        media,
+		InputObjects: map[string]objstore.Store{objectStoreName: objects, dbtest.StoreName: local},
+		ScratchDir:   t.TempDir(),
 		runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 			if containsArg(args, "format=duration") {
 				t.Fatal("chapter-aware reselection must not probe duration")
@@ -102,6 +103,8 @@ func TestS3ThumbnailReselectionReadsEncodedInputFromS3(t *testing.T) {
 			testutil.RequireNoError(t, os.WriteFile(args[len(args)-1], tinyJPEG, 0o600), "writing generated thumbnail")
 			return nil, nil
 		},
+		Mount:         storemarker.MountedStore{Name: dbtest.StoreName, Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(local, media),
 	}
 	testutil.RequireNoError(t, worker.Work(ctx, jobs.ThumbnailJobArgs{RecordingID: recordingID}), "reselecting thumbnail from S3 encoded input")
 	if !verifiedRemoteInput {

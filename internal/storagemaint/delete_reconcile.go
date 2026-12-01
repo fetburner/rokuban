@@ -70,37 +70,32 @@ const (
 // 拾い直すので、途中失敗しても残骸は蓄積しない。
 //
 // mirakc の basedir には一切触れない（不変条件。ここで扱うのは Rokuban 自身の
-// MediaDir 配下のファイルのみ）。
+// Mount.Root 配下のファイルのみ）。
 //
 // DeleteReconcileArgs は mirakc site を持たない。物理処理と削除ブレーカーは
-// worker が担当する FS 置き場に従属するため、MediaStoreName をブレーカーの
+// worker が担当する FS 置き場に従属するため、Mount.Name をブレーカーの
 // 範囲（`scope` 列）に使う。`DeleteReconcileArgs.QueueStore` と `OriginalQueue` により、
 // ジョブは置き場ごとの `original_{store}` キューで動く（`TestJobArgsSpecAndPhysicalQueue`）。
 type DeleteReconcileWorker struct {
 	store.DeleteReconcileStores
 	// Storage は孤児・実体無しの監査の永続化契約。nil は監査を呼ばない部分テストでのみ許容する。
-	Storage        store.StorageObservation
-	Breakers       store.Breakers
-	MediaDir       string
-	MediaStoreName string
+	Storage  store.StorageObservation
+	Breakers store.Breakers
+	Mount    storemarker.MountedStore
 
 	// 派生物の置き場が original と別スコープのときに設定する（object_delete.go）。DerivedObjectStoreName は
-	// 削除ブレーカーの範囲にも使い、FS の置き場（MediaStoreName）の件数とは合算しない。
+	// 削除ブレーカーの範囲にも使い、FS の置き場（Mount.Name）の件数とは合算しない。
 	DerivedObjects         objstore.Store
 	DerivedObjectStoreName string
-	// FilesystemDerivedPublisher は MediaStoreName に生成物を公開する構成を示す。
+	// FilesystemDerivedPublisher は Mount.Name に生成物を公開する構成を示す。
 	FilesystemDerivedPublisher bool
 	// StorageObjects は置き場の名前ごとの objstore.Store。派生物のコピーは、そのコピーの置き場の
 	// Store で消す・確かめる。派生物の置き場を S3 に切り替えた後も、FS の置き場に残る旧いコピーは
 	// その FS の置き場の Store を通る。
 	StorageObjects map[string]objstore.Store
 
-	TrashRetention    time.Duration
-	TransferOverlap   time.Duration
-	OrphanMTimeGrace  time.Duration
-	OrphanAge         time.Duration
-	MaxDeletesPerPass int
-	MissingAssetAge   time.Duration
+	Cleanup         config.CleanupConfig
+	TransferOverlap time.Duration
 
 	// Webhook は録画ライフサイクル通知用クライアント（M3-11）。nil 可。
 	Webhook *webhook.Client
@@ -143,8 +138,8 @@ type deleteSettings struct {
 // settings は未設定（0 以下）の値を既定値に解決する。
 func (w *DeleteReconcileWorker) settings() deleteSettings {
 	s := deleteSettings{
-		trashRetention: w.TrashRetention, orphanMTimeGrace: w.OrphanMTimeGrace, orphanAge: w.OrphanAge,
-		maxPerPass: w.MaxDeletesPerPass, missingAssetAge: w.MissingAssetAge, transferOverlap: w.TransferOverlap,
+		trashRetention: w.Cleanup.TrashRetention, orphanMTimeGrace: w.Cleanup.OrphanMTimeGrace, orphanAge: w.Cleanup.OrphanAge,
+		maxPerPass: w.Cleanup.MaxDeletesPerPass, missingAssetAge: w.Cleanup.MissingAssetAge, transferOverlap: w.TransferOverlap,
 	}
 	if s.trashRetention <= 0 {
 		s.trashRetention = defaultTrashRetention
@@ -181,11 +176,11 @@ type placementArm struct {
 
 // workFilesystem は FS の置き場の削除 reconcile を 1 パス実行する。
 func (w *DeleteReconcileWorker) workFilesystem(ctx context.Context, cfg deleteSettings) error {
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "starting delete reconcile"); err != nil {
+	if err := w.Mount.RequireMarker("starting delete reconcile"); err != nil {
 		return err
 	}
 	// この worker が担当する置き場をブレーカーの scope に使う。
-	scope := w.MediaStoreName
+	scope := w.Mount.Name
 	trashRetention, orphanMTimeGrace, orphanAge := cfg.trashRetention, cfg.orphanMTimeGrace, cfg.orphanAge
 	maxPerPass, missingAssetAge, transferOverlap := cfg.maxPerPass, cfg.missingAssetAge, cfg.transferOverlap
 	tripped, err := w.observeDeleteReconcile(ctx, w.Breakers, scope)
@@ -239,8 +234,8 @@ func (w *DeleteReconcileWorker) workFilesystem(ctx context.Context, cfg deleteSe
 	if err != nil {
 		return err
 	}
-	if w.FilesystemDerivedPublisher || (w.DerivedObjectStoreName != "" && w.DerivedObjectStoreName == w.MediaStoreName) {
-		if w.StorageObjects[w.MediaStoreName] == nil || w.MediaPendingReclaim == nil {
+	if w.FilesystemDerivedPublisher || (w.DerivedObjectStoreName != "" && w.DerivedObjectStoreName == w.Mount.Name) {
+		if w.StorageObjects[w.Mount.Name] == nil || w.MediaPendingReclaim == nil {
 			return errors.New("shared filesystem derived-object store and pending-copy reclaimer are required")
 		}
 		candidates.pendingBefore = time.Now().Add(-orphanAge)
@@ -269,7 +264,7 @@ func (w *DeleteReconcileWorker) workFilesystem(ctx context.Context, cfg deleteSe
 		return err
 	}
 	if stop {
-		return w.markDeleteReconcile(ctx, w.MediaStoreName)
+		return w.markDeleteReconcile(ctx, w.Mount.Name)
 	}
 	w.deleteCandidates(ctx, candidates, orphanMTimeGrace)
 
@@ -284,7 +279,7 @@ func (w *DeleteReconcileWorker) workFilesystem(ctx context.Context, cfg deleteSe
 	}
 	purgedRecordings = purged
 
-	return w.markDeleteReconcile(ctx, w.MediaStoreName)
+	return w.markDeleteReconcile(ctx, w.Mount.Name)
 }
 
 // afterDeleteCandidatesCollected は候補収集の後・ブレーカー判定と削除の前に置くテスト用の同期点。

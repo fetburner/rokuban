@@ -21,7 +21,7 @@ func (stubPruner) PruneNotifications(context.Context) (int64, error) { return 0,
 // その場合 client は組めて Start だけがエラーになると定めている（go doc で確認）。
 func TestBindAllCoversEveryWorkerKind(t *testing.T) {
 	t.Parallel()
-	for name, deps := range map[string]*worker.Deps{
+	for name, deps := range map[string]*worker.RegistrationConfig{
 		"without notification pruner": {},
 		"with notification pruner":    {NotificationPruner: stubPruner{}},
 	} {

@@ -58,7 +58,7 @@ func TestMultiSiteWorker_OnlyDequeuesOwnSiteQueues(t *testing.T) {
 	fake := mirakctest.New(t)
 
 	// このプロセスは tokyo に束縛されている。
-	workers := worker.NewWorkers(&worker.Deps{
+	workers := worker.NewWorkers(&worker.RegistrationConfig{
 		MirakcClients: map[string]*mirakc.Client{
 			"tokyo": mirakc.NewClient(fake.URL(), nil),
 		},

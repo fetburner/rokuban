@@ -27,7 +27,6 @@ import (
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/mediapublish"
 	"github.com/fetburner/rokuban/internal/metrics"
-	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/webhook"
@@ -95,7 +94,7 @@ type Stores struct {
 // # site 照合ガード（issue #139）は不要と判断
 //
 // EncodeJobArgs は site を持たない。エンコードは
-// 原本 media_asset（mediapath.Resolve でこの worker の MediaDir 配下に解決する）を読み、
+// 原本 media_asset（mediapath.Resolve でこの worker の Mount.Root 配下に解決する）を読み、
 // 派生物は object store に公開するだけで mirakc には一切触れない（不変条件 4「ffmpeg/ffprobe の exec は
 // worker / cmdetect / encode / streamer パッケージと共用の実行補助のみ」であって mirakc 呼び出しではない）。
 // 録画資産は全 site で共有される（docs/storage.md）ため、
@@ -107,14 +106,12 @@ type EncodeWorker struct {
 	// Media はエンコード計画と原本の読み取り契約。nil は該当経路を呼ばない部分テストでのみ許容する。
 	Media     store.EncodeWorkerMedia
 	Publisher store.MediaPublish
-	// Objects は派生物の置き場。実装差は objstore に閉じ、公開は ObjectPublisher の pending → active で行う。
-	Objects         objstore.Store
-	ObjectPublisher store.DerivedMediaPublisher
-	MediaDir        string
-	MediaStoreName  string
-	ScratchDir      string
-	FFmpeg          string
-	FFprobe         string
+	// DerivedTarget は派生物の公開先。実装差は objstore に閉じ、公開は mediapublish の pending → active で行う。
+	DerivedTarget *mediapublish.DerivedPublishTarget
+	Mount         storemarker.MountedStore
+	ScratchDir    string
+	FFmpeg        string
+	FFprobe       string
 	// Profiles は名前解決用。config.EncodeConfig.Profile を使う。
 	Profiles config.EncodeConfig
 
@@ -145,7 +142,7 @@ const encodeMinTimeout = time.Hour
 // jobq.ErrDiscard を返して、adapter に再配信不要と伝える。
 // POST /api/recordings/{id}/encode-profiles と cut 版の /reencode は failed 行を消して予算を戻す。
 func (w *EncodeWorker) Work(ctx context.Context, args jobs.EncodeJobArgs) error {
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "starting encode"); err != nil {
+	if err := w.Mount.RequireMarker("starting encode"); err != nil {
 		return err
 	}
 	start, err := w.beginEncodeAttempt(ctx, args.RecordingID, args.Profile)
@@ -237,22 +234,25 @@ func (w *EncodeWorker) runEncode(ctx context.Context, args jobs.EncodeJobArgs, a
 		return fmt.Errorf("building encoded rel_path: %w", err)
 	}
 	profileName := profile.Name
-	if w.ObjectPublisher == nil {
+	if w.DerivedTarget == nil {
+		return errors.New("derived publish target is required")
+	}
+	if w.DerivedTarget.Publisher() == nil {
 		return errors.New("derived media publisher is required")
 	}
-	if w.Objects == nil {
+	if w.DerivedTarget.Objects() == nil {
 		return errors.New("derived object store is required")
 	}
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "checking encoded object key"); err != nil {
+	if err := w.Mount.RequireMarker("checking encoded object key"); err != nil {
 		return err
 	}
-	if err := mediapublish.RequireGeneratedObjectKeyAvailable(ctx, w.Objects, relPath); err != nil {
+	if err := mediapublish.RequireGeneratedObjectKeyAvailable(ctx, w.DerivedTarget.Objects(), relPath); err != nil {
 		return err
 	}
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "reserving encoded object copy"); err != nil {
+	if err := w.Mount.RequireMarker("reserving encoded object copy"); err != nil {
 		return err
 	}
-	if err := w.ObjectPublisher.PreparePendingMediaAssetCopy(ctx, store.PendingMediaAssetCopy{
+	if err := w.DerivedTarget.Publisher().PreparePendingMediaAssetCopy(ctx, store.PendingMediaAssetCopy{
 		RecordingID: args.RecordingID, Kind: store.AssetKindEncoded, Profile: &profileName,
 		RelPath: relPath, DerivedGeneration: generation, ReserveNewGeneration: true,
 	}); err != nil {
@@ -559,7 +559,7 @@ func (w *EncodeWorker) prepareEncodeInput(ctx context.Context, args jobs.EncodeJ
 	if err != nil {
 		return config.EncodeProfile{}, "", "", 0, err
 	}
-	inputPath, err := mediapath.Resolve(w.MediaDir, orig.RelPath)
+	inputPath, err := mediapath.Resolve(w.Mount.Root, orig.RelPath)
 	if err != nil {
 		return config.EncodeProfile{}, "", "", 0, fmt.Errorf("resolving original path: %w", err)
 	}
@@ -750,7 +750,7 @@ type encodePublishInput struct {
 // pending を active にする。ファイルシステム固有の staging、rename、親 directory
 // fsync、上書き防止は fsstore.Put が担う。
 func (w *EncodeWorker) publishEncoded(ctx context.Context, in encodePublishInput) (size int64, published bool, err error) {
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "publishing encoded object"); err != nil {
+	if err := w.Mount.RequireMarker("publishing encoded object"); err != nil {
 		return 0, false, err
 	}
 	return w.publishEncodedObject(ctx, in)
@@ -792,13 +792,13 @@ func (w *EncodeWorker) publishEncodedObject(ctx context.Context, in encodePublis
 		companions = append(companions, mediapublish.ObjectCompanion{Key: subtitleKey, Path: in.subtitleOut, ContentType: mediapublish.ObjectContentType(subtitleKey)})
 	}
 	size, published, err = mediapublish.PublishGeneratedObject(
-		ctx, w.Objects, w.ObjectPublisher, pending, in.scratchOut, mediapublish.ObjectContentType(in.relPath),
+		ctx, w.DerivedTarget, pending, in.scratchOut, mediapublish.ObjectContentType(in.relPath),
 		in.pendingObjectPrepared,
 		func(operation string) error {
 			if operation == mediapublish.GuardOperationPutObject {
 				beforeEncodeObjectPut(in.scratchOut)
 			}
-			return storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, operation)
+			return w.Mount.RequireMarker(operation)
 		},
 		func(size int64, sum [sha256.Size]byte) (bool, error) {
 			input.SizeBytes = size
@@ -806,7 +806,7 @@ func (w *EncodeWorker) publishEncodedObject(ctx context.Context, in encodePublis
 			if err := beforeEncodeObjectActivation(in.scratchOut); err != nil {
 				return false, fmt.Errorf("preparing encoded object publication: %w", err)
 			}
-			return w.ObjectPublisher.PublishEncoded(ctx, input, func() error {
+			return w.DerivedTarget.Publisher().PublishEncoded(ctx, input, func() error {
 				return beforeEncodeCommit(in.scratchOut)
 			})
 		}, companions...,

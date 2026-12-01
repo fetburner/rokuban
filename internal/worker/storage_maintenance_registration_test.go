@@ -62,16 +62,15 @@ func TestNewWorkersRegistersStorageMaintenanceJobs(t *testing.T) {
 	}
 	fingerprint, err := policy.PolicyFingerprint()
 	testutil.RequireNoError(t, err, "fingerprinting storage policy")
-	registry := NewWorkers(&Deps{
+	registry := NewWorkers(&RegistrationConfig{
 		Enqueuer:                &jobqfaketest.RecordingEnqueuer{},
 		Breakers:                deleteRouteBreakers{errs: map[string]error{"tokyo": tokyoErr, "nagoya": nagoyaErr}},
 		UnscopedStorageTransfer: transferRegistrationStore{reconcileErr: reconcileErr, transferErr: transferErr},
 		StorageTransferPolicy:   policy,
-		StorageRoots:            map[string]string{"tokyo": tokyoRoot, "nagoya": nagoyaRoot},
-		PerStore: map[string]*StoreDeps{
-			"tokyo":   {MediaDir: tokyoRoot, MediaStoreName: "tokyo"},
-			"nagoya":  {MediaDir: nagoyaRoot, MediaStoreName: "nagoya"},
-			"swapped": {MediaDir: tokyoRoot, MediaStoreName: "swapped"},
+		StoreWorkers: []*StoreWorkerConfig{
+			{Mount: testMountedStore("tokyo", tokyoRoot)},
+			{Mount: testMountedStore("nagoya", nagoyaRoot)},
+			{Mount: testMountedStore("swapped", tokyoRoot)},
 		},
 	})
 

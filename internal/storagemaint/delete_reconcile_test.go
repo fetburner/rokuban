@@ -38,6 +38,7 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 	"github.com/fetburner/rokuban/internal/webhook"
 )
@@ -246,7 +247,7 @@ func buildDeleteReconcileWorker(t *testing.T, pool *pgxpool.Pool, mediaDir strin
 	w := &DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pgstoretest.Media(pool), RecordingPurge: pgstoretest.Recordings(pool)}, Storage: pgstoretest.Media(pool),
 		Breakers: pgstoretest.Breakers(pool),
-		MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "", mediaDir),
+		Mount:    storemarker.MountedStore{Name: "", Root: mediaDir}, StorageObjects: testStorageObjects(t, "", mediaDir),
 		DerivedObjects: testFilesystemObjectStore(t, mediaDir),
 	}
 	for _, opt := range opts {
@@ -274,7 +275,7 @@ func TestDeleteReconcileWorker_TrashPastRetention_Deletes(t *testing.T) {
 	testutil.MustExec(t, pool, "marking recording deleted", "UPDATE recordings SET deleted_at = $1 WHERE id = $2", past, recordingID)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -343,7 +344,7 @@ func TestDeleteReconcileWorker_OldGenerationWaitsForOverlapAndRetries(t *testing
 		w.Storage = media
 		w.StorageObjects = testStorageObjects(t, dbtest.StoreName, mediaDir)
 		w.TransferOverlap = time.Hour
-		w.MediaStoreName = dbtest.StoreName
+		w.Mount.Name = dbtest.StoreName
 	})
 	previousHook := beforeMediaAssetUnlink
 	beforeMediaAssetUnlink = func(relPath string) {
@@ -427,7 +428,7 @@ func TestDeleteReconcileWorker_TrashPastRetention_EncodedDeletedDespiteSidecarTr
 			testutil.MustExec(t, pool, "marking recording deleted", "UPDATE recordings SET deleted_at = $1 WHERE id = $2", past, recordingID)
 
 			w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-				w.TrashRetention = 30 * 24 * time.Hour
+				w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 			})
 			testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -458,7 +459,7 @@ func TestDeleteReconcileWorker_TrashWithinRetention_NotDeleted(t *testing.T) {
 	testutil.MustExec(t, pool, "marking recording deleted", "UPDATE recordings SET deleted_at = $1 WHERE id = $2", recent, recordingID)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -550,7 +551,7 @@ func TestDeleteReconcileWorker_TrashPurge_FiresRecordingDeletedWebhookOnce(t *te
 
 	rec, client := newWebhookRecorder(t)
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 		w.Webhook = client
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
@@ -600,7 +601,7 @@ func TestDeleteReconcileWorker_TrashPurgeWithoutOriginal_FiresRecordingDeletedWe
 
 	rec, client := newWebhookRecorder(t)
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 		w.Webhook = client
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
@@ -672,7 +673,7 @@ func TestDeleteReconcileWorker_RestoredWhileDeleting_RevertsInsteadOfDeleting(t 
 
 	rec, client := newWebhookRecorder(t)
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 		w.Webhook = client
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
@@ -716,7 +717,7 @@ func TestDeleteReconcileWorker_UnqualifiedDerivedCopyAfterStoreSwitchChecksFiles
 	worker := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
 		w.MediaDelete = mediaDelete
 		w.StorageObjects = testStorageObjects(t, dbtest.StoreName, mediaDir)
-		w.MediaStoreName = dbtest.StoreName
+		w.Mount.Name = dbtest.StoreName
 		w.DerivedObjects = testFilesystemObjectStore(t, t.TempDir())
 		w.DerivedObjectStoreName = objectStoreName
 	})
@@ -756,7 +757,7 @@ func TestDeleteReconcileWorker_UnlinkedButUncommittedThenRestored_FinalizesAsDel
 	requireRecordingOutOfTrash(t, pool, recordingID)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -789,8 +790,8 @@ func TestDeleteReconcileWorker_TrashPurge_FiresOnlyAfterLastAsset(t *testing.T) 
 		w.StorageObjects = map[string]objstore.Store{dbtest.StoreName: failing}
 		w.DerivedObjects = failing
 		w.DerivedObjectStoreName = dbtest.StoreName
-		w.MediaStoreName = dbtest.StoreName
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Mount.Name = dbtest.StoreName
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 		w.Webhook = client
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
@@ -854,7 +855,7 @@ func TestDeleteReconcileWorker_HangingWebhook_StillDeletes(t *testing.T) {
 	defer srv.Close()
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 		w.Webhook = webhook.New(config.WebhookConfig{URL: srv.URL, Timeout: 50 * time.Millisecond})
 	})
 	if err := jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}); err != nil {
@@ -1214,7 +1215,7 @@ func TestDeleteReconcileWorker_MixedSitePrefixTree_NoFalseOrphans(t *testing.T) 
 	}
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -1269,7 +1270,7 @@ func TestDeleteReconcileWorker_SymlinkMediaDir_ObservesFilesAndDoesNotReportMiss
 	testutil.RequireNoError(t, os.Chtimes(orphanPath, old, old), "making orphan mtime old")
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -1313,7 +1314,7 @@ func TestDeleteReconcileWorker_SymlinkMediaDir_SkipsCatalog(t *testing.T) {
 	testutil.RequireNoError(t, os.Chtimes(catalogPath, old, old), "making catalog mtime old")
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -1414,7 +1415,7 @@ func TestDeleteReconcileWorker_WalksMediaDirOncePerPass(t *testing.T) {
 	t.Cleanup(func() { beforeWalkMediaFiles = originalHook })
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = time.Hour
+		w.Cleanup.OrphanMTimeGrace = time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 	if walks != 1 {
@@ -1457,7 +1458,7 @@ func TestDeleteReconcileWorker_Orphan_EncodedSidecar_NotRegistered(t *testing.T)
 	testutil.RequireNoError(t, os.Chtimes(subtitlePath, old, old), "chtimes")
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -1482,7 +1483,7 @@ func TestDeleteReconcileWorker_Orphan_RecentMTime_NotRegistered(t *testing.T) {
 	testutil.RequireNoError(t, os.WriteFile(orphanPath, []byte("orphan"), 0o644), "writing orphan file")
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -1516,8 +1517,8 @@ func TestDeleteReconcileWorker_Orphan_AgedTempLinkedToCanonicalLeavesCanonical(t
 	testutil.RequireNoError(t, os.Chtimes(canonicalPath, old, old), "Chtimes")
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
-		w.OrphanAge = 14 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanAge = 14 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "first Work() error")
 	testutil.MustExec(t, pool, "aging ingest temp orphan row", "UPDATE orphan_files SET first_seen = $2 WHERE rel_path = $1", tempRel, time.Now().Add(-20*24*time.Hour))
@@ -1546,8 +1547,8 @@ func TestDeleteReconcileWorker_Orphan_IngestTempIsAgedAndDeleted(t *testing.T) {
 	testutil.RequireNoError(t, os.Chtimes(tempPath, old, old), "making ingest temp old")
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
-		w.OrphanAge = 14 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanAge = 14 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "first Work() error")
 	if !fileExists(tempPath) {
@@ -1621,7 +1622,7 @@ func TestDeleteReconcileWorker_KeepsVisibleIngestWriterAndDeletesSupersededGener
 	testutil.RequireNoError(t, writeProgress(0), "starting new writer progress")
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
 		w.Storage = media
-		w.MediaStoreName = "local"
+		w.Mount.Name = "local"
 	})
 	w.deleteOrphanFile(oldRelPath, 24*time.Hour)
 	w.deleteOrphanFile(newRelPath, 24*time.Hour)
@@ -1909,9 +1910,9 @@ func TestDeleteReconcileWorker_Orphan_AgedCanonical_IsReportedAndRetained(t *tes
 	}
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.MaxDeletesPerPass = 1
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
-		w.OrphanAge = 14 * 24 * time.Hour
+		w.Cleanup.MaxDeletesPerPass = 1
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanAge = 14 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -1965,8 +1966,8 @@ func TestDeleteReconcileWorker_Orphan_ReportLogBudgetCapsWarnLines(t *testing.T)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
 	t.Cleanup(func() { slog.SetDefault(prevLogger) })
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
-		w.OrphanAge = 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanAge = 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2008,8 +2009,8 @@ func TestDeleteReconcileWorker_StagingOrphansAreDeleted(t *testing.T) {
 	}
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
-		w.OrphanAge = 14 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanAge = 14 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, jobs.DeleteReconcileArgs{}), "Work()")
 	for _, relPath := range paths {
@@ -2068,8 +2069,8 @@ func TestDeleteReconcileWorker_AgedCanonicalOrphanCanBeRescued(t *testing.T) {
 	testutil.RequireNoError(t, os.Chtimes(fullPath, old, old), "Chtimes")
 	testutil.MustExec(t, pool, "executing INSERT INTO orphan_files", "INSERT INTO orphan_files (store, rel_path, first_seen) VALUES ('test-store', $1, $2)", relPath, old)
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
-		w.OrphanAge = 14 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanAge = 14 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, jobs.DeleteReconcileArgs{}), "Work() before rescue")
 	if _, err := inplace.Register(ctx, pgstoretest.Media(pool), mediaDir, inplace.Input{
@@ -2116,8 +2117,8 @@ func TestDeleteReconcileWorker_UncommittedAssetInsertDoesNotLoseCanonicalFile(t 
 	})
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.OrphanMTimeGrace = 7 * 24 * time.Hour
-		w.OrphanAge = 14 * 24 * time.Hour
+		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
+		w.Cleanup.OrphanAge = 14 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, jobs.DeleteReconcileArgs{}), "Work() while asset insert is uncommitted")
 	testutil.RequireNoError(t, tx.Commit(ctx), "committing media_asset")
@@ -2178,8 +2179,8 @@ func TestDeleteReconcileWorker_CircuitBreaker_TripsOnExcess(t *testing.T) {
 	}
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
-		w.MaxDeletesPerPass = 2 // 候補は 3 件 > 2 なので発動するはず
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.MaxDeletesPerPass = 2 // 候補は 3 件 > 2 なので発動するはず
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2227,7 +2228,7 @@ func TestDeleteReconcileWorker_ResumesStuckDeletingRow(t *testing.T) {
 	testutil.RequireNoError(t, breaker.Trip(context.Background(), pgstoretest.Breakers(pool), "", breaker.DeleteReconcile, 0, breaker.Sample{Total: 1}), "tripping breaker")
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.TrashRetention = 30 * 24 * time.Hour
+		w.Cleanup.TrashRetention = 30 * 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2316,8 +2317,8 @@ func TestDeleteReconcileWorker_MissingAsset_WithinAge_RecordedButNotReported(t *
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
 		w.StorageObjects = testStorageObjects(t, dbtest.StoreName, mediaDir)
-		w.MissingAssetAge = 24 * time.Hour
-		w.MediaStoreName = dbtest.StoreName
+		w.Cleanup.MissingAssetAge = 24 * time.Hour
+		w.Mount.Name = dbtest.StoreName
 	})
 	testutil.RequireNoError(t, mediapath.WriteStoreMarker(mediaDir, dbtest.StoreName), "writing media store marker")
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
@@ -2352,7 +2353,7 @@ func TestDeleteReconcileWorker_MissingAssetAfterDerivedStoreSwitchChecksFilesyst
 	}), "walking media dir")
 	worker := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
 		w.StorageObjects = testStorageObjects(t, dbtest.StoreName, mediaDir)
-		w.MediaStoreName = dbtest.StoreName
+		w.Mount.Name = dbtest.StoreName
 		w.DerivedObjects = testFilesystemObjectStore(t, t.TempDir())
 		w.DerivedObjectStoreName = objectStoreName
 	})
@@ -2390,7 +2391,7 @@ func TestDeleteReconcileWorker_MissingAsset_AgedOut_ReportedWithoutDeleting(t *t
 	before := promtestutil.ToFloat64(metrics.MissingAssetScanSuspectedStorageFailure)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.MissingAssetAge = 24 * time.Hour
+		w.Cleanup.MissingAssetAge = 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2436,7 +2437,7 @@ func TestDeleteReconcileWorker_MissingAsset_ConfiguredAge_ShorterThanDefault_Rep
 	t.Cleanup(metrics.MediaAssetsMissing.Reset)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.MissingAssetAge = 1 * time.Hour
+		w.Cleanup.MissingAssetAge = 1 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2479,7 +2480,7 @@ func TestDeleteReconcileWorker_MissingAsset_FileReappears_ClearsCandidate(t *tes
 	t.Cleanup(metrics.MediaAssetsMissing.Reset)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.MissingAssetAge = 24 * time.Hour
+		w.Cleanup.MissingAssetAge = 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() (pass 1) error")
 	if got := promtestutil.ToFloat64(metrics.MediaAssetsMissing.WithLabelValues("original")); got != 1 {
@@ -2620,7 +2621,7 @@ func TestDeleteReconcileWorker_MissingAsset_SuspectedMountFailure_FreezesGauge(t
 	suspectedBefore := promtestutil.ToFloat64(metrics.MissingAssetScanSuspectedStorageFailure)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.MissingAssetAge = 24 * time.Hour
+		w.Cleanup.MissingAssetAge = 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2671,8 +2672,8 @@ func TestDeleteReconcileWorker_MissingAsset_ReportLogBudget_CapsWarnLines(t *tes
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
 		w.StorageObjects = testStorageObjects(t, dbtest.StoreName, mediaDir)
-		w.MissingAssetAge = 24 * time.Hour
-		w.MediaStoreName = dbtest.StoreName
+		w.Cleanup.MissingAssetAge = 24 * time.Hour
+		w.Mount.Name = dbtest.StoreName
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2720,7 +2721,7 @@ func TestDeleteReconcileWorker_MissingAsset_AssetNoLongerActive_NotReported(t *t
 	t.Cleanup(metrics.MediaAssetsMissing.Reset)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.MissingAssetAge = 24 * time.Hour
+		w.Cleanup.MissingAssetAge = 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2764,7 +2765,7 @@ func TestDeleteReconcileWorker_MissingAsset_StaleCandidate_CollectedWhenActiveEx
 	t.Cleanup(metrics.MediaAssetsMissing.Reset)
 
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.MissingAssetAge = 24 * time.Hour
+		w.Cleanup.MissingAssetAge = 24 * time.Hour
 	})
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
 
@@ -2864,7 +2865,7 @@ func TestDeleteReconcileWorker_RemovesOldGenerationLeftByPublishThumbnail(t *tes
 		w.Storage = media
 		w.StorageObjects = testStorageObjects(t, dbtest.StoreName, mediaDir)
 		w.TransferOverlap = time.Hour
-		w.MediaStoreName = dbtest.StoreName
+		w.Mount.Name = dbtest.StoreName
 	})
 
 	// 作り直した直後は overlap の内側なので、旧世代のファイルを消さない。
@@ -2907,7 +2908,7 @@ func TestDeleteReconcileWorker_KeepsOldGenerationWhileCurrentCopyIsMissing(t *te
 		w.Storage = media
 		w.StorageObjects = testStorageObjects(t, dbtest.StoreName, mediaDir)
 		w.TransferOverlap = time.Hour
-		w.MediaStoreName = dbtest.StoreName
+		w.Mount.Name = dbtest.StoreName
 	})
 	testutil.RequireNoError(t, w.Work(ctx, jobs.DeleteReconcileArgs{}), "Work with a missing current-generation file")
 	if !fileExists(oldPath) {
@@ -2939,8 +2940,8 @@ func TestDeleteReconcileWorker_OldGenerationCountsTowardBreaker(t *testing.T) {
 		w.Storage = media
 		w.StorageObjects = testStorageObjects(t, dbtest.StoreName, mediaDir)
 		w.TransferOverlap = time.Hour
-		w.MediaStoreName = dbtest.StoreName
-		w.MaxDeletesPerPass = 1
+		w.Mount.Name = dbtest.StoreName
+		w.Cleanup.MaxDeletesPerPass = 1
 	})
 	testutil.RequireNoError(t, w.Work(ctx, jobs.DeleteReconcileArgs{}), "Work")
 	for _, p := range oldPaths {

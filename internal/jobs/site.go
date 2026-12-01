@@ -8,7 +8,7 @@ import (
 // VerifySite は、mirakc かファイルシステムに触るジョブ worker が処理しようとしている
 // ジョブの site（jobSite）が、このプロセスが束縛している mirakc クライアントの集合
 // （clients、site → C。C は呼び出し側の mirakc クライアント型で、
-// worker.Deps.MirakcClients / `--sites` の束縛では *mirakc.Client）に
+// worker.RegistrationConfig.MirakcClients / `--sites` の束縛では *mirakc.Client）に
 // 含まれるかを検査する fail-fast ガード（issue #139。1 プロセスが N site を束縛できるようになった
 // issue #532 で map 化した）。
 //

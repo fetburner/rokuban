@@ -39,6 +39,7 @@ import (
 	"github.com/fetburner/rokuban/internal/reservation"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -136,7 +137,7 @@ func TestIngestWorker_FullTransfer(t *testing.T) {
 
 	w := &IngestWorker{
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: 5 * time.Second},
 	}
 
@@ -261,7 +262,7 @@ func TestIngestWorker_SiteMismatch(t *testing.T) {
 	// このワーカープロセスは site-a の mirakc を向いている。
 	w := &IngestWorker{
 		MirakcClients: singleSiteClients("site-a", mc),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: 5 * time.Second},
 	}
 
@@ -304,7 +305,7 @@ func TestIngestWorker_SiteMatch(t *testing.T) {
 
 	w := &IngestWorker{
 		MirakcClients: singleSiteClients("site-a", mc),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: 5 * time.Second},
 	}
 
@@ -480,7 +481,7 @@ func TestIngestWorker_MidTransferDisconnect(t *testing.T) {
 
 	w := &IngestWorker{
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: 5 * time.Second},
 	}
 
@@ -593,7 +594,7 @@ func TestIngestWorker_FollowsRecordingWithRangePolling(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -605,7 +606,7 @@ func TestIngestWorker_FollowsRecordingWithRangePolling(t *testing.T) {
 	recordingID := dbtest.Recording(t, pool)
 	insertTestRecordSync(t, pool, recordingID, "rec-follow")
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.IngestJobArgs{Site: "default", RecordID: "rec-follow"}), "Work()")
-	path := filepath.Join(w.MediaDir, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID)))
+	path := filepath.Join(w.Mount.Root, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID)))
 	got, err := os.ReadFile(path)
 	testutil.RequireNoError(t, err, "reading committed file")
 	if !bytes.Equal(got, full) {
@@ -666,7 +667,7 @@ func TestIngestWorker_FollowPollingIsRateLimited(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -775,7 +776,7 @@ func TestIngestWorker_CatchUpWhileRecordingDoesNotCommit(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -787,7 +788,7 @@ func TestIngestWorker_CatchUpWhileRecordingDoesNotCommit(t *testing.T) {
 	recordingID := dbtest.Recording(t, pool)
 	insertTestRecordSync(t, pool, recordingID, "rec-catchup")
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.IngestJobArgs{Site: "default", RecordID: "rec-catchup"}), "Work()")
-	got, err := os.ReadFile(filepath.Join(w.MediaDir, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID))))
+	got, err := os.ReadFile(filepath.Join(w.Mount.Root, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID))))
 	testutil.RequireNoError(t, err, "reading committed file")
 	if !bytes.Equal(got, full) {
 		t.Fatalf("committed bytes = %d, want %d (追い付きの後で伸びたぶんが欠けている)", len(got), len(full))
@@ -859,7 +860,7 @@ func TestIngestWorker_CanceledOrFailedRecordCancelsJobWithoutRetry(t *testing.T)
 			w := &IngestWorker{
 				Publisher:     pgstoretest.Media(pool),
 				MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
-				MediaDir:      t.TempDir(),
+				Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 				Config:        Config{StallTimeout: time.Second},
 				Stores: Stores{
 					RecordTarget: pgstoretest.Recordings(pool),
@@ -899,7 +900,7 @@ func TestIngestWorker_CanceledOrFailedRecordCancelsJobWithoutRetry(t *testing.T)
 			if n := deletes.Load(); n != 0 {
 				t.Errorf("DELETE requests = %d, want 0 (edge record must be kept: purging it can remove a successor's content file)", n)
 			}
-			assertNoIngestTempFiles(t, w.MediaDir)
+			assertNoIngestTempFiles(t, w.Mount.Root)
 		})
 	}
 }
@@ -965,7 +966,7 @@ func TestIngestWorker_NotReadyAndEmptyBodyDoNotConsumeRetries(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -979,7 +980,7 @@ func TestIngestWorker_NotReadyAndEmptyBodyDoNotConsumeRetries(t *testing.T) {
 	if err := jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.IngestJobArgs{Site: "default", RecordID: "rec-notready"}); err != nil {
 		t.Fatalf("Work() = %v, want nil（204 と 206/0 は接続失敗ではない）", err)
 	}
-	got, err := os.ReadFile(filepath.Join(w.MediaDir, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID))))
+	got, err := os.ReadFile(filepath.Join(w.Mount.Root, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID))))
 	testutil.RequireNoError(t, err, "reading committed file")
 	if !bytes.Equal(got, full) {
 		t.Fatalf("committed bytes = %d, want %d", len(got), len(full))
@@ -1033,7 +1034,7 @@ func TestIngestWorker_FollowingCaughtUpKeepsProgressFresh(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -1154,7 +1155,7 @@ func TestIngestWorker_UnknownStatusRetriesInJobWithoutRestart(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -1168,7 +1169,7 @@ func TestIngestWorker_UnknownStatusRetriesInJobWithoutRestart(t *testing.T) {
 	if err := jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.IngestJobArgs{Site: "default", RecordID: "rec-unknown"}); err != nil {
 		t.Fatalf("Work() = %v, want nil（未知の status はジョブ内で再試行する）", err)
 	}
-	got, err := os.ReadFile(filepath.Join(w.MediaDir, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID))))
+	got, err := os.ReadFile(filepath.Join(w.Mount.Root, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID))))
 	testutil.RequireNoError(t, err, "reading committed file")
 	if !bytes.Equal(got, full) {
 		t.Fatalf("committed bytes = %d, want %d", len(got), len(full))
@@ -1201,7 +1202,7 @@ func TestIngestWorker_PermanentlyUnknownStatusIsBounded(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(fake.URL(), nil)),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -1261,7 +1262,7 @@ func TestIngestWorker_SizeMismatch(t *testing.T) {
 
 	w := &IngestWorker{
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: 5 * time.Second},
 	}
 
@@ -1317,7 +1318,7 @@ func TestIngestWorker_HashMismatch(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
 
@@ -1452,8 +1453,8 @@ func newLateSHA256IngestRun(t *testing.T, tc lateSHA256IngestCase) *lateSHA256In
 			RecordTarget: pgstoretest.Recordings(run.pool),
 			Precheck:     pgstoretest.Media(run.pool),
 		},
-		MediaDir: run.mediaDir,
-		deps:     fastIngestDependencies(),
+		Mount: storemarker.MountedStore{Name: "", Root: run.mediaDir},
+		deps:  fastIngestDependencies(),
 	}
 	run.worker.CMDetectionStore = pgstoretest.Analysis(run.pool)
 	run.worker.deps.sha256BytesPerSecond = 47 // 3760 バイト / 47 B/s = 80 秒
@@ -1678,8 +1679,8 @@ func TestIngestWorker_OptionalContentSHA256(t *testing.T) {
 					RecordTarget: pgstoretest.Recordings(pool),
 					Precheck:     pgstoretest.Media(pool),
 				},
-				MediaDir: t.TempDir(),
-				deps:     fastIngestDependencies(),
+				Mount: storemarker.MountedStore{Name: "", Root: t.TempDir()},
+				deps:  fastIngestDependencies(),
 			}
 			w.CMDetectionStore = pgstoretest.Analysis(pool)
 			job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
@@ -1739,7 +1740,7 @@ func TestIngestWorker_UsesSHA256ThatArrivesDuringFinalSync(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	w.deps.sha256BytesPerSecond = 47
@@ -1823,7 +1824,7 @@ func TestIngestWorker_DoesNotWaitWhenHEADLengthIsUnknown(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	originalLogger := slog.Default()
@@ -1908,7 +1909,7 @@ func TestIngestWorker_PersistsBeforeCommitAndDelete(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	w.deps.openFile = func(_ string, locked *os.File) (fsink.File, error) {
@@ -1976,8 +1977,8 @@ func TestIngestWorker_DurabilityFailuresKeepEdgeRecord(t *testing.T) {
 					RecordTarget: pgstoretest.Recordings(pool),
 					Precheck:     pgstoretest.Media(pool),
 				},
-				MediaDir: mediaDir,
-				deps:     fastIngestDependencies(),
+				Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+				deps:  fastIngestDependencies(),
 			}
 			w.CMDetectionStore = pgstoretest.Analysis(pool)
 			w.deps.openFile = func(_ string, locked *os.File) (fsink.File, error) {
@@ -2098,7 +2099,7 @@ func TestIngestWorker_StallDetection(t *testing.T) {
 
 	w := &IngestWorker{
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: 200 * time.Millisecond},
 	}
 
@@ -2283,7 +2284,7 @@ func newLinkedIngestEnvWithReservedPath(t *testing.T, recordID, contentPath stri
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir:         mediaDir,
+		Mount:            storemarker.MountedStore{Name: "", Root: mediaDir},
 		CMDetectionStore: pgstoretest.Analysis(pool),
 	}
 	if reserve {
@@ -2578,7 +2579,7 @@ func TestIngestWorker_SkipsTransferWhenAlreadyCommitted(t *testing.T) {
 
 	w := &IngestWorker{
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: 5 * time.Second},
 	}
 
@@ -2795,7 +2796,7 @@ func TestAlreadyCommittedIngestRemovesOnlyTempLinkedToCanonical(t *testing.T) {
 			} else if err := os.WriteFile(tempPath, []byte("another attempt"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			w := &IngestWorker{Publisher: pgstoretest.Media(pool), Enqueuer: jobqfaketest.NewRecordingEnqueuer(), Stores: Stores{Precheck: pgstoretest.Media(pool)}, MediaDir: mediaDir}
+			w := &IngestWorker{Publisher: pgstoretest.Media(pool), Enqueuer: jobqfaketest.NewRecordingEnqueuer(), Stores: Stores{Precheck: pgstoretest.Media(pool)}, Mount: storemarker.MountedStore{Name: "", Root: mediaDir}}
 			w.handleAlreadyCommittedIngest(context.Background(), mirakc.NewClient(fake.URL(), nil),
 				jobs.IngestJobArgs{Site: "default", RecordID: recordID}, recordingID, slog.Default())
 
@@ -2828,7 +2829,7 @@ func TestRemoveLinkedTempAfterCommit_WarnsOnlyForUnexpectedPathLookupFailure(t *
 		t.Run(tc.name, func(t *testing.T) {
 			var logBuf bytes.Buffer
 			log := slog.New(slog.NewTextHandler(&logBuf, nil))
-			w := &IngestWorker{MediaDir: t.TempDir(), Stores: Stores{Precheck: ingestCleanupPrecheck{err: tc.err}}}
+			w := &IngestWorker{Mount: storemarker.MountedStore{Name: "", Root: t.TempDir()}, Stores: Stores{Precheck: ingestCleanupPrecheck{err: tc.err}}}
 			w.removeLinkedTempAfterCommit(context.Background(), 1, jobs.IngestJobArgs{Site: "default", RecordID: "committed"}, log)
 			if got := strings.Contains(logBuf.String(), "level=WARN"); got != tc.wantWarn {
 				t.Errorf("warn logged = %v, want %v; log:\n%s", got, tc.wantWarn, logBuf.String())
@@ -2985,7 +2986,7 @@ func TestIngestWorker_SnapshotsEncodePolicyFromRuleBase(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3059,7 +3060,7 @@ func TestIngestWorker_SnapshotsEncodePolicyFromOverride(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3140,7 +3141,7 @@ func TestIngestWorker_ClampsUntilEncodedWithEmptyProfiles(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3191,7 +3192,7 @@ func TestIngestWorker_NoReservation_LeavesEncodePolicyDefault(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3297,7 +3298,7 @@ func TestIngestWorker_SnapshotGCedBeyondGrace_FreezesDefaults(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3379,7 +3380,7 @@ func TestIngestWorker_SnapshotsEncodePolicy_SurvivesReservationRematerialization
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3449,7 +3450,7 @@ func TestIngestWorker_LogsWarnWhenRuleSourceReservationUnresolvable(t *testing.T
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3527,7 +3528,7 @@ func TestIngestWorker_LogsInfoWhenUnattributedSourceReservationUnresolvable(t *t
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3612,7 +3613,7 @@ func TestIngestWorker_LogsWarnWhenManualSourceReservationUnresolvable(t *testing
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mc),
-		MediaDir:      t.TempDir(),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 		Config:        Config{StallTimeout: 5 * time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -3686,7 +3687,7 @@ func TestIngestWorker_RelPathPrefixedWithSite(t *testing.T) {
 
 			w := &IngestWorker{
 				MirakcClients: singleSiteClients("tokyo", mc),
-				MediaDir:      mediaDir,
+				Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 				Config:        Config{StallTimeout: 5 * time.Second},
 			}
 
@@ -3737,7 +3738,7 @@ func TestIngestWorker_DegenerateContentPath_Rejected(t *testing.T) {
 
 	w := &IngestWorker{
 		MirakcClients: singleSiteClients("tokyo", mc),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: 5 * time.Second},
 	}
 
@@ -3782,7 +3783,7 @@ func TestIngestWorker_ReservedStorageBasenameRejected(t *testing.T) {
 		".rokuban-media-asset-user.m2ts",
 	} {
 		t.Run(contentPath, func(t *testing.T) {
-			w := &IngestWorker{MediaDir: t.TempDir()}
+			w := &IngestWorker{Mount: storemarker.MountedStore{Name: "", Root: t.TempDir()}}
 			_, err := w.determineRelPath(jobs.IngestJobArgs{Site: "default", RecordID: "reserved-basename"},
 				&mirakc.Record{Content: mirakc.ContentInfo{Path: "/recording/" + contentPath}})
 			if err == nil {
@@ -3829,8 +3830,8 @@ func TestIngestWorker_SameContentFilenameGetsUniquePaths(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
-		deps:     fastIngestDependencies(),
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		deps:  fastIngestDependencies(),
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 	jobA := jobs.IngestJobArgs{Site: "default", RecordID: "rec-collide-a"}
@@ -3933,7 +3934,7 @@ func TestIngestWorker_RelPathConflict_RefusesWithoutCorruptingExistingFile(t *te
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	reserveTestIngestPath(t, w.Publisher, newRecordingID, conflictRelPath)
 
@@ -4021,7 +4022,7 @@ func TestIngestWorker_UsesFreshPathWhenFilenameHasTombstone(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 

@@ -30,6 +30,7 @@ import (
 	"github.com/fetburner/rokuban/internal/objstore/fsstore"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -332,7 +333,7 @@ func TestStorageTransferS3CopyLetsDeleteReconcileRetireFSCopy(t *testing.T) {
 	deleter := DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(f.pool, "test-store")}, Storage: media,
 		Breakers: pgstore.NewBreakers(f.pool),
-		MediaDir: f.root, StorageObjects: testStorageObjects(t, "test-store", f.root), MediaStoreName: "test-store", TransferOverlap: time.Hour,
+		Mount:    storemarker.MountedStore{Name: "test-store", Root: f.root}, StorageObjects: testStorageObjects(t, "test-store", f.root), TransferOverlap: time.Hour,
 		DerivedObjects: f.worker.ObjectStores["cloud"],
 	}
 	testutil.RequireNoError(t, deleter.Work(t.Context(), jobs.DeleteReconcileArgs{}), "reconciling before overlap")
@@ -419,9 +420,9 @@ func TestStagingFilesystemReclaimsPendingPublicationAfterGrace(t *testing.T) {
 					MediaDelete: media, MediaPendingReclaim: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(f.pool, "archive"),
 				},
 				Storage: media, Breakers: pgstore.NewBreakers(f.pool),
-				MediaDir: root, MediaStoreName: "archive", StorageObjects: objects,
+				Mount: storemarker.MountedStore{Name: "archive", Root: root}, StorageObjects: objects,
 				DerivedObjectStoreName: "cloud", FilesystemDerivedPublisher: true,
-				MaxDeletesPerPass: 1, OrphanAge: 24 * time.Hour,
+				Cleanup: config.CleanupConfig{MaxDeletesPerPass: 1, OrphanAge: 24 * time.Hour},
 			}
 			obsolete, err := media.ListObsoletePendingMediaAssetTransferCopies(ctx, 10)
 			testutil.RequireNoError(t, err, "listing obsolete reservations on staging FS")

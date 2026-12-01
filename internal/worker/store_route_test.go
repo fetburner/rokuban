@@ -14,6 +14,7 @@ import (
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/metrics"
+	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -29,12 +30,12 @@ func (w recordingStoreWorker) Work(context.Context, jobs.EncodeJobArgs) error {
 }
 
 func newTestEncodeRoute(calls *[]string, stores ...string) *storeRoute[jobs.EncodeJobArgs] {
-	perStore := make(map[string]*StoreDeps, len(stores))
+	perStore := make([]*StoreWorkerConfig, 0, len(stores))
 	for _, name := range stores {
-		perStore[name] = &StoreDeps{MediaStoreName: name}
+		perStore = append(perStore, &StoreWorkerConfig{Mount: testMountedStore(name, "")})
 	}
-	return newStoreRoute("encode", &Deps{}, perStore, func(_ *Deps, d *StoreDeps) jobq.Worker[jobs.EncodeJobArgs] {
-		return recordingStoreWorker{store: d.MediaStoreName, calls: calls}
+	return newStoreRoute("encode", perStore, func(d *StoreWorkerConfig) jobq.Worker[jobs.EncodeJobArgs] {
+		return recordingStoreWorker{store: d.Mount.Name, calls: calls}
 	})
 }
 
@@ -93,6 +94,19 @@ func (w ingestRecorder) Work(context.Context, jobs.IngestJobArgs) error {
 	return nil
 }
 
+func newTestIngestRoute(t *testing.T, calls *[]string, names []string, chooser store.IngestStoreChooser, policy config.StorageConfig) *storeRoute[jobs.IngestJobArgs] {
+	t.Helper()
+	stores := make([]*StoreWorkerConfig, 0, len(names))
+	for _, name := range names {
+		stores = append(stores, &StoreWorkerConfig{Mount: testMountedStore(name, "")})
+	}
+	return newIngestRoute(ingestRouteConfig{
+		stores: stores, chooser: chooser, storagePolicy: policy,
+	}, func(scoped *StoreWorkerConfig) jobq.Worker[jobs.IngestJobArgs] {
+		return ingestRecorder{store: scoped.Mount.Name, calls: calls}
+	})
+}
+
 // fallback の destination は記録し、desired を使える場合は fallback のログを出さない。
 func TestIngestRouteLogsFallbackDestination(t *testing.T) {
 	policy := config.StorageConfig{
@@ -133,20 +147,8 @@ func TestIngestRouteLogsFallbackDestination(t *testing.T) {
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
-			perStore := make(map[string]*StoreDeps, len(tt.mounted))
-			for _, name := range tt.mounted {
-				perStore[name] = &StoreDeps{MediaStoreName: name}
-			}
 			var calls []string
-			deps := &Deps{
-				PerStore:              perStore,
-				MountedStores:         tt.mounted,
-				IngestStores:          fixedStoreChooser{tt.chosen},
-				StorageTransferPolicy: policy,
-			}
-			route := newIngestRoute(deps, func(_ *Deps, d *StoreDeps) jobq.Worker[jobs.IngestJobArgs] {
-				return ingestRecorder{store: d.MediaStoreName, calls: &calls}
-			})
+			route := newTestIngestRoute(t, &calls, tt.mounted, fixedStoreChooser{tt.chosen}, policy)
 			testutil.RequireNoError(t, route.Work(context.Background(), jobs.IngestJobArgs{Site: "home", RecordID: "r"}), "Work")
 			if got := strings.Join(calls, ","); got != tt.want {
 				t.Fatalf("ingest wrote to %q, want literal %q", got, tt.want)
@@ -186,14 +188,7 @@ func TestIngestRouteChoosesTheMountedStoreTheRulesSelect(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []string
-			perStore := map[string]*StoreDeps{}
-			for _, name := range tc.mounted {
-				perStore[name] = &StoreDeps{MediaStoreName: name}
-			}
-			deps := &Deps{PerStore: perStore, MountedStores: tc.mounted, IngestStores: fixedStoreChooser{tc.chosen}, StorageTransferPolicy: policy}
-			route := newIngestRoute(deps, func(_ *Deps, d *StoreDeps) jobq.Worker[jobs.IngestJobArgs] {
-				return ingestRecorder{store: d.MediaStoreName, calls: &calls}
-			})
+			route := newTestIngestRoute(t, &calls, tc.mounted, fixedStoreChooser{tc.chosen}, policy)
 			testutil.RequireNoError(t, route.Work(context.Background(), jobs.IngestJobArgs{Site: "home", RecordID: "r"}), "Work")
 			if len(calls) != 1 || calls[0] != tc.want {
 				t.Fatalf("ingest wrote to %v, want literal [%s]", calls, tc.want)
@@ -218,11 +213,7 @@ func TestIngestRouteFallsBackToTheFirstMountedStoreWhenTheRulesFail(t *testing.T
 		Derived:   "tokyo",
 	}
 	var calls []string
-	perStore := map[string]*StoreDeps{"tokyo": {MediaStoreName: "tokyo"}, "takamatsu": {MediaStoreName: "takamatsu"}}
-	deps := &Deps{PerStore: perStore, MountedStores: []string{"tokyo", "takamatsu"}, IngestStores: failingStoreChooser{}, StorageTransferPolicy: policy}
-	route := newIngestRoute(deps, func(_ *Deps, d *StoreDeps) jobq.Worker[jobs.IngestJobArgs] {
-		return ingestRecorder{store: d.MediaStoreName, calls: &calls}
-	})
+	route := newTestIngestRoute(t, &calls, []string{"tokyo", "takamatsu"}, failingStoreChooser{}, policy)
 	if err := route.Work(context.Background(), jobs.IngestJobArgs{Site: "home", RecordID: "r"}); err != nil {
 		t.Fatalf("Work = %v, want ingest to proceed past a failed store choice", err)
 	}

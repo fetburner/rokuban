@@ -22,6 +22,7 @@ import (
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -325,9 +326,8 @@ func TestSeekTilesWorkerUsesAttemptUniqueScratchForOverlappingAttempts(t *testin
 			release := make(chan struct{})
 			results := make(chan error, 2)
 			w := &SeekTilesWorker{
-				Objects:         objects,
-				ObjectPublisher: pgstoretest.Media(pool),
-				Media:           pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: scratchDir,
+
+				Media: pgstoretest.Media(pool), ScratchDir: scratchDir,
 				runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 					if strings.Contains(name, "ffprobe") || containsArg(args, "stream=duration") {
 						return []byte("11\n"), nil
@@ -347,6 +347,9 @@ func TestSeekTilesWorkerUsesAttemptUniqueScratchForOverlappingAttempts(t *testin
 					}
 					return nil, os.WriteFile(out, tinyJPEG, 0o644)
 				},
+				Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+				DerivedTarget: mustTestDerivedPublishTarget(objects,
+					pgstoretest.Media(pool)),
 			}
 
 			for range 2 {
@@ -408,11 +411,13 @@ func TestSeekTilesWorker_CreatesAsset(t *testing.T) {
 
 	cmd := &countingRunCmd{duration: "100"}
 	w := &SeekTilesWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool), MediaDir: mediaDir,
+
+		Media:      pgstoretest.Media(pool),
 		ScratchDir: t.TempDir(),
 		runCmd:     cmd.run,
+		Mount:      storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	testutil.RequireNoError(t, runSeekTilesJob(t, w, recordingID), "SeekTilesWorker.Work")
 
@@ -454,8 +459,11 @@ func TestSeekTilesWorker_IdempotentRerun(t *testing.T) {
 
 	cmd := &countingRunCmd{duration: "30"}
 	w := &SeekTilesWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool), Media: pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(), runCmd: cmd.run}
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(), runCmd: cmd.run,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool))}
 	testutil.RequireNoError(t, runSeekTilesJob(t, w, recordingID), "first run")
 	firstCalls := cmd.calls
 	testutil.RequireNoError(t, runSeekTilesJob(t, w, recordingID), "second run")
@@ -482,10 +490,12 @@ func TestSeekTilesWorker_RecreatesAtUnusedGeneration(t *testing.T) {
 	seedOriginalForSeekTiles(t, pool, mediaDir, recordingID, "shows/tiles-recreate.m2ts")
 	cmd := &countingRunCmd{duration: "30", outputContent: []byte("first tile sheet")}
 	w := &SeekTilesWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool), MediaDir: mediaDir,
+
+		Media:      pgstoretest.Media(pool),
 		ScratchDir: t.TempDir(), runCmd: cmd.run,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	testutil.RequireNoError(t, runSeekTilesJob(t, w, recordingID), "initial Work")
 
@@ -533,8 +543,11 @@ func TestSeekTilesWorker_NoOriginal_Skips(t *testing.T) {
 
 	cmd := &countingRunCmd{duration: "30"}
 	w := &SeekTilesWorker{
-		Objects:         testFSObjectStore(t.TempDir()),
-		ObjectPublisher: pgstoretest.Media(pool), Media: pgstoretest.Media(pool), MediaDir: t.TempDir(), ScratchDir: t.TempDir(), runCmd: cmd.run}
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(), runCmd: cmd.run,
+		Mount: storemarker.MountedStore{Name: "", Root: t.TempDir()},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(t.TempDir()),
+			pgstoretest.Media(pool))}
 	testutil.RequireNoError(t, runSeekTilesJob(t, w, recordingID), "SeekTilesWorker.Work")
 	if cmd.calls != 0 {
 		t.Errorf("ffmpeg calls without an original = %d, want 0", cmd.calls)
@@ -576,10 +589,12 @@ func TestSeekTilesWorker_CommitsNothingOnFailure(t *testing.T) {
 
 			cmd := tt.cmd
 			w := &SeekTilesWorker{
-				Objects:         testFSObjectStore(mediaDir),
-				ObjectPublisher: pgstoretest.Media(pool),
-				Media:           pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: scratchDir,
+
+				Media: pgstoretest.Media(pool), ScratchDir: scratchDir,
 				runCmd: cmd.run,
+				Mount:  storemarker.MountedStore{Name: "", Root: mediaDir},
+				DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+					pgstoretest.Media(pool)),
 			}
 			if err := runSeekTilesJob(t, w, recordingID); err == nil {
 				t.Fatal("Work() succeeded, want an error")
@@ -638,8 +653,11 @@ func TestSeekTilesWorker_LastTileStaysBeforeVideoEnd(t *testing.T) {
 
 	cmd := &countingRunCmd{duration: "30.02", videoEnd: 30.0}
 	w := &SeekTilesWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool), Media: pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(), runCmd: cmd.run}
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(), runCmd: cmd.run,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool))}
 	if err := runSeekTilesJob(t, w, recordingID); err != nil {
 		t.Fatalf("Work() = %v, want success", err)
 	}
@@ -664,8 +682,11 @@ func TestSeekTilesWorker_LastTileFallsBackToPrevious(t *testing.T) {
 	// 40.007 秒 → 5 枚、最後は 39.007 秒。最後のキーフレームは 35 秒。
 	cmd := &countingRunCmd{duration: "40.007", lastKeyframe: 35}
 	w := &SeekTilesWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool), Media: pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(), runCmd: cmd.run}
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(), runCmd: cmd.run,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool))}
 	if err := runSeekTilesJob(t, w, recordingID); err != nil {
 		t.Fatalf("Work() = %v, want success", err)
 	}
@@ -689,8 +710,11 @@ func TestSeekTilesWorker_UsesVideoStreamDuration(t *testing.T) {
 
 	cmd := &countingRunCmd{duration: "19.5", formatDuration: "22"}
 	w := &SeekTilesWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool), Media: pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(), runCmd: cmd.run}
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(), runCmd: cmd.run,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool))}
 	if err := runSeekTilesJob(t, w, recordingID); err != nil {
 		t.Fatalf("Work() = %v, want success", err)
 	}

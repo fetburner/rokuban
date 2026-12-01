@@ -55,9 +55,7 @@ func TestS3EncodeRetryReservesNewGeneration(t *testing.T) {
 	})
 
 	worker := newH264Worker(pool, mediaDir, t.TempDir(), installCountingFFmpeg(t))
-	worker.MediaStoreName = dbtest.StoreName
-	worker.Objects = objects
-	worker.ObjectPublisher = media
+	worker.DerivedTarget = mustTestDerivedPublishTarget(objectStoreName, objects, media)
 	worker.Media = media
 	worker.Attempts = media
 

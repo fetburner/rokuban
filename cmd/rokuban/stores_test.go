@@ -84,6 +84,32 @@ func TestResolveStoreBinding_ExplicitNamesAreDeduplicated(t *testing.T) {
 	}
 }
 
+func TestResolveMountedStoresKeepsNormalizedCLIOrderAndRoots(t *testing.T) {
+	cmd := newStoresTestCmd(t)
+	if err := cmd.Flags().Set(storeFlagName, "nagoya,tokyo,nagoya"); err != nil {
+		t.Fatalf("Set(--stores): %v", err)
+	}
+	storage := config.StorageConfig{Stores: map[string]config.StoreConfig{
+		"tokyo":  {Kind: "fs", Root: "/mnt/tokyo"},
+		"nagoya": {Kind: "fs", Root: "/mnt/nagoya"},
+		"s3main": {Kind: "s3", Bucket: "rokuban-derived"},
+	}}
+	got, err := resolveMountedStores(cmd, &config.Config{Storage: storage}, []string{"worker"}, nil, false)
+	if err != nil {
+		t.Fatalf("resolveMountedStores(): %v", err)
+	}
+	want := []struct{ name, root string }{{"nagoya", "/mnt/nagoya"}, {"tokyo", "/mnt/tokyo"}}
+	stores := got.Stores()
+	if len(stores) != len(want) {
+		t.Fatalf("mounted stores = %+v, want %+v", stores, want)
+	}
+	for i, mount := range stores {
+		if mount.Name != want[i].name || mount.Root != want[i].root {
+			t.Errorf("mounted store %d = %+v, want {Name:%q Root:%q}", i, mount, want[i].name, want[i].root)
+		}
+	}
+}
+
 func TestResolveStoreBinding_RejectsUnknownAndNonFSStores(t *testing.T) {
 	tests := []struct {
 		name  string

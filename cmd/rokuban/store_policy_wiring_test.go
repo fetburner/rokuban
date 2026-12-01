@@ -57,15 +57,15 @@ func TestWorkerDepsBindStoragePolicyToUnscopedMedia(t *testing.T) {
 	testutil.RequireNoError(t, err, "building the storage policy")
 	roots := map[string]string{"tokyo": cfg.Storage.Stores["tokyo"].Root, "nagoya": cfg.Storage.Stores["nagoya"].Root}
 
-	deps, _, err := newWorkerDeps(context.Background(), cfg, policy, nil, []string{"nagoya", "tokyo"}, roots, []string{"ruler"}, &dbHandle{pg: pool}, nil, false)
+	deps, _, err := newWorkerDeps(context.Background(), cfg, policy, nil, mustTestMountSet(t, []string{"nagoya", "tokyo"}, roots), []string{"ruler"}, &dbHandle{pg: pool}, nil, false)
 	testutil.RequireNoError(t, err, "building worker deps")
 
-	requireBoundOriginalRules(t, "Deps.IngestStores", deps.IngestStores)
+	requireBoundOriginalRules(t, "RegistrationConfig.IngestStores", deps.IngestStores)
 	transfer, ok := deps.UnscopedStorageTransfer.(store.IngestStoreChooser)
 	if !ok {
-		t.Fatalf("Deps.UnscopedStorageTransfer (%T) does not evaluate original rules", deps.UnscopedStorageTransfer)
+		t.Fatalf("RegistrationConfig.UnscopedStorageTransfer (%T) does not evaluate original rules", deps.UnscopedStorageTransfer)
 	}
-	requireBoundOriginalRules(t, "Deps.UnscopedStorageTransfer", transfer)
+	requireBoundOriginalRules(t, "RegistrationConfig.UnscopedStorageTransfer", transfer)
 }
 
 // TestStoreScopedDerivedMediaBindsStoragePolicy は、派生物の置き場が S3 のとき、置き場ごとの依存
@@ -107,23 +107,23 @@ func TestWorkerDepsFillRulerConfigAndStores(t *testing.T) {
 	testutil.RequireNoError(t, err, "building the storage policy")
 	roots := map[string]string{"tokyo": cfg.Storage.Stores["tokyo"].Root, "nagoya": cfg.Storage.Stores["nagoya"].Root}
 
-	deps, _, err := newWorkerDeps(context.Background(), cfg, policy, nil, []string{"nagoya", "tokyo"}, roots, []string{"ruler"}, &dbHandle{pg: pool}, nil, false)
+	deps, _, err := newWorkerDeps(context.Background(), cfg, policy, nil, mustTestMountSet(t, []string{"nagoya", "tokyo"}, roots), []string{"ruler"}, &dbHandle{pg: pool}, nil, false)
 	testutil.RequireNoError(t, err, "building worker deps")
 
 	want := ruler.Config{RetentionGrace: 36 * time.Hour, MaxDeletesPerPass: 17, RetractGrace: 2 * time.Hour}
 	if !reflect.DeepEqual(deps.Ruler, want) {
-		t.Errorf("Deps.Ruler = %+v, want %+v", deps.Ruler, want)
+		t.Errorf("RegistrationConfig.Ruler = %+v, want %+v", deps.Ruler, want)
 	}
 	if deps.RulerStores.RulerPass == nil {
-		t.Error("Deps.RulerStores.RulerPass is nil")
+		t.Error("RegistrationConfig.RulerStores.RulerPass is nil")
 	}
 	if deps.RulerStores.ProgramSearch == nil {
-		t.Error("Deps.RulerStores.ProgramSearch is nil")
+		t.Error("RegistrationConfig.RulerStores.ProgramSearch is nil")
 	}
 }
 
 // TestWorkerDepsFillIngestConfigAndStores は、ingest の設定値と永続化の契約が起動経路で詰まることを確かめる。
-// 設定値は newWorkerDeps が Deps.Ingest に、契約は置き場ごとの newStoreScopedDeps が StoreDeps.Ingest に詰める。
+// 設定値は newWorkerDeps が RegistrationConfig.Ingest に、契約は置き場ごとの newStoreScopedDeps が StoreWorkerConfig.Ingest に詰める。
 // どれか 1 つを詰め忘れるとこのテストが落ちる。値はすべて 0 でない相異なるリテラルにする。
 func TestWorkerDepsFillIngestConfigAndStores(t *testing.T) {
 	pool := testutil.SetupDB(t)
@@ -137,18 +137,18 @@ func TestWorkerDepsFillIngestConfigAndStores(t *testing.T) {
 	testutil.RequireNoError(t, err, "building the storage policy")
 	roots := map[string]string{"tokyo": cfg.Storage.Stores["tokyo"].Root, "nagoya": cfg.Storage.Stores["nagoya"].Root}
 
-	deps, _, err := newWorkerDeps(context.Background(), cfg, policy, nil, []string{"nagoya", "tokyo"}, roots, []string{"ingest"}, &dbHandle{pg: pool}, nil, false)
+	deps, _, err := newWorkerDeps(context.Background(), cfg, policy, nil, mustTestMountSet(t, []string{"nagoya", "tokyo"}, roots), []string{"ingest"}, &dbHandle{pg: pool}, nil, false)
 	testutil.RequireNoError(t, err, "building worker deps")
 	want := ingest.Config{RecordingHLSEnabled: true, StallTimeout: 45 * time.Second}
 	if !reflect.DeepEqual(deps.Ingest, want) {
-		t.Errorf("Deps.Ingest = %+v, want %+v", deps.Ingest, want)
+		t.Errorf("RegistrationConfig.Ingest = %+v, want %+v", deps.Ingest, want)
 	}
 
 	scoped := mustNewStoreScopedDeps(t, pool, cfg, policy, "tokyo", roots["tokyo"], nil)
 	if scoped.Ingest.Precheck == nil {
-		t.Error("StoreDeps.Ingest.Precheck is nil")
+		t.Error("StoreWorkerConfig.Ingest.Precheck is nil")
 	}
 	if scoped.Ingest.RecordTarget == nil {
-		t.Error("StoreDeps.Ingest.RecordTarget is nil")
+		t.Error("StoreWorkerConfig.Ingest.RecordTarget is nil")
 	}
 }

@@ -81,7 +81,7 @@ func TestS3DerivedObjectPublicationAndRecovery(t *testing.T) {
 		pending := store.PendingMediaAssetCopy{
 			RecordingID: recordingID, Kind: store.AssetKindEncoded, Profile: &profile, RelPath: encodedKey, ReserveNewGeneration: true,
 		}
-		size, published, err := mediapublish.PublishGeneratedObject(ctx, sourceFS, fsMedia, pending, scratchPath, "video/mp4", false, nil,
+		size, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(dbtest.StoreName, sourceFS, fsMedia), pending, scratchPath, "video/mp4", false, nil,
 			func(size int64, sum [sha256.Size]byte) (bool, error) {
 				return fsMedia.PublishEncoded(ctx, store.EncodedPublishInput{
 					RecordingID: recordingID, Profile: profile, Attempt: 1, RelPath: encodedKey, SizeBytes: size,
@@ -149,7 +149,7 @@ SELECT media_asset_id, state FROM media_asset_copies WHERE store = $1 AND rel_pa
 		writeFile(t, scratchPath, payload)
 		observing := &pendingObservedStore{Store: sourceFS, t: t, pool: pool, storeName: dbtest.StoreName}
 		pending := store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key}
-		size, published, err := mediapublish.PublishGeneratedObject(ctx, observing, fsMedia, pending, scratchPath, "image/jpeg", false, nil,
+		size, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(dbtest.StoreName, observing, fsMedia), pending, scratchPath, "image/jpeg", false, nil,
 			func(size int64, sum [sha256.Size]byte) (bool, error) {
 				return fsMedia.PublishThumbnail(ctx, store.ThumbnailPublishInput{
 					RecordingID: recordingID, RelPath: key, SizeBytes: size, InputAssetID: originalID,

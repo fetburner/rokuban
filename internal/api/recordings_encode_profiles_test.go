@@ -29,6 +29,7 @@ import (
 	"github.com/fetburner/rokuban/internal/storagemaint"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -554,10 +555,11 @@ func TestSetRecordingEncodePolicy_UntilEncoded_DeletesOnReconcile(t *testing.T) 
 	}
 	w := &storagemaint.DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pgstoretest.Media(pool), RecordingPurge: pgstoretest.Recordings(pool), MediaPendingReclaim: pgstoretest.Media(pool)}, Storage: pgstoretest.Media(pool),
-		Breakers: pgstoretest.Breakers(pool),
-		MediaDir: mediaDir, MediaStoreName: dbtest.StoreName,
+		Breakers:       pgstoretest.Breakers(pool),
+		Mount:          storemarker.MountedStore{Name: dbtest.StoreName, Root: mediaDir},
 		DerivedObjects: derivedObjects, DerivedObjectStoreName: dbtest.StoreName,
-		StorageObjects: map[string]objstore.Store{dbtest.StoreName: derivedObjects},
+		FilesystemDerivedPublisher: true,
+		StorageObjects:             map[string]objstore.Store{dbtest.StoreName: derivedObjects},
 	}
 	if err := jobqtestutil.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}); err != nil {
 		t.Fatalf("delete reconcile: %v", err)
@@ -605,7 +607,10 @@ func TestSetRecordingEncodePolicy_AlwaysWhileDeleting_RevertsOnReconcile(t *test
 		t.Errorf("keep_original = %q, want always", got)
 	}
 
-	w := &storagemaint.DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pgstoretest.Media(pool), RecordingPurge: pgstoretest.Recordings(pool)}, Storage: pgstoretest.Media(pool), Breakers: pgstoretest.Breakers(pool), MediaDir: mediaDir}
+	if err := os.WriteFile(filepath.Join(mediaDir, ".rokuban-store"), []byte(dbtest.StoreName), 0o644); err != nil {
+		t.Fatalf("writing media store marker: %v", err)
+	}
+	w := &storagemaint.DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pgstoretest.Media(pool), RecordingPurge: pgstoretest.Recordings(pool)}, Storage: pgstoretest.Media(pool), Breakers: pgstoretest.Breakers(pool), Mount: storemarker.MountedStore{Name: dbtest.StoreName, Root: mediaDir}}
 	if err := jobqtestutil.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}); err != nil {
 		t.Fatalf("delete reconcile: %v", err)
 	}

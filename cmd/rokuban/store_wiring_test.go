@@ -24,6 +24,7 @@ import (
 	"github.com/fetburner/rokuban/internal/storagemaint"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 	"github.com/fetburner/rokuban/internal/worker"
 )
@@ -41,7 +42,7 @@ func (r *enqueueRecorder) Enqueue(_ context.Context, args jobq.Args, _ ...jobq.E
 	return jobq.Result{}, nil
 }
 
-func mustNewStoreScopedDeps(t *testing.T, pool *pgxpool.Pool, cfg *config.Config, policy store.StoragePolicy, name, root string, derivedObjects objstore.Store) *worker.StoreDeps {
+func mustNewStoreScopedDeps(t *testing.T, pool *pgxpool.Pool, cfg *config.Config, policy store.StoragePolicy, name, root string, derivedObjects objstore.Store) *worker.StoreWorkerConfig {
 	t.Helper()
 	objects, err := fsstore.New(root)
 	if err != nil {
@@ -51,7 +52,7 @@ func mustNewStoreScopedDeps(t *testing.T, pool *pgxpool.Pool, cfg *config.Config
 	if derivedObjects != nil {
 		storageObjects[cfg.Storage.Derived] = derivedObjects
 	}
-	deps, err := newStoreScopedDeps(&dbHandle{pg: pool}, cfg, policy, name, root, storageObjects)
+	deps, err := newStoreScopedDeps(&dbHandle{pg: pool}, cfg, policy, storemarker.MountedStore{Name: name, Root: root}, storageObjects)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestPeriodicThumbnailReconcileEnqueuesWithUnboundMedia(t *testing.T) {
 
 	media := pgstore.NewMediaUnboundWithPolicy(pool, store.NewStoragePolicy(nil, nil, dbtest.StoreName))
 	enq := &enqueueRecorder{}
-	registry := worker.NewWorkers(&worker.Deps{UnscopedMediaReconcile: media, Enqueuer: enq})
+	registry := worker.NewWorkers(&worker.RegistrationConfig{UnscopedMediaReconcile: media, Enqueuer: enq})
 	if err := registry.Work(context.Background(), jobs.ThumbnailReconcileArgs{}); err != nil {
 		t.Fatalf("ThumbnailReconcileWorker.Work: %v", err)
 	}
@@ -150,21 +151,20 @@ FROM media_assets a WHERE a.id = $1`, assetID, relPath); err != nil {
 	}
 
 	// buildWorkerAdapter と同じく、base の StorageTransfer は束縛の無い Media。
-	base := &worker.Deps{
+	base := &worker.RegistrationConfig{
 		Breakers:                pgstore.NewBreakers(pool),
 		StorageObjects:          objects,
-		StorageRoots:            roots,
 		UnscopedStorageTransfer: pgstore.NewMediaUnboundWithPolicy(pool, policy),
 		StorageTransferPolicy:   cfg.Storage,
 		TransferOverlap:         cfg.Storage.Transfer.Overlap,
 		Cleanup:                 config.CleanupConfig{MaxDeletesPerPass: 100},
 	}
-	scoped, err := newStoreScopedDeps(&dbHandle{pg: pool}, cfg, policy, "test-store", roots["test-store"], objects)
+	scoped, err := newStoreScopedDeps(&dbHandle{pg: pool}, cfg, policy, storemarker.MountedStore{Name: "test-store", Root: roots["test-store"]}, objects)
 	if err != nil {
 		t.Fatal(err)
 	}
 	base.DerivedObjectStoreName = cfg.Storage.Derived
-	base.PerStore = map[string]*worker.StoreDeps{"test-store": scoped}
+	base.StoreWorkers = []*worker.StoreWorkerConfig{scoped}
 	registry := worker.NewWorkers(base)
 	if err := registry.Work(ctx, jobs.DeleteReconcileArgs{Store: "test-store"}); err != nil {
 		t.Fatalf("delete reconcile for test-store: %v", err)
@@ -270,30 +270,29 @@ FROM media_assets a WHERE a.id = $1`, assetID, copy.name, copy.relPath); err != 
 	}
 
 	media := pgstore.NewMediaUnboundWithPolicy(pool, newPolicy)
-	base := &worker.Deps{
+	base := &worker.RegistrationConfig{
 		Breakers:                pgstore.NewBreakers(pool),
 		DerivedObjectStoreName:  cfg.Storage.Derived,
 		StorageObjects:          map[string]objstore.Store{"test-store": fsObjects, "s3-b": derivedObjects},
-		StorageRoots:            map[string]string{"test-store": fsRoot},
 		UnscopedStorageTransfer: media,
 		StorageTransferPolicy:   cfg.Storage,
 		TransferOverlap:         cfg.Storage.Transfer.Overlap,
 		Cleanup:                 config.CleanupConfig{MaxDeletesPerPass: 100},
 	}
-	perStore, err := newPerStoreWorkerDeps(&dbHandle{pg: pool}, cfg, newPolicy, base.StorageRoots, base.StorageObjects)
+	perStore, err := newPerStoreWorkerDeps(&dbHandle{pg: pool}, cfg, newPolicy, mustTestMountSet(t, []string{"test-store"}, map[string]string{"test-store": fsRoot}), base.StorageObjects)
 	if err != nil {
 		t.Fatal(err)
 	}
 	perStoreNames := make([]string, 0, len(perStore))
-	for name := range perStore {
-		perStoreNames = append(perStoreNames, name)
+	for _, s := range perStore {
+		perStoreNames = append(perStoreNames, s.Mount.Name)
 	}
 	slices.Sort(perStoreNames)
-	// 変異候補: configured S3 置き場にも StoreDeps を作ると、下の key assertion に s3-a/s3-b が加わって失敗する。
+	// 変異候補: configured S3 置き場にも StoreWorkerConfig を作ると、下の key assertion に s3-a/s3-b が加わって失敗する。
 	if !slices.Equal(perStoreNames, []string{"test-store"}) {
-		t.Fatalf("server per-store Deps = %v, want only mounted FS stores", perStoreNames)
+		t.Fatalf("server per-store RegistrationConfig = %v, want only mounted FS stores", perStoreNames)
 	}
-	base.PerStore = perStore
+	base.StoreWorkers = perStore
 	registry := worker.NewWorkers(base)
 	for _, name := range perStoreNames {
 		if err := registry.Work(ctx, jobs.DeleteReconcileArgs{Store: name}); err != nil {
@@ -320,10 +319,10 @@ FROM media_assets a WHERE a.id = $1`, assetID, copy.name, copy.relPath); err != 
 }
 
 // TestWorkerWithoutMountsRefusesStorelessJobs は、置き場を 1 つもマウントしていないワーカー
-// （--stores 無し相当で PerStore が空）に、置き場の無い旧ジョブが来たとき、空の MediaDir で
+// （--stores 無し相当で StoreWorkers が空）に、置き場の無い旧ジョブが来たとき、空の root で
 // 実行されず置き場の不一致として失敗し、メトリクスが増えることを確かめる。
 func TestWorkerWithoutMountsRefusesStorelessJobs(t *testing.T) {
-	registry := worker.NewWorkers(&worker.Deps{PerStore: map[string]*worker.StoreDeps{}})
+	registry := worker.NewWorkers(&worker.RegistrationConfig{StoreWorkers: []*worker.StoreWorkerConfig{}})
 	before := promtestutil.ToFloat64(metrics.StoreRouteMismatches.WithLabelValues("delete_reconcile", ""))
 
 	if err := registry.Work(context.Background(), jobs.DeleteReconcileArgs{}); err == nil {
@@ -334,7 +333,7 @@ func TestWorkerWithoutMountsRefusesStorelessJobs(t *testing.T) {
 	}
 }
 
-// TestStoreScopedDerivedDeletePassOnlyForS3Derived は、置き場ごとの Deps に独立した派生物の削除パス
+// TestStoreScopedDerivedDeletePassOnlyForS3Derived は、置き場ごとの RegistrationConfig に独立した派生物の削除パス
 // （DerivedObjectDeleteStores）を載せるのが、派生物の置き場が S3 のときだけであることを確かめる。
 // FS の派生物を別の置き場の worker がマウントしているときは、その FS を objstore のパスで掃かない。
 //
@@ -370,7 +369,7 @@ func TestStoreScopedDerivedDeletePassOnlyForS3Derived(t *testing.T) {
 	}
 }
 
-// TestStoreScopedS3DeletePassHasSingleOwner は、S3 の派生物削除パスを載せる StoreDeps が
+// TestStoreScopedS3DeletePassHasSingleOwner は、S3 の派生物削除パスを載せる StoreWorkerConfig が
 // 複数の FS 置き場の中で 1 つだけであり、名前順で決まることを確かめる。
 func TestStoreScopedS3DeletePassHasSingleOwner(t *testing.T) {
 	derivedObjects, err := fsstore.New(t.TempDir())
@@ -402,7 +401,7 @@ func TestStoreScopedS3DeletePassHasSingleOwner(t *testing.T) {
 	}
 }
 
-// TestNewStoreScopedDepsInitializesEveryStoreDependency は、派生物の公開先を含む StoreDeps の store
+// TestNewStoreScopedDepsInitializesEveryStoreDependency は、派生物の公開先を含む StoreWorkerConfig の store
 // フィールドがどれも nil でないことを確かめる。代入を 1 つ消すとこのテストが落ちる。
 func TestNewStoreScopedDepsInitializesEveryStoreDependency(t *testing.T) {
 	derivedObjects, err := fsstore.New(t.TempDir())
@@ -422,14 +421,11 @@ func TestNewStoreScopedDepsInitializesEveryStoreDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 	scoped := mustNewStoreScopedDeps(t, nil, cfg, policy, "takamatsu", root, derivedObjects)
-	if scoped.MediaDir != root {
-		t.Errorf("StoreDeps.MediaDir = %q, want %q", scoped.MediaDir, root)
-	}
-	if scoped.MediaStoreName != "takamatsu" {
-		t.Errorf("StoreDeps.MediaStoreName = %q, want takamatsu", scoped.MediaStoreName)
+	if scoped.Mount != (storemarker.MountedStore{Name: "takamatsu", Root: root}) {
+		t.Errorf("StoreWorkerConfig.Mount = %+v, want takamatsu at %q", scoped.Mount, root)
 	}
 
-	requireStoreFieldsSet(t, "StoreDeps", reflect.ValueOf(scoped).Elem())
+	requireStoreFieldsSet(t, "StoreWorkerConfig", reflect.ValueOf(scoped).Elem())
 }
 
 // requireStoreFieldsSet は、置き場に束ねた store がすべて非 nil であることを、束ねた型の中まで辿って確かめる。
@@ -444,7 +440,12 @@ func requireStoreFieldsSet(t *testing.T, path string, value reflect.Value) {
 		name := path + "." + field.Name
 		switch got.Kind() {
 		case reflect.String:
-			if name != "StoreDeps.MediaDir" && name != "StoreDeps.MediaStoreName" && name != "StoreDeps.DerivedPublishStoreName" {
+			switch name {
+			case "StoreWorkerConfig.DerivedPublish.storeName", "StoreWorkerConfig.Mount.Name", "StoreWorkerConfig.Mount.Root":
+				if got.String() == "" {
+					t.Errorf("%s is empty", name)
+				}
+			default:
 				t.Errorf("%s is an unexpected non-store field", name)
 			}
 		case reflect.Interface:
@@ -487,7 +488,7 @@ func TestStoreScopedS3DeleteMarkersOnlyOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		deps := mustNewStoreScopedDeps(t, pool, cfg, policy, name, dir, objects)
-		w := &storagemaint.DeleteReconcileWorker{MediaDir: deps.MediaDir, MediaStoreName: deps.MediaStoreName, DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: deps.DeleteReconcile.MediaDelete, RecordingPurge: deps.DeleteReconcile.RecordingPurge, DerivedObjectDeleteStores: deps.DeleteReconcile.DerivedObjectDeleteStores}, Storage: deps.StorageObservation, Breakers: pgstore.NewBreakers(pool), DerivedObjects: objects, DerivedObjectStoreName: cfg.Storage.Derived, Markers: markers}
+		w := &storagemaint.DeleteReconcileWorker{Mount: deps.Mount, DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: deps.DeleteReconcile.MediaDelete, RecordingPurge: deps.DeleteReconcile.RecordingPurge, DerivedObjectDeleteStores: deps.DeleteReconcile.DerivedObjectDeleteStores}, Storage: deps.StorageObservation, Breakers: pgstore.NewBreakers(pool), DerivedObjects: objects, DerivedObjectStoreName: cfg.Storage.Derived, Markers: markers}
 		before, err := markers.ReadLoopMarkers(ctx, store.LoopDeleteReconcile)
 		if err != nil {
 			t.Fatal(err)

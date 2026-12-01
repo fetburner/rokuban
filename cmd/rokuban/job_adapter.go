@@ -49,7 +49,7 @@ func newInsertOnlyEnqueuer(ctx context.Context, cfg *config.Config, pool *dbHand
 // newJobAdapter は設定に従って adapter を構築する。base が nil なら購読を持たない。
 // 投入先は jobs.PhysicalQueueFor で決める。購読側の物理名を展開する newWorkerSpec
 // とは別の経路であり、各 adapter は定期ジョブについて両者の一致を検査する。
-func newJobAdapter(ctx context.Context, cfg *config.Config, pool *dbHandle, base *worker.Deps, clientCfg workerClientConfig) (workerQueue, func() error, error) {
+func newJobAdapter(ctx context.Context, cfg *config.Config, pool *dbHandle, base *worker.RegistrationConfig, clientCfg workerClientConfig) (workerQueue, func() error, error) {
 	if cfg.Worker.Engine == config.JobEngineAsynq {
 		registry := jobq.NewRegistry()
 		if base != nil {

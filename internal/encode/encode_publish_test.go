@@ -25,6 +25,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testexec"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
@@ -158,13 +159,12 @@ func inEncodeScratchAttempt(recordingID int64, profile string, attemptCount int3
 
 func newH264Worker(pool *pgxpool.Pool, mediaDir, scratchDir, ffmpegPath string) *EncodeWorker {
 	return &EncodeWorker{
-		Publisher:       pgstoretest.Media(pool),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Objects:         testFSObjectStore(mediaDir),
-		Stores:          Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
+		Publisher: pgstoretest.Media(pool),
 
-		Media:      pgstoretest.Media(pool),
-		MediaDir:   mediaDir,
+		Stores: Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
+
+		Media: pgstoretest.Media(pool),
+
 		ScratchDir: scratchDir,
 		FFmpeg:     ffmpegPath,
 		Profiles: config.EncodeConfig{
@@ -173,6 +173,8 @@ func newH264Worker(pool *pgxpool.Pool, mediaDir, scratchDir, ffmpegPath string) 
 				Name: "h264", Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac",
 			}},
 		},
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir), pgstoretest.Media(pool)),
 	}
 }
 
@@ -405,8 +407,8 @@ func testStaleCutPlan(t *testing.T, rowState string) {
 	w := newH264Worker(pool, mediaDir, scratchDir, "")
 	reclaimedBeforePut := false
 	if rowState == "active" {
-		w.Objects = beforePutObjectStore{
-			Store: w.Objects,
+		w.DerivedTarget = mustTestDerivedPublishTarget(w.DerivedTarget.StoreName(), beforePutObjectStore{
+			Store: w.DerivedTarget.Objects(),
 			beforePut: func(putCtx context.Context, key string) error {
 				if key != g2 {
 					return fmt.Errorf("unexpected Put key %q", key)
@@ -434,7 +436,7 @@ func testStaleCutPlan(t *testing.T, rowState string) {
 				}
 				return nil
 			},
-		}
+		}, w.DerivedTarget.Publisher())
 	}
 	type result struct {
 		published bool
@@ -784,7 +786,7 @@ func TestEncodeWorker_PutPrecedesActiveCommit(t *testing.T) {
 	originalCommitHook := beforeEncodeCommit
 	t.Cleanup(func() { beforeEncodeCommit = originalCommitHook })
 	beforeEncodeCommit = func(string) error {
-		if _, err := worker.Objects.Head(ctx, relPath); err != nil {
+		if _, err := worker.DerivedTarget.Objects().Head(ctx, relPath); err != nil {
 			return fmt.Errorf("object is not durable before DB commit: %w", err)
 		}
 		var state string

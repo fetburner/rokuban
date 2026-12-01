@@ -23,6 +23,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/mirakc/mirakctest"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -114,7 +115,7 @@ func TestIngestWorker_SHA256WaitSnoozesJobWithoutMetrics(t *testing.T) {
 	w := &IngestWorker{
 		Publisher:     pgstoretest.Media(pool),
 		MirakcClients: singleSiteClients("", mirakc.NewClient(fake.URL(), nil)),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        Config{StallTimeout: time.Second},
 		Stores: Stores{
 			RecordTarget: pgstoretest.Recordings(pool),
@@ -214,7 +215,7 @@ func TestIngestWorker_ContextCancellationIsNotCounted(t *testing.T) {
 		w := &IngestWorker{
 			Publisher:     pgstoretest.Media(pool),
 			MirakcClients: singleSiteClients("", mirakc.NewClient(fake.URL(), nil)),
-			MediaDir:      t.TempDir(),
+			Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 			Config:        Config{StallTimeout: time.Second},
 			Stores: Stores{
 				RecordTarget: pgstoretest.Recordings(pool),
@@ -259,7 +260,7 @@ func TestIngestWorker_ContextCancellationIsNotCounted(t *testing.T) {
 		w := &IngestWorker{
 			Publisher:     pgstoretest.Media(pool),
 			MirakcClients: singleSiteClients("", mirakc.NewClient(fake.URL(), client)),
-			MediaDir:      t.TempDir(),
+			Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 			Config:        Config{StallTimeout: time.Second},
 			Stores: Stores{
 				RecordTarget: pgstoretest.Recordings(pool),
@@ -302,7 +303,7 @@ func TestIngestWorker_ContextCancellationIsNotCounted(t *testing.T) {
 		w := &IngestWorker{
 			Publisher:     pgstoretest.Media(pool),
 			MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
-			MediaDir:      t.TempDir(),
+			Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
 			Config:        Config{StallTimeout: time.Second},
 			Stores: Stores{
 				RecordTarget: pgstoretest.Recordings(pool),
@@ -349,7 +350,7 @@ func TestIngestWorker_FollowupEnqueueFailuresAreLoggedAndIgnored(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: t.TempDir(),
+		Mount: storemarker.MountedStore{Name: "", Root: t.TempDir()},
 	}
 	worker.CMDetectionStore = pgstoretest.Analysis(pool)
 	if err := jobqfaketest.RunWorkerOnce(context.Background(), worker,

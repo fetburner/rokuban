@@ -28,6 +28,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/mirakc/mirakctest"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 	"github.com/fetburner/rokuban/internal/watcher"
 )
@@ -49,7 +50,7 @@ func TestRecordSavedKeepsSnoozedIngestAndCommitsLateSHA256(t *testing.T) {
 	ingestWorker := &ingest.IngestWorker{
 		MirakcClients: map[string]*mirakc.Client{watcher.DefaultSite: mc},
 		Publisher:     pgstoretest.Media(pool),
-		MediaDir:      mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
 		Config:        ingest.Config{StallTimeout: 5 * time.Second},
 		Stores: ingest.Stores{
 			RecordTarget: pgstoretest.Recordings(pool),

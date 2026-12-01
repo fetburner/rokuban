@@ -58,7 +58,7 @@ func (c deleteCandidateSet) total() int {
 
 // collectDeleteCandidates は新規削除対象を 3 つの DB 述語から取得する。
 //
-// MediaDir を受け取らないため、削除元の選定はファイルシステムに触れない。
+// 置き場の root（Mount.Root）を受け取らないため、削除元の選定はファイルシステムに触れない。
 //
 // 原本を入力とする active な encode/thumbnail ジョブの有無はここでは見ない
 // （旧条件 3。docs/storage/retention.md「retention reconcile ループ」の

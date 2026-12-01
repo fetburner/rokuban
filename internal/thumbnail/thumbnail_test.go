@@ -20,6 +20,7 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -156,8 +157,8 @@ func TestNextUnusedThumbnailRelPathAdvancesPastExistingFile(t *testing.T) {
 	testutil.RequireNoError(t, os.MkdirAll(filepath.Join(mediaDir, "thumbnails"), 0o755), "os.MkdirAll")
 	testutil.RequireNoError(t, os.WriteFile(filepath.Join(mediaDir, "thumbnails", "12.g3.jpg"), tinyJPEG, 0o644), "os.WriteFile")
 	w := &ThumbnailWorker{
-		Objects:  testFSObjectStore(mediaDir),
-		MediaDir: mediaDir,
+		Mount:         storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir), nil),
 	}
 	path, generation, err := w.nextUnusedThumbnailRelPath(context.Background(), 12, 3)
 	testutil.RequireNoError(t, err, "nextUnusedThumbnailRelPath")
@@ -232,15 +233,17 @@ func TestThumbnailWorker_CreatesAsset(t *testing.T) {
 	})
 
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool),
-		InputObjects:    map[string]objstore.Store{dbtest.StoreName: testFSObjectStore(mediaDir)},
-		MediaDir:        mediaDir,
-		ScratchDir:      scratchDir,
-		FFmpeg:          "ffmpeg",
-		FFprobe:         "ffprobe",
-		runCmd:          fakeThumbnailTools(t, 100.0),
+
+		Media:        pgstoretest.Media(pool),
+		InputObjects: map[string]objstore.Store{dbtest.StoreName: testFSObjectStore(mediaDir)},
+
+		ScratchDir: scratchDir,
+		FFmpeg:     "ffmpeg",
+		FFprobe:    "ffprobe",
+		runCmd:     fakeThumbnailTools(t, 100.0),
+		Mount:      storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.ThumbnailJobArgs{RecordingID: recordingID}
@@ -292,12 +295,11 @@ func TestThumbnailWorker_ReplacesCMThumbnailWithNewGeneration(t *testing.T) {
 
 	var gotInputSeek string
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool),
-		InputObjects:    map[string]objstore.Store{dbtest.StoreName: testFSObjectStore(mediaDir)},
-		MediaDir:        mediaDir,
-		ScratchDir:      scratchDir,
+
+		Media:        pgstoretest.Media(pool),
+		InputObjects: map[string]objstore.Store{dbtest.StoreName: testFSObjectStore(mediaDir)},
+
+		ScratchDir: scratchDir,
 		runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			if containsArg(args, "format=duration") {
 				t.Fatal("chapter-aware reselection must not call ffprobe")
@@ -311,6 +313,9 @@ func TestThumbnailWorker_ReplacesCMThumbnailWithNewGeneration(t *testing.T) {
 			}
 			return nil, nil
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := jobs.ThumbnailJobArgs{RecordingID: recordingID}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, job), "Work() error")
@@ -374,12 +379,11 @@ func TestThumbnailWorker_UsesCutOnlyInputAndFrozenKeep(t *testing.T) {
 
 	var gotInputSeek string
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool),
-		InputObjects:    map[string]objstore.Store{dbtest.StoreName: testFSObjectStore(mediaDir)},
-		MediaDir:        mediaDir,
-		ScratchDir:      t.TempDir(),
+
+		Media:        pgstoretest.Media(pool),
+		InputObjects: map[string]objstore.Store{dbtest.StoreName: testFSObjectStore(mediaDir)},
+
+		ScratchDir: t.TempDir(),
 		runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 			if i := indexOfArg(args, "-ss"); i >= 0 && i+1 < len(args) {
 				gotInputSeek = args[i+1]
@@ -389,6 +393,9 @@ func TestThumbnailWorker_UsesCutOnlyInputAndFrozenKeep(t *testing.T) {
 			}
 			return nil, nil
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := jobs.ThumbnailJobArgs{RecordingID: recordingID}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, job), "Work() error")
@@ -448,12 +455,11 @@ func TestThumbnailWorker_UsesUncutEncodedInputWhenOriginalIsMissing(t *testing.T
 			var gotInputSeek string
 			var gotInput []byte
 			w := &ThumbnailWorker{
-				Objects:         objects,
-				ObjectPublisher: media,
-				Media:           media,
-				InputObjects:    inputObjects,
-				MediaDir:        mediaDir,
-				ScratchDir:      t.TempDir(),
+
+				Media:        media,
+				InputObjects: inputObjects,
+
+				ScratchDir: t.TempDir(),
 				runCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 					if i := indexOfArg(args, "-ss"); i >= 0 && i+1 < len(args) {
 						gotInputSeek = args[i+1]
@@ -470,6 +476,9 @@ func TestThumbnailWorker_UsesUncutEncodedInputWhenOriginalIsMissing(t *testing.T
 					}
 					return nil, nil
 				},
+				Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+				DerivedTarget: mustTestDerivedPublishTarget(objects,
+					media),
 			}
 			job := jobs.ThumbnailJobArgs{RecordingID: recordingID}
 			testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, job), "Work() error")
@@ -519,11 +528,10 @@ func TestThumbnailWorker_IdempotentRerun(t *testing.T) {
 
 	var ffmpegCalls int
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		ScratchDir:      scratchDir,
+
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
 		runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			if strings.Contains(name, "ffprobe") || (len(args) > 0 && containsArg(args, "format=duration")) {
 				return []byte("60.0\n"), nil
@@ -536,6 +544,9 @@ func TestThumbnailWorker_IdempotentRerun(t *testing.T) {
 			}
 			return nil, nil
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.ThumbnailJobArgs{RecordingID: recordingID}
@@ -567,15 +578,17 @@ func TestThumbnailWorker_SkipsWithoutOriginal(t *testing.T) {
 
 	recordingID := dbtest.Recording(t, pool)
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(t.TempDir()),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        t.TempDir(),
-		ScratchDir:      t.TempDir(),
+
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: t.TempDir(),
 		runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			t.Fatal("runCmd must not be called when original is missing")
 			return nil, nil
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: t.TempDir()},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(t.TempDir()),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.ThumbnailJobArgs{RecordingID: recordingID}
@@ -620,12 +633,14 @@ func TestThumbnailWorker_RevivesTombstone(t *testing.T) {
 	}
 
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		ScratchDir:      scratchDir,
-		runCmd:          fakeThumbnailTools(t, 100.0),
+
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		runCmd:     fakeThumbnailTools(t, 100.0),
+		Mount:      storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	job := jobs.ThumbnailJobArgs{RecordingID: recordingID}
@@ -754,13 +769,15 @@ func TestThumbnailWorker_ReselectSkipsNonCandidatesEvenWhenLaterRecordingIsCandi
 	seed("candidate", []chapters.Range{{StartMs: 0, EndMs: 60000}})
 
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(),
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(),
 		runCmd: func(context.Context, string, ...string) ([]byte, error) {
 			t.Error("non-candidate recording must not run ffmpeg/ffprobe")
 			return nil, fmt.Errorf("unexpected command")
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := jobs.ThumbnailJobArgs{RecordingID: noChapters}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, job), "Work() error")

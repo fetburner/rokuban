@@ -12,13 +12,16 @@ import (
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
 func TestGeneratedObjectPublishDoesNotWriteWhenStoreMarkerIsMissing(t *testing.T) {
 	t.Parallel()
 	mediaDir := t.TempDir()
-	worker := &EncodeWorker{MediaDir: mediaDir, MediaStoreName: "tokyo"}
+	worker := &EncodeWorker{
+		Mount: storemarker.MountedStore{Name: "tokyo", Root: mediaDir},
+	}
 	_, _, err := worker.publishEncoded(context.Background(), encodePublishInput{})
 	if err == nil {
 		t.Fatal("publishEncoded() succeeded without a store marker")
@@ -47,8 +50,8 @@ func TestPublishEncodedRechecksStoreMarkerImmediatelyBeforePut(t *testing.T) {
 			testutil.RequireNoError(t, os.WriteFile(scratch, []byte("data"), 0o600), "os.WriteFile")
 			relPath := "sites/tokyo/out.mp4"
 			w := &EncodeWorker{
-				Objects: testFSObjectStore(mediaDir), ObjectPublisher: &markerGuardPublisher{},
-				MediaDir: mediaDir, MediaStoreName: "tokyo",
+				Mount:         storemarker.MountedStore{Name: "tokyo", Root: mediaDir},
+				DerivedTarget: mustTestDerivedPublishTarget("tokyo", testFSObjectStore(mediaDir), &markerGuardPublisher{}),
 			}
 			previous := beforeEncodeObjectPut
 			beforeEncodeObjectPut = func(string) { mismatchStoreMarker(t, mediaDir, state) }

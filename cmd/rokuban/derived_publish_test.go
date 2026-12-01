@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,9 +16,11 @@ import (
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/mediapath"
+	"github.com/fetburner/rokuban/internal/mediapublish"
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/objstore/fsstore"
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testexec"
 	"github.com/fetburner/rokuban/internal/testutil"
 	"github.com/fetburner/rokuban/internal/worker"
@@ -98,17 +101,25 @@ func TestGeneratedMediaPublishesToFilesystem(t *testing.T) {
 			}
 			policy, err := cfg.Storage.BuildStorePolicy()
 			testutil.RequireNoError(t, err, "building storage policy")
-			scoped, err := newStoreScopedDeps(&dbHandle{}, cfg, policy, dbtest.StoreName, root, objects)
+			scoped, err := newStoreScopedDeps(&dbHandle{}, cfg, policy, storemarker.MountedStore{Name: dbtest.StoreName, Root: root}, objects)
 			testutil.RequireNoError(t, err, "building store-scoped dependencies")
 			publisher := &derivedPublishStub{}
 			scoped.MediaReconcile = publisher
-			scoped.DerivedMediaPublish = publisher
+			actualTarget := scoped.DerivedPublish
+			if actualTarget == nil {
+				t.Fatal("newStoreScopedDeps returned no derived publish target for a configured, available output store")
+			}
+			if actualTarget.StoreName() != wantStore || actualTarget.Objects() != wantObjects {
+				t.Fatalf("factory output target = (%q, %T), want (%q, %T)", actualTarget.StoreName(), actualTarget.Objects(), wantStore, wantObjects)
+			}
+			scoped.DerivedPublish, err = mediapublish.NewDerivedPublishTarget(actualTarget.StoreName(), actualTarget.Objects(), publisher)
+			testutil.RequireNoError(t, err, "building derived publish target")
 			scoped.Encode.Attempts = publisher
 			scoped.Encode.Progress = nil
-			registry := worker.NewWorkers(&worker.Deps{
+			registry := worker.NewWorkers(&worker.RegistrationConfig{
 				Encode: cfg.Encode, ScratchDir: cfg.Storage.ScratchDir,
 				StorageObjects: objects, DerivedObjectStoreName: cfg.Storage.Derived,
-				PerStore: map[string]*worker.StoreDeps{dbtest.StoreName: scoped},
+				StoreWorkers: []*worker.StoreWorkerConfig{scoped},
 			})
 			for _, args := range []jobq.Args{
 				jobs.EncodeJobArgs{RecordingID: 42, Profile: "web", Store: dbtest.StoreName},
@@ -131,10 +142,100 @@ func TestGeneratedMediaPublishesToFilesystem(t *testing.T) {
 					}
 				})
 			}
-			if scoped.DerivedPublishStoreName != wantStore {
-				t.Errorf("published store name = %q, want %q", scoped.DerivedPublishStoreName, wantStore)
+			if scoped.DerivedPublish.StoreName() != wantStore {
+				t.Errorf("published store name = %q, want %q", scoped.DerivedPublish.StoreName(), wantStore)
+			}
+			if scoped.DerivedPublish.Objects() != wantObjects {
+				t.Errorf("published object store = %T, want %T", scoped.DerivedPublish.Objects(), wantObjects)
 			}
 		})
+	}
+}
+
+func TestStoreScopedDepsAllowsAnUnmountedDerivedFilesystemTarget(t *testing.T) {
+	root := t.TempDir()
+	cfg, _ := derivedPublishConfig(t, root)
+	cfg.Storage.Derived = "archive"
+	cfg.Storage.Stores["archive"] = config.StoreConfig{Kind: "fs", Root: t.TempDir()}
+	policy, err := cfg.Storage.BuildStorePolicy()
+	testutil.RequireNoError(t, err, "building storage policy")
+	local, err := fsstore.New(root)
+	testutil.RequireNoError(t, err, "opening mounted original store")
+	scoped, err := newStoreScopedDeps(&dbHandle{}, cfg, policy, storemarker.MountedStore{Name: dbtest.StoreName, Root: root}, map[string]objstore.Store{
+		dbtest.StoreName: local,
+	})
+	testutil.RequireNoError(t, err, "building store-scoped dependencies without archive mount")
+	if scoped.DerivedPublish != nil {
+		t.Fatalf("unmounted derived filesystem target = %+v, want absent", scoped.DerivedPublish)
+	}
+	// Registration remains valid when this process does not subscribe to generation jobs.
+	_ = worker.NewWorkers(&worker.RegistrationConfig{
+		StoreWorkers: []*worker.StoreWorkerConfig{scoped},
+	})
+}
+
+func TestSeekTilesTargetKeepsInputAndOutputDatabaseScopesSeparate(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	ctx := t.Context()
+	sourceRoot, outputRoot := t.TempDir(), t.TempDir()
+	cfg, _ := derivedPublishConfig(t, sourceRoot)
+	cfg.Storage.Stores[dbtest.StoreName] = config.StoreConfig{Kind: "fs", Root: sourceRoot}
+	cfg.Storage.Stores["archive"] = config.StoreConfig{Kind: "fs", Root: outputRoot}
+	cfg.Storage.Derived = "archive"
+	testutil.RequireNoError(t, mediapath.WriteStoreMarker(outputRoot, "archive"), "writing output store marker")
+	testutil.RequireNoError(t, encode.ValidateDecoders(ctx, cfg.Encode), "checking fixture ffmpeg decoders")
+	policy, err := cfg.Storage.BuildStorePolicy()
+	testutil.RequireNoError(t, err, "building storage policy")
+	mounts := mustTestMountSet(t, []string{dbtest.StoreName, "archive"}, map[string]string{
+		dbtest.StoreName: sourceRoot, "archive": outputRoot,
+	})
+	deps, _, err := newWorkerDeps(ctx, cfg, policy, nil, mounts, []string{"thumbnail"}, &dbHandle{pg: pool}, nil, false)
+	testutil.RequireNoError(t, err, "building worker dependencies")
+	names := make([]string, 0, len(deps.StoreWorkers))
+	for _, s := range deps.StoreWorkers {
+		names = append(names, s.Mount.Name)
+	}
+	if want := []string{dbtest.StoreName, "archive"}; !slices.Equal(names, want) {
+		t.Fatalf("store workers = %v, want --stores order %v", names, want)
+	}
+	sourceScoped := deps.StoreWorkers[0]
+	if sourceScoped == nil || sourceScoped.DerivedPublish == nil {
+		t.Fatal("source worker has no derived publish target")
+	}
+	if got := sourceScoped.DerivedPublish.StoreName(); got != "archive" {
+		t.Fatalf("derived target store = %q, want archive", got)
+	}
+	if sourceScoped.DerivedPublish.Objects() != deps.StorageObjects["archive"] {
+		t.Fatal("derived target object store is not the archive mount's object store")
+	}
+
+	recordingID := dbtest.Recording(t, pool)
+	dbtest.MediaAsset(t, pool, recordingID, func(p *dbtest.MediaAssetParams) {
+		p.RelPath, p.SizeBytes = derivedTestOriginal, int64(len("original"))
+	})
+	registry := worker.NewWorkers(deps)
+	testutil.RequireNoError(t, registry.Work(ctx, jobs.SeekTilesJobArgs{RecordingID: recordingID, Store: dbtest.StoreName}), "publishing seek tiles into separate FS output store")
+
+	var outputKey, outputState string
+	testutil.RequireNoError(t, pool.QueryRow(ctx, `
+SELECT c.rel_path, c.state
+FROM media_asset_copies c
+JOIN media_assets a ON a.id = c.media_asset_id
+WHERE c.store = 'archive' AND a.recording_id = $1 AND a.kind = 'seek_tiles'
+	`, recordingID).Scan(&outputKey, &outputState), "reading archive seek_tiles copy")
+	if outputState != "active" {
+		t.Fatalf("archive seek_tiles copy state = %q, want active", outputState)
+	}
+	if got, err := os.ReadFile(filepath.Join(outputRoot, filepath.FromSlash(outputKey))); err != nil || string(got) != "jpeg" {
+		t.Fatalf("archive seek_tiles output bytes = (%q, %v), want jpeg", got, err)
+	}
+	var sourceState string
+	testutil.RequireNoError(t, pool.QueryRow(ctx, `
+	SELECT c.state FROM media_asset_copies c JOIN media_assets a ON a.id = c.media_asset_id
+	WHERE c.store = $1 AND a.recording_id = $2 AND a.kind = 'original'
+	`, dbtest.StoreName, recordingID).Scan(&sourceState), "reading original source copy")
+	if sourceState != "active" {
+		t.Fatalf("input original copy state = %q, want active in %q", sourceState, dbtest.StoreName)
 	}
 }
 
@@ -212,8 +313,8 @@ func TestFailedDerivedTransferDoesNotReencode(t *testing.T) {
 	cfg, calls := derivedPublishConfig(t, root)
 	policy, err := cfg.Storage.BuildStorePolicy()
 	testutil.RequireNoError(t, err, "building storage policy")
-	deps, _, err := newWorkerDeps(ctx, cfg, policy, nil, []string{dbtest.StoreName},
-		map[string]string{dbtest.StoreName: root}, []string{"encode"}, &dbHandle{pg: pool}, nil, false)
+	deps, _, err := newWorkerDeps(ctx, cfg, policy, nil, mustTestMountSet(t, []string{dbtest.StoreName}, map[string]string{dbtest.StoreName: root}),
+		[]string{"encode"}, &dbHandle{pg: pool}, nil, false)
 	testutil.RequireNoError(t, err, "building worker dependencies")
 	remoteRoot := t.TempDir()
 	remote, err := fsstore.New(remoteRoot)

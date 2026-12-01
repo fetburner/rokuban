@@ -16,7 +16,10 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
+
+	"github.com/fetburner/rokuban/internal/config"
 )
 
 // callRecordingStore は Head / Delete の key を記録する objstore.Store。
@@ -89,11 +92,11 @@ func derivedS3SwitchedWorker(t *testing.T, mediaDir string, fsObjects objstore.S
 	testutil.RequireNoError(t, mediapath.WriteStoreMarker(mediaDir, dbtest.StoreName), "writing media store marker")
 	return &DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pool}, Storage: storage,
-		MediaDir: mediaDir, MediaStoreName: dbtest.StoreName,
+		Mount:                  storemarker.MountedStore{Name: dbtest.StoreName, Root: mediaDir},
 		StorageObjects:         map[string]objstore.Store{dbtest.StoreName: fsObjects},
 		DerivedObjects:         untouchableStore{Store: testFilesystemObjectStore(t, t.TempDir()), t: t},
 		DerivedObjectStoreName: objectStoreName,
-		TrashRetention:         30 * 24 * time.Hour,
+		Cleanup:                config.CleanupConfig{TrashRetention: 30 * 24 * time.Hour},
 	}
 }
 
@@ -198,8 +201,8 @@ func TestDeleteReconcileWorker_FilesystemStagingOrphanIsRemovedWithoutAskingTheD
 	w := derivedS3SwitchedWorker(t, mediaDir, testFilesystemObjectStore(t, mediaDir), media, media)
 	w.RecordingPurge = pgstoretest.Recordings(pool)
 	w.Breakers = pgstoretest.Breakers(pool)
-	w.OrphanMTimeGrace = 7 * 24 * time.Hour
-	w.OrphanAge = 14 * 24 * time.Hour
+	w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
+	w.Cleanup.OrphanAge = 14 * 24 * time.Hour
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, jobs.DeleteReconcileArgs{}), "Work()")
 	if _, err := os.Lstat(full); !os.IsNotExist(err) {
 		t.Errorf("aged staging file stat error = %v, want not-exist", err)

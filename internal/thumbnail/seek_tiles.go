@@ -61,14 +61,12 @@ const (
 // 失敗したら scratch を捨ててやり直す。部分成果はコミットしない ---
 // 行の存在 = タイルが全部そろっている（不変条件 10）。
 type SeekTilesWorker struct {
-	Media           store.SeekTilesMedia
-	Objects         objstore.Store
-	ObjectPublisher store.DerivedMediaPublisher
-	MediaDir        string
-	MediaStoreName  string
-	ScratchDir      string
-	FFmpeg          string
-	FFprobe         string
+	Media         store.SeekTilesMedia
+	DerivedTarget *mediapublish.DerivedPublishTarget
+	Mount         storemarker.MountedStore
+	ScratchDir    string
+	FFmpeg        string
+	FFprobe       string
 
 	// runCmd はテストで差し替える実行フック。nil なら exec.CommandContext。
 	// ThumbnailWorker と同じ契約（stdout を返すのは ffprobe 用）。
@@ -89,7 +87,7 @@ func (w *SeekTilesWorker) Work(ctx context.Context, args jobs.SeekTilesJobArgs) 
 		metrics.SeekTilesDuration.Observe(time.Since(started).Seconds())
 		metrics.SeekTilesJobs.WithLabelValues(result).Inc()
 	}()
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "starting seek tile generation"); err != nil {
+	if err := w.Mount.RequireMarker("starting seek tile generation"); err != nil {
 		return err
 	}
 
@@ -115,7 +113,7 @@ func (w *SeekTilesWorker) Work(ctx context.Context, args jobs.SeekTilesJobArgs) 
 		return fmt.Errorf("loading original media asset: %w", err)
 	}
 
-	inputPath, err := mediapath.Resolve(w.MediaDir, orig.RelPath)
+	inputPath, err := mediapath.Resolve(w.Mount.Root, orig.RelPath)
 	if err != nil {
 		return fmt.Errorf("resolving original path: %w", err)
 	}
@@ -196,12 +194,12 @@ func (w *SeekTilesWorker) Work(ctx context.Context, args jobs.SeekTilesJobArgs) 
 		RecordingID: recordingID, Kind: store.AssetKindSeekTiles, RelPath: relPath,
 		DerivedGeneration: generation, ReserveNewGeneration: true,
 	}
-	size, published, err = mediapublish.PublishGeneratedObject(ctx, w.Objects, w.ObjectPublisher, pending, sheetPath, mediapublish.ObjectContentType(relPath), false,
+	size, published, err = mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, sheetPath, mediapublish.ObjectContentType(relPath), false,
 		func(operation string) error {
-			return storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, operation)
+			return w.Mount.RequireMarker(operation)
 		},
 		func(size int64, sum [sha256.Size]byte) (bool, error) {
-			return w.ObjectPublisher.PublishSeekTiles(ctx, store.SeekTilesPublishInput{
+			return w.DerivedTarget.Publisher().PublishSeekTiles(ctx, store.SeekTilesPublishInput{
 				RecordingID: recordingID, RelPath: relPath, SizeBytes: size,
 				DerivedGeneration: generation, SHA256: sum[:], PendingCopy: true,
 			}, func() error { return nil })
@@ -235,9 +233,12 @@ func seekTilesRelPath(recordingID, generation int64) string {
 }
 
 func (w *SeekTilesWorker) nextUnusedSeekTilesRelPath(ctx context.Context, recordingID, generation int64) (string, int64, error) {
+	if w.DerivedTarget == nil || w.DerivedTarget.Objects() == nil {
+		return "", 0, fmt.Errorf("derived publish target is required")
+	}
 	for {
 		relPath := seekTilesRelPath(recordingID, generation)
-		_, err := w.Objects.Head(ctx, relPath)
+		_, err := w.DerivedTarget.Objects().Head(ctx, relPath)
 		if errors.Is(err, objstore.ErrNotFound) {
 			return relPath, generation, nil
 		}

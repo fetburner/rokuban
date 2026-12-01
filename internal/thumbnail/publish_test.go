@@ -20,6 +20,7 @@ import (
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -77,9 +78,13 @@ func TestThumbnailWorkerPublishesThroughObjectStore(t *testing.T) {
 	testutil.MustExec(t, pool, "seeding deleted thumbnail copy", `
 UPDATE media_asset_copies SET state = 'deleted', deleted_at = now() WHERE media_asset_id = $1`, deletedID)
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool), Media: pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(),
-		FFmpeg: "ffmpeg", FFprobe: "ffprobe", runCmd: fakeThumbnailTools(t, 100.0)}
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(),
+		FFmpeg: "ffmpeg", FFprobe: "ffprobe", runCmd: fakeThumbnailTools(t, 100.0),
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
+	}
 	relPath := thumbnailRelPath(id, 1)
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.ThumbnailJobArgs{RecordingID: id}), "ThumbnailWorker.Work")
 	canonicalPath := filepath.Join(mediaDir, filepath.FromSlash(relPath))
@@ -107,9 +112,8 @@ func TestThumbnailWorkerUsesAttemptUniqueScratchForOverlappingAttempts(t *testin
 	release := make(chan struct{})
 	results := make(chan error, 2)
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: scratchDir, FFmpeg: "ffmpeg", FFprobe: "ffprobe",
+
+		Media: pgstoretest.Media(pool), ScratchDir: scratchDir, FFmpeg: "ffmpeg", FFprobe: "ffprobe",
 		runCmd: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			if strings.Contains(name, "ffprobe") || containsArg(args, "format=duration") {
 				return []byte("100\n"), nil
@@ -129,6 +133,9 @@ func TestThumbnailWorkerUsesAttemptUniqueScratchForOverlappingAttempts(t *testin
 			}
 			return nil, os.WriteFile(out, tinyJPEG, 0o644)
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 
 	for attempt := 3; attempt <= 4; attempt++ {
@@ -180,8 +187,11 @@ func TestSeekTilesWorkerPublishesThroughObjectStore(t *testing.T) {
 	seedOriginalAsset(t, pool, mediaDir, id, "sites/default/tiles-lock.m2ts", []byte("original"))
 	cmd := &countingRunCmd{duration: "100"}
 	w := &SeekTilesWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool), Media: pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(), runCmd: cmd.run}
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(), runCmd: cmd.run,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool))}
 	testutil.RequireNoError(t, runSeekTilesJob(t, w, id), "SeekTilesWorker.Work")
 	canonicalPath := filepath.Join(mediaDir, filepath.FromSlash(seekTilesRelPath(id, 0)))
 	if got, err := os.ReadFile(canonicalPath); err != nil || !bytes.Equal(got, tinyJPEG) {

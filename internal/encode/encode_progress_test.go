@@ -19,6 +19,7 @@ import (
 	"github.com/fetburner/rokuban/internal/serverevent"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testexec"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
@@ -190,15 +191,16 @@ func TestEncodeWorker_PublishesObservedProgress(t *testing.T) {
 		Publisher: pgstoretest.Media(pool),
 		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
 
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      t.TempDir(),
-		FFmpeg:          ffmpegPath,
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: t.TempDir(),
+		FFmpeg:     ffmpegPath,
 		Profiles: config.EncodeConfig{Profiles: []config.EncodeProfile{{
 			Name: "mobile", Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac",
 		}}},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	workDone := make(chan error, 1)
 	go func() {
@@ -243,17 +245,18 @@ func TestEncodeWorker_DoesNotInventProgressWithoutDuration(t *testing.T) {
 	}
 
 	w := &EncodeWorker{
-		Publisher:       pgstoretest.Media(pool),
-		Stores:          Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		ScratchDir:      t.TempDir(),
-		FFmpeg:          ffmpegPath,
+		Publisher: pgstoretest.Media(pool),
+		Stores:    Stores{Attempts: pgstoretest.Media(pool), Progress: pgstoretest.Media(pool)},
+		Media:     pgstoretest.Media(pool),
+
+		ScratchDir: t.TempDir(),
+		FFmpeg:     ffmpegPath,
 		Profiles: config.EncodeConfig{Profiles: []config.EncodeProfile{{
 			Name: "mobile", Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac",
 		}}},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w,
 

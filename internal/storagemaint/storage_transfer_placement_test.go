@@ -16,6 +16,7 @@ import (
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -26,7 +27,7 @@ func placementDeleteWorker(t *testing.T, pool *pgxpool.Pool, cfg config.StorageC
 	return &DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(pool, storeName)}, Storage: media,
 		Breakers: pgstore.NewBreakers(pool),
-		MediaDir: roots[storeName], StorageObjects: map[string]objstore.Store{storeName: testFSObjectStore(roots[storeName])}, MediaStoreName: storeName, TransferOverlap: time.Nanosecond,
+		Mount:    storemarker.MountedStore{Name: storeName, Root: roots[storeName]}, StorageObjects: map[string]objstore.Store{storeName: testFSObjectStore(roots[storeName])}, TransferOverlap: time.Nanosecond,
 	}
 }
 

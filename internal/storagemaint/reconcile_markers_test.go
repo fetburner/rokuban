@@ -75,7 +75,7 @@ func TestDeleteReconcileMarker_BreakerStopStillMarks(t *testing.T) {
 
 	markers := &markerRecorder{}
 	w := buildDeleteReconcileWorker(t, pool, mediaDir, withMarkerStore(t, mediaDir, markers))
-	w.MaxDeletesPerPass = 1
+	w.Cleanup.MaxDeletesPerPass = 1
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work")
 	if got := singleCopyState(t, pool, assetID); got == "deleted" {
 		t.Fatal("asset was deleted, want the breaker to withhold the pass")
@@ -134,7 +134,7 @@ const markerTestStore = "fs-a"
 // withMarkerStore は、置き場 markerTestStore 1 つを名乗り、完走を markers に記録する構成に上書きする。
 func withMarkerStore(t *testing.T, mediaDir string, markers store.LoopMarkers) func(*DeleteReconcileWorker) {
 	return func(w *DeleteReconcileWorker) {
-		w.MediaStoreName = markerTestStore
+		w.Mount.Name = markerTestStore
 		w.StorageObjects = testStorageObjects(t, markerTestStore, mediaDir)
 		w.Markers = markers
 	}

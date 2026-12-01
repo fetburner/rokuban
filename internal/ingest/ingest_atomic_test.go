@@ -29,6 +29,7 @@ import (
 	"github.com/fetburner/rokuban/internal/storagemaint"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -67,7 +68,7 @@ func TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	var beforeACalls, beforeBCalls atomic.Int32
 	wA.deps.beforeFilePublication = func() error {
@@ -82,7 +83,7 @@ func TestIngestWorker_ConcurrentSameFilenameUsesDistinctPaths(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		MediaDir: mediaDir,
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
 	}
 	wB.deps.beforeFilePublication = func() error {
 		beforeBCalls.Add(1)
@@ -261,7 +262,7 @@ func runCanonicalOrphanSurvives(
 	var releasePublicationOnce sync.Once
 	release := func() { releasePublicationOnce.Do(func() { close(releasePublication) }) }
 	t.Cleanup(release)
-	w := &IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
+	w := &IngestWorker{Publisher: pgstoretest.Media(pool), Mount: storemarker.MountedStore{Name: "", Root: mediaDir}, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
 	install(t, pool, w, func() { close(publicationStarted) }, releasePublication)
 	commitDone := make(chan error, 1)
 	go func() {
@@ -296,7 +297,7 @@ func runCanonicalOrphanSurvives(
 	}
 
 	// 停止中は既定の猶予で走らせる。作成直後の temp は孤児候補に入らない。
-	cleanup := &storagemaint.DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pgstoretest.Media(pool), RecordingPurge: pgstoretest.Recordings(pool)}, Storage: pgstoretest.Media(pool), Breakers: pgstoretest.Breakers(pool), MediaDir: mediaDir, StorageObjects: testStorageObjects(t, "", mediaDir),
+	cleanup := &storagemaint.DeleteReconcileWorker{DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pgstoretest.Media(pool), RecordingPurge: pgstoretest.Recordings(pool)}, Storage: pgstoretest.Media(pool), Breakers: pgstoretest.Breakers(pool), Mount: storemarker.MountedStore{Name: "", Root: mediaDir}, StorageObjects: testStorageObjects(t, "", mediaDir),
 		DerivedObjects: testFilesystemObjectStore(t, mediaDir)}
 	testutil.RequireNoError(t, cleanup.Work(ctx, jobs.DeleteReconcileArgs{}), "reconciling while publication is paused")
 	if linkedWhilePaused {
@@ -365,7 +366,7 @@ func TestIngestWorker_CommitForwardsStagedTargetAndLease(t *testing.T) {
 	testutil.RequireNoError(t, err, "building temp_rel_path for staged temp")
 	seedIngestTempProgress(t, pool, recordingID, tempRelPath, 7)
 
-	worker := &IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
+	worker := &IngestWorker{Publisher: pgstoretest.Media(pool), Mount: storemarker.MountedStore{Name: "", Root: mediaDir}, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
 	testutil.RequireNoError(t, worker.commit(ctx, stagedRecording{
 		recordingID: recordingID,
 		relPath:     relPath,
@@ -434,7 +435,7 @@ func TestIngestWorker_CommitRejectsSupersededOrMissingLease(t *testing.T) {
 		t.Fatalf("current writer generation = %d, want 2 after superseding the expired lease", cur.generation)
 	}
 
-	worker := &IngestWorker{Publisher: pgstoretest.Media(pool), MediaDir: mediaDir, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
+	worker := &IngestWorker{Publisher: pgstoretest.Media(pool), Mount: storemarker.MountedStore{Name: "", Root: mediaDir}, Stores: Stores{Precheck: pgstoretest.Media(pool)}}
 	staged := stagedRecording{
 		recordingID: recordingID,
 		relPath:     relPath,
@@ -550,8 +551,8 @@ func TestIngestWorker_CommitStopPointsKeepMirakcRecord(t *testing.T) {
 					RecordTarget: pgstoretest.Recordings(pool),
 					Precheck:     pgstoretest.Media(pool),
 				},
-				MediaDir: mediaDir,
-				deps:     fastIngestDependencies(),
+				Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+				deps:  fastIngestDependencies(),
 			}
 			w.CMDetectionStore = pgstoretest.Analysis(pool)
 			job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}

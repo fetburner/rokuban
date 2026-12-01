@@ -22,7 +22,10 @@ import (
 	"github.com/fetburner/rokuban/internal/objstore/fsstore"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
+
+	"github.com/fetburner/rokuban/internal/config"
 )
 
 // objectStoreName は S3 の派生物の置き場の名前。FS の原本の置き場（dbtest.StoreName）とは別にする。
@@ -64,11 +67,11 @@ func (e objectEnv) deleter(t *testing.T, maxPerPass int) *DeleteReconcileWorker 
 	testutil.RequireNoError(t, err, "creating derived object delete stores")
 	return &DeleteReconcileWorker{
 		Breakers:               pgstore.NewBreakers(e.pool),
-		MediaStoreName:         dbtest.StoreName,
+		Mount:                  storemarker.MountedStore{Name: dbtest.StoreName, Root: ""},
 		DerivedObjects:         e.objects,
 		DerivedObjectStoreName: objectStoreName,
 		DeleteReconcileStores:  store.DeleteReconcileStores{DerivedObjectDeleteStores: derivedDeleteStores},
-		MaxDeletesPerPass:      maxPerPass,
+		Cleanup:                config.CleanupConfig{MaxDeletesPerPass: maxPerPass},
 	}
 }
 
@@ -83,7 +86,7 @@ func (e objectEnv) publishThumbnail(
 		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key,
 		DerivedGeneration: generation, ReserveNewGeneration: true,
 	}
-	_, published, err := mediapublish.PublishGeneratedObject(context.Background(), e.objects, e.media, pending, scratch, "image/jpeg", false, nil,
+	_, published, err := mediapublish.PublishGeneratedObject(context.Background(), mustTestDerivedPublishTarget(objectStoreName, e.objects, e.media), pending, scratch, "image/jpeg", false, nil,
 		func(size int64, sum [sha256.Size]byte) (bool, error) {
 			return e.media.PublishThumbnail(context.Background(), store.ThumbnailPublishInput{
 				RecordingID: recordingID, RelPath: key, SizeBytes: size, SeekMs: 1000, InputAssetID: originalID,
@@ -302,8 +305,7 @@ func TestFilesystemDerivedPendingReclaimAfterPutFailure(t *testing.T) {
 		recordingID := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) { p.Status = "finished" })
 		scratch := filepath.Join(t.TempDir(), "thumbnail.jpg")
 		writeFile(t, scratch, []byte("uploaded before publication failed"))
-		_, published, err := mediapublish.PublishGeneratedObject(ctx, objects, media,
-			store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key},
+		_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(dbtest.StoreName, objects, media), store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key},
 			scratch, "image/jpeg", false, nil,
 			func(int64, [sha256.Size]byte) (bool, error) {
 				return false, errors.New("injected DB publication failure")
@@ -339,10 +341,9 @@ func TestFilesystemDerivedPendingReclaimAfterPutFailure(t *testing.T) {
 	worker := &DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, MediaPendingReclaim: media, RecordingPurge: pgstore.NewRecordings(pool, dbtest.StoreName)},
 		Storage:               media,
-		Breakers:              pgstore.NewBreakers(pool), MediaDir: mediaDir, StorageObjects: testStorageObjects(t, dbtest.StoreName, mediaDir), MediaStoreName: dbtest.StoreName,
+		Breakers:              pgstore.NewBreakers(pool), Mount: storemarker.MountedStore{Name: dbtest.StoreName, Root: mediaDir}, StorageObjects: testStorageObjects(t, dbtest.StoreName, mediaDir),
 		DerivedObjects: objects, DerivedObjectStoreName: dbtest.StoreName,
-		TrashRetention: 24 * time.Hour, OrphanMTimeGrace: 24 * time.Hour, OrphanAge: 24 * time.Hour,
-		MissingAssetAge: 24 * time.Hour, MaxDeletesPerPass: 1,
+		Cleanup: config.CleanupConfig{TrashRetention: 24 * time.Hour, OrphanMTimeGrace: 24 * time.Hour, OrphanAge: 24 * time.Hour, MissingAssetAge: 24 * time.Hour, MaxDeletesPerPass: 1},
 	}
 	testutil.RequireNoError(t, worker.workFilesystem(ctx, worker.settings()), "delete reconcile with breaker limit")
 	var breakerCount int
@@ -369,7 +370,7 @@ func TestFilesystemDerivedPendingReclaimAfterPutFailure(t *testing.T) {
 		}
 	}
 	testutil.MustExec(t, pool, "resuming filesystem delete breaker", `DELETE FROM circuit_breakers WHERE name = $1 AND scope = $2`, breaker.DeleteReconcile, dbtest.StoreName)
-	worker.MaxDeletesPerPass = 100
+	worker.Cleanup.MaxDeletesPerPass = 100
 	testutil.RequireNoError(t, worker.workFilesystem(ctx, worker.settings()), "delete reconcile after resuming breaker")
 	for _, key := range keys {
 		if _, err := objects.Head(ctx, key); !errors.Is(err, objstore.ErrNotFound) {
@@ -424,8 +425,8 @@ func TestFilesystemDerivedPendingReclaimKeepsMainUntilSubtitleRemovalSucceeds(t 
 	worker := &DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, MediaPendingReclaim: media, RecordingPurge: pgstore.NewRecordings(pool, dbtest.StoreName)}, Storage: media,
 		Breakers: pgstore.NewBreakers(pool),
-		MediaDir: mediaDir, StorageObjects: testStorageObjects(t, dbtest.StoreName, mediaDir), MediaStoreName: dbtest.StoreName,
-		DerivedObjects: objects, DerivedObjectStoreName: dbtest.StoreName, OrphanAge: time.Hour,
+		Mount:    storemarker.MountedStore{Name: dbtest.StoreName, Root: mediaDir}, StorageObjects: testStorageObjects(t, dbtest.StoreName, mediaDir),
+		DerivedObjects: objects, DerivedObjectStoreName: dbtest.StoreName, Cleanup: config.CleanupConfig{OrphanAge: time.Hour},
 	}
 	testutil.RequireNoError(t, worker.Work(ctx, jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work with blocked subtitle")
 	if _, err := objects.Head(ctx, relPath); err != nil {

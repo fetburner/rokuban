@@ -19,6 +19,7 @@ import (
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
+	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -248,12 +249,14 @@ func TestThumbnailReconcile_ReenqueuesAfterLostHintAndDeletedEdgeRecord(t *testi
 	}
 
 	thumbnailWorker := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool),
-		MediaDir:        mediaDir,
-		ScratchDir:      scratchDir,
-		runCmd:          fakeThumbnailTools(t, 60),
+
+		Media: pgstoretest.Media(pool),
+
+		ScratchDir: scratchDir,
+		runCmd:     fakeThumbnailTools(t, 60),
+		Mount:      storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := jobs.ThumbnailJobArgs{RecordingID: recordingID}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), thumbnailWorker, job), "ThumbnailWorker.Work")
@@ -883,13 +886,15 @@ func TestThumbnailReconcile_RowlessThumbnailOnlyReselectsWithChapters(t *testing
 	}
 
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(),
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(),
 		runCmd: func(context.Context, string, ...string) ([]byte, error) {
 			t.Error("recording without chapters must not run ffmpeg/ffprobe")
 			return nil, fmt.Errorf("unexpected command")
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := jobs.ThumbnailJobArgs{RecordingID: noChapters}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, job), "Work() error")
@@ -920,13 +925,15 @@ func TestThumbnailWorker_NoUsableInputKeepsThumbnailWithoutError(t *testing.T) {
 	testutil.MustExec(t, pool, "marking original as missing", `INSERT INTO missing_media_assets (media_asset_copy_id) SELECT id FROM media_asset_copies WHERE media_asset_id = $1 AND store = 'test-store'`, originalID)
 
 	w := &ThumbnailWorker{
-		Objects:         testFSObjectStore(mediaDir),
-		ObjectPublisher: pgstoretest.Media(pool),
-		Media:           pgstoretest.Media(pool), MediaDir: mediaDir, ScratchDir: t.TempDir(),
+
+		Media: pgstoretest.Media(pool), ScratchDir: t.TempDir(),
 		runCmd: func(context.Context, string, ...string) ([]byte, error) {
 			t.Error("no usable input must not run ffmpeg/ffprobe")
 			return nil, fmt.Errorf("unexpected command")
 		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+		DerivedTarget: mustTestDerivedPublishTarget(testFSObjectStore(mediaDir),
+			pgstoretest.Media(pool)),
 	}
 	job := jobs.ThumbnailJobArgs{RecordingID: id}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(ctx, w, job), "Work() error")

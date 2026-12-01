@@ -11,6 +11,7 @@ import (
 	"github.com/fetburner/rokuban/internal/jobq"
 	jobqfaketest "github.com/fetburner/rokuban/internal/jobq/jobqfake/testutil"
 	"github.com/fetburner/rokuban/internal/jobs"
+	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/mirakc/mirakctest"
 	"github.com/fetburner/rokuban/internal/store"
@@ -36,7 +37,9 @@ func TestNewWorkersInjectsIngestPrecheck(t *testing.T) {
 	recordingID := dbtest.Recording(t, pool)
 	dbtest.RecordSync(t, pool, recordingID, recordID)
 	media := pgstoretest.Media(pool)
-	seedOriginalAsset(t, pool, t.TempDir(), recordingID, "sites/default/new-workers-precheck.m2ts", []byte("x"))
+	mediaDir := t.TempDir()
+	testutil.RequireNoError(t, mediapath.WriteStoreMarker(mediaDir, dbtest.StoreName), "marking test media root")
+	seedOriginalAsset(t, pool, mediaDir, recordingID, "sites/default/new-workers-precheck.m2ts", []byte("x"))
 	testutil.RequireNoError(t, media.UpsertIngestProgress(context.Background(), store.IngestProgress{
 		RecordingID:    recordingID,
 		WrittenBytes:   32,
@@ -47,13 +50,13 @@ func TestNewWorkersInjectsIngestPrecheck(t *testing.T) {
 	fake := mirakctest.New(t)
 	fake.SetRecords([]mirakc.Record{{ID: recordID}})
 
-	// 置き場を 1 つ束ねた構成として組む。PerStore を持たない Deps からは置き場のワーカーは登録されない。
-	registry := NewWorkers(&Deps{
+	// 置き場を 1 つ束ねた構成として組む。StoreWorkers を持たない RegistrationConfig からは置き場のワーカーは登録されない。
+	registry := NewWorkers(&RegistrationConfig{
 		MirakcClients: singleSiteClients(store.DefaultSite, mirakc.NewClient(fake.URL(), nil)),
 		Enqueuer:      newRecordingEnqueuer(),
-		MountedStores: []string{""},
 		Ingest:        ingest.Config{StallTimeout: time.Second},
-		PerStore: map[string]*StoreDeps{"": {
+		StoreWorkers: []*StoreWorkerConfig{{
+			Mount:        testMountedStore(dbtest.StoreName, mediaDir),
 			MediaPublish: media,
 			Ingest: ingest.Stores{
 				RecordTarget: pgstoretest.Recordings(pool),
@@ -69,7 +72,7 @@ func TestNewWorkersInjectsIngestPrecheck(t *testing.T) {
 	}
 }
 
-// singleSiteClients は 1 site だけを束縛するテスト用の Deps.MirakcClients /
+// singleSiteClients は 1 site だけを束縛するテスト用の RegistrationConfig.MirakcClients /
 // *Worker.MirakcClients を組み立てる（issue #532 で単一の *mirakc.Client
 // フィールドが map になったことに伴うテストヘルパー）。site を省略（""）した
 // 呼び出しは store.DefaultSite を使う --- 大半のワーカーテストは複数 site を

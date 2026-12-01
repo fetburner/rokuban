@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -28,6 +29,68 @@ const generatedObjectCleanupTimeout = 10 * time.Second
 // GuardOperationPutObject は、guard に渡す本体の Put の前の操作名。呼び出し側がこの Put だけを見分けるのに使う。
 const GuardOperationPutObject = "putting generated object"
 
+// DerivedPublishTarget は、生成ジョブが派生物を物理保存して DB に公開する宛先である。
+// 置き場の名前・objstore・DB の公開契約を一組で持つ。原本を読むマウントや、
+// 配置方針が決める最終的な派生物の置き場とは別の値である。
+//
+// 型が保証するのは 3 つが揃っていることまでで、objstore と DB の契約が本当にその名前の
+// 置き場を指すかは証明できない。この対応は cmd の配線とそのテストが担う。
+type DerivedPublishTarget struct {
+	storeName string
+	objects   objstore.Store
+	publisher store.DerivedMediaPublisher
+}
+
+// NewDerivedPublishTarget は、3 つが揃った公開先を返す。3 つとも空なら公開先なしとして
+// (nil, nil) を返す。派生物の FS の置き場をこのプロセスがマウントしていない構成で使う。
+// 一部だけが空、または typed nil の interface を渡すと error を返す。
+func NewDerivedPublishTarget(storeName string, objects objstore.Store, publisher store.DerivedMediaPublisher) (*DerivedPublishTarget, error) {
+	if storeName == "" && nilInterface(objects) && nilInterface(publisher) {
+		return nil, nil
+	}
+	if storeName == "" || nilInterface(objects) || nilInterface(publisher) {
+		return nil, fmt.Errorf("derived publish target requires a store name, object store, and DB publisher")
+	}
+	return &DerivedPublishTarget{storeName: storeName, objects: objects, publisher: publisher}, nil
+}
+
+func nilInterface(value any) bool {
+	if value == nil {
+		return true
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
+
+// StoreName は出力先の置き場の設定上の名前を返す。
+func (t *DerivedPublishTarget) StoreName() string {
+	if t == nil {
+		return ""
+	}
+	return t.storeName
+}
+
+// Objects は生成物の出力に使う object store を返す。
+func (t *DerivedPublishTarget) Objects() objstore.Store {
+	if t == nil {
+		return nil
+	}
+	return t.objects
+}
+
+// Publisher は生成物を確定させる DB の契約を返す。
+func (t *DerivedPublishTarget) Publisher() store.DerivedMediaPublisher {
+	if t == nil {
+		return nil
+	}
+	return t.publisher
+}
+
 // PublishGeneratedObject は派生物の置き場への公開を、予約・Put・DB 公開の順に進める。
 // encode・thumbnail・seek tiles は同じ pending copy の公開契約に従うため、この手順を共有する。
 //
@@ -40,8 +103,7 @@ const GuardOperationPutObject = "putting generated object"
 // pending row が公開中に退役し、終了時に live copy が無ければ自分の key を削除する。
 func PublishGeneratedObject(
 	ctx context.Context,
-	objects objstore.Store,
-	publisher store.DerivedMediaPublisher,
+	target *DerivedPublishTarget,
 	pending store.PendingMediaAssetCopy,
 	scratchPath, contentType string,
 	pendingPrepared bool,
@@ -49,8 +111,10 @@ func PublishGeneratedObject(
 	commit func(size int64, sha256 [sha256.Size]byte) (bool, error),
 	companions ...ObjectCompanion,
 ) (size int64, published bool, retErr error) {
-	if objects == nil || publisher == nil {
-		return 0, false, fmt.Errorf("object store and derived media publisher are required")
+	objects := target.Objects()
+	publisher := target.Publisher()
+	if target.StoreName() == "" || objects == nil || publisher == nil {
+		return 0, false, fmt.Errorf("derived publish target is required")
 	}
 	var uploadedKeys []string
 	defer func() {

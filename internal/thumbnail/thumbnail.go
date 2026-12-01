@@ -47,15 +47,13 @@ const (
 //
 // site 照合ガード（issue #139）は不要と判断: EncodeWorker と同じ理由
 // （ThumbnailJobArgs は site を持たず、原本読み取りは
-// mediapath.Resolve でこの worker の MediaDir 配下に解決し、mirakc には触れない）。
+// mediapath.Resolve でこの worker の Mount.Root 配下に解決し、mirakc には触れない）。
 // EncodeWorker の doc コメント参照。
 type ThumbnailWorker struct {
 	// Media はサムネイル入力の読み取り契約。nil は該当経路を呼ばない部分テストでのみ許容する。
-	Media           store.ThumbnailWorkerMedia
-	Objects         objstore.Store
-	ObjectPublisher store.DerivedMediaPublisher
-	MediaDir        string
-	MediaStoreName  string
+	Media         store.ThumbnailWorkerMedia
+	DerivedTarget *mediapublish.DerivedPublishTarget
+	Mount         storemarker.MountedStore
 	// InputObjects は encoded のコピーを読み取れる置き場を名前で引く。
 	InputObjects map[string]objstore.Store
 	ScratchDir   string
@@ -93,7 +91,7 @@ func (w *ThumbnailWorker) Work(ctx context.Context, args jobs.ThumbnailJobArgs) 
 		metrics.ThumbnailDuration.Observe(time.Since(started).Seconds())
 		metrics.ThumbnailJobs.WithLabelValues(result).Inc()
 	}()
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "starting thumbnail generation"); err != nil {
+	if err := w.Mount.RequireMarker("starting thumbnail generation"); err != nil {
 		return err
 	}
 
@@ -135,12 +133,12 @@ func (w *ThumbnailWorker) Work(ctx context.Context, args jobs.ThumbnailJobArgs) 
 		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: plan.relPath,
 		DerivedGeneration: plan.generation, ReserveNewGeneration: true,
 	}
-	size, published, err = mediapublish.PublishGeneratedObject(ctx, w.Objects, w.ObjectPublisher, pending, scratchPath, mediapublish.ObjectContentType(plan.relPath), false,
+	size, published, err = mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, scratchPath, mediapublish.ObjectContentType(plan.relPath), false,
 		func(operation string) error {
-			return storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, operation)
+			return w.Mount.RequireMarker(operation)
 		},
 		func(size int64, sum [sha256.Size]byte) (bool, error) {
-			return w.ObjectPublisher.PublishThumbnail(ctx, store.ThumbnailPublishInput{
+			return w.DerivedTarget.Publisher().PublishThumbnail(ctx, store.ThumbnailPublishInput{
 				RecordingID: recordingID, RelPath: plan.relPath, SizeBytes: size,
 				SeekMs: plan.seekMs, InputAssetID: plan.inputID, InputStore: plan.inputStore,
 				DerivedGeneration: plan.generation, Expected: plan.expected,
@@ -203,7 +201,7 @@ func (w *ThumbnailWorker) initialThumbnailPlan(
 	if err != nil {
 		return thumbnailWorkPlan{}, false, fmt.Errorf("loading original media asset: %w", err)
 	}
-	inputPath, err := mediapath.Resolve(w.MediaDir, orig.RelPath)
+	inputPath, err := mediapath.Resolve(w.Mount.Root, orig.RelPath)
 	if err != nil {
 		return thumbnailWorkPlan{}, false, fmt.Errorf("resolving original path: %w", err)
 	}
@@ -292,7 +290,7 @@ func (w *ThumbnailWorker) reselectionThumbnailPlan(
 // 原本はファイル I/O で読み、encoded 派生物は置き場の Reader から scratch へ取得する。
 func (w *ThumbnailWorker) resolveThumbnailInput(ctx context.Context, relPath, storeName string, derived bool, scratchDir string) (string, error) {
 	if !derived {
-		return mediapath.Resolve(w.MediaDir, relPath)
+		return mediapath.Resolve(w.Mount.Root, relPath)
 	}
 	objects := w.InputObjects[storeName]
 	if objects == nil {
@@ -338,9 +336,12 @@ func thumbnailRelPath(recordingID, generation int64) string {
 }
 
 func (w *ThumbnailWorker) nextUnusedThumbnailRelPath(ctx context.Context, recordingID, generation int64) (string, int64, error) {
+	if w.DerivedTarget == nil || w.DerivedTarget.Objects() == nil {
+		return "", 0, fmt.Errorf("derived publish target is required")
+	}
 	for {
 		candidate := thumbnailRelPath(recordingID, generation)
-		_, err := w.Objects.Head(ctx, candidate)
+		_, err := w.DerivedTarget.Objects().Head(ctx, candidate)
 		if errors.Is(err, objstore.ErrNotFound) {
 			return candidate, generation, nil
 		}

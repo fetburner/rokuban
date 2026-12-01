@@ -12,7 +12,7 @@
 // エイジング済みの公開前孤児は、名前の分類と mtime の再確認を経て、削除候補として
 // 選定に差し出す。
 //
-// ファイル操作は MediaDir の走査（読み取りのみ）と、公開前孤児の候補に対する stat だけで、
+// ファイル操作は Mount.Root の走査（読み取りのみ）と、公開前孤児の候補に対する stat だけで、
 // flock・unlink はしない。ファイル操作の全体表は delete_execute.go の冒頭にある。
 
 package storagemaint
@@ -33,7 +33,6 @@ import (
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/store"
-	"github.com/fetburner/rokuban/internal/storemarker"
 )
 
 // reconcileDeleteObservations は孤児と欠損アセットを同じディスク走査結果で観測する。
@@ -69,7 +68,7 @@ func (w *DeleteReconcileWorker) reconcileDeleteObservations(ctx context.Context,
 	return nil
 }
 
-// reconcileOrphanCandidates は MediaDir を走査し、この置き場の media_asset_copies に
+// reconcileOrphanCandidates は Mount.Root を走査し、この置き場の media_asset_copies に
 // 参照されていないファイルを孤児候補として orphan_files に記録する。
 // mtime が新しいファイル（OrphanMTimeGrace 以内）は候補にしない。
 // 既に孤児でなくなった（登録された、またはファイルが消えた）行は掃除する。
@@ -109,7 +108,7 @@ func (w *DeleteReconcileWorker) reconcileOrphanCandidates(ctx context.Context, m
 	mtimeCutoff := time.Now().Add(-mtimeGrace)
 	seenOnDisk := make(map[string]struct{})
 	candidates := make(map[string]struct{})
-	if err := walkMediaFiles(w.MediaDir, func(relPath string, info fs.FileInfo) {
+	if err := walkMediaFiles(w.Mount.Root, func(relPath string, info fs.FileInfo) {
 		seenOnDisk[relPath] = struct{}{}
 		if _, ok := knownSet[relPath]; ok {
 			return
@@ -123,7 +122,7 @@ func (w *DeleteReconcileWorker) reconcileOrphanCandidates(ctx context.Context, m
 	}
 
 	// 走査の結果（候補の記録と、見えなくなった行の掃除）を DB へ書く前に 1 回照合する。
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "recording orphan candidates"); err != nil {
+	if err := w.Mount.RequireMarker("recording orphan candidates"); err != nil {
 		return nil, err
 	}
 	for relPath := range candidates {
@@ -172,7 +171,7 @@ func (w *DeleteReconcileWorker) reconcileOrphanCandidates(ctx context.Context, m
 // 埋める（次パスでファイルが観測されれば候補は掃除され、確認済みとして
 // 報告される前に消える）。
 //
-// MediaStoreName が空で走査対象の FS 置き場を特定できない場合は、seenOnDisk が空なのに active コピーが
+// Mount.Name が空で走査対象の FS 置き場を特定できない場合は、seenOnDisk が空なのに active コピーが
 // 存在するケースを全損シグネチャとして見送る。置き場名が設定されている worker は
 // Work と各記録の直前で marker を照合するため、この走査件数の代替判定は使わない
 // （`TestDeleteReconcileWorker_MissingAsset_EmptyMediaDir_SkipsSuspectedMountFailure`）。
@@ -213,7 +212,7 @@ func (w *DeleteReconcileWorker) reconcileMissingAssets(ctx context.Context, seen
 		// active が 1 件でもあるパスで回収される（意図的）。
 		return false, nil
 	}
-	if w.MediaStoreName == "" && len(seenOnDisk) == 0 {
+	if w.Mount.Name == "" && len(seenOnDisk) == 0 {
 		slog.Warn("delete_reconcile: filesystem walk observed zero files while active media_asset_copies exist; suspecting a storage mount failure, skipping missing-asset check for this pass",
 			"active_copies", len(active))
 		metrics.MissingAssetScanSuspectedStorageFailure.Inc()
@@ -222,7 +221,7 @@ func (w *DeleteReconcileWorker) reconcileMissingAssets(ctx context.Context, seen
 
 	// seenOnDisk に無い行を「実体無し」として DB へ書く前に、ループの前で 1 回照合する。
 	// 目印が合わない置き場の走査結果は、active コピーの欠落ではなく別の置き場の観測かもしれない。
-	if err := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "recording missing media asset"); err != nil {
+	if err := w.Mount.RequireMarker("recording missing media asset"); err != nil {
 		return false, err
 	}
 	candidates := make(map[int64]struct{})
@@ -231,7 +230,7 @@ func (w *DeleteReconcileWorker) reconcileMissingAssets(ctx context.Context, seen
 		if a.Kind != store.AssetKindOriginal {
 			// 派生物は、そのコピーの置き場の objstore で現存を確かめる。置き場が S3 に切り替わった後も、
 			// この FS の置き場に残る旧いコピーはこの FS の置き場の Store で見る。
-			objects, objErr := w.objectsFor(w.MediaStoreName)
+			objects, objErr := w.objectsFor(w.Mount.Name)
 			if objErr != nil {
 				return false, fmt.Errorf("auditing active media asset copy %d: %w", a.ID, objErr)
 			}
@@ -376,7 +375,7 @@ func (w *DeleteReconcileWorker) agedUnpublishedOrphans(ctx context.Context, age,
 			}
 			continue
 		}
-		path, err := mediapath.Resolve(w.MediaDir, relPath)
+		path, err := mediapath.Resolve(w.Mount.Root, relPath)
 		if err != nil {
 			if err := w.Storage.DeleteOrphanFile(ctx, relPath); err != nil {
 				return nil, fmt.Errorf("clearing invalid orphan record %q: %w", relPath, err)
@@ -386,7 +385,7 @@ func (w *DeleteReconcileWorker) agedUnpublishedOrphans(ctx context.Context, age,
 		info, statErr := os.Stat(path)
 		if statErr != nil {
 			if errors.Is(statErr, os.ErrNotExist) {
-				if markerErr := storemarker.RequireMediaStoreMarker(w.MediaDir, w.MediaStoreName, "clearing vanished orphan record"); markerErr != nil {
+				if markerErr := w.Mount.RequireMarker("clearing vanished orphan record"); markerErr != nil {
 					return nil, markerErr
 				}
 				if err := w.Storage.DeleteOrphanFile(ctx, relPath); err != nil {

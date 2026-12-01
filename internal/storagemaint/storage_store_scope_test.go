@@ -38,9 +38,9 @@ func TestDeleteReconcileAuditIsScopedToMountedStore(t *testing.T) {
 	aMissingAssetID, _ := seedStoreScopedOriginalForAudit(t, pool, storeA, aMissingRelPath)
 
 	worker := buildDeleteReconcileWorker(t, pool, rootA, scopedToStore(pool, storeA, rootA))
-	worker.OrphanMTimeGrace = time.Hour
-	worker.OrphanAge = 24 * time.Hour
-	worker.MissingAssetAge = 24 * time.Hour
+	worker.Cleanup.OrphanMTimeGrace = time.Hour
+	worker.Cleanup.OrphanAge = 24 * time.Hour
+	worker.Cleanup.MissingAssetAge = 24 * time.Hour
 	testutil.RequireNoError(t, worker.Work(ctx, jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work()")
 
 	if got := countStoreOrphan(t, pool, storeA, sharedRelPath); got != 1 {
@@ -85,8 +85,8 @@ func TestDeleteReconcileBreakerIsScopedToMountedStore(t *testing.T) {
 	workerA := buildDeleteReconcileWorker(t, pool, rootA, scopedToStore(pool, storeA, rootA))
 	workerB := buildDeleteReconcileWorker(t, pool, rootB, scopedToStore(pool, storeB, rootB))
 	for _, worker := range []*DeleteReconcileWorker{workerA, workerB} {
-		worker.TrashRetention = time.Hour
-		worker.MaxDeletesPerPass = 10
+		worker.Cleanup.TrashRetention = time.Hour
+		worker.Cleanup.MaxDeletesPerPass = 10
 	}
 	testutil.RequireNoError(t, workerA.Work(ctx, jobs.DeleteReconcileArgs{}), "store-a DeleteReconcileWorker.Work()")
 	if got := storeCopyState(t, pool, storeA, assetA); got != "active" {
@@ -168,7 +168,7 @@ func scopedToStore(pool *pgxpool.Pool, storeName, root string) func(*DeleteRecon
 		media := pgstore.NewMediaInStoreWithoutPolicy(pool, storeName)
 		w.MediaDelete, w.Storage = media, media
 		w.RecordingPurge = pgstore.NewRecordings(pool, storeName)
-		w.MediaStoreName = storeName
+		w.Mount.Name = storeName
 		w.StorageObjects = map[string]objstore.Store{storeName: testFSObjectStore(root)}
 		w.DerivedObjects = nil
 	}
