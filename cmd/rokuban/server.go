@@ -511,16 +511,18 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		defer closeJobAdapter(closeAdapter)
 		insertOnly = enqueuer
 	}
-	// 件数取得を実装する adapter だけを公開する。River と asynq のどちらも件数を HTTP で出す。
+	// キュー件数は既存の insert-only adapter からだけ取得する。routerEnqueuer の worker / streamer fallback は、件数の出どころにしない。
 	counter, _ := insertOnly.(jobq.DeliverableCounter)
-	watcherEnqueuer := insertOnly
-	if workerAdapter != nil {
-		watcherEnqueuer = workerAdapter
+	watcherEnqueuer := newWatcherEnqueuer(insertOnly, workerAdapter)
+	routerEnqueuer, closeRouterEnqueuer, err := newRouterEnqueuer(ctx, cfg, pool, insertOnly, workerAdapter)
+	if err != nil {
+		return err
 	}
+	defer closeJobAdapter(closeRouterEnqueuer)
 
 	slog.Info("starting server", "roles", roles)
 	eg, egCtx := errgroup.WithContext(ctx)
-	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, noRecordingHLS, insertOnly, counter)
+	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, noRecordingHLS, routerEnqueuer, counter)
 	if err != nil {
 		return err
 	}
@@ -717,8 +719,10 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			return nil, fmt.Errorf("embedded dist/ not found: %w", err)
 		}
 		routerCfg.DistFS = distFS
-		routerCfg.Enqueuer = enqueuer
 	}
+	// 生成された書き込みルートは全プロセスに登録されるため、commit 後のヒントも全ロールで積めるようにする。
+	// config 由来の LiveEnabled と同じく、ロール分岐の中には置かない。
+	routerCfg.Enqueuer = enqueuer
 
 	var mounters api.Mounters
 	var liveStreamers liveSites

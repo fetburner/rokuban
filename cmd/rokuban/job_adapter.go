@@ -42,8 +42,31 @@ func newWorkerClientConfig(cfg *config.Config, bound []config.MirakcSite, mounte
 }
 
 // newInsertOnlyEnqueuer は api / watcher / enqueue CLI の投入と notifier の件数取得に使う adapter を作る。
+// HTTP の生成ルートは全ロールにあるため、worker adapter のないサーバーの書き込みヒントにも使う。
 func newInsertOnlyEnqueuer(ctx context.Context, cfg *config.Config, pool *dbHandle) (jobq.Enqueuer, func() error, error) {
 	return newJobAdapter(ctx, cfg, pool, nil, workerClientConfig{})
+}
+
+// newRouterEnqueuer は全ロールで登録される HTTP 書き込みルート用の adapter を選ぶ。
+// watcher は worker adapter を優先するが、HTTP の書き込みは投入だけなので insert-only を優先し、
+// worker 単独なら既存 adapter、それもない streamer 単独なら新しい insert-only を使う。
+func newRouterEnqueuer(ctx context.Context, cfg *config.Config, pool *dbHandle, insertOnly jobq.Enqueuer, workerAdapter workerQueue) (jobq.Enqueuer, func() error, error) {
+	if insertOnly != nil {
+		return insertOnly, nil, nil
+	}
+	if workerAdapter != nil {
+		return workerAdapter, nil, nil
+	}
+	return newInsertOnlyEnqueuer(ctx, cfg, pool)
+}
+
+// newWatcherEnqueuer は watcher が使う adapter を選ぶ。
+// worker adapter があれば既存の queue client を共有し、watcher 単独なら insert-only を使う。
+func newWatcherEnqueuer(insertOnly jobq.Enqueuer, workerAdapter workerQueue) jobq.Enqueuer {
+	if workerAdapter != nil {
+		return workerAdapter
+	}
+	return insertOnly
 }
 
 // newJobAdapter は設定に従って adapter を構築する。base が nil なら購読を持たない。

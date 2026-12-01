@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -81,8 +83,16 @@ func startTestServer(t *testing.T, roles string, liveYAML string, extraArgs ...s
 
 	// パッケージ専用のテスト DB を用意し、その接続情報で config を書く。
 	pool := testutil.SetupDB(t)
+	return startTestServerWithPool(t, roles, liveYAML, pool, extraArgs...)
+}
+
+// startTestServerWithPool は指定された DB を使って runServer を通る HTTP サーバーを起動する。
+func startTestServerWithPool(t *testing.T, roles string, liveYAML string, pool *pgxpool.Pool, extraArgs ...string) string {
+	t.Helper()
+
 	connCfg := pool.Config().ConnConfig
 	port := freePort(t)
+	scratchDir := t.TempDir()
 
 	// config の検証は db.password を必須にするが、テスト DB は trust 認証で
 	// パスワード無しのことがある（ローカル）。空なら任意の値を置く ---
@@ -108,7 +118,8 @@ mirakcs:
     url: http://mirakc.invalid:40772
 storage:
   media_dir: /tmp/rokuban-capabilities-test-media
-%s`, port, connCfg.Host, connCfg.Port, connCfg.User, password, connCfg.Database, liveYAML))
+  scratch_dir: %q
+%s`, port, connCfg.Host, connCfg.Port, connCfg.User, password, connCfg.Database, scratchDir, liveYAML))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	// exited は「コマンドが返った」ことを表す（close するので何度でも読める。
