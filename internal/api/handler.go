@@ -54,15 +54,15 @@ type Server struct {
 	// 指定しなかったときの既定の投入先。issue #184）。
 	siteNames []string
 
-	// encodeProfiles は config に定義されたエンコードプロファイル名の集合。
-	// ルール保存時の encodeProfiles 存在検証に使う（issue #64）。
-	// nil（未注入）なら名前検証をスキップする（テストの部分構成を許す）。空 map なら全名が未知になる
-	// （TestCreateRule_UnknownEncodeProfile / TestNewRouterEmptyEncodeProfileNamesRejectsEveryProfile）。
+	// encodeProfiles は ServerSettings.EncodeProfileNames から作る名前の集合。
+	// ルール保存時の encodeProfiles 存在検証に使う（issue #64）。nil と空 map の意味は
+	// ServerSettings.EncodeProfileNames に書く。
 	encodeProfiles map[string]struct{}
 
-	// cutProfiles は `cut: true` のプロファイル名の集合。encodeProfiles と同じ
-	// く nil（未注入）なら「cut の規則を検査しない」。cut だけの選択を拒否する
-	// 判定（cutselect.ValidateCutSelection）と、`awaiting_review` の導出に使う。
+	// cutProfiles は ServerSettings.CutProfileNames から作る `cut: true` の名前の集合。
+	// cut だけの選択を拒否する判定（cutselect.ValidateCutSelection）、作り直し
+	// （ReencodeRecordingProfile）の cut 判定、`awaiting_review` の導出に使う。
+	// nil と空 map の意味は ServerSettings.CutProfileNames に書く。
 	cutProfiles map[string]struct{}
 
 	// encodeProfileNames は定義順の名前一覧（GET /api/encode-profiles 用。issue #68）。
@@ -81,31 +81,33 @@ type Server struct {
 // ServerSettings は、NewServer に渡す表示・入力検証の設定を束ねる。
 // ストア契約は NewServer の個別引数に残し、この値にはまとめない。
 type ServerSettings struct {
-	// Sites は site レジストリの定義順一覧。
+	// Sites は site レジストリの定義順一覧。空なら store.DefaultSite の 1 要素とみなす
+	// （TestListSites_DefaultsToDefaultSiteWhenUnconfigured）。
 	Sites []string
 	// EncodeProfileNames は config.encode.profiles の名前一覧。
-	// nil は未知名の検証を省略し、non-nil の空一覧はすべての名前を未知として扱う。
-	// TestCreateRule_UnknownEncodeProfile と TestNewRouterEmptyEncodeProfileNamesRejectsEveryProfile がこの差を固定する。
+	// nil なら未知名の検証を省く。non-nil の空一覧なら、どの名前も未知として 400 にする
+	// （TestCreateRule_UnknownEncodeProfile が両方を検査する）。
 	EncodeProfileNames []string
 	// CutProfileNames は config.encode.profiles のうち `cut: true` の名前一覧。
-	// nil は cut 選択の検証を省略する。空一覧は cut プロファイルが無い設定を表す。
+	// nil なら cut の検査を省く。cut だけの選択を拒否する判定も、作り直しで cut でない名前を 400 にする判定も行わない。
+	// 空一覧は cut プロファイルが無い設定を表し、作り直しはどの名前も 400 にする。
+	// nil と空一覧のこの挙動は未検証。
 	CutProfileNames []string
-	// LiveProfiles は config.live.profiles の公開用一覧。設定順を保持する。
+	// LiveProfiles は config.live.profiles の公開用一覧。NewServer は設定順を保ってコピーし、
+	// GET /api/live-profiles はそのコピーを返す（順序は TestListLiveProfiles、
+	// コピーは TestListLiveProfiles_CopiedAtConstruction が検査する）。
 	LiveProfiles []LiveProfileSummary
 	// Capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities）。
+	// ゼロ値はすべて無効で、config の既定と一致する。
 	Capabilities Capabilities
 }
 
-// NewServer は Server を生成する。表示・入力検証の設定は ServerSettings の名前付きフィールドで渡す。
-// 長い位置引数列の対応を明示できる。NewServer 内で既定 site の補完、検証用集合の作成、
-// liveProfiles のコピーをまとめて行い、NewRouter に内部初期化を重複させないため、
-// 生成後の代入で Server を構成する形にはしない。ストア契約は個別引数のままにし、
-// 設定全体の RouterConfig は渡さない。
+// NewServer は Server を生成する。表示と入力検証の設定は settings で名前を付けて渡す。
+// settings の値は、NewRouter が originalLocator などを生成後に代入するのと同じ形にはしない。
+// 生成後に代入すると、NewServer がこれらの値から作る既定 site の補完・検証用の集合・
+// LiveProfiles のコピーを、NewRouter 側でも書くことになるためである。
+// ストア契約は個別の引数のままにし、RouterConfig 全体は渡さない。
 // enqueuer はジョブ投入の契約で、実行エンジンを api から隠す。nil ならジョブ投入が必要な操作は投入を省略する（RouterConfig.Enqueuer 参照）。
-// settings.Sites が空なら store.DefaultSite の 1 要素とみなす（既存の部分構成向け規約。
-// TestListSites_DefaultsToDefaultSiteWhenUnconfigured を参照）。
-// settings.LiveProfiles は設定順を保ってコピーする（TestNewRouterPassesServerSettings）。
-// settings.Capabilities のゼロ値はすべて無効で config の既定と一致する。
 // cmStationStore は局の CM ロゴ状態の永続化契約。cmDetectionStore は CM 再試行の永続化契約。
 // chapterStore / playbackStore / recordingTrash / recordingQuery / tunerReader / capacityStore / reservationStore / ruleStore はそれぞれの永続化契約。
 // labelRules は分類ルールの永続化契約。breakerAdmin はサーキットブレーカー一覧と手動再開の永続化契約。
@@ -123,8 +125,6 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 	for _, s := range siteNames {
 		siteSet[s] = struct{}{}
 	}
-	// nil スライス = 検証オフ（テストの部分構成）。空スライス = 定義ゼロで全名が未知。
-	// 本番の server.go は ProfileNames()（常に non-nil）を渡すので検証が常に効く。
 	var profiles map[string]struct{}
 	var names []string
 	if settings.EncodeProfileNames != nil {

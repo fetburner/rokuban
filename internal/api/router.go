@@ -111,14 +111,13 @@ type RouterConfig struct {
 
 	// EncodeProfileNames は config.encode.profiles の名前一覧。
 	// ルール create/update と予約 overrides で encodeProfiles に未知名があれば 400 にする
-	// （issue #64）。nil なら名前検証をスキップする（テストの部分構成を許す）。
-	// non-nil の空一覧では、渡された名前はすべて未知として扱う。
+	// （issue #64）。nil と空一覧の意味は ServerSettings.EncodeProfileNames に書く。
 	EncodeProfileNames []string
 
 	// CutProfileNames は config.encode.profiles のうち `cut: true` の名前一覧。
 	// recording_hls.enabled=false での cut だけの選択を 400 で拒否し（cutselect.ValidateCutSelection）、
 	// `EncodeJobStatus.state = awaiting_review` の導出にも使う。
-	// nil なら cut 選択の検証を省略する（テストの部分構成を許す）。空一覧は cut プロファイル無しを表す。
+	// nil と空一覧の意味は ServerSettings.CutProfileNames に書く。
 	CutProfileNames []string
 
 	// LiveProfiles は config.live.profiles の表示用一覧。GET /api/live-profiles に出す

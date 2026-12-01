@@ -36,6 +36,22 @@ func TestListLiveProfiles(t *testing.T) {
 	}
 }
 
+// TestListLiveProfiles_CopiedAtConstruction は、RouterConfig.LiveProfiles に渡した一覧を
+// ルーター生成後に書き換えても、GET /api/live-profiles が生成時の内容を返すことを見る。
+// NewServer がこの一覧をコピーして持つことを固定する。
+func TestListLiveProfiles_CopiedAtConstruction(t *testing.T) {
+	profiles := []LiveProfileSummary{{Name: "high", Height: intPtr(720)}}
+	srv := NewTestServer(t, nil, func(c *RouterConfig) {
+		c.LiveProfiles = profiles
+	})
+	profiles[0].Name = "mutated"
+
+	body := GetJSON[[]LiveProfileSummary](t, srv.URL+"/api/live-profiles")
+	if len(body) != 1 || body[0].Name != "high" {
+		t.Errorf("live profiles = %+v, want [high]", body)
+	}
+}
+
 // TestListLiveProfiles_EmptyWhenNotConfigured は未定義（`live.enabled: false` を含む）の
 // ときの形を見る。**null ではなく空配列** --- フロントは length で「セレクタを出すか」を
 // 決めるので、null は別の分岐を書かせる。
