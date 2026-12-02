@@ -11,7 +11,7 @@ import type { RecordingMedia } from '@/api/generated'
 export function recordingMedia(
   id: number,
   encodedAssets: readonly { profile: string }[] = [],
-  options: { original?: boolean } = {},
+  options: { original?: boolean; playback?: boolean } = {},
 ): RecordingMedia {
   const original = options.original ?? true
   return {
@@ -19,6 +19,7 @@ export function recordingMedia(
     frameUrl: original ? `/api/media/stores/takamatsu/recordings/${id}/frame` : undefined,
     thumbnailUrl: `/api/media/recordings/${id}/thumbnail?fixture=1`,
     seekTilesUrl: `/api/media/recordings/${id}/seek-tiles?fixture=1`,
+    ...(options.playback ? { playbackUrl: `/api/media/stores/takamatsu/recordings/${id}/ts/v1` } : {}),
     encoded: encodedAssets.map(({ profile }) => ({
       profile,
       url: `/api/media/recordings/${id}/file?profile=${encodeURIComponent(profile)}&fixture=1`,

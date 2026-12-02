@@ -3,9 +3,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, vi, type Mock } from 'vitest'
+import { afterEach, vi } from 'vitest'
 import { requireValue } from '@/test/require-value'
-import { Events, type ErrorData, type HlsListeners } from 'hls.js'
 import { recordingMedia } from '@/test/recording-media'
 import type {
   EncodeProfileSummary,
@@ -16,70 +15,51 @@ import type {
   Rule,
 } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
-import type { HlsLike } from '@/lib/hls-player'
 import { routeTree } from '@/routes'
 import { assertNoDuplicateAlertText } from '@/test/duplicate-alerts'
 
-type RecordingHlsInstance = HlsLike & {
-  media?: HTMLMediaElement
+type RecordingTsInstance = {
+  readonly video: HTMLVideoElement
+  follow: boolean
   emitFatalError(): void
-  on: Mock<HlsLike['on']>
 }
 
-const recordingHlsMockState = vi.hoisted(() => ({ instances: [] as RecordingHlsInstance[] }))
+const recordingTsMockState = vi.hoisted(() => ({ instances: [] as RecordingTsInstance[] }))
 
-vi.mock('hls.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('hls.js')>()
-  class FakeHls implements HlsLike {
-    static Events = original.Events
-    static isSupported = () => true
-    private errorListeners: Array<HlsListeners[Events.ERROR]> = []
-    on = vi.fn<HlsLike['on']>((event, listener) => {
-      if (event === Events.ERROR) {
-        // listener の型は全イベントの listener のユニオン型になり、event を比べても絞られない。
-        // 直前の比較で ERROR と確かめたので、ERROR の listener の型として扱う。
-        this.errorListeners.push(listener as HlsListeners[Events.ERROR])
-      }
+// TS 再生の player を偽物にする。load は実際に fetch するので、サーバー側の 410 / 503 が
+// 「load の reject（HTTP ステータス付き）」として届く。映像は描かない（jsdom は MSE を持たない）。
+vi.mock('@mpeg2toh264/player', () => {
+  class FakeMpeg2TsPlayer extends EventTarget implements RecordingTsInstance {
+    readonly video: HTMLVideoElement
+    follow: boolean
+    audio: null = null
+    readonly load = vi.fn(async (url: string) => {
+      this.video.dataset.hlsSource = url
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`)
     })
-    loadSource = vi.fn<HlsLike['loadSource']>((url) => {
-      this.source = url
-      if (this.media) this.media.dataset.hlsSource = url
-    })
-    attachMedia = vi.fn<HlsLike['attachMedia']>((media) => {
-      const mediaElement = media instanceof HTMLMediaElement ? media : media.media
-      this.media = mediaElement
-      if (this.source) mediaElement.dataset.hlsSource = this.source
-    })
-    destroy = vi.fn<HlsLike['destroy']>()
-    subtitleDisplay = true
-    audioTrack = 0
-    audioTracks: HlsLike['audioTracks'] = []
-    latency = 0
-    mainForwardBufferInfo: HlsLike['mainForwardBufferInfo'] = null
-    private source?: string
-    media?: HTMLMediaElement
+    readonly destroy = vi.fn()
+    readonly stop = vi.fn()
+    readonly selectAudio = vi.fn()
+    readonly selectDualMono = vi.fn()
+
+    constructor(video: HTMLVideoElement, options: { follow?: boolean } = {}) {
+      super()
+      this.video = video
+      this.follow = options.follow ?? false
+      recordingTsMockState.instances.push(this)
+    }
 
     emitFatalError(): void {
-      const data: ErrorData = {
-        type: original.ErrorTypes.NETWORK_ERROR,
-        details: original.ErrorDetails.MANIFEST_LOAD_ERROR,
-        error: new Error('recording HLS failed'),
-        fatal: true,
-      }
-      for (const listener of this.errorListeners) listener(Events.ERROR, data)
-    }
-
-    constructor() {
-      recordingHlsMockState.instances.push(this)
+      this.dispatchEvent(new CustomEvent('error', { detail: { error: new Error('recording TS failed') } }))
     }
   }
-
-  return { ...original, default: FakeHls }
+  return { Mpeg2TsPlayer: FakeMpeg2TsPlayer }
 })
 
 export function emitRecordingHlsError(media: HTMLVideoElement): void {
-  const instance = [...recordingHlsMockState.instances].reverse().find((hls) => hls.media === media)
-  if (!instance) throw new Error('video に接続した hls.js instance がありません')
+  const instance = [...recordingTsMockState.instances].reverse().find((player) => player.video === media)
+  if (!instance) throw new Error('video に接続した TS player がありません')
   instance.emitFatalError()
 }
 
@@ -89,7 +69,7 @@ afterEach(() => {
   } finally {
     cleanup()
     vi.restoreAllMocks()
-    recordingHlsMockState.instances.length = 0
+    recordingTsMockState.instances.length = 0
   }
 })
 
@@ -381,12 +361,12 @@ export function createFakeServer(options: {
       }
       return Promise.resolve(jsonResponse(null, 204))
     }
-    if (/^\/api\/media\/stores\/[^/]+\/recordings\/\d+\/hls\/v\d+\/[^/]+\/master\.m3u8$/.test(url.pathname)) {
+    if (/^\/api\/media\/stores\/[^/]+\/recordings\/\d+\/ts\/v\d+$/.test(url.pathname)) {
       if (recordingHLSFailures > 0) {
         recordingHLSFailures -= 1
         return Promise.resolve(new Response('expired generation\n', { status: 410 }))
       }
-      return Promise.resolve(new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nhd.m3u8\n', { status: 200 }))
+      return Promise.resolve(new Response('ts', { status: 200 }))
     }
 
     throw new Error(`unexpected fetch: ${method} ${url.pathname}`)
@@ -403,7 +383,7 @@ export function createFakeServer(options: {
     setChapters: (next: RecordingChapters) => {
       currentChapters = next
     },
-    /** failRecordingHLS は録画 API HLS の master を次の count 回だけ 410 にする。 */
+    /** failRecordingHLS は録画の TS（`ts/v{gen}`）を次の count 回だけ 410 にする。 */
     failRecordingHLS: (count: number) => {
       recordingHLSFailures = count
     },

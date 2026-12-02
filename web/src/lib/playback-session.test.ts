@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { shouldHandlePlaybackHlsError, shouldResumePlayback } from '@/lib/playback-recovery'
+import { shouldResumePlayback } from '@/lib/playback-recovery'
 import { createPlaybackSessionKey } from '@/lib/playback-session'
 
 describe('playback session identity', () => {
@@ -31,8 +31,5 @@ describe('playback session identity', () => {
       autoPlay: false,
     })).toBe(false)
     expect(shouldResumePlayback({ mode: 'recording-hls', recordingId: 43, preserved: null, autoPlay: true })).toBe(true)
-    expect(shouldHandlePlaybackHlsError('live', false, 410)).toBe(false)
-    expect(shouldHandlePlaybackHlsError('recording-hls', false, 410)).toBe(true)
-    expect(shouldHandlePlaybackHlsError('live', true, 503)).toBe(true)
   })
 })

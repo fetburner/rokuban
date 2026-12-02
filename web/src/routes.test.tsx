@@ -496,19 +496,18 @@ describe('routeTree', () => {
       ).toBe(true)
     })
 
-    it('録画詳細の画質と audio search を検証する', async () => {
-      for (const [query, expectedProfile, expectedAudio] of [
-        ['?liveProfile=hd&audio=main', 'hd', 'main'],
-        ['?liveProfile=sd&audio=sub', 'sd', 'sub'],
-        ['?liveProfile=&audio=both', undefined, undefined],
+    it('録画詳細の audio search を検証する（画質の検索パラメータは TS 再生では持たない）', async () => {
+      for (const [query, expectedAudio] of [
+        ['?audio=main', 'main'],
+        ['?audio=sub', 'sub'],
+        ['?audio=both', undefined],
       ] as const) {
         const router = createRouter({
           routeTree,
           history: createMemoryHistory({ initialEntries: [`/recordings/12${query}`] }),
         })
         await router.load()
-        const search = router.state.matches.at(-1)!.search as { liveProfile?: unknown; audio?: unknown }
-        expect(search.liveProfile).toBe(expectedProfile)
+        const search = router.state.matches.at(-1)!.search as { audio?: unknown }
         expect(search.audio).toBe(expectedAudio)
       }
     })

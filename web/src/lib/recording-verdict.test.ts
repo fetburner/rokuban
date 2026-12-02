@@ -35,7 +35,7 @@ describe('recordingVerdict', () => {
     ['original without recording HLS', { sizeBytes: 1_000 }, 'unavailable'],
     ['recording HLS', {
       sizeBytes: 1_000,
-      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/main/recordings/42/hls/v1/hd/master.m3u8' }],
+      media: recordingMedia(42, [], { playback: true }),
     }, 'viewable'],
   ] as const)('returns %s verdict', (_name, recording, expected) => {
     expect(recordingVerdict({ recording: { ...base, ...recording } as Recording })).toBe(expected)

@@ -177,7 +177,7 @@ describe('RecordingRow', () => {
         recording={{
           ...recording,
           sizeBytes: 1_000,
-          hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8' }],
+          media: recordingMedia(42, [], { playback: true }),
         }}
         {...base}
       />,
