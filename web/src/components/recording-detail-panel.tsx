@@ -64,7 +64,7 @@ import {
   transitionPlaybackSourceError,
   type PlaybackState,
 } from '@/lib/recording-playback-state'
-import { type LiveAudioChoice, validLiveProfile } from '@/lib/live'
+import type { LiveAudioChoice } from '@/lib/live'
 import { recordingPlaybackDurationMs, recordingTimeline } from '@/lib/recording-timeline'
 import { ruleDisambiguator } from '@/lib/rule-label'
 import { shouldShowRecordingSite, sourceLabels } from '@/lib/recording-search'
@@ -125,7 +125,6 @@ function cmDetectionLabel(state: Recording['cmDetection']['state']): string {
 export function RecordingDetail({
   recording,
   trash,
-  liveProfile,
   audio,
   startAtBeginning = false,
   chapterEditing = false,
@@ -134,7 +133,6 @@ export function RecordingDetail({
   onEnterChapterEditing,
   chapterEditorCommandsRef,
   onChapterEditorStatusChange,
-  onSelectLiveProfile,
   onSelectAudio,
   onNavigateToRecording,
 }: {
@@ -148,9 +146,6 @@ export function RecordingDetail({
   onEnterChapterEditing?: () => void
   chapterEditorCommandsRef?: MutableRefObject<ChapterEditorCommands | null>
   onChapterEditorStatusChange?: (status: ChapterEditorStatus) => void
-  /** 録画 HLS の画質（`?liveProfile=`）。未検証の生の値。 */
-  liveProfile?: string
-  onSelectLiveProfile: (name: string) => void
   /** 録画 HLS の音声（`?audio=`。省略時は標準）。 */
   audio?: LiveAudioChoice
   onSelectAudio?: (choice: LiveAudioChoice | undefined) => void
@@ -173,7 +168,7 @@ export function RecordingDetail({
       ingestState: candidate.ingest?.state,
       hasEncoded: candidateEncodedAssets.length > 0,
       hasNonCutEncoded: candidateEncodedAssets.some((asset) => asset.cut !== true),
-      hasHlsPlayback: candidate.hlsPlayback.length > 0,
+      hasHlsPlayback: candidate.media.playbackUrl !== undefined,
       isTrashed,
     }
   }
@@ -227,13 +222,13 @@ export function RecordingDetail({
     })
     if (next !== playbackState) setPlaybackState(next)
   }
-  const [lastRecordingHls, setLastRecordingHls] = useState({ recordingId: recording.id, entries: recording.hlsPlayback })
+  const [lastRecordingHls, setLastRecordingHls] = useState({ recordingId: recording.id, url: recording.media.playbackUrl })
   if (
-    recording.hlsPlayback.length > 0
-      ? lastRecordingHls.entries !== recording.hlsPlayback
+    recording.media.playbackUrl !== undefined
+      ? lastRecordingHls.url !== recording.media.playbackUrl
       : lastRecordingHls.recordingId !== recording.id
   ) {
-    setLastRecordingHls({ recordingId: recording.id, entries: recording.hlsPlayback })
+    setLastRecordingHls({ recordingId: recording.id, url: recording.media.playbackUrl })
   }
   const showRecordingHLS = playbackState.source === 'recording-hls'
   const showEncoded = playbackState.source === 'encoded'
@@ -331,19 +326,14 @@ export function RecordingDetail({
     if (retry.count > 0 && seconds - retry.position > 5) sourceRetryRef.current = { count: 0, position: 0 }
   }
   const resumePosition = playbackResumePositionMs(playbackState.target, recording.resumePositionMs)
-  // 世代を替える間（temp を捨てて取り込みをやり直す間）は hlsPlayback が空になり、進捗行の削除が
+  // 世代を替える間（temp を捨てて取り込みをやり直す間）は playbackUrl が空になり、進捗行の削除が
   // recordings SSE を送る（`TestRecordingIngestProgressNotify`）。
   // 空の間は最後の URL を持ち続ける。持たずに LivePlayer を外すと、次の世代で作り直したときに
   // 位置がセッション開始へ戻る（recording-detail.test.tsx の「世代の切り替え中」）。
-  const recordingHlsPlayback = lastRecordingHls.recordingId === recording.id &&
+  const recordingHlsUrl = lastRecordingHls.recordingId === recording.id &&
     isRecordingHlsGenerationGap(playbackSelection)
-    ? lastRecordingHls.entries
-    : recording.hlsPlayback
-  const recordingHlsProfileOptions = recordingHlsPlayback.map(({ profile }) => ({ name: profile }))
-  const explicitRecordingHlsProfile = validLiveProfile(recordingHlsProfileOptions, liveProfile)
-  const selectedRecordingHls = recordingHlsPlayback.find(
-    ({ profile }) => profile === explicitRecordingHlsProfile,
-  ) ?? recordingHlsPlayback[0]
+    ? lastRecordingHls.url
+    : recording.media.playbackUrl
   const recordingStartMs = timeline.recordingFileStartAtMs ?? Number.NaN
   const programStartMs = timeline.programmeStartMs
   // チャプター（CM とユーザー区間）。**ごみ箱では取らない** --- ごみ箱では
@@ -355,7 +345,7 @@ export function RecordingDetail({
   // cut 版を選んだときはプレイヤーが `playingCut` で編集を止める。
   // 録画 HLS は再生開始前に chapters を読んでも変換を要求しない。配信は再生
   // ボタンを押してから始める。
-  const canEditChapters = !trash && (hasNonCutEncoded || (recording.hlsPlayback.length > 0 && hasOriginal))
+  const canEditChapters = !trash && (hasNonCutEncoded || (recording.media.playbackUrl !== undefined && hasOriginal))
   const chaptersQuery = useGetRecordingChapters(recording.id, {
     query: { enabled: canEditChapters || showRecordingHLS },
   })
@@ -515,7 +505,7 @@ export function RecordingDetail({
   const hasShelf = !trash && recording.series != null
 
   const hasVersions = !trash && (
-    encodedAssets.length > 0 || hasOriginal || recording.hlsPlayback.length > 0 || recording.status === 'recording' ||
+    encodedAssets.length > 0 || hasOriginal || recording.media.playbackUrl !== undefined || recording.status === 'recording' ||
     (recording.encodeProfiles?.length ?? 0) > 0
   )
   const hasRecord = !trash
@@ -575,13 +565,13 @@ export function RecordingDetail({
             />
           )}
 
-          {showRecordingHLS && playbackState.kind === 'player' && selectedRecordingHls && (
+          {showRecordingHLS && playbackState.kind === 'player' && recordingHlsUrl !== undefined && (
             <LivePlayer
               key={`${playbackState.source}:${playbackState.generation}`}
               mode="recording-hls"
               site={recording.site}
               recordingId={recording.id}
-              recordingHlsUrl={selectedRecordingHls.masterUrl}
+              recordingHlsUrl={recordingHlsUrl}
               recordingHlsStartSeconds={recordingHlsStartSeconds(playbackState.target)}
               recordingSeekTilesUrl={recording.media.seekTilesUrl}
               chapters={chapters?.spans}
@@ -606,10 +596,8 @@ export function RecordingDetail({
               fullscreenContainerRef={playbackFullscreenContainerRef}
               recordingDurationMs={recordingHlsDurationMs}
               showWatched={recording.status === 'finished'}
-              profile={explicitRecordingHlsProfile}
+              inputGrowing={recording.status === 'recording' || recording.ingest?.state === 'pending' || recording.ingest?.state === 'transferring'}
               audio={audio}
-              availableProfiles={recordingHlsProfileOptions}
-              onProfileChange={onSelectLiveProfile}
               onAudioChange={onSelectAudio}
               onRecordingPositionChange={reportRecordingPosition}
               onRecordingPlaybackError={(seconds, playing, allowSameSourceRetry) =>
@@ -900,7 +888,7 @@ export function RecordingDetail({
                         <span className="font-medium">原本 TS</span>
                         {showRecordingHLS && playbackStarted && <span className="rounded bg-foreground px-1.5 py-0.5 text-xs text-background">再生中</span>}
                         <span className="ml-auto text-muted-foreground">{formatBytes(recording.sizeBytes!)}</span>
-                        {recording.hlsPlayback.length > 0 && (
+                        {recording.media.playbackUrl !== undefined && (
                           <Button
                             type="button"
                             size="sm"

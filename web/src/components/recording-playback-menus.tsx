@@ -385,7 +385,9 @@ function PlaybackSettingsMenu({
     '再生速度',
     rateLabel(playbackRate),
   )
-  const subtitlesRow = switchRow(<Captions className={icon} aria-hidden />, '字幕', subtitlesEnabled, onToggleSubtitles)
+  const subtitlesRow = onToggleSubtitles
+    ? switchRow(<Captions className={icon} aria-hidden />, '字幕', subtitlesEnabled ?? false, onToggleSubtitles)
+    : null
   const skipRow = showSkip && switchRow(
     <Activity className={icon} aria-hidden />,
     'CM を飛ばす',
@@ -477,14 +479,14 @@ function PlaybackSettingsMenu({
             {backRow('画質')}
             {profileOptions !== undefined
               ? profileOptions?.map((option) =>
-                  radioRow(option.name, option.label ?? option.name, option.name === profile, () => onSelectProfile(option.name)),
+                  radioRow(option.name, option.label ?? option.name, option.name === profile, () => onSelectProfile?.(option.name)),
                 )
               : encodedAssets.map((asset) =>
                   radioRow(
                     asset.profile,
                     assetLabel(asset),
                     asset.profile === profile,
-                    () => onSelectProfile(asset.profile),
+                    () => onSelectProfile?.(asset.profile),
                     // サイズが取れない資産も選択肢は隠さず、サイズだけ省く（値札の規律）。
                     asset.sizeBytes === undefined ? undefined : formatBytes(asset.sizeBytes),
                   ),

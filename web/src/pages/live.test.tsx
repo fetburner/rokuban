@@ -4,48 +4,46 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { requireValue } from '@/test/require-value'
-import type Hls from 'hls.js'
 
-import type { LiveProfileSummary, ProgramListItem, Recording, Reservation, Service, Tuner } from '@/api/generated'
+import type { ProgramListItem, Recording, Reservation, Service, Tuner } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
 import { ToastProvider } from '@/components/toaster'
-import type { HlsLike } from '@/lib/hls-player'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
-import { liveStallTimeoutMs } from '@/lib/live'
 import { routeTree } from '@/routes'
 
-type HlsOptions = ConstructorParameters<typeof Hls>[0]
-type PageHlsRecord = { options: HlsOptions; sources: string[] }
+type PageTsRecord = { options: { follow?: boolean; openGopRecovery?: string }; sources: string[]; destroyed: boolean }
 
-const pageHlsMockState = vi.hoisted(() => ({
-  instances: [] as PageHlsRecord[],
-  /** フェイク hls.js が読ませる同期点の遅延（秒）。テストごとに既定へ戻す。 */
-  latency: 0,
+const pageTsMockState = vi.hoisted(() => ({
+  instances: [] as PageTsRecord[],
 }))
 
-vi.mock('hls.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('hls.js')>()
-  class FakeHls implements HlsLike {
-    static Events = original.Events
-    static isSupported = () => true
-    on = vi.fn<HlsLike['on']>()
-    loadSource = vi.fn<HlsLike['loadSource']>((source) => this.record.sources.push(source))
-    attachMedia = vi.fn<HlsLike['attachMedia']>()
-    destroy = vi.fn<HlsLike['destroy']>()
-    subtitleDisplay = true
-    audioTrack = 0
-    audioTracks: HlsLike['audioTracks'] = []
-    get latency(): number {
-      return pageHlsMockState.latency
-    }
-    mainForwardBufferInfo: HlsLike['mainForwardBufferInfo'] = null
-    private record: PageHlsRecord
-    constructor(options?: HlsOptions) {
-      this.record = { options, sources: [] }
-      pageHlsMockState.instances.push(this.record)
+// TS 再生の player を偽物にする。load は実際に fetch するので、ストリームの失敗（unreachable）や
+// 録画の 410 は load の reject（HTTP ステータス付き）として届く。映像は描かない。
+vi.mock('@mpeg2toh264/player', () => {
+  class FakeMpeg2TsPlayer extends EventTarget {
+    follow: boolean
+    audio: null = null
+    readonly record: PageTsRecord
+    readonly load = vi.fn(async (url: string) => {
+      this.record.sources.push(url)
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`)
+    })
+    readonly destroy = vi.fn(() => {
+      this.record.destroyed = true
+    })
+    readonly stop = vi.fn()
+    readonly selectAudio = vi.fn()
+    readonly selectDualMono = vi.fn()
+
+    constructor(_video: HTMLVideoElement, options: { follow?: boolean; openGopRecovery?: string } = {}) {
+      super()
+      this.follow = options.follow ?? false
+      this.record = { options, sources: [], destroyed: false }
+      pageTsMockState.instances.push(this.record)
     }
   }
-  return { ...original, default: FakeHls }
+  return { Mpeg2TsPlayer: FakeMpeg2TsPlayer }
 })
 
 function service(overrides: Partial<Service>): Service {
@@ -215,11 +213,8 @@ async function tunerStatusSettled(queryClient: QueryClient): Promise<void> {
   })
 }
 
-/**
- * releaseLiveProfiles は `stubFetch({ pendingLiveProfiles: true })` で保留した
- * `GET /api/live-profiles` を解放する（解放するまで一覧が届かない状況を作る）。
- */
-let releaseLiveProfiles: (() => void) | null = null
+/** bufferedEndSeconds は `video.buffered` の終端（0 なら範囲なし）。TS 再生の先読み計器に読ませる。 */
+let bufferedEndSeconds = 0
 
 /** stubFetch は pathname ごとに応答を振り分ける（routes.test.tsx と同じ形）。 */
 function stubFetch(options: {
@@ -235,11 +230,6 @@ function stubFetch(options: {
   reservations?: Reservation[]
   /** サイト名一覧（`GET /api/sites`）。既定は `['default']` の単一サイト。 */
   sites?: string[]
-  /**
-   * `GET /api/live-profiles`（issue #869）。**既定は空配列** --- 既存のテストは
-   * 「一覧が無いデプロイ」の挙動（設定メニューに画質項目を出さない）をそのまま見る。
-   */
-  liveProfiles?: LiveProfileSummary[]
   recording?: Recording | (() => Recording)
   recordingHlsResponse?: (path: string) => Response
   /** `GET /api/sites/{site}/tuners`。site ごとに指定しない限り空配列（issue #474）。 */
@@ -247,19 +237,13 @@ function stubFetch(options: {
   tunerStatusBySite?: Record<string, number>
   pendingTunerSites?: string[]
   /**
-   * `GET /api/live-profiles` を未解決のまま保持する（レビュー指摘の再演用）。
-   * 解放するまで一覧が届かない状況を作る。
-   */
-  pendingLiveProfiles?: boolean
-  /**
-   * プレイリスト（`.../live/playlist.m3u8`）の応答。既定は `'unreachable'`
+   * ストリーム（`.../live/stream`）の応答。既定は `'unreachable'`
    * （`TypeError` で reject）で、この画面のテストがプレイヤー本体の状態遷移に
    * 踏み込まないようにしてある（状態遷移は `components/live-player.test.tsx`）。
    *
-   * `'ok'` にすると probe が通って hls.js が初期化され、進捗監視による
-   * **停滞時の自動降格**（issue #871）を画面の配線として確かめられる。
+   * `'ok'` にすると読み込みが通り、プレイヤーが再生中の状態を画面の配線として確かめられる。
    */
-  playlist?: 'unreachable' | 'ok'
+  stream?: 'unreachable' | 'ok'
 }) {
   const {
     services = [],
@@ -269,28 +253,15 @@ function stubFetch(options: {
     capabilitiesStatus = 200,
     reservations = [],
     sites = ['default'],
-    liveProfiles = [],
-    recording: recordingResponse,
+      recording: recordingResponse,
     recordingHlsResponse,
     tunersBySite = {},
     tunerStatusBySite = {},
     pendingTunerSites = [],
-    pendingLiveProfiles = false,
-    playlist = 'unreachable',
+    stream = 'unreachable',
   } = options
   globalThis.fetch = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
-
-    if (url.pathname === '/api/live-profiles') {
-      const body = JSON.stringify(liveProfiles)
-      if (pendingLiveProfiles) {
-        return new Promise<Response>((resolve) => {
-          releaseLiveProfiles = () =>
-            resolve(new Response(body, { status: 200 }))
-        })
-      }
-      return Promise.resolve(new Response(body, { status: 200 }))
-    }
 
     const recordingMatch = /^\/api\/recordings\/(\d+)$/.exec(url.pathname)
     const currentRecording = typeof recordingResponse === 'function' ? recordingResponse() : recordingResponse
@@ -338,18 +309,13 @@ function stubFetch(options: {
       )
     }
 
-    // ライブ視聴の HLS プレイリストは OpenAPI 対象外の別経路。この画面の
+    // ライブ視聴のストリームは OpenAPI 対象外の別経路（TS を直接読む）。この画面の
     // テストではプレイヤー本体を検証しない（components/live-player.test.tsx が
-    // 状態遷移を担う）ので、streamer 不在（unreachable）に落として hls.js の
-    // 動的 import を誘発しない。**この経路への fetch が実際に呼ばれたかどうか
-    // 自体は、選択と再生の分離（issue #234 M7-1）の判定に使う**
-    // ---「再生」ボタンを押すまで一度も呼ばれないことを見る
-    if (url.pathname.includes('/live/playlist.m3u8')) {
-      if (playlist === 'ok') {
-        // media playlist。全プロファイルを束ねた master（`#EXT-X-STREAM-INF` が
-        // 2 行以上）にすると `LivePlayer` が自動降格を止める（issue #871）
-        return Promise.resolve(new Response('#EXTM3U\n#EXTINF:2,\nsegments/0.ts', { status: 200 }))
-      }
+    // 状態遷移を担う）ので、既定は streamer 不在（unreachable）に落とす。
+    // **この経路への fetch が実際に呼ばれたかどうか自体は、選択と再生の分離
+    // （issue #234 M7-1）の判定に使う** ---「再生」ボタンを押すまで一度も呼ばれないことを見る。
+    if (url.pathname.includes('/live/stream')) {
+      if (stream === 'ok') return Promise.resolve(new Response(new Uint8Array(0), { status: 200 }))
       return Promise.reject(new TypeError('Failed to fetch'))
     }
     if (url.pathname === '/api/breakers') {
@@ -382,32 +348,25 @@ function stubFetch(options: {
   }) as unknown as typeof fetch
 }
 
-/** playlistFetchCalled は stubFetch 下で `/live/playlist.m3u8` への fetch が実際に呼ばれたか。 */
-function playlistFetchCalled(): boolean {
+/** streamFetchCalled は stubFetch 下で `/live/stream` への fetch が実際に呼ばれたか。 */
+function streamFetchCalled(): boolean {
   const calls = (globalThis.fetch as unknown as { mock: { calls: [string][] } }).mock.calls
-  return calls.some(([url]) => String(url).includes('/live/playlist.m3u8'))
+  return calls.some(([url]) => String(url).includes('/live/stream'))
 }
 
-/** playlistFetchCallCount は `/live/playlist.m3u8` への fetch 呼び出し回数（累積）。 */
-function playlistFetchCallCount(): number {
+/** streamFetchCallCount は `/live/stream` への fetch 呼び出し回数（累積）。 */
+function streamFetchCallCount(): number {
   const calls = (globalThis.fetch as unknown as { mock: { calls: [string][] } }).mock.calls
-  return calls.filter(([url]) => String(url).includes('/live/playlist.m3u8')).length
+  return calls.filter(([url]) => String(url).includes('/live/stream')).length
 }
 
-/** playlistFetchURLs は `/live/playlist.m3u8` への要求 URL（呼ばれた順）。 */
-function playlistFetchURLs(): string[] {
+/** streamFetchURLs は `/live/stream` への要求 URL（呼ばれた順）。 */
+function streamFetchURLs(): string[] {
   const calls = (globalThis.fetch as unknown as { mock: { calls: [string][] } }).mock.calls
-  return calls.map(([url]) => String(url)).filter((url) => url.includes('/live/playlist.m3u8'))
+  return calls.map(([url]) => String(url)).filter((url) => url.includes('/live/stream'))
 }
 
-/**
- * leaveHintURLs は離脱ヒント（issue #191）が飛んだ宛先の一覧。
- *
- * jsdom には `navigator.sendBeacon` が無いので、`sendPlaybackLeaveHint` は
- * `keepalive` つきの POST にフォールバックする --- つまりこの fetch モックに
- * 現れる（beacon 経路そのものは `components/live-player.test.tsx` が
- * 差し替えた `sendBeacon` で、実ブラウザでの到達は `web/e2e/live.mjs` ⑧が見る）。
- */
+/** leaveHintURLs は `/live/leave` へ飛んだ宛先の一覧。TS 再生は離脱ヒントを送らないので、空であることを見る。 */
 function leaveHintURLs(): string[] {
   const calls = (globalThis.fetch as unknown as { mock: { calls: [string][] } }).mock.calls
   return calls.map(([url]) => String(url)).filter((url) => url.includes('/live/leave'))
@@ -416,15 +375,15 @@ function leaveHintURLs(): string[] {
 type LiveTestUser = ReturnType<typeof userEvent.setup>
 
 async function startLivePlayback(user: LiveTestUser): Promise<void> {
-  const previousCalls = playlistFetchCallCount()
+  const previousCalls = streamFetchCallCount()
   await user.click(await screen.findByRole('button', { name: /を再生$/ }))
-  await waitFor(() => expect(playlistFetchCallCount()).toBeGreaterThan(previousCalls))
+  await waitFor(() => expect(streamFetchCallCount()).toBeGreaterThan(previousCalls))
 }
 
 async function openLiveSettingsMenu(user: LiveTestUser) {
   // A settings submenu may still be open from the previous assertion. Escape
   // returns to the main menu, where the next setting can be opened.
-  if (screen.queryByRole('menu', { name: '画質' }) || screen.queryByRole('menu', { name: '音声' })) {
+  if (screen.queryByRole('menu', { name: '音声' })) {
     await user.keyboard('{Escape}')
   }
   const existing = screen.queryByRole('menu', { name: 'ライブ設定' })
@@ -434,28 +393,10 @@ async function openLiveSettingsMenu(user: LiveTestUser) {
   return screen.findByRole('menu', { name: 'ライブ設定' })
 }
 
-async function openLiveSettingsSubmenu(user: LiveTestUser, label: '画質' | '音声') {
+async function openLiveSettingsSubmenu(user: LiveTestUser, label: '音声') {
   const settings = await openLiveSettingsMenu(user)
   await user.click(within(settings).getByRole('menuitem', { name: label }))
   return screen.findByRole('menu', { name: label })
-}
-
-function liveProfileRadio(menu: HTMLElement, profile: string): HTMLElement {
-  const option = within(menu).getAllByRole('menuitemradio').find((item) => item.textContent?.trim().startsWith(profile))
-  if (!option) throw new Error(`画質 ${profile} の選択肢が見つかりません`)
-  return option
-}
-
-async function selectLiveProfile(user: LiveTestUser, profile: string): Promise<void> {
-  const quality = await openLiveSettingsSubmenu(user, '画質')
-  await user.click(liveProfileRadio(quality, profile))
-}
-
-async function expectLiveProfileSelected(user: LiveTestUser, profile: string, automatic = false): Promise<void> {
-  const quality = await openLiveSettingsSubmenu(user, '画質')
-  const option = liveProfileRadio(quality, profile)
-  expect(option).toHaveAttribute('aria-checked', 'true')
-  if (automatic) expect(option).toHaveTextContent('自動で下げた')
 }
 
 async function selectLiveAudio(user: LiveTestUser, label: '標準' | '主音声' | '副音声'): Promise<void> {
@@ -470,8 +411,7 @@ async function expectLiveAudioSelected(user: LiveTestUser, label: '標準' | '�
 
 afterEach(() => {
   vi.restoreAllMocks()
-  releaseLiveProfiles = null
-  pageHlsMockState.latency = 0
+  bufferedEndSeconds = 0
 })
 
 describe('LivePage / live.enabled が false のとき（issue #209）', () => {
@@ -488,12 +428,12 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
     expect(screen.queryByRole('link', { name: /チャンネル A/ })).not.toBeInTheDocument()
   })
 
-  it('プレイリストを一度も取りに行かない', async () => {
+  it('ストリームを一度も取りに行かない', async () => {
     stubFetch({ live: false, services: [service({ serviceId: 1, name: 'チャンネル A' })] })
     renderLive()
     await screen.findByText('この環境ではライブ視聴が無効です')
 
-    expect(playlistFetchCalled()).toBe(false)
+    expect(streamFetchCalled()).toBe(false)
   })
 
   it('有効ならチャンネル一覧と選択画面（再生ボタン）が出る（両方向）', async () => {
@@ -502,7 +442,7 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
 
     expect(await screen.findByRole('navigation', { name: 'チャンネル一覧' })).toBeInTheDocument()
     expect(screen.queryByText('この環境ではライブ視聴が無効です')).not.toBeInTheDocument()
-    // 選択状態（再生ボタン）で止まる --- 有効なだけでは probe しない
+    // 選択状態（再生ボタン）で止まる --- 有効なだけでは 読み込まない
     expect(screen.getByRole('button', { name: /再生/ })).toBeInTheDocument()
   })
 
@@ -561,6 +501,14 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
 })
 
 describe('LivePage', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, 'buffered', 'get').mockImplementation(() => ({
+      length: bufferedEndSeconds > 0 ? 1 : 0,
+      start: () => 0,
+      end: () => bufferedEndSeconds,
+    }) as TimeRanges)
+  })
+
   it('チャンネル一覧が無ければ空状態を出す', async () => {
     stubFetch({ services: [] })
     renderLive()
@@ -748,7 +696,7 @@ describe('LivePage', () => {
       expect(href).toContain(`service=${requireValue(services[1]).id}`)
     })
 
-    it('「再生」を押すと、選んだ network の (networkId, serviceId) でプレイリストを取りに行く', async () => {
+    it('「再生」を押すと、選んだ network の (networkId, serviceId) でストリームを取りに行く', async () => {
       const user = userEvent.setup()
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
@@ -757,10 +705,10 @@ describe('LivePage', () => {
 
       await user.click(screen.getByRole('button', { name: /再生/ }))
 
-      await waitFor(() => expect(playlistFetchCalled()).toBe(true))
+      await waitFor(() => expect(streamFetchCalled()).toBe(true))
       const calls = (globalThis.fetch as unknown as { mock: { calls: [string][] } }).mock.calls
-      const playlistCall = calls.find(([url]) => String(url).includes('/live/playlist.m3u8'))
-      expect(playlistCall?.[0]).toContain('/networks/2/services/100/')
+      const streamCall = calls.find(([url]) => String(url).includes('/live/stream'))
+      expect(streamCall?.[0]).toContain('/networks/2/services/100/')
     })
 
     /**
@@ -781,7 +729,7 @@ describe('LivePage', () => {
 
       await user.click(screen.getByRole('button', { name: /再生/ }))
       await screen.findByText(/接続できません/)
-      const callsAfterGr = playlistFetchCallCount()
+      const callsAfterGr = streamFetchCallCount()
       expect(callsAfterGr).toBeGreaterThan(0)
 
       await user.click(screen.getByRole('link', { name: /BS の局/ }))
@@ -790,9 +738,9 @@ describe('LivePage', () => {
       // BS へ切り替わったら選択状態（再生ボタン）に戻り、GR のエラー表示は消える
       expect(screen.getByRole('button', { name: /再生/ })).toBeInTheDocument()
       expect(screen.queryByText(/接続できません/)).not.toBeInTheDocument()
-      // 押していない BS の playlist を一度も取りに行かない（引き継いでいれば
-      // GR のときと同様に probe が飛び、この件数が増える）
-      expect(playlistFetchCallCount()).toBe(callsAfterGr)
+      // 押していない BS のストリームを一度も取りに行かない（引き継いでいれば
+      // GR のときと同様に読み込みが飛び、この件数が増える）
+      expect(streamFetchCallCount()).toBe(callsAfterGr)
     })
   })
 
@@ -820,17 +768,17 @@ describe('LivePage', () => {
   /**
    * 遅延・バッファの計器（issue #476）は `LivePlayer` の `onDiagnostics`
    * コールバックから値を受け取り、ライブ視聴中は操作バーの「ライブ」印の横に表示する
-   * （`LivePlayer` 自身は計測値を描画しない）。この画面のテストは通常プレイリストを
-   * unreachable に落として hls.js の動的 import を誘発しない（`stubFetch` の
-   * コメント参照）ため、ここだけプレイリストを 200 にし、フェイク hls.js の
-   * 診断値が操作バーへ渡ることを見る。
+   * （`LivePlayer` 自身は計測値を描画しない）。TS 再生は放送からの遅れを測らないので
+   * 「放送から—」、先読みは `video.buffered` から読む。この画面のテストは通常ストリームを
+   * unreachable に落とす（`stubFetch` の コメント参照）ため、ここだけ 200 にして
+   * 計器の値が操作バーへ渡ることを見る。
    */
   it('計器（issue #476/#1022）: EPG がなくても再生中はライブ印の横に出る', async () => {
     const user = userEvent.setup()
-    // プレイリスト応答を保留し、hls.js の診断を描画する前にページを準備する。
-    let resolvePlaylist!: (response: Response) => void
-    const playlistResponse = new Promise<Response>((r) => {
-      resolvePlaylist = r
+    // ストリーム応答を保留し、計器を描画する前にページを準備する。
+    let resolveStream!: (response: Response) => void
+    const streamResponse = new Promise<Response>((r) => {
+      resolveStream = r
     })
     globalThis.fetch = vi.fn((input: string | URL | Request) => {
       const url = new URL(String(input), 'http://localhost')
@@ -847,19 +795,19 @@ describe('LivePage', () => {
           }),
         )
       }
-      if (url.pathname.includes('/live/playlist.m3u8')) {
-        return playlistResponse
+      if (url.pathname.includes('/live/stream')) {
+        return streamResponse
       }
       return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }))
     }) as unknown as typeof fetch
     renderLive()
 
     await user.click(await screen.findByRole('button', { name: /チャンネル Aを再生/ }))
-    resolvePlaylist(new Response('', { status: 200 }))
+    resolveStream(new Response('', { status: 200 }))
 
     const gauge = await screen.findByTestId('live-diagnostics')
-    // フェイク hls.js の同期点・バッファが未取得の値で表示されることを見る。
-    expect(gauge).toHaveTextContent('先読み—')
+    // 遅延は測らないので「—」。buffered が空の jsdom では先読みは 0 秒。
+    expect(gauge).toHaveTextContent('先読み0秒')
     expect(gauge).toHaveTextContent('放送から—')
     expect(gauge.textContent).not.toMatch(/\bNaN\b/)
     const controlsRow = screen.getByTestId('player-controls-row')
@@ -880,23 +828,23 @@ describe('LivePage', () => {
       durationMs: 60 * 60_000,
       recordingId: 501,
     })
-    const masterUrl = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+    const playbackUrl = '/api/media/stores/media/recordings/501/ts/v1'
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
-      // ライブのプレイリストを 200 にして、フェイク hls.js の計器を出す。
-      playlist: 'ok',
+      // ライブのストリームを 200 にして、計器を出す。
+      stream: 'ok',
       recording: recording({
         startAt: new Date(Date.parse(startAt) - 60_000).toISOString(),
         durationMs: 61 * 60_000,
         startedAt,
-        hlsPlayback: [{ profile: 'hd', masterUrl }],
+        media: { ...recordingMedia(501), playbackUrl: playbackUrl },
       }),
     })
     renderLive('/live?service=100010')
-    pageHlsMockState.latency = 7
+    bufferedEndSeconds = 7
     await startLivePlayback(user)
-    expect(await screen.findByTestId('live-diagnostics')).toHaveTextContent('放送から約7秒')
+    expect(await screen.findByTestId('live-diagnostics')).toHaveTextContent('先読み7秒')
 
     const slider = await screen.findByRole('slider', { name: '番組の時間軸' })
     await waitFor(() => expect(slider).toHaveAttribute('aria-disabled', 'false'))
@@ -906,7 +854,7 @@ describe('LivePage', () => {
     fireEvent.pointerDown(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
     fireEvent.pointerUp(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
     await screen.findByTestId('live-recording-source-label')
-    pageHlsMockState.latency = 2
+    bufferedEndSeconds = 2
 
     // 「ライブへ戻る」の直前から、挿入された計器の表示を記録する。
     // 取り外されたノードにも textContent は残るので、あとから読める。
@@ -925,15 +873,15 @@ describe('LivePage', () => {
     try {
       await user.click(screen.getByRole('button', { name: 'ライブへ戻る' }))
       await waitFor(() => expect(screen.queryByTestId('live-recording-source-label')).not.toBeInTheDocument())
-      await waitFor(() => expect(screen.getByTestId('live-diagnostics')).toHaveTextContent('放送から約2秒'))
+      await waitFor(() => expect(screen.getByTestId('live-diagnostics')).toHaveTextContent('先読み2秒'))
       collect(observer.takeRecords())
     } finally {
       observer.disconnect()
     }
 
     const observed = inserted.map((gauge) => gauge.textContent ?? '')
-    expect(observed.filter((text) => text.includes('約7秒'))).toEqual([])
-    expect(observed.some((text) => text.includes('放送から約2秒'))).toBe(true)
+    expect(observed.filter((text) => text.includes('先読み7秒'))).toEqual([])
+    expect(observed.some((text) => text.includes('先読み2秒'))).toBe(true)
   })
 
   it('選択中チャンネルのチャンネル種別（GR/BS/CS）を表示する（issue #234 の含むもの 1）', async () => {
@@ -1014,8 +962,8 @@ describe('LivePage', () => {
 
   /**
    * デバウンスは M7-1（issue #234）で削除した --- 以前は「通り過ぎたチャンネル」の
-   * probe / セッションを起こさないための緩和として 400ms 挟んでいたが、選択自体が
-   * probe もセッションも起こさなくなった今、デバウンスする対象が消えた。ここでは
+   * 読み込み / セッションを起こさないための緩和として 400ms 挟んでいたが、選択自体が
+   * 読み込みもセッションも起こさなくなった今、デバウンスする対象が消えた。ここでは
    * 「クリック直後に URL 側の選択（`aria-current`）が即座に切り替わる」ことで
    * デバウンスが再導入されていないことを確認する。
    */
@@ -1044,8 +992,8 @@ describe('LivePage', () => {
   })
 
   it(
-    'チャンネルを選んでもプレイリストを取りに行かず、再生ボタンを押して初めて取りに行く' +
-      '（issue #234 の受け入れ「チャンネルタップではプレイリスト要求が飛ばない」）',
+    'チャンネルを選んでもストリームを取りに行かず、再生ボタンを押して初めて取りに行く' +
+      '（issue #234 の受け入れ「チャンネルタップではストリーム要求が飛ばない」）',
     async () => {
       const user = userEvent.setup()
       stubFetch({
@@ -1055,8 +1003,8 @@ describe('LivePage', () => {
       renderLive()
 
       expect(await screen.findByText('A の番組')).toBeInTheDocument()
-      // 選択（チャンネル一覧の描画・now/next の取得）だけでは probe しない
-      expect(playlistFetchCalled()).toBe(false)
+      // 選択（チャンネル一覧の描画・now/next の取得）だけでは 読み込まない
+      expect(streamFetchCalled()).toBe(false)
       // プレイヤー本体（読み込み中の表示）はまだ無く、この局のプレビュー再生ボタンだけがある
       expect(screen.queryByText('読み込み中…')).not.toBeInTheDocument()
       const previewPlay = screen.getByRole('button', { name: 'チャンネル Aを再生' })
@@ -1064,7 +1012,7 @@ describe('LivePage', () => {
 
       await user.click(previewPlay)
 
-      await waitFor(() => expect(playlistFetchCalled()).toBe(true))
+      await waitFor(() => expect(streamFetchCalled()).toBe(true))
       // 選択プレビューのボタンは消え、プレイヤー本体の controls に置き換わる
       expect(screen.queryByRole('button', { name: 'チャンネル Aを再生' })).not.toBeInTheDocument()
     },
@@ -1094,11 +1042,11 @@ describe('LivePage', () => {
 
       await user.click(preview)
 
-      await waitFor(() => expect(playlistFetchCalled()).toBe(true))
+      await waitFor(() => expect(streamFetchCalled()).toBe(true))
     })
   })
 
-  it('?service= の直開きでも選択状態で止まり、再生ボタンを押すまでプレイリストを取りに行かない（issue #234 の含むもの 3）', async () => {
+  it('?service= の直開きでも選択状態で止まり、再生ボタンを押すまでストリームを取りに行かない（issue #234 の含むもの 3）', async () => {
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [program({ serviceId: 10, name: 'A の番組' })] },
@@ -1107,7 +1055,7 @@ describe('LivePage', () => {
 
     expect(await screen.findByText('A の番組')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'チャンネル Aを再生' })).toBeInTheDocument()
-    expect(playlistFetchCalled()).toBe(false)
+    expect(streamFetchCalled()).toBe(false)
   })
 
   it('再生中に別チャンネルへ切り替えると選択状態に戻る（同意はチャンネルごとに必要）', async () => {
@@ -1126,18 +1074,18 @@ describe('LivePage', () => {
     await screen.findByText('A の番組')
 
     await user.click(screen.getByRole('button', { name: 'チャンネル Aを再生' }))
-    // LivePlayer がマウントされたことを、probe 失敗（stubFetch が
-    // playlist.m3u8 を reject する）後の終端状態で確認する。「読み込み中…」は
+    // LivePlayer がマウントされたことを、ストリームの読み込み失敗（stubFetch が
+    // /live/stream を reject する）後の終端状態で確認する。「読み込み中…」は
     // reject が即座に解決すると一度も観測されない瞬間的な状態なので、判定には
     // 使わない（テスト規律「非同期の空虚な成功に注意する」の逆 --- 早すぎて
     // 見えない状態を待つと flaky になる）
     await screen.findByText(/接続できません/)
     expect(screen.queryByRole('button', { name: 'チャンネル Aを再生' })).not.toBeInTheDocument()
 
-    // A の再生で飛んだ playlist 要求の件数を基準値にする（0 件ではないことも確認 ---
+    // A の再生で飛んだ ストリーム要求の件数を基準値にする（0 件ではないことも確認 ---
     // 基準値が既に壊れていたら、以降の「増えていない」判定が何も守らなくなる）
-    const playlistCallsAfterA = playlistFetchCallCount()
-    expect(playlistCallsAfterA).toBeGreaterThan(0)
+    const streamCallsAfterA = streamFetchCallCount()
+    expect(streamCallsAfterA).toBeGreaterThan(0)
 
     await user.click(screen.getByRole('link', { name: /チャンネル B/ }))
 
@@ -1145,18 +1093,17 @@ describe('LivePage', () => {
     // B に切り替わったら選択状態（再生ボタン）に戻り、プレイヤー（A のエラー表示）は消える
     expect(screen.getByRole('button', { name: 'チャンネル Bを再生' })).toBeInTheDocument()
     expect(screen.queryByText(/接続できません/)).not.toBeInTheDocument()
-    // **押していない B の playlist を一度も取りに行かない。** レビューでの指摘:
+    // **押していない B のストリームを一度も取りに行かない。** レビューでの指摘:
     // 再生状態のリセットを `useEffect` で行うと、`selectedServiceId` が A→B に
     // 変わった直後の 1 コミットだけ古い再生中フラグが残っていて `LivePlayer` が
-    // B の serviceId で透過的にマウントされ、その 1 回の probe が実際に飛ぶ
-    // （実測: jsdom でもこの fetch モックに `/services/{B の serviceId}/live/
-    // playlist.m3u8` への呼び出しが記録される）。判定はレンダー中の調整で防ぐ
+    // B の serviceId で透過的にマウントされ、その 1 回の読み込みが実際に飛ぶ
+    // （実測: jsdom でもこの fetch モックに `/services/{B の serviceId}/live/stream` への呼び出しが記録される）。判定はレンダー中の調整で防ぐ
     // （`pages/live.tsx` の `playingKey` 参照）。件数が増えていなければ、
     // B 向けの LivePlayer が一度もマウントされなかったと言える
-    expect(playlistFetchCallCount()).toBe(playlistCallsAfterA)
+    expect(streamFetchCallCount()).toBe(streamCallsAfterA)
   })
 
-  it('再生中に別チャンネルへ切り替えると、離れた側に離脱ヒントが飛ぶ（issue #191）', async () => {
+  it('再生中に別チャンネルへ切り替えても離脱ヒントは飛ばない（TS 再生は離脱ヒントを送らない。issue #191 の HLS 版は廃止）', async () => {
     const user = userEvent.setup()
     stubFetch({
       services: [
@@ -1181,9 +1128,8 @@ describe('LivePage', () => {
     await user.click(screen.getByRole('link', { name: /チャンネル B/ }))
     await waitFor(() => expect(screen.getByText('B の番組')).toBeInTheDocument())
 
-    // 離れた側（A = networkId 1 / serviceId 10）にだけ飛ぶ。B（serviceId 20）へ
-    // 飛ばしてはならない --- そちらは「これから見るかもしれない」チャンネルである
-    expect(leaveHintURLs()).toEqual(['/api/sites/default/networks/1/services/10/live/leave'])
+    // 切り替え後も離脱ヒントは一度も飛ばない（以前は離れた側のチャンネルへ飛んでいた）。
+    expect(leaveHintURLs()).toEqual([])
   })
 
   it(
@@ -1221,7 +1167,7 @@ describe('LivePage', () => {
 })
 
 describe('LivePage / 録画時間軸', () => {
-  it('番組軸の位置を録画 HLS の開始位置に変換する', async () => {
+  it('番組軸の位置を録画 TS の開始位置に変換する', async () => {
     const user = userEvent.setup()
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()
@@ -1234,7 +1180,7 @@ describe('LivePage / 録画時間軸', () => {
       durationMs: 60 * 60_000,
       recordingId: 501,
     })
-    const masterUrl = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+    const playbackUrl = '/api/media/stores/media/recordings/501/ts/v1'
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
@@ -1243,7 +1189,7 @@ describe('LivePage / 録画時間軸', () => {
         startAt: new Date(Date.parse(startAt) - 60_000).toISOString(),
         durationMs: 61 * 60_000,
         startedAt,
-        hlsPlayback: [{ profile: 'hd', masterUrl }],
+        media: { ...recordingMedia(501), playbackUrl: playbackUrl },
       }),
     })
     renderLive('/live?service=100010')
@@ -1260,9 +1206,13 @@ describe('LivePage / 録画時間軸', () => {
     fireEvent.pointerDown(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
     fireEvent.pointerUp(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
 
-    await waitFor(() => expect(pageHlsMockState.instances).toContainEqual(
-      expect.objectContaining({ options: { startPosition: 300 }, sources: [masterUrl] }),
+    await waitFor(() => expect(pageTsMockState.instances).toContainEqual(
+      expect.objectContaining({ sources: [playbackUrl] }),
     ))
+    // 開始位置は loadedmetadata で映像の現在位置へ写す（TS player の生成オプションには載せない）。
+    const video = document.querySelector('video')!
+    fireEvent(video, new Event('loadedmetadata'))
+    expect(video.currentTime).toBe(300)
     expect(screen.getByTestId('live-recording-source-label')).toHaveTextContent('● 録画から再生中')
     // 軸は番組基準のまま（右端は番組の予定 60 分）。録画の長さではない。
     expect(await screen.findByRole('slider', { name: 'シークバー' })).toHaveAttribute('aria-valuemax', '3600')
@@ -1278,8 +1228,8 @@ describe('LivePage / 録画時間軸', () => {
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()
     const endAt = new Date(now + 30 * 60_000).toISOString()
-    const masterV1 = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
-    const masterV2 = '/api/media/stores/media/recordings/501/hls/v2/hd/master.m3u8'
+    const playbackV1 = '/api/media/stores/media/recordings/501/ts/v1'
+    const playbackV2 = '/api/media/stores/media/recordings/501/ts/v2'
     const airing = program({
       serviceId: 10,
       startAt,
@@ -1292,7 +1242,7 @@ describe('LivePage / 録画時間軸', () => {
       durationMs: 60 * 60_000,
       status: 'recording',
       startedAt: startAt,
-      hlsPlayback: [{ profile: 'hd', masterUrl: masterV1 }],
+      media: { ...recordingMedia(501), playbackUrl: playbackV1 },
     })
     const recordingHlsRequests: string[] = []
     stubFetch({
@@ -1301,56 +1251,56 @@ describe('LivePage / 録画時間軸', () => {
       recording: () => currentRecording,
       recordingHlsResponse: (path) => {
         recordingHlsRequests.push(path)
-        if (path === masterV1) {
+        if (path === playbackV1) {
           currentRecording = {
             ...currentRecording,
-            hlsPlayback: [{ profile: 'hd', masterUrl: masterV2 }],
+            media: { ...recordingMedia(501), playbackUrl: playbackV2 },
           }
           return new Response('generation expired', { status: 410 })
         }
-        return path === masterV2
+        return path === playbackV2
           ? new Response('#EXTM3U\n#EXTINF:2,\nsegments/0.ts', { status: 200 })
           : new Response('not found', { status: 404 })
       },
     })
-    const initialInstanceCount = pageHlsMockState.instances.length
+    const initialInstanceCount = pageTsMockState.instances.length
     renderLive('/live?service=100010')
 
     await startLivePlayback(user)
     await screen.findByText(/接続できません/)
     await user.click(await screen.findByRole('button', { name: '最初から' }))
 
-    await waitFor(() => expect(recordingHlsRequests).toEqual([masterV1, masterV2]))
+    await waitFor(() => expect(recordingHlsRequests).toEqual([playbackV1, playbackV2]))
     const slider = await screen.findByRole('slider', { name: 'シークバー' })
     // 録画済みの尺は軸のライブ位置（番組開始から約 30 分）に出る。軸の右端は番組の予定 60 分のまま。
     expect(slider).toHaveAttribute('aria-valuemax', '3600')
     expect(screen.getByRole('button', { name: 'ライブへ戻る' }).getAttribute('title'))
       .toMatch(/^ライブ 30:0\d（押すとライブへ戻る）$/)
-    expect(pageHlsMockState.instances.slice(initialInstanceCount)).toContainEqual(
-      expect.objectContaining({ sources: [masterV2] }),
+    expect(pageTsMockState.instances.slice(initialInstanceCount)).toContainEqual(
+      expect.objectContaining({ sources: [playbackV2] }),
     )
     expect(screen.getByTestId('live-recording-source-label')).toBeInTheDocument()
   })
 
-  // 410 の後の再取得で hlsPlayback が空のとき、待つのは世代の作り直し（録画中）だけ。
+  // 410 の後の再取得で再生元（media.playbackUrl）が無いとき、待つのは世代の作り直し（録画中）だけ。
   // 失敗した録画で待ち続けると、エラーも再試行も出ないまま止まる。
   describe.each([
     ['録画中の世代切替は待つ（エラーを出さない）', { status: 'recording' as const }, false],
     ['失敗した録画は待たずにプレイヤーを外す', { status: 'failed' as const }, true],
-  ])('410 後に hlsPlayback が空: %s', (_label, emptyOverrides, showsError) => {
+  ])('410 後に再生元（playbackUrl）が無い: %s', (_label, emptyOverrides, showsError) => {
     it(showsError ? '選択状態へ戻る' : 'エラーを出さず、プレイヤーを保つ', async () => {
       const user = userEvent.setup()
       const now = Date.now()
       const startAt = new Date(now - 30 * 60_000).toISOString()
       const endAt = new Date(now + 30 * 60_000).toISOString()
-      const masterV1 = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+      const playbackV1 = '/api/media/stores/media/recordings/501/ts/v1'
       const airing = program({ serviceId: 10, startAt, endAt, durationMs: 60 * 60_000, recordingId: 501 })
       const withHls = recording({
         startAt,
         durationMs: 60 * 60_000,
         status: 'recording',
         startedAt: startAt,
-        hlsPlayback: [{ profile: 'hd', masterUrl: masterV1 }],
+        media: { ...recordingMedia(501), playbackUrl: playbackV1 },
       })
       let currentRecording = withHls
       let recordingFetches = 0
@@ -1363,9 +1313,9 @@ describe('LivePage / 録画時間軸', () => {
           return currentRecording
         },
         recordingHlsResponse: (path) => {
-          if (path !== masterV1) return new Response('not found', { status: 404 })
-          // 410 を返すと同時に、世代が無い状態（hlsPlayback が空）へ切り替える。
-          currentRecording = { ...withHls, ...emptyOverrides, hlsPlayback: [] }
+          if (path !== playbackV1) return new Response('not found', { status: 404 })
+          // 410 を返すと同時に、再生元が無い状態へ切り替える。
+          currentRecording = { ...withHls, ...emptyOverrides, media: recordingMedia(501) }
           fetchesAtExpiry = recordingFetches
           return new Response('generation expired', { status: 410 })
         },
@@ -1396,14 +1346,14 @@ describe('LivePage / 録画時間軸', () => {
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()
     const endAt = new Date(now + 30 * 60_000).toISOString()
-    const masterV1 = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+    const playbackV1 = '/api/media/stores/media/recordings/501/ts/v1'
     const airing = program({ serviceId: 10, startAt, endAt, durationMs: 60 * 60_000, recordingId: 501 })
     const withHls = recording({
       startAt,
       durationMs: 60 * 60_000,
       status: 'recording',
       startedAt: startAt,
-      hlsPlayback: [{ profile: 'hd', masterUrl: masterV1 }],
+      media: { ...recordingMedia(501), playbackUrl: playbackV1 },
     })
     let currentRecording = withHls
     let recordingFetches = 0
@@ -1416,8 +1366,8 @@ describe('LivePage / 録画時間軸', () => {
         return currentRecording
       },
       recordingHlsResponse: (path) => {
-        if (path !== masterV1) return new Response('not found', { status: 404 })
-        currentRecording = { ...withHls, hlsPlayback: [] }
+        if (path !== playbackV1) return new Response('not found', { status: 404 })
+        currentRecording = { ...withHls, media: recordingMedia(501) }
         fetchesAtExpiry = recordingFetches
         return new Response('generation expired', { status: 410 })
       },
@@ -1433,7 +1383,7 @@ describe('LivePage / 録画時間軸', () => {
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(screen.getByTestId('live-recording-source-label')).toBeInTheDocument()
 
-    currentRecording = { ...withHls, status: 'failed', hlsPlayback: [] }
+    currentRecording = { ...withHls, status: 'failed', media: recordingMedia(501) }
     await queryClient.invalidateQueries({ queryKey: recordingDetailQueryKey(501) })
 
     await waitFor(() => expect(screen.queryByTestId('live-recording-source-label')).not.toBeInTheDocument())
@@ -1739,448 +1689,8 @@ describe('チューナー状態（issue #474）', () => {
 })
 
 /**
- * 画質（プロファイル）切替（issue #869）。
- *
- * 一覧 API は `GET /api/live-profiles`。**選択肢が 2 件以上のときだけ**ライブ設定に
- * 画質項目を出し、切替は `?profile=` の更新だけにする（`LivePlayer` を作り直さない = 再生の
- * 同意を取り直さない）。ここで見るのは配線だけである --- 実再生そのものは
- * `components/live-player.test.tsx` と `web/e2e/live.mjs` の担い。
- */
-describe('LivePage / 画質（プロファイル）切替（issue #869）', () => {
-  const PROFILES: LiveProfileSummary[] = [
-    { name: 'hd', height: 720 },
-    { name: 'sd', height: 480 },
-  ]
-
-  it('一覧が 2 件以上なら画質メニューを出し、既定は先頭（サーバー側と同じ）', async () => {
-    const user = userEvent.setup()
-    stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive()
-
-    await startLivePlayback(user)
-    const quality = await openLiveSettingsSubmenu(user, '画質')
-    expect(within(quality).getByRole('menuitemradio', { name: 'hd（720p）' })).toHaveAttribute('aria-checked', 'true')
-    // 表示名は height を添える（名前だけでは画質として読めない）
-    expect(within(quality).getByRole('menuitemradio', { name: 'hd（720p）' })).toBeInTheDocument()
-    expect(within(quality).getByRole('menuitemradio', { name: 'sd（480p）' })).toBeInTheDocument()
-  })
-
-  /** 選ぶ余地が無いのに出すと「機能しないコントロール」に戻る（issue #209 の規律）。 */
-  it('一覧が 1 件なら画質項目を出さない', async () => {
-    const user = userEvent.setup()
-    stubFetch({
-      services: [service({ serviceId: 1, name: 'チャンネル A' })],
-      liveProfiles: [{ name: 'hd', height: 720 }],
-    })
-    renderLive()
-
-    await startLivePlayback(user)
-    const settings = await openLiveSettingsMenu(user)
-    expect(within(settings).queryByRole('menuitem', { name: '画質' })).not.toBeInTheDocument()
-  })
-
-  it('一覧が 0 件なら画質項目を出さない', async () => {
-    const user = userEvent.setup()
-    stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: [] })
-    renderLive()
-
-    await startLivePlayback(user)
-    const settings = await openLiveSettingsMenu(user)
-    expect(within(settings).queryByRole('menuitem', { name: '画質' })).not.toBeInTheDocument()
-  })
-
-  /**
-   * **画質切替はセッションを作り直さない。** 再生中に設定メニューから切り替えた場合は
-   * 同じセッションの別プレイリストを取るだけである --- 離脱ヒント（= セッションを
-   * 手放す合図）を送らないことでそれを固定する。1 サービスの ffmpeg 1 本が
-   * 全プロファイルを同時に出力している（docs/api/media.md §資源同定）。
-   */
-  it('再生中の画質切替は同じセッションを保ち、離脱ヒントを送らない', async () => {
-    const user = userEvent.setup()
-    stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive()
-
-    await startLivePlayback(user)
-    expect(playlistFetchCallCount()).toBe(1)
-    expect(playlistFetchURLs()[0]).not.toContain('profile=')
-    await expectLiveProfileSelected(user, 'hd')
-    // 設定を開いて現在値を見るだけでは playlist を取り直さない。
-    expect(playlistFetchCallCount()).toBe(1)
-
-    await selectLiveProfile(user, 'sd')
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(2))
-    // メニューから選んだプロファイルが URL と次の playlist に反映される。
-    expect(playlistFetchURLs()[1]).toContain('profile=sd')
-
-    await selectLiveProfile(user, 'hd')
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(3))
-    expect(playlistFetchURLs()[2]).toContain('profile=hd')
-    // セッションを手放す合図は送らない（同じセッションの別プレイリストを取るだけ）
-    expect(leaveHintURLs()).toEqual([])
-  })
-
-  /** 直リンク（受け入れ: 両方向）。有効な `?profile=` は選択状態として復元される。 */
-  it('直リンクの ?profile= が選択状態として復元される', async () => {
-    const user = userEvent.setup()
-    stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive('/live?service=100001&site=default&profile=sd')
-
-    await startLivePlayback(user)
-    await expectLiveProfileSelected(user, 'sd')
-    // **要求に実際に載ることまで見る。** メニューの値札だけでなく、共有 URL の
-    // プロファイルが初回 playlist URL に反映されることも確認する。
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(1))
-    expect(playlistFetchURLs()[0]).toContain('profile=sd')
-  })
-
-  /**
-   * **未知の名前は落ちて既定（先頭）になる。** streamer は未知の `?profile=` を
-   * 400 で返すので、落とさないと綴り違いの共有リンク・古いブックマークが
-   * エラー画面になる（`lib/live.ts` の `validLiveProfile`）。
-   */
-  it('未知の ?profile= は既定に落ちる（400 を踏まない）', async () => {
-    const user = userEvent.setup()
-    stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive('/live?service=100001&site=default&profile=does-not-exist')
-
-    await startLivePlayback(user)
-    await expectLiveProfileSelected(user, 'hd')
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(1))
-    // 不正な名前を streamer に送っていない（送れば 400 になる）。既定は
-    // 「`?profile=` を付けない」で表す（サーバー側の先頭に解決される）
-    expect(playlistFetchURLs()[0]).not.toContain('profile=')
-    expect(playlistFetchURLs()[0]).not.toContain('does-not-exist')
-  })
-
-  /** 空文字の `?profile=` も落ちる（サーバー側の「空 = 既定」と同じ結果になる）。 */
-  it('空の ?profile= は既定に落ちる', async () => {
-    const user = userEvent.setup()
-    stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive('/live?service=100001&site=default&profile=')
-
-    await startLivePlayback(user)
-    await expectLiveProfileSelected(user, 'hd')
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(1))
-    expect(playlistFetchURLs()[0]).not.toContain('profile=')
-  })
-
-  /**
-   * **一覧が遅れて届いても再生をやり直さない（レビュー指摘）。** 「再生」を押した
-   * 後に `GET /api/live-profiles` が解決すると、`LivePlayer` の `profile` が
-   * `undefined → 'hd'` に変わって probe の effect が再実行され、`<video>` が
-   * 作り直されて**先頭から再生し直し**になる（実測: playlist 要求が 2 件飛ぶ）。
-   *
-   * 既定のプロファイルは URL が名指ししていない限り渡さない（サーバー側の既定と
-   * 同じ先頭に解決するので、渡す意味が無い）ことでこの窓を塞ぐ。
-   *
-   * 壊し方: `LivePlayer` へ `activeProfile`（一覧から導出した既定）を渡す。
-   */
-  it('一覧が「再生」の後に届いてもプレイリストを取り直さない', async () => {
-    const user = userEvent.setup()
-    stubFetch({
-      services: [service({ serviceId: 1, name: 'チャンネル A' })],
-      liveProfiles: PROFILES,
-      pendingLiveProfiles: true,
-    })
-    renderLive()
-
-    // 一覧が未解決のまま「再生」を押す（既定のプロファイルで始まる）
-    await user.click(await screen.findByRole('button', { name: /再生/ }))
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(1))
-    expect(playlistFetchURLs()[0]).not.toContain('profile=')
-
-    // 一覧を届かせる（`profile` が変わってはいけない）
-    expect(releaseLiveProfiles).not.toBeNull()
-    await act(async () => {
-      releaseLiveProfiles?.()
-    })
-    await expectLiveProfileSelected(user, 'hd')
-
-    expect(playlistFetchCallCount()).toBe(1)
-    expect(leaveHintURLs()).toEqual([])
-  })
-
-  /**
-   * **URL が画質を名指ししているときは、一覧の到着を待ってから再生させる。**
-   * 待たずに始めると `undefined → 'sd'` の変化で再生がやり直しになる。
-   * 名指しが無いときは待たない（一覧は再生の前提条件ではない）。
-   */
-  it('URL が画質を名指ししているときは一覧の到着まで再生ボタンを出さない', async () => {
-    stubFetch({
-      services: [service({ serviceId: 1, name: 'チャンネル A' })],
-      liveProfiles: PROFILES,
-      pendingLiveProfiles: true,
-    })
-    const { queryClient } = renderLive('/live?service=100001&site=default&profile=sd')
-    await screen.findByRole('heading', { name: 'ライブ' })
-
-    // **「出ていない」を空虚に成立させない。** チャンネル一覧のクエリが解決して
-    // いる（= 画面がここまで描画し終えている）ことを先に確かめる。これが無いと、
-    // まだ何も描画されていない瞬間に否定形の assertion が当たって通る
-    // （CLAUDE.md「非同期の空虚な成功」。ゲートを外した変異がこのテストを
-    // 素通りした実例がある）。
-    await waitFor(() => {
-      const statuses = queryClient
-        .getQueryCache()
-        .findAll({ queryKey: ['/api/sites/default/services'] })
-        .map((q) => q.state.status)
-      expect(statuses).toContain('success')
-    })
-
-    expect(screen.queryByRole('button', { name: /再生/ })).not.toBeInTheDocument()
-    expect(playlistFetchCallCount()).toBe(0)
-
-    // 一覧が届けば待ちは解ける（待ちっぱなしにしない）
-    await act(async () => {
-      releaseLiveProfiles?.()
-    })
-    expect(await screen.findByRole('button', { name: /再生/ })).toBeInTheDocument()
-  })
-
-  it('チャンネルを切り替えても選んだ画質を保つ', async () => {
-    const user = userEvent.setup()
-    stubFetch({
-      services: [
-        service({ serviceId: 1, name: 'チャンネル A' }),
-        service({ serviceId: 2, name: 'チャンネル B' }),
-      ],
-      liveProfiles: PROFILES,
-    })
-    renderLive()
-
-    await startLivePlayback(user)
-    await selectLiveProfile(user, 'sd')
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(2))
-    await user.click(screen.getByRole('link', { name: /チャンネル B/ }))
-
-    await startLivePlayback(user)
-    await expectLiveProfileSelected(user, 'sd')
-    expect(playlistFetchURLs().at(-1)).toContain('profile=sd')
-  })
-})
-
-/**
- * 停滞したときの自動降格（issue #871）を**画面の配線として**見る。
- *
- * 判定そのもの（無進捗の検出・下げ先の選択）は `lib/live.test.ts` と
- * `components/live-player.test.tsx` が担う。ここで見るのは
- * 「`LivePlayer` からの合図でページが実際に `?profile=` を変え、通知を出すこと」と、
- * 「利用者が明示的に選んだ画質は上書きしないこと」の両方向である ---
- * 後者はページの `handleStalled` にしか無い分岐なので、ここでしか固定できない。
- *
- * 停滞はフェイク hls.js 経路で再生位置を止め、`liveStallTimeoutMs` 進めて作る。
- * 実ブラウザでの判定は `web/e2e/live.mjs` ⑪。
- */
-describe('LivePage / 停滞したときの画質の自動降格（issue #871）', () => {
-  const PROFILES: LiveProfileSummary[] = [
-    { name: 'hd', height: 720 },
-    { name: 'sd', height: 480 },
-  ]
-
-  /** 再生位置を止めて、hls.js の進捗監視の猶予を満了させる。 */
-  async function advanceStallWindow() {
-    const video = document.querySelector('video')!
-    Object.defineProperty(video, 'currentTime', { value: 0, writable: true, configurable: true })
-    Object.defineProperty(video, 'paused', { value: false, configurable: true })
-    await act(async () => {
-      vi.advanceTimersByTime(liveStallTimeoutMs + 1000)
-    })
-  }
-
-  async function stallOnce() {
-    const initialInstanceCount = pageHlsMockState.instances.length
-    fireEvent.click(await screen.findByRole('button', { name: /再生/ }))
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(1))
-    await waitFor(() => expect(pageHlsMockState.instances.length).toBeGreaterThan(initialInstanceCount))
-    await advanceStallWindow()
-  }
-
-  it('自動のとき（?profile= なし）は 1 段下げ、映像上に通知して設定にも印を付ける', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    stubFetch({
-      services: [service({ serviceId: 1, name: 'チャンネル A' })],
-      liveProfiles: PROFILES,
-      playlist: 'ok',
-    })
-    renderLive()
-
-    await stallOnce()
-
-    // 下げた先で再生し直す（プレイリストを取り直す）
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(2))
-    expect(playlistFetchURLs()[1]).toContain('profile=sd')
-    // **黙って画質が落ちると「汚くなった」と読める。** 何が起きたかを通知する
-    expect(screen.getByTestId('live-quality-downgraded')).toHaveTextContent(
-      '映像が止まったため、画質を sd（480p）に下げました',
-    )
-    // 設定の選択中表示も下げた先に一致し、自動降格の印が付く。
-    await expectLiveProfileSelected(user, 'sd', true)
-    // セッションを手放す合図は送らない（同じセッションの別プレイリストを取るだけ）
-    expect(leaveHintURLs()).toEqual([])
-  })
-
-  it('下げ先が無いときはエラー表示にせず再生を続ける', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    stubFetch({
-      services: [service({ serviceId: 1, name: 'チャンネル A' })],
-      liveProfiles: [{ name: 'hd', height: 720 }],
-      playlist: 'ok',
-    })
-    renderLive()
-
-    await stallOnce()
-
-    expect(playlistFetchCallCount()).toBe(1)
-    expect(screen.queryByTestId('live-quality-downgraded')).not.toBeInTheDocument()
-    expect(screen.queryByText(/映像データが途絶えました/)).not.toBeInTheDocument()
-  })
-
-  /**
-   * **両方向**: 利用者が明示的に選んだ画質は上書きしない。
-   *
-   * `?profile=hd` があるので `handleStalled` は `false` を返し、画質を下げない。
-   */
-  it('明示選択のとき（?profile=hd）は下げず、エラー表示にしない', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    stubFetch({
-      services: [service({ serviceId: 1, name: 'チャンネル A' })],
-      liveProfiles: PROFILES,
-      playlist: 'ok',
-    })
-    renderLive('/live?service=100001&site=default&profile=hd')
-
-    await stallOnce()
-
-    // 下げていない（プレイリスト要求は最初の 1 件のまま）
-    expect(playlistFetchCallCount()).toBe(1)
-    expect(playlistFetchURLs()[0]).toContain('profile=hd')
-    expect(screen.queryByTestId('live-quality-downgraded')).not.toBeInTheDocument()
-    expect(screen.queryByText(/映像データが途絶えました/)).not.toBeInTheDocument()
-    await expectLiveProfileSelected(user, 'hd')
-  })
-
-  /**
-   * 自動で下げた後、利用者が手で選び直したら自動は止まる（issue #871 の罠）。
-   *
-   * **止めるためのコードは無い** --- 明示選択は `?profile=` の有無そのものなので、
-   * 選び直した時点で `explicitProfile` が入り、`handleStalled` が `false` を
-   * 返すようになる。この 1 件はその帰結を固定する。
-   */
-  it('自動で下げた後に手で選び直すと、自動は止まる', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    stubFetch({
-      services: [service({ serviceId: 1, name: 'チャンネル A' })],
-      liveProfiles: PROFILES,
-      playlist: 'ok',
-    })
-    renderLive()
-
-    await stallOnce()
-    await expectLiveProfileSelected(user, 'sd', true)
-
-    // 手で hd に戻す（URL が明示選択を持つ）
-    const initialInstanceCount = pageHlsMockState.instances.length
-    await selectLiveProfile(user, 'hd')
-    await waitFor(() => expect(playlistFetchURLs().at(-1)).toContain('profile=hd'))
-    await waitFor(() => expect(pageHlsMockState.instances.length).toBeGreaterThan(initialInstanceCount))
-    // 自動の通知は消える（もう自動ではない）
-    expect(screen.queryByTestId('live-quality-downgraded')).not.toBeInTheDocument()
-
-    const callsAfterManual = playlistFetchCallCount()
-    await advanceStallWindow()
-
-    // 明示選択なので下げず、停滞だけではエラー表示にしない。
-    expect(playlistFetchCallCount()).toBe(callsAfterManual)
-    expect(screen.queryByText(/映像データが途絶えました/)).not.toBeInTheDocument()
-  })
-
-  /**
-   * **一覧の再取得が失敗しても、手元の一覧で下げる。** TanStack Query v5 は再取得に
-   * 失敗しても前回の `data` を保ったまま `isError` を立てる。`isError` を見て
-   * 「判断保留（`'wait'`）」にすると降格できなくなる。
-   * 回線が不安定なままタブに戻ったとき（= 停滞が起きる状況）に起きる形である。
-   */
-  it('一覧の再取得が失敗しても、手元の一覧で 1 段下げる', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    stubFetch({
-      services: [service({ serviceId: 1, name: 'チャンネル A' })],
-      liveProfiles: PROFILES,
-      playlist: 'ok',
-    })
-    const { queryClient } = renderLive()
-    // 一覧が届いてから、以後の一覧要求だけを失敗させて再取得する
-    await waitFor(() => expect(queryClient.getQueryState(['/api/live-profiles'])?.status).toBe('success'))
-    const fetchMock = vi.mocked(globalThis.fetch)
-    const base = fetchMock.getMockImplementation()!
-    fetchMock.mockImplementation((input) =>
-      String(input).includes('/api/live-profiles')
-        ? Promise.reject(new TypeError('Failed to fetch'))
-        : base(input),
-    )
-    await act(async () => {
-      await queryClient.refetchQueries({ queryKey: ['/api/live-profiles'] })
-    })
-    // 前提: クエリは error で、一覧は残っている（ここが崩れると判定が空虚になる）
-    expect(queryClient.getQueryState(['/api/live-profiles'])?.status).toBe('error')
-    expect(queryClient.getQueryData(['/api/live-profiles'])).toBeDefined()
-
-    await stallOnce()
-
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(2))
-    expect(playlistFetchURLs()[1]).toContain('profile=sd')
-    await expectLiveProfileSelected(user, 'sd', true)
-    expect(screen.queryByText(/映像データが途絶えました/)).not.toBeInTheDocument()
-  })
-
-  /**
-   * **通知は「その再生で下げた」ときだけ出す。** 画質（sd）はチャンネルを跨いで
-   * 保つが、A で下げた通知を、B を経由して A に戻った別の再生で出すのは事実と
-   * 食い違う（下げた再生の同定 = `playingKey` を一緒に持つ理由）。
-   *
-   * 変異: チャンネル切替時の同定のリセット、または表示条件の `key === playingKey`
-   * を外すと、A に戻った後の「通知が無い」が落ちる。
-   */
-  it('A で下げた通知は、B を経由して A に戻った再生では出さない（画質は保つ）', async () => {
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    stubFetch({
-      services: [
-        service({ serviceId: 1, name: 'チャンネル A' }),
-        service({ serviceId: 2, name: 'チャンネル B' }),
-      ],
-      liveProfiles: PROFILES,
-      playlist: 'ok',
-    })
-    renderLive()
-
-    await stallOnce()
-    await screen.findByTestId('live-quality-downgraded')
-
-    await user.click(screen.getByRole('link', { name: /チャンネル B/ }))
-    await user.click(screen.getByRole('link', { name: /チャンネル A/ }))
-    const before = playlistFetchCallCount()
-    await user.click(await screen.findByRole('button', { name: /再生/ }))
-    await waitFor(() => expect(playlistFetchCallCount()).toBe(before + 1))
-
-    // 画質は保つ（「この端末の回線」の性質）
-    expect(playlistFetchURLs().at(-1)).toContain('profile=sd')
-    await expectLiveProfileSelected(user, 'sd')
-    // 通知は出さない（この再生では下げていない）
-    expect(screen.queryByTestId('live-quality-downgraded')).not.toBeInTheDocument()
-  })
-})
-
-/**
- * 音声（二重音声の主 / 副。issue #870）。
- *
- * **選択はプレイヤーの中だけで効く**（streamer は標準 / 主 / 副の 3 本を常に出す）。
- * ここで見るのは配線だけ --- `?audio=` に持つこと、選んでも probe をやり直さず
- * プレイリストの URL にも載せないこと。トラックの切替そのものは
- * `components/live-player.test.tsx`。
+ * 音声（issue #870）。選択は URL（`?audio=`）だけを変え、読み直しはさせない。
+ * 実際の音声切替は `components/live-player.test.tsx` の担い。
  */
 describe('LivePage / 音声（issue #870）', () => {
   it('設定メニューに標準・主音声・副音声があり、選択は URL だけを変える', async () => {
@@ -2199,8 +1709,8 @@ describe('LivePage / 音声（issue #870）', () => {
     await selectLiveAudio(user, '標準')
     expect(router.state.location.search).not.toHaveProperty('audio')
 
-    expect(playlistFetchCallCount()).toBe(1)
-    expect(playlistFetchURLs()[0]).not.toContain('audio')
+    expect(streamFetchCallCount()).toBe(1)
+    expect(streamFetchURLs()[0]).not.toContain('audio')
     expect(leaveHintURLs()).toEqual([])
   })
 

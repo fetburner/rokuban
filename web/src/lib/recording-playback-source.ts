@@ -12,11 +12,11 @@ export type RecordingPlaybackSourceInput = {
 }
 
 /**
- * isRecordingHlsGenerationGap は、録画 HLS の再生中に hlsPlayback が空になった状態が
+ * isRecordingHlsGenerationGap は、録画 HLS の再生中に再生元の URL（media.playbackUrl）が空になった状態が
  * 世代の作り直しによる一時的な空き（待てば次の世代の URL が届く）かを返す。
  * 録画中、または完了後の ingest が pending / transferring の間だけ待つ価値がある。
  * 失敗・キャンセル・ごみ箱・取り込み済み（committed や行なし）で空なら、次の世代は
- * 来ないのでエラーとして扱う。hlsPlayback が空でなければ false を返す。
+ * 来ないのでエラーとして扱う。URL があれば false を返す。
  */
 export function isRecordingHlsGenerationGap(
   input: Pick<RecordingPlaybackSourceInput, 'status' | 'ingestState' | 'hasHlsPlayback' | 'isTrashed'>,
@@ -46,7 +46,7 @@ export function selectRecordingPlaybackSource(
   // 録画中、または ingest 中は世代付き HLS が現在の入力を追う。
   if (input.hasHlsPlayback) return 'recording-hls'
 
-  // hlsPlayback が空の応答では、利用可能なファイル版へ落とす。
+  // 再生元の URL が無い応答では、利用可能なファイル版へ落とす。
   if (input.hasEncoded) return 'encoded'
 
   // 録画中の HLS URL がまだ用意されていない場合も、配信要求は作らない。

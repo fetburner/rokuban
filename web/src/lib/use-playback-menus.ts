@@ -27,12 +27,13 @@ export type PlaybackMenusConfig = {
   canChangePlaybackRate: boolean
   settingsLabel?: string
   playbackRate: number
-  subtitlesEnabled: boolean
+  subtitlesEnabled?: boolean
   skipEnabled: boolean
   pictureInPicture: boolean
-  onSelectProfile: (profile: string) => void
+  onSelectProfile?: (profile: string) => void
   onRateChange: (rate: number) => void
-  onToggleSubtitles: () => void
+  /** 字幕を切り替える操作。字幕を出さないモードでは渡さず、行も出さない。 */
+  onToggleSubtitles?: () => void
   onToggleSkip: (enabled: boolean) => void
   onTogglePictureInPicture: () => void
   onSeek: (seconds: number) => void
