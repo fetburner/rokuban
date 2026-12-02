@@ -1,0 +1,28 @@
+name: Docs lint measurement
+on:
+  push:
+    branches: ['codex/2405-docs-lint-measure']
+permissions:
+  contents: read
+jobs:
+  docs-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Measure current full lint on normal runner
+        run: |
+          node --input-type=module <<'JS'
+          import { spawnSync } from 'node:child_process';
+          import { availableParallelism } from 'node:os';
+          console.log(JSON.stringify({ node: process.version, cpus: availableParallelism() }));
+          const start = performance.now();
+          const result = spawnSync('npm', ['run', 'docs:lint'], { stdio: 'inherit' });
+          console.log(JSON.stringify({ mode: 'baseline-cli', seconds: (performance.now()-start)/1000, status: result.status }));
+          if (result.error) throw result.error;
+          if (result.status !== 0) process.exit(1);
+          JS
