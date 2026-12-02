@@ -19,7 +19,7 @@
 | SPA フォールバック | 両モードで用意 |
 | API パス | 常に相対パス `/api/*` |
 | SSE の振り分け | notifier（常駐）へ |
-| 圧縮 | 同じ `dist/` から Go 用の符号化済みアセットを作る |
+| 圧縮 | 同じ `dist/` から gzip / Brotli のアセットを作る |
 | キャッシュ規約 | 内容ハッシュ付きだけ immutable |
 | 後方互換 | 運用開始後は API を保つ |
 
@@ -41,13 +41,13 @@ API のパスの中で例外になるのは `/api/events` だけで、`/api/*` �
 
 付けるヘッダは `Cache-Control` である。
 
-### 圧縮の生成元
+### 圧縮
 
-事前圧縮したファイルを、Go 直接配信と S3 同期の両方で使う。
+事前圧縮したファイルは Go 直接配信が使う。S3 へ同期する経路が gzip / Brotli の版を含めるかは未検証である。
 
-Vite のビルド後に `web/scripts/compress-assets.mjs` が JS・CSS・JSON・HTML の gzip / Brotli 版を `dist/` に作る。Go の直接配信は `Accept-Encoding` を見て対応する版を返し、十分な大きさの JSON 応答は Go が gzip する。バイナリへの埋め込みと S3 への同期は、この同じ `dist/` を使う。
+Vite のビルド後に `web/scripts/compress-assets.mjs` が JS・CSS・JSON・HTML の gzip / Brotli 版を `dist/` に作る。Go の直接配信は `Accept-Encoding` から、クライアントが受け付ける版を選んで返す。ヘッダが無いときは圧縮していない版を返す。`internal/api/compression.go` の定数を超える JSON 応答は、Go が gzip する。
 
-アセットの事前圧縮と生成処理の権威は上記スクリプトだけに置く。SSE と動画・画像の範囲配信は圧縮しない。
+事前圧縮の設定（対象の拡張子・最小サイズ・圧縮方式）の権威は `compress-assets.mjs` だけに置く。JSON の圧縮は `internal/api/compression.go` が決める。SSE と動画・画像の範囲配信は圧縮しない。
 
 ### 後方互換
 
@@ -58,7 +58,11 @@ UI と API のデプロイのタイミングはずれうるので、運用開始
 - Vite のハッシュ付きアセット名: `assets/<name>-<content-hash>.<ext>`
 - immutable を付けるヘッダ: `Cache-Control: immutable`
 - 先に notifier へ振り分ける SSE のパス: `/api/events`
-- 静的圧縮の交渉・HEAD・304・Range・SPA fallback: `TestSPACompressionAndHTTPSemantics`
+- 静的圧縮の交渉・HEAD・Range・SPA fallback: `TestSPACompressionAndHTTPSemantics`（304 はこのテストの ModTime を持つ MapFS でだけ確認する）
+- `embed.FS` は ModTime がゼロのため、条件付き GET は常に 200: `TestSPAZeroModTimeConditionalGETReturns200`
+- Accept-Encoding が無いときは identity: `TestAbsentAcceptEncodingGetsIdentity`
+- GET の Content-Length（Content-Encoding 付き）: `TestSPAContentLengthOnGETAndHEAD`
+- ハッシュ付き名の判定と Cache-Control: `TestSPACacheControlByAssetName`
 - API JSON の圧縮: `TestJSONCompressionNegotiatesGeneratedResponses`
 - Range と SSE / media の除外: `TestJSONCompressionRangeNegotiatesIdentity` / `TestJSONCompressionLeavesSSEAndMediaRangeAlone`
 - gzip / Brotli の展開一致・再現性: `web/scripts/compress-assets.node-test.mjs`
@@ -81,6 +85,6 @@ UI と API のデプロイのタイミングはずれうるので、運用開始
 
 ## 配信経路の整理
 
-初回転送と再訪の両方を改善し、自己完結の構成を保つ。
+単一バイナリの Go 直接配信は、キャッシュヘッダーで再訪の転送を省き、事前圧縮で初回の転送量を減らす。
 
-キャッシュヘッダーだけでは初回の転送量は減らない。`--all` ではビルド時の gzip / Brotli 版を Go が選ぶ。S3+CDN は canonical asset を edge で圧縮する。この圧縮と `Accept-Encoding` をキャッシュキーへ含める設定はリポジトリ外にあり、未検証である。nginx を追加すると配信経路が 3 つになるため行わない（参照: [api.md](../api.md) のメディア配信）。
+S3+CDN では、CDN のエッジで圧縮した配信を想定している。CDN の圧縮設定と、`Accept-Encoding` をキャッシュキーに含める設定は、どちらもリポジトリ外にあり、未検証である。nginx を追加すると配信経路が 3 つになるため追加しない（参照: [api.md](../api.md) のメディア配信）。

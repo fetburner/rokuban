@@ -110,7 +110,7 @@ nginx を置かなくても全機能が動く、単一バイナリの自己完�
 
 `--all` で nginx なしでも全機能動作する。ミニ PC にコンポーネントを増やさないという基本方針を変えない（参照: [overview.md](../overview.md) の monolithic mode）。構成図は変更なしで、nginx は HTTP 層の設計要件として現れる。
 
-SPA と JSON の圧縮は Go の HTTP 層で完結する（規約は [assets.md §圧縮の生成元](../frontend/assets.md#圧縮の生成元)）。新しいサービスを `--all` に加えず、SSE とメディア配信の経路にも適用しない。
+SPA と JSON の圧縮は Go の HTTP 層で完結し、`--all` に新しいサービスを足さない（規約は [assets.md §圧縮](../frontend/assets.md#圧縮)）。
 
 <details><summary>根拠</summary>
 
