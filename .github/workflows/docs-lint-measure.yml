@@ -14,15 +14,25 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - name: Measure current full lint on normal runner
+      - name: Compare full and changed scope at 1, 2 and 4 processes
         run: |
           node --input-type=module <<'JS'
           import { spawnSync } from 'node:child_process';
           import { availableParallelism } from 'node:os';
           console.log(JSON.stringify({ node: process.version, cpus: availableParallelism() }));
-          const start = performance.now();
-          const result = spawnSync('npm', ['run', 'docs:lint'], { stdio: 'inherit' });
-          console.log(JSON.stringify({ mode: 'baseline-cli', seconds: (performance.now()-start)/1000, status: result.status }));
-          if (result.error) throw result.error;
-          if (result.status !== 0) process.exit(1);
+          const rows = [];
+          for (const mode of ['full', 'changed']) {
+            for (const workers of [1, 2, 4, 4, 2, 1]) {
+              const args = ['scripts/docs-lint.mjs', '--workers', String(workers)];
+              if (mode === 'changed') args.push('--files', 'README.md', 'CLAUDE.md');
+              const start = performance.now();
+              const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
+              const row = { mode, workers, seconds: (performance.now()-start)/1000, status: result.status };
+              rows.push(row);
+              console.log('MEASUREMENT ' + JSON.stringify(row));
+              if (result.error) throw result.error;
+              if (result.status !== 0) process.exit(1);
+            }
+          }
+          console.log('RESULTS ' + JSON.stringify(rows));
           JS

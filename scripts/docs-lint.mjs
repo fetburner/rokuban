@@ -1,0 +1,257 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { escape as escapeGlob, globSync } from 'glob'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const DEFAULT_IGNORES = ['**/.git/**', '**/node_modules/**']
+const MAX_WORKERS = 16
+
+function globOptions(root) {
+  const ignorePath = path.join(root, '.textlintignore')
+  const ignore = [...DEFAULT_IGNORES]
+  if (existsSync(ignorePath)) {
+    ignore.push(
+      ...readFileSync(ignorePath, 'utf8')
+        .split(/\r?\n/)
+        .filter((line) => !/^\s*$/.test(line) && !/^\s*#/.test(line)),
+    )
+  }
+  return { cwd: root, dot: true, ignore, nodir: true }
+}
+
+// docs:lint remains the source of truth for the complete textlint input set. Keep its current
+// npm-run-and-single-quoted-globs contract explicit so a change fails closed until this launcher
+// and the CI path filters are reviewed together.
+export function lintGlobsFromPackage(packageJSON) {
+  const script = packageJSON.scripts?.['docs:lint']
+  const prefix = 'npm run docs:lint:files --'
+  if (typeof script !== 'string' || !script.startsWith(`${prefix} `)) {
+    throw new Error(`package.json scripts.docs:lint must start with ${prefix} followed by single-quoted globs`)
+  }
+  const argumentsText = script.slice(prefix.length).trim()
+  const quoted = [...argumentsText.matchAll(/'([^']+)'/g)]
+  const remainder = argumentsText.replace(/'[^']+'/g, '').trim()
+  const patterns = quoted.map((match) => match[1])
+  if (patterns.length === 0 || remainder !== '') {
+    throw new Error(`cannot read docs:lint glob contract from package.json scripts.docs:lint: ${script}`)
+  }
+  return patterns
+}
+
+export function discoverLintFiles({ root = ROOT, packagePath = path.join(root, 'package.json') } = {}) {
+  const packageJSON = JSON.parse(readFileSync(packagePath, 'utf8'))
+  const patterns = lintGlobsFromPackage(packageJSON)
+  const files = globSync(patterns, globOptions(root)).map((file) => file.split(path.sep).join('/')).sort()
+  if (files.length === 0) {
+    throw new Error(`package.json scripts.docs:lint matched no files: ${patterns.join(', ')}`)
+  }
+  assertUnique(files, 'docs:lint glob expansion')
+  return files
+}
+
+function assertUnique(files, label) {
+  const seen = new Set()
+  const duplicates = []
+  for (const file of files) {
+    if (seen.has(file)) duplicates.push(file)
+    seen.add(file)
+  }
+  if (duplicates.length > 0) throw new Error(`${label} contains duplicate paths: ${duplicates.join(', ')}`)
+}
+
+export function validateExplicitFiles(files, lintFiles, { root = ROOT } = {}) {
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new Error('--files requires at least one Markdown path; refusing an empty successful run')
+  }
+  assertUnique(files, '--files input')
+  const allowed = new Set(lintFiles)
+  for (const file of files) {
+    if (typeof file !== 'string' || file.length === 0 || file.includes('\0') || file.includes('\\')) {
+      throw new Error(`invalid --files path: ${JSON.stringify(file)}`)
+    }
+    if (path.posix.isAbsolute(file) || /^[A-Za-z]:/.test(file) || path.posix.normalize(file) !== file) {
+      throw new Error(`--files path must be a normalized repository-relative path: ${JSON.stringify(file)}`)
+    }
+    if (!allowed.has(file)) {
+      throw new Error(`--files path is outside package.json scripts.docs:lint targets: ${JSON.stringify(file)}`)
+    }
+    let info
+    try {
+      info = statSync(path.join(root, file))
+    } catch {
+      throw new Error(`--files path does not exist: ${JSON.stringify(file)}`)
+    }
+    if (!info.isFile()) throw new Error(`--files path is not a file: ${JSON.stringify(file)}`)
+  }
+  return [...files].sort()
+}
+
+// Textlint treats each CLI path as a glob. Escape metacharacters with character classes so explicit
+// changed paths (including names containing brackets or extglob characters) resolve literally.
+export function literalTextlintPath(file) {
+  return escapeGlob(file, { windowsPathsNoEscape: true, magicalBraces: true })
+}
+
+export function assertLiteralPaths(files, { root = ROOT } = {}) {
+  const matches = globSync(files.map(literalTextlintPath), globOptions(root))
+    .map((file) => file.split(path.sep).join('/'))
+    .sort()
+  const expected = [...files].sort()
+  if (matches.length !== expected.length || matches.some((file, i) => file !== expected[i])) {
+    throw new Error(
+      `textlint path expansion did not resolve each input literally once\n` +
+        `  expected: ${JSON.stringify(expected)}\n` +
+        `  resolved: ${JSON.stringify(matches)}`,
+    )
+  }
+}
+
+export function partitionBySize(files, workers, sizeOf = (file) => statSync(path.join(ROOT, file)).size) {
+  if (!Number.isInteger(workers) || workers < 1 || workers > MAX_WORKERS) {
+    throw new Error(`--workers must be an integer from 1 to ${MAX_WORKERS}`)
+  }
+  if (files.length === 0) throw new Error('cannot partition an empty file set')
+  assertUnique(files, 'partition input')
+
+  const count = Math.min(workers, files.length)
+  const groups = Array.from({ length: count }, (_, index) => ({ index, bytes: 0, files: [] }))
+  const sized = files.map((file) => {
+    const bytes = sizeOf(file)
+    if (!Number.isFinite(bytes) || bytes < 0) throw new Error(`invalid input size for ${file}: ${bytes}`)
+    return { file, bytes }
+  })
+  sized.sort((a, b) => b.bytes - a.bytes || a.file.localeCompare(b.file))
+
+  for (const item of sized) {
+    groups.sort((a, b) => a.bytes - b.bytes || a.files.length - b.files.length || a.index - b.index)
+    groups[0].files.push(item.file)
+    groups[0].bytes += item.bytes
+  }
+  groups.sort((a, b) => a.index - b.index)
+  for (const group of groups) group.files.sort()
+  assertExactPartition(files, groups)
+  return groups
+}
+
+export function assertExactPartition(expectedFiles, groups) {
+  assertUnique(expectedFiles, 'expected file set')
+  const actual = groups.flatMap((group) => group.files)
+  assertUnique(actual, 'partition output')
+  const expected = [...expectedFiles].sort()
+  actual.sort()
+  if (actual.length !== expected.length || actual.some((file, i) => file !== expected[i])) {
+    throw new Error(
+      `partition does not match the input file set\n` +
+        `  expected: ${JSON.stringify(expected)}\n` +
+        `  actual: ${JSON.stringify(actual)}`,
+    )
+  }
+}
+
+export function parseArgs(argv, defaultWorkers = 4) {
+  let workers = defaultWorkers
+  let files = null
+  let plan = false
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--workers') {
+      const raw = argv[++i]
+      if (raw === undefined || !/^\d+$/.test(raw)) throw new Error('--workers requires a positive integer')
+      workers = Number(raw)
+    } else if (argv[i] === '--files') {
+      files = argv.slice(i + 1)
+      break
+    } else if (argv[i] === '--plan') {
+      plan = true
+    } else {
+      throw new Error(`unknown argument: ${argv[i]}`)
+    }
+  }
+  if (!Number.isInteger(workers) || workers < 1 || workers > MAX_WORKERS) {
+    throw new Error(`--workers must be an integer from 1 to ${MAX_WORKERS}`)
+  }
+  if (files !== null && files.length === 0) throw new Error('--files requires at least one path')
+  return { workers, files, plan }
+}
+
+export async function runGroups(groups, launch) {
+  return Promise.all(
+    groups.map((group, index) =>
+      Promise.resolve()
+        .then(() => launch(group, index))
+        .then(
+          (result) => ({ index, ...result }),
+          (error) => ({ index, code: null, signal: null, error }),
+        ),
+    ),
+  )
+}
+
+function runTextlint(group) {
+  const fileArgs = group.files.map(literalTextlintPath)
+  return new Promise((resolve) => {
+    let spawnError
+    let child
+    try {
+      child = spawn('npm', ['run', '--silent', 'docs:lint:files', '--', ...fileArgs], {
+        cwd: ROOT,
+        stdio: 'inherit',
+      })
+    } catch (error) {
+      resolve({ code: null, signal: null, error })
+      return
+    }
+    child.once('error', (error) => {
+      spawnError = error
+    })
+    child.once('close', (code, signal) => resolve({ code, signal, error: spawnError }))
+  })
+}
+
+async function main(argv) {
+  try {
+    const options = parseArgs(argv)
+    const fullSet = discoverLintFiles()
+    const files = options.files === null ? fullSet : validateExplicitFiles(options.files, fullSet)
+    assertLiteralPaths(files)
+    const groups = partitionBySize(files, options.workers)
+
+    if (options.plan) {
+      process.stdout.write(`${JSON.stringify(groups.map(({ index, bytes, files: groupFiles }) => ({
+        worker: index + 1,
+        bytes,
+        files: groupFiles,
+      })), null, 2)}\n`)
+      return 0
+    }
+
+    const results = await runGroups(groups, (group) => runTextlint(group))
+    const failures = results.filter(({ code, signal, error }) => code !== 0 || signal !== null || error)
+    for (const result of results) {
+      const group = groups[result.index]
+      const status = result.error
+        ? `could not start (${result.error.message})`
+        : result.signal
+          ? `stopped by ${result.signal}`
+          : `exit ${result.code}`
+      process.stdout.write(
+        `docs-lint worker ${result.index + 1}/${groups.length}: ${status} ` +
+          `(${group.files.length} files, ${group.bytes} bytes)\n`,
+      )
+    }
+    if (failures.length > 0) {
+      process.stderr.write(`docs-lint failed in ${failures.length} of ${groups.length} worker(s)\n`)
+      return 1
+    }
+    return 0
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`)
+    return 2
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  process.exitCode = await main(process.argv.slice(2))
+}
