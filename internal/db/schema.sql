@@ -2674,7 +2674,7 @@ ALTER TABLE ONLY public.media_asset_cuts
 --
 
 ALTER TABLE ONLY public.media_asset_thumb_sm_sources
-    ADD CONSTRAINT media_asset_thumb_sm_sources_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id) ON DELETE CASCADE;
+    ADD CONSTRAINT media_asset_thumb_sm_sources_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id);
 
 --
 -- Name: media_asset_thumbnail_seeks media_asset_thumbnail_seeks_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

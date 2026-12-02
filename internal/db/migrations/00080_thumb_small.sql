@@ -13,7 +13,7 @@ ALTER TABLE media_assets ADD CONSTRAINT media_assets_kind_check
 -- 行が無い thumb_sm は配信しない（本体へ戻す）。catalog の復元は本体の行だけを戻すので、
 -- 復元後は本体と同じコマの行が無くなり、次の reconcile が作り直す。
 CREATE TABLE media_asset_thumb_sm_sources (
-    media_asset_id    bigint PRIMARY KEY REFERENCES media_assets (id) ON DELETE CASCADE,
+    media_asset_id    bigint PRIMARY KEY REFERENCES media_assets (id),
     source_generation bigint NOT NULL CHECK (source_generation >= 0)
 );
 

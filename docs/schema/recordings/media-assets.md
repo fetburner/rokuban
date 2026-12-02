@@ -226,7 +226,7 @@ CREATE TABLE media_asset_thumbnail_seeks (
 
 ```sql
 CREATE TABLE media_asset_thumb_sm_sources (
-    media_asset_id    bigint PRIMARY KEY REFERENCES media_assets (id) ON DELETE CASCADE,
+    media_asset_id    bigint PRIMARY KEY REFERENCES media_assets (id),
     source_generation bigint NOT NULL CHECK (source_generation >= 0)
 );
 ```

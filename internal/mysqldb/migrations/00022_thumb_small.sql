@@ -10,7 +10,7 @@ CREATE TABLE media_asset_thumb_sm_sources (
     media_asset_id BIGINT NOT NULL,
     source_generation BIGINT NOT NULL CHECK (source_generation >= 0),
     PRIMARY KEY (media_asset_id),
-    FOREIGN KEY (media_asset_id) REFERENCES media_assets(id) ON DELETE CASCADE
+    FOREIGN KEY (media_asset_id) REFERENCES media_assets(id)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
 -- +goose Down
