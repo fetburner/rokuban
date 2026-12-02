@@ -8,7 +8,7 @@
 CREATE TABLE media_assets (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     recording_id bigint NOT NULL REFERENCES recordings (id),
-    kind         text   NOT NULL CHECK (kind IN ('original', 'encoded', 'thumbnail', 'seek_tiles')),
+    kind         text   NOT NULL CHECK (kind IN ('original', 'encoded', 'thumbnail', 'seek_tiles', 'thumb_sm')),
     profile      text,                -- kind = 'encoded' のみ: エンコードプロファイル名
     CHECK ((kind = 'encoded') = (profile IS NOT NULL)),
     size_bytes   bigint NOT NULL,
@@ -20,11 +20,13 @@ CREATE TABLE media_assets (
     ingest_generation bigint,         -- kind = 'original' のみ: 原本にした temp の世代
     CHECK (ingest_generation IS NULL OR ingest_generation > 0),
     CHECK (kind = 'original' OR ingest_generation IS NULL),
+    source_sha256 bytea,              -- kind = 'thumb_sm' のみ: 縮小元の本体サムネイルの sha256。同じコマかどうかの判定に使う
+    CHECK ((kind = 'thumb_sm') = (source_sha256 IS NOT NULL)),
 
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now(),
 
-    -- 1 録画につき original / thumbnail / seek_tiles は 1 つ、encoded はプロファイルごとに 1 つ
+    -- 1 録画につき original / thumbnail / seek_tiles / thumb_sm は 1 つ、encoded はプロファイルごとに 1 つ
     -- recording_id で引く読み手はこの索引の先頭列で引ける。単列の索引は重複になるので張らない
     UNIQUE NULLS NOT DISTINCT (recording_id, kind, profile)
 );
