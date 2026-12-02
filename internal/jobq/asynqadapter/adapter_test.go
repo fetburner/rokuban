@@ -21,6 +21,7 @@ func (work testWorker) Work(ctx context.Context, args contracttest.Args) error {
 }
 
 func TestRetryDelayUsesFailedAttemptNumber(t *testing.T) {
+	t.Parallel()
 	failure := errors.New("temporary failure")
 	for _, tc := range []struct {
 		retries int
@@ -38,6 +39,7 @@ func TestRetryDelayUsesFailedAttemptNumber(t *testing.T) {
 }
 
 func TestNewAdapterValidatesWorkerSpec(t *testing.T) {
+	t.Parallel()
 	client := redis.NewClient(&redis.Options{Addr: "unused"})
 	t.Cleanup(func() { closeRedis(t, client) })
 	registry := jobq.NewRegistry()
@@ -76,6 +78,7 @@ func TestNewAdapterValidatesWorkerSpec(t *testing.T) {
 }
 
 func TestPhysicalQueuesHaveIndependentConcurrency(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	narrow, wide := testQueue("narrow"), testQueue("wide")
 	testInspector(t, options, narrow, wide)
@@ -127,6 +130,7 @@ func TestPhysicalQueuesHaveIndependentConcurrency(t *testing.T) {
 }
 
 func TestPeriodicJobs(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	for _, schedule := range []bool{true, false} {
 		name := "disabled"
@@ -178,6 +182,7 @@ func TestPeriodicJobs(t *testing.T) {
 }
 
 func TestStopDrainsWorkAndStartRestartsDelivery(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue := testQueue("restart")
 	testInspector(t, options, queue)
@@ -224,6 +229,7 @@ func TestStopDrainsWorkAndStartRestartsDelivery(t *testing.T) {
 }
 
 func TestStartSoftStopCancelsWork(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue := testQueue("soft-stop")
 	testInspector(t, options, queue)

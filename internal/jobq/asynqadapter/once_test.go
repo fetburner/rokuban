@@ -18,6 +18,7 @@ import (
 )
 
 func TestNewAdapterValidatesOnceMode(t *testing.T) {
+	t.Parallel()
 	client := redis.NewClient(&redis.Options{Addr: "unused"})
 	t.Cleanup(func() { closeRedis(t, client) })
 	registry := jobq.NewRegistry()
@@ -77,6 +78,7 @@ type workerWithoutQueueSite struct{}
 func (workerWithoutQueueSite) Work(context.Context, argsWithoutQueueSite) error { return nil }
 
 func TestNewAdapterChecksRegisteredQueueWithoutPeriodicJobs(t *testing.T) {
+	t.Parallel()
 	client := redis.NewClient(&redis.Options{Addr: "unused"})
 	t.Cleanup(func() { closeRedis(t, client) })
 	registry := jobq.NewRegistry()
@@ -90,6 +92,7 @@ func TestNewAdapterChecksRegisteredQueueWithoutPeriodicJobs(t *testing.T) {
 }
 
 func TestRunOnceConsumesOnlyOneTask(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue := testQueue("once-one")
 	inspector := testInspector(t, options, queue)
@@ -147,6 +150,7 @@ func TestRunOnceConsumesOnlyOneTask(t *testing.T) {
 }
 
 func TestRunOnceIdleTimeout(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue := testQueue("once-idle")
 	testInspector(t, options, queue)
@@ -158,6 +162,7 @@ func TestRunOnceIdleTimeout(t *testing.T) {
 }
 
 func TestRunOnceIdleTimeoutDoesNotCutRunningTask(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue := testQueue("once-running")
 	testInspector(t, options, queue)
@@ -191,6 +196,7 @@ func TestRunOnceIdleTimeoutDoesNotCutRunningTask(t *testing.T) {
 }
 
 func TestRunOnceFailureRetries(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue := testQueue("once-retry")
 	inspector := testInspector(t, options, queue)
@@ -209,6 +215,7 @@ func TestRunOnceFailureRetries(t *testing.T) {
 }
 
 func TestRunOnceUnhandledKind(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue := testQueue("once-unhandled")
 	inspector := testInspector(t, options, queue)
@@ -226,6 +233,7 @@ func TestRunOnceUnhandledKind(t *testing.T) {
 }
 
 func TestRunOncePromotesDueSnoozedTask(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue, other := testQueue("once-snooze"), testQueue("once-other")
 	inspector := testInspector(t, options, queue, other)
@@ -314,6 +322,7 @@ func TestRunOnceRecoversOrphanedTask(t *testing.T) {
 }
 
 func TestRunOnceCanceled(t *testing.T) {
+	t.Parallel()
 	options := redisOptions(t)
 	queue := testQueue("once-canceled")
 	testInspector(t, options, queue)

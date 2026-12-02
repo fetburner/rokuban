@@ -37,6 +37,18 @@ type Factory func(t *testing.T, registry *jobq.Registry, worker jobq.Worker[Args
 // Run executes the common adapter contract tests against factory.
 func Run(t *testing.T, factory Factory) {
 	t.Helper()
+	run(t, factory, false)
+}
+
+// RunParallel executes the common adapter contract tests in parallel against factory.
+// The factory must isolate each test's fixture and clean it up independently.
+func RunParallel(t *testing.T, factory Factory) {
+	t.Helper()
+	run(t, factory, true)
+}
+
+func run(t *testing.T, factory Factory, parallel bool) {
+	t.Helper()
 	tests := []struct {
 		name string
 		run  func(*testing.T, Factory)
@@ -60,7 +72,12 @@ func Run(t *testing.T, factory Factory) {
 		{"Enqueue rejects a nonpositive timeout", testEnqueueTimeout},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) { test.run(t, factory) })
+		t.Run(test.name, func(t *testing.T) {
+			if parallel {
+				t.Parallel()
+			}
+			test.run(t, factory)
+		})
 	}
 }
 
