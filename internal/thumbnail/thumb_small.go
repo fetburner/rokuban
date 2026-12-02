@@ -23,33 +23,34 @@ import (
 
 // 一覧・カード用の小さいサムネイルの形（固定。設定キーは設けない）:
 //
-//	320×180 の JPEG（16:9 の枠に収め、余白は黒で埋める）/ JPEG の品質 -q:v 4
+//	最大 320×180 の JPEG（縦横比を保ち、枠の外へ余白を足さない）/ JPEG の品質 -q:v 4
 //
 // 320 は一覧の行（約 85px 幅）を DPR 2 で賄い、カード（約 173px 幅）は DPR 2 未満で
 // 賄う。値の根拠は docs/storage/contract.md のサムネイルの節。
-// 本体より大きくはしない（縮小だけ）。SD の入力は枠に収まる大きさのまま pad で埋める。
 const smallThumbnailQuality = "4"
 
-// smallThumbnailFilter は入力を枠（320×180 以下）へ縮小し、枠の大きさへ余白を埋める。
-// min(320,iw) で枠を入力の大きさで頭打ちにするので、入力より大きくは拡大しない。
-const smallThumbnailFilter = "scale='min(320,iw)':'min(180,ih)':force_original_aspect_ratio=decrease:flags=lanczos," +
-	"pad=320:180:(ow-iw)/2:(oh-ih)/2:black,setsar=1"
+// smallThumbnailFilter は入力を 320×180 以内へ縮小する。入力が枠より小さいときは拡大しない。
+// 縦横比は保つので、出力は 16:9 なら 320×180、4:3 なら 240×180 になる（余白は足さない）。
+const smallThumbnailFilter = "scale='min(320,iw)':'min(180,ih)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1"
 
 // SmallThumbnailWorker は派生の置き場にある本体サムネイルを縮小して、thumb_sm として公開する。
 //
-// 入力は本体サムネイルの JPEG だけで、原本は読まない。本体は SAR を焼き込み済みなので、
-// 縮小で縦横比を壊さないよう scale は枠に収める指定にする。
+// 入力は本体サムネイルの JPEG だけで、原本は読まない。入力は args.Store の置き場から
+// InputObjects で読み、その置き場の名前は投入側（本体のコピーがある置き場）が決める。
+// 本体は SAR を焼き込み済みなので、縮小で縦横比を壊さないよう scale は枠に収める指定にする。
 //
-// 同じコマかどうかは、縮小元の本体の SHA-256 で判定する（ジョブの引数に載せ、公開の tx が
-// active な本体と一致するかを再確認する）。本体が作り直されたら、その小さい版は古いコマになる。
+// 同じコマかどうかは、縮小元の本体の世代（derived_generation）で判定する。本体は作り直すたびに
+// 新しい世代を予約するので、世代が違えばその小さい版は古いコマになる。
 //
 // 投入は ThumbnailReconcileWorker が行う。失敗したら scratch を捨てて次の定期パスに任せる。
 type SmallThumbnailWorker struct {
 	Media         store.SmallThumbnailMedia
 	DerivedTarget *mediapublish.DerivedPublishTarget
-	Mount         storemarker.MountedStore
-	ScratchDir    string
-	FFmpeg        string
+	// InputObjects は本体サムネイルのコピーを読み取れる置き場を名前で引く（ThumbnailWorker と同じ）。
+	InputObjects map[string]objstore.Store
+	Mount        storemarker.MountedStore
+	ScratchDir   string
+	FFmpeg       string
 }
 
 // Work は thumb_sm ジョブを実行する。
@@ -66,20 +67,13 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 		return fmt.Errorf("derived publish target is required")
 	}
 
-	has, err := w.Media.HasActiveSmallThumbnailForSource(ctx, recordingID, args.SourceSHA256)
+	has, err := w.Media.HasActiveSmallThumbnailForSource(ctx, recordingID, args.SourceGeneration)
 	if err != nil {
 		return fmt.Errorf("checking existing small thumbnail: %w", err)
 	}
 	if has {
-		log.Info("thumb_small: already committed for this thumbnail, skipping")
+		log.Info("thumb_small: already committed for this thumbnail generation, skipping")
 		return nil
-	}
-	if _, err := w.Media.GetActiveOriginalMediaAsset(ctx, recordingID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			log.Info("thumb_small: no active original, skipping")
-			return nil
-		}
-		return fmt.Errorf("loading original media asset: %w", err)
 	}
 
 	generation, found, err := w.Media.GetDerivedMediaAssetGeneration(ctx, recordingID, store.AssetKindThumbSmall)
@@ -100,7 +94,7 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 	}
 	defer func() { _ = os.RemoveAll(scratchDir) }()
 
-	inputPath, err := w.fetchSource(ctx, args.RelPath, scratchDir)
+	inputPath, err := w.fetchSource(ctx, args.Store, args.RelPath, scratchDir)
 	if err != nil {
 		return fmt.Errorf("reading source thumbnail: %w", err)
 	}
@@ -118,7 +112,7 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 
 	pending := store.PendingMediaAssetCopy{
 		RecordingID: recordingID, Kind: store.AssetKindThumbSmall, RelPath: relPath,
-		DerivedGeneration: generation, ReserveNewGeneration: true, SourceSHA256: args.SourceSHA256,
+		DerivedGeneration: generation, ReserveNewGeneration: true,
 	}
 	size, published, err := mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, outputPath, mediapublish.ObjectContentType(relPath), false,
 		func(operation string) error {
@@ -127,7 +121,7 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 		func(size int64, sum [sha256.Size]byte) (bool, error) {
 			return w.DerivedTarget.Publisher().PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
 				RecordingID: recordingID, RelPath: relPath, SizeBytes: size,
-				DerivedGeneration: generation, SHA256: sum[:], SourceSHA256: args.SourceSHA256, PendingCopy: true,
+				DerivedGeneration: generation, SHA256: sum[:], SourceGeneration: args.SourceGeneration, PendingCopy: true,
 			}, func() error { return nil })
 		})
 	if err != nil {
@@ -168,11 +162,15 @@ func (w *SmallThumbnailWorker) nextUnusedRelPath(ctx context.Context, recordingI
 	}
 }
 
-// fetchSource は派生の置き場から縮小元の本体サムネイルを scratch へ取り出す。
-func (w *SmallThumbnailWorker) fetchSource(ctx context.Context, relPath, scratchDir string) (string, error) {
-	reader, ok := w.DerivedTarget.Objects().(objstore.Reader)
+// fetchSource は縮小元の本体サムネイルを、そのコピーのある置き場（storeName）から scratch へ取り出す。
+func (w *SmallThumbnailWorker) fetchSource(ctx context.Context, storeName, relPath, scratchDir string) (string, error) {
+	objects := w.InputObjects[storeName]
+	if objects == nil {
+		return "", fmt.Errorf("thumbnail input store %q is not readable by this worker", storeName)
+	}
+	reader, ok := objects.(objstore.Reader)
 	if !ok {
-		return "", fmt.Errorf("derived object store does not support streaming reads")
+		return "", fmt.Errorf("input object store %q does not support streaming reads", storeName)
 	}
 	body, err := reader.Get(ctx, relPath)
 	if err != nil {

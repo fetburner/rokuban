@@ -177,16 +177,17 @@ type SeekTilesPublishInput struct {
 }
 
 // SmallThumbnailPublishInput は小さいサムネイルを公開する判断材料を表す。
-// SourceSHA256 は縮小元にした本体サムネイルの SHA-256 で、公開の tx が active な本体と一致するかを確かめる。
+// SourceGeneration は縮小元にした本体サムネイルの世代（derived_generation）で、公開の tx が
+// active な本体の世代と一致するかを確かめる。本体は作り直すと新しい世代を予約する。
 type SmallThumbnailPublishInput struct {
 	RecordingID       int64
 	RelPath           string
 	SizeBytes         int64
 	DerivedGeneration int64
-	// SHA256 は小さいサムネイル自身の SHA-256。SourceSHA256 は縮小元の本体の SHA-256。
-	SHA256       []byte
-	SourceSHA256 []byte
-	PendingCopy  bool
+	// SHA256 は小さいサムネイル自身の SHA-256。
+	SHA256           []byte
+	SourceGeneration int64
+	PendingCopy      bool
 }
 
 // PendingMediaAssetCopy は、派生物の Store.Put 前に commit する pending のコピー行を表す。
@@ -201,8 +202,6 @@ type PendingMediaAssetCopy struct {
 	// ReserveNewGeneration は既存のどのコピーも使っていない世代の予約を要求する。
 	// 出力の内容が毎回変わる encode は、公開前に止まった試行の key を再利用してはならない。
 	ReserveNewGeneration bool
-	// SourceSHA256 は thumb_sm のときに限り必須で、縮小元の本体サムネイルの SHA-256 を論理資産の行に残す。
-	SourceSHA256 []byte
 }
 
 // Validate は Kind が encoded、thumbnail、seek_tiles、thumb_sm のいずれかであることを検証する。
@@ -218,9 +217,6 @@ func (in PendingMediaAssetCopy) Validate() error {
 	}
 	if (in.Kind == AssetKindEncoded) != (in.Profile != nil && *in.Profile != "") {
 		return errors.New("encoded pending copy requires a profile; other derived kinds must not have one")
-	}
-	if (in.Kind == AssetKindThumbSmall) != (len(in.SourceSHA256) > 0) {
-		return errors.New("thumb_sm pending copy requires a source SHA-256; other derived kinds must not have one")
 	}
 	return nil
 }
@@ -251,7 +247,7 @@ type DerivedMediaPublisher interface {
 	PublishThumbnail(ctx context.Context, input ThumbnailPublishInput, publish func() error) (published bool, err error)
 	// PublishSeekTiles はシークタイルの資格を再確認し、Put 済み PendingCopy を active にする。
 	PublishSeekTiles(ctx context.Context, input SeekTilesPublishInput, publish func() error) (published bool, err error)
-	// PublishSmallThumbnail は本体サムネイルの SHA-256 を再確認し、Put 済み PendingCopy を active にする。
+	// PublishSmallThumbnail は本体サムネイルの世代を再確認し、Put 済み PendingCopy を active にする。
 	PublishSmallThumbnail(ctx context.Context, input SmallThumbnailPublishInput, publish func() error) (published bool, err error)
 }
 

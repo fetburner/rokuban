@@ -1,7 +1,6 @@
 package mysqlstore
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -787,8 +786,8 @@ SELECT id FROM media_assets WHERE recording_id = ? AND kind = ? AND profile_key 
 				return err
 			}
 			res, err := tx.ExecContext(ctx, `
-INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, source_sha256, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)`, in.RecordingID, in.Kind, optionalValue(in.Profile), in.SizeBytes, in.DerivedGeneration, nullBytes(in.SourceSHA256), now)
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)`, in.RecordingID, in.Kind, optionalValue(in.Profile), in.SizeBytes, in.DerivedGeneration, now)
 			if err != nil && mysqldb.IsUniqueViolation(err) {
 				// READ COMMITTED では、無い行への FOR UPDATE はギャップロックを取らないので、同じ論理資産の初回予約が
 				// 並ぶと後の INSERT が一意違反になる。先に作られた行を読み直して続ける（pgstore の ON CONFLICT DO NOTHING の後の読み直し）。
@@ -1003,32 +1002,30 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 		if trashed || purged {
 			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
 		}
-		thumbSHA, found, err := s.activeThumbnailSHA256Tx(ctx, tx, in.RecordingID)
+		thumbGeneration, found, err := s.activeThumbnailGenerationTx(ctx, tx, in.RecordingID)
 		if err != nil {
 			return err
 		}
-		if !found || !bytes.Equal(thumbSHA, in.SourceSHA256) {
-			// 本体が無い、または作り直されて入力と違う（別のコマ）。
+		if !found || thumbGeneration != in.SourceGeneration {
+			// 本体が無い、または作り直されて入力と違う世代（別のコマ）。
 			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
 		}
-		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceSHA256)
+		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceGeneration)
 		if err != nil {
 			return err
 		}
 		if ok {
 			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
 		}
-		if _, err := s.activeOriginalIDTx(ctx, tx, in.RecordingID); errors.Is(err, sql.ErrNoRows) {
-			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
-		} else if err != nil {
-			return fmt.Errorf("loading active original for small thumbnail: %w", err)
-		}
-		assetID, stale, err := upsertSmallThumbnailMediaAsset(ctx, tx, now, in.RecordingID, in.SizeBytes, in.DerivedGeneration, in.SHA256, in.SourceSHA256)
+		assetID, stale, err := upsertSmallThumbnailMediaAsset(ctx, tx, now, in.RecordingID, in.SizeBytes, in.DerivedGeneration, in.SHA256)
 		if err != nil {
 			return err
 		}
 		if stale {
 			return staleDerivedError("thumb_sm")
+		}
+		if err := upsertSmallThumbnailSource(ctx, tx, assetID, in.SourceGeneration); err != nil {
+			return err
 		}
 		if err := recordCopy(ctx, tx, now, assetID, s.storeName, in.RelPath, in.DerivedGeneration, in.PendingCopy); err != nil {
 			return fmt.Errorf("recording small thumbnail media asset copy: %w", err)
@@ -1046,11 +1043,11 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 }
 
 // activeThumbnailSHA256Tx は派生の置き場で active な本体サムネイルの SHA-256 を返す。無ければ found=false。
-func (s *Media) activeThumbnailSHA256Tx(ctx context.Context, tx *sql.Tx, recordingID int64) (sha []byte, found bool, err error) {
+func (s *Media) activeThumbnailGenerationTx(ctx context.Context, tx *sql.Tx, recordingID int64) (generation int64, found bool, err error) {
 	storeCond, storeArgs := s.derivedStoreCondition("copy.store")
 	args := append([]any{recordingID}, storeArgs...)
 	err = tx.QueryRowContext(ctx, `
-SELECT asset.sha256
+SELECT asset.derived_generation
 FROM media_assets asset
 WHERE asset.recording_id = ? AND asset.kind = 'thumbnail'
   AND EXISTS (
@@ -1058,25 +1055,26 @@ WHERE asset.recording_id = ? AND asset.kind = 'thumbnail'
       WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
         AND `+storeCond+`
   )
-LIMIT 1`, args...).Scan(&sha)
+LIMIT 1`, args...).Scan(&generation)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("loading active thumbnail sha256: %w", err)
+		return 0, false, fmt.Errorf("loading active thumbnail generation: %w", err)
 	}
-	return sha, true, nil
+	return generation, true, nil
 }
 
-// hasActiveSmallThumbnailForSourceTx は同じ本体（sourceSHA256）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID int64, sourceSHA256 []byte) (bool, error) {
+// hasActiveSmallThumbnailForSourceTx は同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
+func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID, sourceGeneration int64) (bool, error) {
 	storeCond, storeArgs := s.derivedStoreCondition("copy.store")
-	args := append([]any{recordingID, sourceSHA256}, storeArgs...)
+	args := append([]any{recordingID, sourceGeneration}, storeArgs...)
 	var found int
 	err := tx.QueryRowContext(ctx, `
 SELECT EXISTS (
     SELECT 1 FROM media_assets asset
-    WHERE asset.recording_id = ? AND asset.kind = 'thumb_sm' AND asset.source_sha256 = ?
+    JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = asset.id
+    WHERE asset.recording_id = ? AND asset.kind = 'thumb_sm' AND src.source_generation = ?
       AND EXISTS (
           SELECT 1 FROM media_asset_copies copy
           WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
@@ -1089,9 +1087,9 @@ SELECT EXISTS (
 	return found == 1, nil
 }
 
-// upsertSmallThumbnailMediaAsset は thumb_sm の行を、縮小元の SHA-256 と同じ文で書く。
-// source_sha256 の CHECK は kind = 'thumb_sm' の行に値を求めるので、汎用の upsertDerivedMediaAsset では INSERT 時点で違反する。
-func upsertSmallThumbnailMediaAsset(ctx context.Context, tx *sql.Tx, now time.Time, recordingID, sizeBytes, generation int64, sha, sourceSHA []byte) (int64, bool, error) {
+// upsertSmallThumbnailMediaAsset は thumb_sm の論理行を書く。世代が古ければ書かずに stale を返す。
+// 元の本体の世代は upsertSmallThumbnailSource が同じ tx で書く。
+func upsertSmallThumbnailMediaAsset(ctx context.Context, tx *sql.Tx, now time.Time, recordingID, sizeBytes, generation int64, sha []byte) (int64, bool, error) {
 	const kind = "thumb_sm"
 	var id, current int64
 	err := tx.QueryRowContext(ctx, `
@@ -1099,8 +1097,8 @@ SELECT id, derived_generation FROM media_assets
 WHERE recording_id = ? AND kind = ? AND profile_key = '' FOR UPDATE`, recordingID, kind).Scan(&id, &current)
 	if errors.Is(err, sql.ErrNoRows) {
 		res, err := tx.ExecContext(ctx, `
-INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, sha256, source_sha256, updated_at)
-VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`, recordingID, kind, sizeBytes, generation, nullBytes(sha), sourceSHA, now)
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, sha256, updated_at)
+VALUES (?, ?, NULL, ?, ?, ?, ?)`, recordingID, kind, sizeBytes, generation, nullBytes(sha), now)
 		if err != nil {
 			return 0, false, fmt.Errorf("inserting %s media asset: %w", kind, translateError(err))
 		}
@@ -1117,9 +1115,19 @@ VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`, recordingID, kind, sizeBytes, generation, n
 		return id, true, nil
 	}
 	if _, err := tx.ExecContext(ctx, `
-UPDATE media_assets SET size_bytes = ?, derived_generation = ?, sha256 = ?, source_sha256 = ?, updated_at = ?
-WHERE id = ?`, sizeBytes, generation, nullBytes(sha), sourceSHA, now, id); err != nil {
+UPDATE media_assets SET size_bytes = ?, derived_generation = ?, sha256 = ?, updated_at = ?
+WHERE id = ?`, sizeBytes, generation, nullBytes(sha), now, id); err != nil {
 		return 0, false, fmt.Errorf("updating %s media asset: %w", kind, translateError(err))
 	}
 	return id, false, nil
+}
+
+// upsertSmallThumbnailSource は thumb_sm が作られた元の本体の世代を書く。論理行の id は同じままなので、上書きは世代だけ差し替える。
+func upsertSmallThumbnailSource(ctx context.Context, tx *sql.Tx, assetID, sourceGeneration int64) error {
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO media_asset_thumb_sm_sources (media_asset_id, source_generation) VALUES (?, ?) AS incoming
+ON DUPLICATE KEY UPDATE source_generation = incoming.source_generation`, assetID, sourceGeneration); err != nil {
+		return fmt.Errorf("recording small thumbnail source generation: %w", translateError(err))
+	}
+	return nil
 }

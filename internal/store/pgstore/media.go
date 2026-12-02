@@ -1006,18 +1006,10 @@ func (s *Media) GetSmallThumbnailMediaAssetForServing(ctx context.Context, recor
 }
 
 // HasSmallThumbnailMediaAsset は小さいサムネイルの行があれば true を返す（コピーの状態は見ない）。
-func (s *Media) HasSmallThumbnailMediaAsset(ctx context.Context, recordingID int64) (bool, error) {
-	has, err := sqlcgen.New(s.pool).HasSmallThumbnailMediaAsset(ctx, recordingID)
-	if err != nil {
-		return false, fmt.Errorf("checking small thumbnail row for recording %d: %w", recordingID, err)
-	}
-	return has, nil
-}
-
 // HasActiveSmallThumbnailForSource は同じ本体（sourceSHA256）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID int64, sourceSHA256 []byte) (bool, error) {
+func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error) {
 	has, err := sqlcgen.New(s.pool).HasActiveSmallThumbnailForSource(ctx, sqlcgen.HasActiveSmallThumbnailForSourceParams{
-		RecordingID: recordingID, SourceSha256: sourceSHA256,
+		RecordingID: recordingID, SourceGeneration: sourceGeneration,
 		StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
 	})
 	if err != nil {
@@ -1040,7 +1032,9 @@ func (s *Media) ListMissingSmallThumbnailRecordings(ctx context.Context, page st
 	}
 	out := make([]store.SmallThumbnailCandidate, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, store.SmallThumbnailCandidate{RecordingID: row.RecordingID, RelPath: row.RelPath, SourceSHA256: row.SourceSha256})
+		out = append(out, store.SmallThumbnailCandidate{
+			RecordingID: row.RecordingID, RelPath: row.RelPath, SourceGeneration: row.SourceGeneration, Store: row.Store,
+		})
 	}
 	return out, nil
 }

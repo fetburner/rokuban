@@ -288,9 +288,9 @@ func (w *ThumbnailReconcileWorker) enqueueMissingSeekTiles(
 	return failed, nextAfter, windowFull, nextDone, true
 }
 
-// enqueueMissingSmallThumbnails は、本体と同じコマの小さいサムネイルの desired−observed ギャップを埋める。
-// 窓の形と戻り値は enqueueMissingSeekTiles と同じ。入力の本体サムネイルは派生の置き場から読むので、
-// 投入先の置き場は原本のコピーがある置き場（seek_tiles と同じ）を使う。
+// enqueueMissingSmallThumbnails は、本体と同じ世代の小さいサムネイルの desired−observed ギャップを埋める。
+// 窓の形と戻り値は enqueueMissingSeekTiles と同じ。投入先と入力の置き場は、候補の本体のコピーがある置き場
+// （ListMissingSmallThumbnailRecordings が返す Store）で、原本の置き場は見ない。
 func (w *ThumbnailReconcileWorker) enqueueMissingSmallThumbnails(
 	ctx context.Context,
 	rowLimit int32,
@@ -311,24 +311,10 @@ func (w *ThumbnailReconcileWorker) enqueueMissingSmallThumbnails(
 		return 1, after, false, false, false
 	}
 
-	ids := make([]int64, 0, len(cands))
 	for _, c := range cands {
-		ids = append(ids, c.RecordingID)
-	}
-	storesByID, err := w.Media.OriginalStores(ctx, ids)
-	if err != nil {
-		slog.Error("thumbnail_reconcile: locating originals for small thumbnails failed", "err", fmt.Errorf("locating originals: %w", err))
-		return 1, after, false, false, false
-	}
-	for _, c := range cands {
-		var err error
-		if storeName := storesByID[c.RecordingID]; storeName == "" {
-			err = errNoActiveOriginal
-		} else {
-			_, err = w.Enqueuer.Enqueue(ctx, jobs.SmallThumbnailJobArgs{
-				RecordingID: c.RecordingID, Store: storeName, RelPath: c.RelPath, SourceSHA256: c.SourceSHA256,
-			})
-		}
+		_, err := w.Enqueuer.Enqueue(ctx, jobs.SmallThumbnailJobArgs{
+			RecordingID: c.RecordingID, Store: c.Store, RelPath: c.RelPath, SourceGeneration: c.SourceGeneration,
+		})
 		if err != nil {
 			failed++
 			slog.Error("thumbnail_reconcile: failed to enqueue missing small thumbnail",

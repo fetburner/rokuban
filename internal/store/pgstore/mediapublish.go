@@ -1,7 +1,6 @@
 package pgstore
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -730,17 +729,17 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 	if locked.IsTrashed || locked.IsPurged {
 		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
 	}
-	thumbSHA, err := q.GetActiveThumbnailSHA256(ctx, sqlcgen.GetActiveThumbnailSHA256Params{
+	thumbGeneration, err := q.GetActiveThumbnailGeneration(ctx, sqlcgen.GetActiveThumbnailGenerationParams{
 		RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
 	})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !bytes.Equal(thumbSHA, in.SourceSHA256)) {
-		// 本体が無い、または作り直されて入力と違う（別のコマ）。
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && thumbGeneration != in.SourceGeneration) {
+		// 本体が無い、または作り直されて入力と違う世代（別のコマ）。
 		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
 	} else if err != nil {
-		return false, fmt.Errorf("loading active thumbnail for small thumbnail: %w", err)
+		return false, fmt.Errorf("loading active thumbnail generation for small thumbnail: %w", err)
 	}
 	has, err := q.HasActiveSmallThumbnailForSource(ctx, sqlcgen.HasActiveSmallThumbnailForSourceParams{
-		RecordingID: in.RecordingID, SourceSha256: in.SourceSHA256,
+		RecordingID: in.RecordingID, SourceGeneration: in.SourceGeneration,
 		StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
 	})
 	if err != nil {
@@ -749,19 +748,17 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 	if has {
 		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
 	}
-	if _, err := q.GetActiveOriginalMediaAsset(ctx, sqlcgen.GetActiveOriginalMediaAssetParams{
-		RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.originalStore),
-	}); errors.Is(err, pgx.ErrNoRows) {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
-	} else if err != nil {
-		return false, fmt.Errorf("loading active original for small thumbnail: %w", err)
-	}
 	assetID, err := q.UpsertSmallThumbnailMediaAsset(ctx, sqlcgen.UpsertSmallThumbnailMediaAssetParams{
 		RecordingID: in.RecordingID, SizeBytes: in.SizeBytes, DerivedGeneration: in.DerivedGeneration,
-		Sha256: in.SHA256, SourceSha256: in.SourceSHA256,
+		Sha256: in.SHA256,
 	})
 	if err != nil {
 		return false, fmt.Errorf("upserting small thumbnail media asset: %w", mapStaleDerivedGeneration(err))
+	}
+	if err := q.UpsertSmallThumbnailSource(ctx, sqlcgen.UpsertSmallThumbnailSourceParams{
+		MediaAssetID: assetID, SourceGeneration: in.SourceGeneration,
+	}); err != nil {
+		return false, fmt.Errorf("recording small thumbnail source generation: %w", err)
 	}
 	if err := s.recordCopy(ctx, q, assetID, in.RelPath, in.DerivedGeneration, in.PendingCopy); err != nil {
 		return false, fmt.Errorf("recording small thumbnail media asset copy: %w", err)

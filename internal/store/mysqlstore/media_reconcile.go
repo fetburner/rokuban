@@ -454,31 +454,33 @@ func assetKeepRangesTx(ctx context.Context, tx *sql.Tx, assetID int64) ([]chapte
 	return ranges, nil
 }
 
-// GetSmallThumbnailMediaAssetForServing は配信可能な小さいサムネイルを返す。行が無い・読めるコピーが無いときは ErrNotFound。
+// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さいサムネイルを返す。
+// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound（呼び出し側は本体へ戻す）。
 func (s *Media) GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64) (store.MediaAsset, error) {
-	return s.getDerivedForServing(ctx, recordingID, "thumb_sm")
+	preferred, readable := s.servingSelection()
+	return queryServingAsset(ctx, s.db, fmt.Sprintf("loading small thumbnail media asset for recording %d", recordingID),
+		`SELECT a.id, c.rel_path, a.size_bytes, c.store
+FROM media_assets a
+JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = a.id
+JOIN media_assets b ON b.recording_id = a.recording_id AND b.kind = 'thumbnail'
+JOIN recordings r ON r.id = a.recording_id
+`+preferredReadableCopyLateral(readable)+`
+WHERE a.recording_id = ?
+  AND a.kind = ?
+  AND src.source_generation = b.derived_generation
+  AND r.deleted_at IS NULL`, s.readableCall(readable, preferred, recordingID, "thumb_sm")...)
 }
 
-// HasSmallThumbnailMediaAsset は小さいサムネイルの行があれば true を返す（コピーの状態は見ない）。
-func (s *Media) HasSmallThumbnailMediaAsset(ctx context.Context, recordingID int64) (bool, error) {
-	var found int
-	err := s.db.QueryRowContext(ctx, `
-SELECT EXISTS (SELECT 1 FROM media_assets WHERE recording_id = ? AND kind = 'thumb_sm')`, recordingID).Scan(&found)
-	if err != nil {
-		return false, fmt.Errorf("checking small thumbnail row for recording %d: %w", recordingID, err)
-	}
-	return found == 1, nil
-}
-
-// HasActiveSmallThumbnailForSource は同じ本体（sourceSHA256）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID int64, sourceSHA256 []byte) (bool, error) {
+// HasActiveSmallThumbnailForSource は同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
+func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error) {
 	storeCond, storeArgs := s.derivedStoreCondition("copy.store")
-	args := append([]any{recordingID, sourceSHA256}, storeArgs...)
+	args := append([]any{recordingID, sourceGeneration}, storeArgs...)
 	var found int
 	err := s.db.QueryRowContext(ctx, `
 SELECT EXISTS (
     SELECT 1 FROM media_assets asset
-    WHERE asset.recording_id = ? AND asset.kind = 'thumb_sm' AND asset.source_sha256 = ?
+    JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = asset.id
+    WHERE asset.recording_id = ? AND asset.kind = 'thumb_sm' AND src.source_generation = ?
       AND EXISTS (
           SELECT 1 FROM media_asset_copies copy
           WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
@@ -491,8 +493,8 @@ SELECT EXISTS (
 	return found == 1, nil
 }
 
-// ListMissingSmallThumbnailRecordings は、active な本体サムネイルと同じコマの小さいサムネイルが無い録画を返す。
-// 同じコマは本体の SHA-256 の一致で判定する。
+// ListMissingSmallThumbnailRecordings は、読める本体サムネイルと同じ世代の小さいサムネイルが無い録画を返す。
+// 候補の SourceGeneration は本体の現行の世代、Store は本体のコピーがある置き場。
 func (s *Media) ListMissingSmallThumbnailRecordings(ctx context.Context, page store.MediaReconcilePage) ([]store.SmallThumbnailCandidate, error) {
 	derivedCond, derivedArgs := s.derivedStoreCondition("c.store")
 	smallCond, smallArgs := s.derivedStoreCondition("sc.store")
@@ -501,19 +503,19 @@ func (s *Media) ListMissingSmallThumbnailRecordings(ctx context.Context, page st
 	args = append(args, smallArgs...)
 	args = append(args, page.RowLimit)
 	rows, err := s.db.QueryContext(ctx, `
-SELECT t.recording_id, c.rel_path, t.sha256
+SELECT t.recording_id, c.rel_path, t.derived_generation, c.store
 FROM media_assets t
 JOIN recordings r ON r.id = t.recording_id
 JOIN media_asset_copies c ON c.media_asset_id = t.id AND c.state = 'active' AND c.generation = t.derived_generation
 WHERE t.recording_id > ?
   AND (? IS NULL OR t.recording_id = ?)
   AND t.kind = 'thumbnail'
-  AND t.sha256 IS NOT NULL
   AND r.deleted_at IS NULL
   AND `+derivedCond+`
   AND NOT EXISTS (
       SELECT 1 FROM media_assets s
-      WHERE s.recording_id = t.recording_id AND s.kind = 'thumb_sm' AND s.source_sha256 = t.sha256
+      JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
+      WHERE s.recording_id = t.recording_id AND s.kind = 'thumb_sm' AND src.source_generation = t.derived_generation
         AND EXISTS (
             SELECT 1 FROM media_asset_copies sc
             WHERE sc.media_asset_id = s.id AND sc.state = 'active' AND sc.generation = s.derived_generation
@@ -529,7 +531,7 @@ LIMIT ?`, args...)
 	var out []store.SmallThumbnailCandidate
 	for rows.Next() {
 		var c store.SmallThumbnailCandidate
-		if err := rows.Scan(&c.RecordingID, &c.RelPath, &c.SourceSHA256); err != nil {
+		if err := rows.Scan(&c.RecordingID, &c.RelPath, &c.SourceGeneration, &c.Store); err != nil {
 			return nil, fmt.Errorf("scanning missing small thumbnail recording: %w", err)
 		}
 		out = append(out, c)

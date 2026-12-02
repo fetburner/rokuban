@@ -153,23 +153,23 @@ WHERE o.recording_id > sqlc.arg('after_recording_id')::bigint
 ORDER BY o.recording_id
 LIMIT sqlc.arg('row_limit');
 
--- thumb_sm が無い（または本体と同じコマでない）録画を返す。候補は active な本体サムネイルを持つ録画。
--- 「同じコマ」は本体の SHA-256 の一致で判定する（本体は作り直すと行は同じまま SHA-256 だけが変わる）。
+-- thumb_sm が無い（または本体の現行の世代と同じコマでない）録画を返す。候補は読める本体サムネイルを持つ録画。
+-- source_generation は本体の現行の世代。store は本体のコピーがある置き場で、縮小ジョブの入力と投入先を兼ねる。
 -- name: ListMissingSmallThumbnailRecordings :many
-SELECT t.recording_id, c.rel_path, t.sha256 AS source_sha256
+SELECT t.recording_id, c.rel_path, t.derived_generation AS source_generation, c.store
 FROM media_assets t
 JOIN recordings r ON r.id = t.recording_id
 JOIN LATERAL preferred_active_media_asset_copy(t.id, sqlc.arg('derived_store')::text) c ON true
 WHERE t.recording_id > sqlc.arg('after_recording_id')::bigint
   AND (sqlc.narg('recording_id')::bigint IS NULL OR t.recording_id = sqlc.narg('recording_id')::bigint)
   AND t.kind = 'thumbnail'
-  AND t.sha256 IS NOT NULL
   AND r.deleted_at IS NULL
   AND NOT EXISTS (
     SELECT 1 FROM media_assets s
+    JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
     WHERE s.recording_id = t.recording_id
       AND s.kind = 'thumb_sm'
-      AND s.source_sha256 = t.sha256
+      AND src.source_generation = t.derived_generation
       AND EXISTS (
           SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
           WHERE copy.store = sqlc.arg('derived_store')::text OR copy.store = ANY(sqlc.narg('staging_stores')::text[])

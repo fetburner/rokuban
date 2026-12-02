@@ -216,22 +216,8 @@ func (s *Streamer) serveSmallThumbnail(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	hasRow, err := s.media.HasSmallThumbnailMediaAsset(r.Context(), id)
-	if err != nil {
-		slog.Error("streamer: checking small thumbnail row", "recording_id", id, "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
-	if !hasRow {
-		// 小さい版をまだ作っていない録画は本体を返す。
-		s.serveThumbnailBody(w, r, id)
-		return
-	}
-	// 行はあるが読めるコピーが無い。ごみ箱・削除済みなら本体も無いので黙って 404 にする。
-	if _, err := s.media.GetThumbnailMediaAssetForServing(r.Context(), id); err == nil {
-		slog.Warn("streamer: small thumbnail row has no readable copy", "recording_id", id)
-	}
-	http.NotFound(w, r)
+	// 小さい版が無い・古いコマ・読めるコピーが無い録画は本体を返す。本体も無ければ本体側の 404 になる。
+	s.serveThumbnailBody(w, r, id)
 }
 
 // serveThumbnailBody は本体のサムネイル（kind = 'thumbnail'）を返す。

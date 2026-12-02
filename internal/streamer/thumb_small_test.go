@@ -40,7 +40,6 @@ func newThumbSmallFixture(t *testing.T, withSmallRow, withSmallFile bool) thumbS
 	f.recordingID = dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) { p.Status = "finished" })
 	body := fmt.Sprintf("thumbnails/%d.jpg", f.recordingID)
 	small := fmt.Sprintf("thumbnails/%d_small.jpg", f.recordingID)
-	bodySHA := bytes.Repeat([]byte{0x11}, 32)
 	writeFixtureFile(t, filepath.Join(mediaDir, body), f.bodyBytes)
 	dbtest.MediaAsset(t, pool, f.recordingID, func(p *dbtest.MediaAssetParams) {
 		p.Kind = store.AssetKindThumbnail
@@ -48,11 +47,12 @@ func newThumbSmallFixture(t *testing.T, withSmallRow, withSmallFile bool) thumbS
 		p.SizeBytes = int64(len(f.bodyBytes))
 	})
 	if withSmallRow {
+		sourceGeneration := int64(0)
 		dbtest.MediaAsset(t, pool, f.recordingID, func(p *dbtest.MediaAssetParams) {
 			p.Kind = store.AssetKindThumbSmall
 			p.RelPath = small
 			p.SizeBytes = int64(len(f.smallBytes))
-			p.SourceSHA256 = bodySHA
+			p.SmallSourceGeneration = &sourceGeneration // 本体（世代 0）と同じコマ
 		})
 		if withSmallFile {
 			writeFixtureFile(t, filepath.Join(mediaDir, small), f.smallBytes)
@@ -116,12 +116,31 @@ func TestRecordingThumbnailSmall_FallsBackToBodyWithoutRow(t *testing.T) {
 }
 
 // TestRecordingThumbnailSmall_NotFoundWhenRowHasNoFile は行はあるのにファイルが無いとき、本体へ落とさず 404 にする。
+// 判定（世代・読めるコピー）は通るので配信の対象で、ファイルの欠落は配信側の 404 になる。
 func TestRecordingThumbnailSmall_NotFoundWhenRowHasNoFile(t *testing.T) {
 	f := newThumbSmallFixture(t, true, false)
 
 	resp, _ := get(t, f.url("?size=small"), nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("size=small status = %d, want 404 (must not fall back to the body)", resp.StatusCode)
+	}
+}
+
+// TestRecordingThumbnailSmall_FallsBackToBodyWhenSourceIsStale は小さい版が古い世代の本体から作られたとき、
+// 配信せず本体を返すことを確かめる（本体は作り直されて世代が進んでいる）。
+func TestRecordingThumbnailSmall_FallsBackToBodyWhenSourceIsStale(t *testing.T) {
+	f := newThumbSmallFixture(t, true, true)
+	if _, err := f.pool.Exec(context.Background(),
+		"UPDATE media_asset_thumb_sm_sources SET source_generation = 7"); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, body := get(t, f.url("?size=small"), nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("size=small status = %d, want 200 from the body", resp.StatusCode)
+	}
+	if !bytes.Equal(body, f.bodyBytes) {
+		t.Errorf("size=small body = %q, want the body thumbnail for a stale small thumbnail", body)
 	}
 }
 

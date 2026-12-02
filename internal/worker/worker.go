@@ -372,6 +372,7 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 		return &thumbnail.SmallThumbnailWorker{
 			Media:         s.MediaReconcile,
 			DerivedTarget: s.DerivedPublish,
+			InputObjects:  deps.StorageObjects,
 			Mount:         s.Mount,
 			ScratchDir:    deps.ScratchDir,
 			FFmpeg:        deps.Encode.FFmpeg,

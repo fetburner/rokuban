@@ -287,10 +287,10 @@ JOIN LATERAL preferred_active_media_asset_copy(a.id, NULL::text) c ON true
 WHERE a.kind = 'original'
   AND a.recording_id = ANY(sqlc.arg('recording_ids')::bigint[]);
 
--- thumb_sm（一覧・カード用の小さいサムネイル）の公開前に、本体サムネイルの SHA-256 を読む。
--- 本体が置き場に無ければ NULL ではなく行が無い（ErrNoRows）。
--- name: GetActiveThumbnailSHA256 :one
-SELECT a.sha256
+-- thumb_sm（一覧・カード用の小さいサムネイル）の公開前に、本体サムネイルの世代を読む。
+-- 本体が active なコピーを持たなければ ErrNoRows（別のコマとして扱い、公開しない）。
+-- name: GetActiveThumbnailGeneration :one
+SELECT a.derived_generation
 FROM media_assets a
 WHERE a.recording_id = $1
   AND a.kind = 'thumbnail'
@@ -301,13 +301,14 @@ WHERE a.recording_id = $1
          OR copy.store = ANY(sqlc.narg('staging_stores')::text[])
   );
 
--- 同じ本体（source_sha256）から作った thumb_sm が active にあれば true。
+-- 同じ本体の世代（source_generation）から作った thumb_sm が active にあれば true。
 -- name: HasActiveSmallThumbnailForSource :one
 SELECT EXISTS (
     SELECT 1 FROM media_assets s
+    JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
     WHERE s.recording_id = sqlc.arg('recording_id')
       AND s.kind = 'thumb_sm'
-      AND s.source_sha256 = sqlc.arg('source_sha256')
+      AND src.source_generation = sqlc.arg('source_generation')
       AND EXISTS (
           SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
           WHERE sqlc.narg('store_name')::text IS NULL
@@ -316,36 +317,38 @@ SELECT EXISTS (
       )
 );
 
--- thumb_sm の行を公開する。同じ録画の thumb_sm は 1 行で、本体が変わると世代と元の SHA-256 を差し替える。
+-- thumb_sm の論理行を公開する。同じ録画の thumb_sm は 1 行で、世代が新しいときだけ差し替える。
+-- 元の本体の世代は UpsertSmallThumbnailSource が同じ tx で書く。
 -- name: UpsertSmallThumbnailMediaAsset :one
-INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, sha256, source_sha256)
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, sha256)
 VALUES (sqlc.arg('recording_id'), 'thumb_sm', NULL, sqlc.arg('size_bytes'), sqlc.arg('derived_generation'),
-        sqlc.narg('sha256'), sqlc.arg('source_sha256'))
+        sqlc.narg('sha256'))
 ON CONFLICT (recording_id, kind, profile) DO UPDATE SET
     size_bytes = EXCLUDED.size_bytes,
     derived_generation = EXCLUDED.derived_generation,
     sha256     = EXCLUDED.sha256,
-    source_sha256 = EXCLUDED.source_sha256,
     updated_at = now()
 WHERE EXCLUDED.derived_generation >= media_assets.derived_generation
 RETURNING id;
 
--- 配信対象の小さいサムネイルを引く。行が無い・コピーが読めないときは ErrNoRows（呼び出し側が本体へ戻す）。
--- name: GetSmallThumbnailMediaAssetForServing :one
-SELECT a.id, c.rel_path, a.size_bytes, a.updated_at, r.title, c.store
-FROM media_assets a
-JOIN recordings r ON r.id = a.recording_id
-JOIN LATERAL (
-    SELECT copy.rel_path, copy.store
-    FROM preferred_readable_media_asset_copy(a.id, sqlc.narg('preferred_store')::text, sqlc.narg('readable_stores')::text[]) copy
-) c ON true
-WHERE a.recording_id = $1
-  AND a.kind = 'thumb_sm'
-  AND r.deleted_at IS NULL;
+-- thumb_sm が作られた元の本体の世代を書く。論理行の id は同じままなので、上書きは世代だけ差し替える。
+-- name: UpsertSmallThumbnailSource :exec
+INSERT INTO media_asset_thumb_sm_sources (media_asset_id, source_generation)
+VALUES (sqlc.arg('media_asset_id'), sqlc.arg('source_generation'))
+ON CONFLICT (media_asset_id) DO UPDATE SET source_generation = EXCLUDED.source_generation;
 
--- thumb_sm の行が（コピーの有無によらず）あるか。行があってコピーが読めないときは 404 にする。
--- name: HasSmallThumbnailMediaAsset :one
-SELECT EXISTS (
-    SELECT 1 FROM media_assets a
-    WHERE a.recording_id = $1 AND a.kind = 'thumb_sm'
-);
+-- 配信する thumb_sm を一つの判定で引く。次のどれかなら ErrNoRows を返し、呼び出し側は本体へ戻す:
+--   * 行が無い、または録画が削除済み
+--   * 元の本体の世代が現行の本体（derived_generation）と違う（古いコマ）
+--   * 読めるコピーが無い（pending や active でないコピーだけ）
+-- name: GetSmallThumbnailMediaAssetForServing :one
+SELECT s.id, c.rel_path, s.size_bytes, s.updated_at, r.title, c.store
+FROM media_assets s
+JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
+JOIN media_assets b ON b.recording_id = s.recording_id AND b.kind = 'thumbnail'
+JOIN recordings r ON r.id = s.recording_id
+JOIN LATERAL preferred_readable_media_asset_copy(s.id, sqlc.narg('preferred_store')::text, sqlc.narg('readable_stores')::text[]) c ON true
+WHERE s.recording_id = $1
+  AND s.kind = 'thumb_sm'
+  AND src.source_generation = b.derived_generation
+  AND r.deleted_at IS NULL;

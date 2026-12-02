@@ -119,15 +119,16 @@ func (a SeekTilesJobArgs) QueueStore() string { return a.Store }
 func (SeekTilesJobArgs) Kind() string { return "seek_tiles" }
 
 // SmallThumbnailJobArgs は一覧・カード用の小さいサムネイル（kind = 'thumb_sm'）ジョブの引数。
-// 入力は派生の置き場にある本体サムネイルで、原本は読まない。
+// 入力は縮小元の本体サムネイルで、原本は読まない。
 type SmallThumbnailJobArgs struct {
 	RecordingID int64 `json:"recording_id"`
-	// Store は原本のコピーがある置き場。投入側が選び、物理キュー `{queue}_{store}` を決める。
+	// Store は縮小元の本体サムネイルのコピーがある置き場。投入側が選び、物理キュー `{queue}_{store}` を決め、
+	// 入力の読み取りも同じ名前の置き場で行う。
 	Store string `json:"store"`
-	// RelPath は縮小元の本体サムネイルの rel_path（派生の置き場の中）。
+	// RelPath は縮小元の本体サムネイルの rel_path（Store の中）。
 	RelPath string `json:"rel_path"`
-	// SourceSHA256 は縮小元の本体サムネイルの SHA-256。公開の tx が active な本体と一致するかを確かめる。
-	SourceSHA256 []byte `json:"source_sha256"`
+	// SourceGeneration は縮小元の本体の世代（derived_generation）。公開の tx が active な本体の世代と一致するかを確かめる。
+	SourceGeneration int64 `json:"source_generation"`
 }
 
 // QueueStore は実行する置き場のキューの置き場を返す。

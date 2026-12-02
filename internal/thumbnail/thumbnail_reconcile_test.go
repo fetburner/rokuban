@@ -219,6 +219,19 @@ func TestThumbnailReconcile_SeekTilesOriginalGoneAfterListingIsNotEnqueued(t *te
 	}
 }
 
+// seedCurrentSmallThumbnail は本体（世代 0）と同じ世代の小さいサムネイルを置く。小さいサムネイルの窓を空にし、
+// 本体の再選択と seek_tiles の窓だけを数える検査で、小さいサムネイルの窓の継続が混ざらないようにする。
+func seedCurrentSmallThumbnail(t *testing.T, pool *pgxpool.Pool, recordingID int64) {
+	t.Helper()
+	sourceGeneration := int64(0)
+	dbtest.MediaAsset(t, pool, recordingID, func(p *dbtest.MediaAssetParams) {
+		p.Kind = store.AssetKindThumbSmall
+		p.RelPath = fmt.Sprintf("thumbnails/%d_small.jpg", recordingID)
+		p.SizeBytes = 5
+		p.SmallSourceGeneration = &sourceGeneration
+	})
+}
+
 func countThumbnailJobs(t *testing.T, enqueuer *jobqfaketest.RecordingEnqueuer, recordingID int64) int {
 	return countQueuedJobsForRecording(t, enqueuer, "thumbnail", recordingID)
 }
@@ -542,11 +555,13 @@ func TestThumbnailReconcile_ContinuationSurvivesFreshWorker(t *testing.T) {
 			seedSeekTilesAsset(t, pool, mediaDir, recordingID, fmt.Sprintf("continuation/%d-tiles.jpg", i+1))
 			seedCMRanges(t, pool, recordingID, []chapters.Range{{StartMs: 0, EndMs: 60000}})
 			setThumbnailSeek(t, pool, thumbnailID, 30000)
+			seedCurrentSmallThumbnail(t, pool, recordingID)
 		case 4, 5:
 			// These need seek_tiles only; an existing thumbnail keeps them out of the
 			// missing-poster window and the absent chapter/CM state keeps them out of reselection.
 			seedMediaAsset(t, pool, mediaDir, recordingID,
 				store.AssetKindThumbnail, nil, thumbnailRelPath(recordingID, 0), []byte("thumbnail"))
+			seedCurrentSmallThumbnail(t, pool, recordingID)
 		}
 	}
 
@@ -709,10 +724,12 @@ func TestThumbnailReconcile_ShortWindowsStayDoneWhileLongerWindowContinues(t *te
 			seedSeekTilesAsset(t, pool, mediaDir, recordingID, fmt.Sprintf("short-first/%d-tiles.jpg", index+1))
 			seedCMRanges(t, pool, recordingID, []chapters.Range{{StartMs: 0, EndMs: 60000}})
 			setThumbnailSeek(t, pool, thumbnailID, 30000)
+			seedCurrentSmallThumbnail(t, pool, recordingID)
 		default:
 			// seek_tiles のみ。
 			seedMediaAsset(t, pool, mediaDir, recordingID,
 				store.AssetKindThumbnail, nil, thumbnailRelPath(recordingID, 0), []byte("thumbnail"))
+			seedCurrentSmallThumbnail(t, pool, recordingID)
 		}
 	}
 

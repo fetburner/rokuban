@@ -1,7 +1,6 @@
 package thumbnail
 
 import (
-	"bytes"
 	"context"
 	"image"
 	"image/jpeg"
@@ -67,17 +66,21 @@ func decodeSmallThumbnail(t *testing.T, path string) image.Image {
 // TestSmallThumbnail_ResizesTo320x180WithoutUpscaling は縮小の ffmpeg 引数を、実際の ffmpeg で確かめる。
 // 出力は常に 320×180 で、入力が枠より小さい（SD の 160×90）ときは拡大せず黒で余白を埋める。
 // 拡大していれば左上の角は白（映像の色）になる。16:9 の全画面入力は角まで白のまま。
-func TestSmallThumbnail_ResizesTo320x180WithoutUpscaling(t *testing.T) {
+// TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling は、縦横比を保って 320×180 以内へ縮小し、
+// 余白を足さず、入力より大きくしないことを確かめる。出力の寸法そのものを見る（余白を足すと寸法が枠に揃う）。
+func TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling(t *testing.T) {
 	dir := t.TempDir()
 	w := &SmallThumbnailWorker{FFmpeg: ""}
 	tests := []struct {
-		name      string
-		size      string
-		wantBlack bool // 左上の角が黒（余白）であること
+		name  string
+		size  string
+		wantW int
+		wantH int
 	}{
-		{"full HD keeps the frame inside the box", "1920x1080", false},
-		{"4:3 source is pillarboxed", "1440x1080", true},
-		{"SD source is not upscaled", "160x90", true},
+		{"16:9 full HD fills the box", "1920x1080", 320, 180},
+		{"4:3 HD keeps 4:3 with no padding", "1440x1080", 240, 180},
+		{"3:2 SD keeps 3:2 with no padding", "720x480", 270, 180},
+		{"small source is not upscaled", "160x90", 160, 90},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -87,43 +90,42 @@ func TestSmallThumbnail_ResizesTo320x180WithoutUpscaling(t *testing.T) {
 				t.Fatalf("resizeSmall: %v", err)
 			}
 			img := decodeSmallThumbnail(t, out)
-			if got := img.Bounds().Size(); got.X != 320 || got.Y != 180 {
-				t.Fatalf("size = %dx%d, want 320x180", got.X, got.Y)
-			}
-			r, g, b, _ := img.At(2, 2).RGBA()
-			// JPEG の圧縮で完全な 0 にはならないので、輝度の閾値で黒を判定する。
-			dark := r>>8 < 24 && g>>8 < 24 && b>>8 < 24
-			if dark != tt.wantBlack {
-				t.Fatalf("top-left corner dark = %v, want %v (upscaled or padding missing)", dark, tt.wantBlack)
+			if got := img.Bounds().Size(); got.X != tt.wantW || got.Y != tt.wantH {
+				t.Fatalf("size = %dx%d, want %dx%d", got.X, got.Y, tt.wantW, tt.wantH)
 			}
 		})
 	}
 }
 
-// TestSmallThumbnail_ReconcileEnqueuesCandidatesWithSourceAndOriginalStore は reconcile が候補を
-// 原本の置き場のジョブへ送り、本体の rel_path と SHA-256 を引数に載せることを確かめる。
-// 原本の置き場が無い候補は投入しない（errNoActiveOriginal として失敗に数える）。
-func TestSmallThumbnail_ReconcileEnqueuesCandidatesWithSourceAndOriginalStore(t *testing.T) {
-	sum := bytes.Repeat([]byte{0xab}, 32)
+// TestSmallThumbnail_ReconcileEnqueuesEachCandidateOnItsBodyStore は reconcile が候補を、本体のコピーが
+// ある置き場（候補の Store）のジョブへ送り、本体の rel_path と世代を引数に載せることを確かめる。
+// 原本の置き場は引かない（原本が無い録画も候補なら投入する）。
+func TestSmallThumbnail_ReconcileEnqueuesEachCandidateOnItsBodyStore(t *testing.T) {
 	media := &fakeSmallCandidates{
 		candidates: []store.SmallThumbnailCandidate{
-			{RecordingID: 7, RelPath: "thumbnails/7.g2.jpg", SourceSHA256: sum},
-			{RecordingID: 8, RelPath: "thumbnails/8.jpg", SourceSHA256: sum},
+			{RecordingID: 7, RelPath: "thumbnails/7.g2.jpg", SourceGeneration: 2, Store: "primary"},
+			{RecordingID: 8, RelPath: "thumbnails/8.jpg", SourceGeneration: 0, Store: "s3-derived"},
 		},
-		originals: map[int64]string{7: "primary"}, // 8 は原本の置き場が無い
 	}
 	enq := jobqfaketest.NewRecordingEnqueuer()
 	w := &ThumbnailReconcileWorker{Enqueuer: enq, Media: media}
 
 	failed, _, _, done, listed := w.enqueueMissingSmallThumbnails(context.Background(), 100, 0, false, nil)
-	if failed != 1 || !done || !listed {
-		t.Fatalf("enqueueMissingSmallThumbnails = (failed=%d, done=%v, listed=%v), want (1, true, true)", failed, done, listed)
+	if failed != 0 || !done || !listed {
+		t.Fatalf("enqueueMissingSmallThumbnails = (failed=%d, done=%v, listed=%v), want (0, true, true)", failed, done, listed)
 	}
 	got := recordedArgs[jobs.SmallThumbnailJobArgs](t, enq.CallsOfKind("thumb_small"))
-	want := []jobs.SmallThumbnailJobArgs{{RecordingID: 7, Store: "primary", RelPath: "thumbnails/7.g2.jpg", SourceSHA256: sum}}
-	if len(got) != len(want) || got[0].RecordingID != want[0].RecordingID || got[0].Store != want[0].Store ||
-		got[0].RelPath != want[0].RelPath || !bytes.Equal(got[0].SourceSHA256, want[0].SourceSHA256) {
-		t.Fatalf("enqueued = %+v, want %+v", got, want)
+	want := []jobs.SmallThumbnailJobArgs{
+		{RecordingID: 7, Store: "primary", RelPath: "thumbnails/7.g2.jpg", SourceGeneration: 2},
+		{RecordingID: 8, Store: "s3-derived", RelPath: "thumbnails/8.jpg", SourceGeneration: 0},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("enqueued %d jobs, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("enqueued[%d] = %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }
 
@@ -131,13 +133,8 @@ func TestSmallThumbnail_ReconcileEnqueuesCandidatesWithSourceAndOriginalStore(t 
 type fakeSmallCandidates struct {
 	store.ThumbnailReconcileMedia
 	candidates []store.SmallThumbnailCandidate
-	originals  map[int64]string
 }
 
 func (f *fakeSmallCandidates) ListMissingSmallThumbnailRecordings(context.Context, store.MediaReconcilePage) ([]store.SmallThumbnailCandidate, error) {
 	return f.candidates, nil
-}
-
-func (f *fakeSmallCandidates) OriginalStores(context.Context, []int64) (map[int64]string, error) {
-	return f.originals, nil
 }

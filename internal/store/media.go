@@ -63,11 +63,9 @@ type MediaServing interface {
 	// GetSeekTilesMediaAssetForServing は配信可能なシークタイルを返す。対象が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「serving covers thumbnails and seek tiles」。
 	GetSeekTilesMediaAssetForServing(ctx context.Context, recordingID int64) (MediaAsset, error)
-	// GetSmallThumbnailMediaAssetForServing は配信可能な小さいサムネイルを返す。行が無い・読めるコピーが無いときは ErrNotFound を返す。
-	// 呼び出し側は HasSmallThumbnailMediaAsset で行の有無を見て、行が無ければ本体へ戻す。
+	// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さいサムネイルを返す。
+	// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound を返す。呼び出し側は本体へ戻す。
 	GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64) (MediaAsset, error)
-	// HasSmallThumbnailMediaAsset は小さいサムネイルの行が（コピーの状態によらず）あれば true を返す。
-	HasSmallThumbnailMediaAsset(ctx context.Context, recordingID int64) (bool, error)
 	// GetActiveOriginalMediaAsset は録画 HLS が使う active な原本を返す。対象が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「media jobs read active inputs through their contract」。
 	GetActiveOriginalMediaAsset(ctx context.Context, recordingID int64) (MediaAsset, error)
@@ -307,19 +305,21 @@ type ThumbnailReconcileMedia interface {
 	ListMissingSmallThumbnailRecordings(ctx context.Context, page MediaReconcilePage) ([]SmallThumbnailCandidate, error)
 }
 
-// SmallThumbnailCandidate は小さいサムネイルを作る入力（本体サムネイルの置き場の rel_path と SHA-256）を表す。
+// SmallThumbnailCandidate は小さいサムネイルを作る入力を表す。
+// RelPath と Store は本体サムネイルのコピーの場所、SourceGeneration はその本体の現行の世代である。
+// Store はジョブの投入先と入力の読み取り先を兼ねる（本体のコピーがある置き場）。
 type SmallThumbnailCandidate struct {
-	RecordingID  int64
-	RelPath      string
-	SourceSHA256 []byte
+	RecordingID      int64
+	RelPath          string
+	SourceGeneration int64
+	Store            string
 }
 
-// SmallThumbnailMedia は small thumbnail worker が原本と世代を読み、同じコマの有無を確かめる契約である。
+// SmallThumbnailMedia は small thumbnail worker が本体の世代を読み、同じコマの有無を確かめる契約である。
 type SmallThumbnailMedia interface {
-	ActiveOriginalMediaAssetReader
 	DerivedMediaAssetGenerationReader
-	// HasActiveSmallThumbnailForSource は、同じ本体（sourceSHA256）から作った active な小さいサムネイルがあれば true を返す。
-	HasActiveSmallThumbnailForSource(ctx context.Context, recordingID int64, sourceSHA256 []byte) (bool, error)
+	// HasActiveSmallThumbnailForSource は、同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
+	HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error)
 }
 
 // SeekTilesMedia は seek tiles worker が原本と世代を読む契約である。
