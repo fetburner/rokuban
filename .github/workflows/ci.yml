@@ -641,16 +641,6 @@ jobs:
       actions: write
       contents: read
     steps:
-      - uses: actions/checkout@v7
-        if: always()
-      # This main-only job runs after all four Go cache writers and prunes only rokuban-go-cache-* entries.
-      # Its actions:write permission is absent from all PR and fork jobs.
-      - name: Prune old Go build caches
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/prune_go_caches.py
       - uses: actions/download-artifact@v8
         if: needs.test-shard.result == 'success'
         with:
@@ -662,6 +652,16 @@ jobs:
         with:
           path: timings
           key: go-test-timings-${{ github.run_id }}
+      - uses: actions/checkout@v7
+        if: always()
+      # This main-only job runs after all four Go cache writers and prunes only rokuban-go-cache-* entries.
+      # Its actions:write permission is absent from all PR and fork jobs.
+      - name: Prune old Go build caches
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/prune_go_caches.py
 
   # 必須チェック名 test を保つ集約ジョブ。判定は alls-green（冒頭の役割分担に従う）。
   test:
