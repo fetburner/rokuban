@@ -3,6 +3,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  lazy,
   useMemo,
   useRef,
   useState,
@@ -12,12 +13,12 @@ import {
 
 import type { ChapterSpan, EncodedAsset, KeepRange, RecordingChapterReview, RecordingChaptersSource, RecordingMedia } from '@/api/generated'
 import {
-  RecordingChapterEditor,
   type ChapterBoundaryNavigation,
   type ChapterDetectionRetry,
   type ChapterEditorCommands,
   type ChapterEditorStatus,
 } from '@/components/recording-chapter-editor'
+import { LazyModuleBoundary } from '@/components/lazy-module-boundary'
 import { RecordingPlaybackControls } from '@/components/recording-playback-controls'
 import { Button } from '@/components/ui/button'
 import {
@@ -47,6 +48,12 @@ import { programTitle } from '@/lib/program-labels'
 import { useDisplayedFrameSeconds } from '@/lib/use-displayed-frame'
 import { usePlayerFrame } from '@/lib/use-player-frame'
 import { cn } from '@/lib/utils'
+import { importLazyModule } from '@/lib/lazy-module'
+
+const LazyRecordingChapterEditor = lazy(async () => {
+  const module = await importLazyModule(() => import('@/components/recording-chapter-editor'))()
+  return { default: module.RecordingChapterEditor }
+})
 
 /** 終端カードが次のエピソードへ自動で移るまでの秒数。「取り消す」で止められる。 */
 const AUTO_ADVANCE_SECONDS = 3
@@ -765,32 +772,37 @@ export function RecordingPlayer({
           {playbackControls}
         </div>
         {editorOpen && (
-          <RecordingChapterEditor
-            key={recordingId}
-            spans={chapters ?? []}
-            version={chapterVersion}
-            chapterReview={chapterReview}
-            chapterRetry={chapterRetry}
-            detectionPending={false}
-            source={chapterSource}
-            seekTilesUrl={media.seekTilesUrl}
-            currentSeconds={currentSeconds}
-            getCurrentSeconds={() => videoRef.current?.currentTime ?? currentSeconds}
-            getDisplayedFrameSeconds={getDisplayedFrameSeconds}
-            isPlaying={frame.mediaPlaying}
-            durationSeconds={durationSeconds}
-            tilesAvailable={tilesAvailableFor === recordingId}
-            jumpTo={jumpTo}
-            onBoundaryAction={chapterPlayback.selectBoundary}
-            onSelectedBoundaryChange={setEditorSelected}
-            onBoundaryNavigationChange={setEditorBoundaryNavigation}
-            onDraftChange={setEditorDraftSpans}
-            onSave={onSaveChapters}
-            onReset={async () => await onResetChapters()}
-            pending={chapterSavePending}
-            commandsRef={resolvedChapterEditorCommandsRef}
-            onStatusChange={chapterEditorStatusChange}
-          />
+          <LazyModuleBoundary
+            loading={<div role="status" aria-label="チャプター編集を読み込み中" className="min-w-0 md:col-start-2 md:row-span-2" />}
+            failureMessage="チャプター編集を読み込めませんでした"
+          >
+            <LazyRecordingChapterEditor
+              key={recordingId}
+              spans={chapters ?? []}
+              version={chapterVersion}
+              chapterReview={chapterReview}
+              chapterRetry={chapterRetry}
+              detectionPending={false}
+              source={chapterSource}
+              seekTilesUrl={media.seekTilesUrl}
+              currentSeconds={currentSeconds}
+              getCurrentSeconds={() => videoRef.current?.currentTime ?? currentSeconds}
+              getDisplayedFrameSeconds={getDisplayedFrameSeconds}
+              isPlaying={frame.mediaPlaying}
+              durationSeconds={durationSeconds}
+              tilesAvailable={tilesAvailableFor === recordingId}
+              jumpTo={jumpTo}
+              onBoundaryAction={chapterPlayback.selectBoundary}
+              onSelectedBoundaryChange={setEditorSelected}
+              onBoundaryNavigationChange={setEditorBoundaryNavigation}
+              onDraftChange={setEditorDraftSpans}
+              onSave={onSaveChapters}
+              onReset={async () => await onResetChapters()}
+              pending={chapterSavePending}
+              commandsRef={resolvedChapterEditorCommandsRef}
+              onStatusChange={chapterEditorStatusChange}
+            />
+          </LazyModuleBoundary>
         )}
       </div>
       {playingCut && selectedAsset?.cutStale === true && (

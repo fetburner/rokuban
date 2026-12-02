@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Recording, Reservation } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
 import { ToastProvider } from '@/components/toaster'
-import { SearchPage } from '@/pages/search'
 import { routeTree } from '@/routes'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -138,13 +137,6 @@ describe('routeTree', () => {
     })
     await router.load()
     expect(router.state.location.pathname).toBe('/series')
-  })
-
-  it('検索は番組表とは別のルートに置く', () => {
-    // 番組表（/）は EPG を時間軸で眺める画面、検索は ruler と同じ条件
-    // コンパイラを叩く「ルールの条件を試す」画面なので関心事が違う
-    const search = children.find((route) => route.options.path === '/search')
-    expect(search?.options.component).toBe(SearchPage)
   })
 
   it('/search?ruleId=abc は useSearch の戻り値に文字列を残さない', async () => {

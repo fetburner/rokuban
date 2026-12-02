@@ -23,6 +23,15 @@
 
 動画再生は、VOD（MP4 progressive）にネイティブの `<video>` を使い、ライブに hls.js を使う。hls.js はライブ視聴画面でだけ動的 import し、バンドルは別チャンクに分ける。フォントはどちらも `@fontsource-variable/*` で自前配布する。orval は OpenAPI から型付きクライアントと TanStack Query のフックを生成する。
 
+ルートは URL と検索値の検証を先に行い、画面の実装は遷移時に読み込む。依存ライブラリを分割するだけでは画面コードが初期 bundle に残るため、未訪問画面も初回に配信される。
+
+<details><summary>根拠</summary>
+
+- ルートの遅延読み込みと実ブラウザの配信確認: `web/src/routes.tsx`、`web/e2e/lazy-routes.mjs`「初期要求から未訪問画面を除く」
+- チャンク失敗後の再読み込み: `web/e2e/lazy-routes.mjs`「ルートの chunk 失敗後に再読み込みする」
+
+</details>
+
 ## TypeScript の型検査
 
 コンパイル時の型検査は実行時入力の検証と併用する。

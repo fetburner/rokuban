@@ -50,8 +50,10 @@ export function RecordingDetailPage() {
     dirty: false,
     stale: false,
   })
+  const [chapterEditorReady, setChapterEditorReady] = useState(false)
   const chapterEditorCommandsRef = useRef<ChapterEditorCommands | null>(null)
   const onChapterEditorStatusChange = useCallback((status: ChapterEditorStatus) => {
+    setChapterEditorReady(true)
     setChapterEditorStatus((previous) =>
       previous.source === status.source && previous.dirty === status.dirty && previous.stale === status.stale
         ? previous
@@ -72,6 +74,7 @@ export function RecordingDetailPage() {
   const leaveChapterEditMode = () => {
     setEditingId(null)
     setConfirmChapterExit(false)
+    setChapterEditorReady(false)
     resetChapterEditStatus()
   }
   const requestChapterExit = () => {
@@ -88,7 +91,8 @@ export function RecordingDetailPage() {
   const confirmAutoChapters =
     chapterEditorStatus.source === 'auto' && !chapterEditorStatus.dirty && !chapterEditorStatus.stale
   const chapterSaveDisabled =
-    chapterEditorStatus.stale || (!chapterEditorStatus.dirty && chapterEditorStatus.source !== 'auto')
+    !chapterEditorReady || chapterEditorStatus.stale ||
+    (!chapterEditorStatus.dirty && chapterEditorStatus.source !== 'auto')
   const resetAndExitChapterEdit = async () => {
     if (await chapterEditorCommandsRef.current?.reset()) leaveChapterEditMode()
   }
@@ -170,7 +174,7 @@ export function RecordingDetailPage() {
               type="button"
               variant="ghost"
               className="hidden md:inline-flex"
-              disabled={chapterEditorStatus.source === 'auto'}
+              disabled={!chapterEditorReady || chapterEditorStatus.source === 'auto'}
               onClick={() => void resetAndExitChapterEdit()}
             >
               自動に戻す
@@ -234,6 +238,7 @@ export function RecordingDetailPage() {
             }}
             onEnterChapterEditing={retryCMDetection.pending ? undefined : () => {
               setConfirmChapterExit(false)
+              setChapterEditorReady(false)
               setEditingId(idNum)
             }}
             chapterEditorCommandsRef={chapterEditorCommandsRef}
