@@ -1006,11 +1006,10 @@ func (s *Media) GetSmallThumbnailMediaAssetForServing(ctx context.Context, recor
 }
 
 // HasSmallThumbnailMediaAsset は小さいサムネイルの行があれば true を返す（コピーの状態は見ない）。
-// HasActiveSmallThumbnailForSource は同じ本体（sourceSHA256）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error) {
+// HasActiveSmallThumbnailForSource は store の置き場に同じ本体（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
+func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, store string) (bool, error) {
 	has, err := sqlcgen.New(s.pool).HasActiveSmallThumbnailForSource(ctx, sqlcgen.HasActiveSmallThumbnailForSourceParams{
-		RecordingID: recordingID, SourceGeneration: sourceGeneration,
-		StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
+		RecordingID: recordingID, SourceGeneration: sourceGeneration, StoreName: store,
 	})
 	if err != nil {
 		return false, fmt.Errorf("checking active small thumbnail for recording %d: %w", recordingID, err)
@@ -1022,6 +1021,7 @@ func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingI
 func (s *Media) ListMissingSmallThumbnailRecordings(ctx context.Context, page store.MediaReconcilePage) ([]store.SmallThumbnailCandidate, error) {
 	rows, err := sqlcgen.New(s.pool).ListMissingSmallThumbnailRecordings(ctx, sqlcgen.ListMissingSmallThumbnailRecordingsParams{
 		StagingStores:    s.derivedStagingStores(),
+		FsStores:         s.policy.FSStores(),
 		AfterRecordingID: page.AfterRecordingID,
 		RecordingID:      page.RecordingID,
 		RowLimit:         page.RowLimit,
@@ -1033,7 +1033,8 @@ func (s *Media) ListMissingSmallThumbnailRecordings(ctx context.Context, page st
 	out := make([]store.SmallThumbnailCandidate, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, store.SmallThumbnailCandidate{
-			RecordingID: row.RecordingID, RelPath: row.RelPath, SourceGeneration: row.SourceGeneration, Store: row.Store,
+			RecordingID: row.RecordingID, RelPath: row.RelPath, SourceGeneration: row.SourceGeneration,
+			InputStore: row.InputStore, Store: row.Store,
 		})
 	}
 	return out, nil

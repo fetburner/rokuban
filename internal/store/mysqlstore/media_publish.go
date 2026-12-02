@@ -1010,7 +1010,7 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 			// 本体が無い、または作り直されて入力と違う世代（別のコマ）。
 			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
 		}
-		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceGeneration)
+		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceGeneration, s.storeName)
 		if err != nil {
 			return err
 		}
@@ -1065,22 +1065,10 @@ LIMIT 1`, args...).Scan(&generation)
 	return generation, true, nil
 }
 
-// hasActiveSmallThumbnailForSourceTx は同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID, sourceGeneration int64) (bool, error) {
-	storeCond, storeArgs := s.derivedStoreCondition("copy.store")
-	args := append([]any{recordingID, sourceGeneration}, storeArgs...)
+// hasActiveSmallThumbnailForSourceTx は store の置き場に同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
+func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID, sourceGeneration int64, store string) (bool, error) {
 	var found int
-	err := tx.QueryRowContext(ctx, `
-SELECT EXISTS (
-    SELECT 1 FROM media_assets asset
-    JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = asset.id
-    WHERE asset.recording_id = ? AND asset.kind = 'thumb_sm' AND src.source_generation = ?
-      AND EXISTS (
-          SELECT 1 FROM media_asset_copies copy
-          WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
-            AND `+storeCond+`
-      )
-)`, args...).Scan(&found)
+	err := tx.QueryRowContext(ctx, hasActiveSmallThumbnailForSourceSQL, recordingID, sourceGeneration, store).Scan(&found)
 	if err != nil {
 		return false, fmt.Errorf("checking active small thumbnail: %w", err)
 	}

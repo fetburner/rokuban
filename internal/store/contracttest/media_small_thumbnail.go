@@ -22,6 +22,19 @@ func RunSmallThumbnail(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("trashed recordings have no small thumbnail candidate or publication", func(t *testing.T) { runSmallThumbnailTrashedCandidate(t, newFixture) })
 	t.Run("small thumbnail serving is not found when trashed", func(t *testing.T) { runSmallThumbnailTrashedServing(t, newFixture) })
 	t.Run("small thumbnail serving is not found without a row or a readable copy", func(t *testing.T) { runSmallThumbnailServingRows(t, newFixture) })
+	t.Run("small thumbnail candidate on an FS body copy targets that store", func(t *testing.T) { runSmallThumbnailRoutingFSBody(t, newFixture) })
+	t.Run("small thumbnail candidate with an S3 body copy targets the FS original store and reads the body from S3", func(t *testing.T) {
+		runSmallThumbnailRoutingS3Body(t, newFixture)
+	})
+	t.Run("small thumbnail candidate with no FS copy of the body or the original is not listed", func(t *testing.T) {
+		runSmallThumbnailRoutingNoFSCopy(t, newFixture)
+	})
+}
+
+// smallThumbRoutingPolicy は小さいサムネイルの投入先の検査に使う方針である。FS の置き場は osaka だけで、
+// 派生の置き場は S3 の remote である。tokyo は FS でも派生でもない置き場として、無関係のコピーを置く。
+func smallThumbRoutingPolicy() store.StoragePolicy {
+	return store.NewStoragePolicy(nil, []string{"osaka"}, "remote")
 }
 
 // smallThumbSHA は検査用の 32 バイトの sha256 を返す。値は検査ごとに固定の繰り返しバイトである。
@@ -56,7 +69,19 @@ func publishSmallThumb(f MediaFixture, id int64, relPath string, sha []byte, sou
 // smallThumbCandidate は録画 id が小さいサムネイルの候補に出ていればその行を返す。
 func smallThumbCandidate(t *testing.T, f MediaFixture, id int64) (store.SmallThumbnailCandidate, bool) {
 	t.Helper()
-	rows, err := f.Reconcile.ListMissingSmallThumbnailRecordings(context.Background(), store.MediaReconcilePage{AfterRecordingID: id - 1, RowLimit: 100})
+	return smallThumbCandidateIn(t, f.ReconcileInStores(smallThumbFixturePolicy()), id)
+}
+
+// smallThumbFixturePolicy は、両方の fixture が tokyo に束縛されていることに合わせた方針である。
+// tokyo は FS の置き場で、派生の置き場も tokyo なので、候補は tokyo のコピーを投入先と入力にする。
+func smallThumbFixturePolicy() store.StoragePolicy {
+	return store.NewStoragePolicy(nil, []string{"tokyo"}, "")
+}
+
+// smallThumbCandidateIn は reconcile の読み手で録画 id の候補を引く。
+func smallThumbCandidateIn(t *testing.T, reconcile store.MediaReconcile, id int64) (store.SmallThumbnailCandidate, bool) {
+	t.Helper()
+	rows, err := reconcile.ListMissingSmallThumbnailRecordings(context.Background(), store.MediaReconcilePage{AfterRecordingID: id - 1, RowLimit: 100})
 	if err != nil {
 		t.Fatalf("ListMissingSmallThumbnailRecordings: %v", err)
 	}
@@ -238,5 +263,52 @@ func runSmallThumbnailServingRows(t *testing.T, newFixture NewMediaFixture) {
 	f.SetCopyState(t, f.CopyID(t, asset.ID), "deleting")
 	if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("serving with no readable copy error = %v, want ErrNotFound", err)
+	}
+}
+
+// runSmallThumbnailRoutingFSBody は、本体のコピーが FS の置き場にあれば、その置き場を投入先と入力にすることを確かめる。
+func runSmallThumbnailRoutingFSBody(t *testing.T, newFixture NewMediaFixture) {
+	f := newFixture(t)
+	id := f.NewRecording(t)
+	bodyPath := fmt.Sprintf("thumbnails/%d.jpg", id)
+	body := f.NewAsset(t, id, "thumbnail", nil, bodyPath, "active")
+	f.AddCopy(t, body, "osaka", bodyPath)
+
+	cand, ok := smallThumbCandidateIn(t, f.ReconcileInStores(smallThumbRoutingPolicy()), id)
+	if !ok || cand.Store != "osaka" || cand.InputStore != "osaka" || cand.RelPath != bodyPath || cand.SourceGeneration != 0 {
+		t.Fatalf("candidate = %+v (found %v), want store and input osaka with body %q at generation 0", cand, ok, bodyPath)
+	}
+}
+
+// runSmallThumbnailRoutingS3Body は、本体が S3 の派生の置き場だけにあり原本が FS にあるとき、
+// 投入先は原本の FS の置き場、入力は本体の S3 の置き場になることを確かめる。
+func runSmallThumbnailRoutingS3Body(t *testing.T, newFixture NewMediaFixture) {
+	f := newFixture(t)
+	id := f.NewRecording(t)
+	originalPath := fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id)
+	original := f.NewAsset(t, id, "original", nil, originalPath, "active")
+	f.AddCopy(t, original, "osaka", originalPath)
+	bodyPath := fmt.Sprintf("thumbnails/%d.jpg", id)
+	body := f.NewAsset(t, id, "thumbnail", nil, bodyPath, "active")
+	f.AddCopy(t, body, "remote", bodyPath)
+
+	cand, ok := smallThumbCandidateIn(t, f.ReconcileInStores(smallThumbRoutingPolicy()), id)
+	if !ok || cand.Store != "osaka" || cand.InputStore != "remote" || cand.RelPath != bodyPath {
+		t.Fatalf("candidate = %+v (found %v), want store osaka, input remote and body %q", cand, ok, bodyPath)
+	}
+}
+
+// runSmallThumbnailRoutingNoFSCopy は、本体も原本も FS の置き場に無ければ候補にしないことを確かめる。
+// 候補にしないことは、ListMissing がエラーにならず、この録画だけ行が出ないことで表す（失敗として数えない）。
+func runSmallThumbnailRoutingNoFSCopy(t *testing.T, newFixture NewMediaFixture) {
+	f := newFixture(t)
+	id := f.NewRecording(t)
+	f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
+	bodyPath := fmt.Sprintf("thumbnails/%d.jpg", id)
+	body := f.NewAsset(t, id, "thumbnail", nil, bodyPath, "active")
+	f.AddCopy(t, body, "remote", bodyPath)
+
+	if cand, ok := smallThumbCandidateIn(t, f.ReconcileInStores(smallThumbRoutingPolicy()), id); ok {
+		t.Fatalf("candidate = %+v, want none when neither the body nor the original is on an FS store", cand)
 	}
 }

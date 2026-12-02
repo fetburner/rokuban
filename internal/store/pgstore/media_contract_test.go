@@ -243,6 +243,9 @@ WHERE media_asset_id = $2`, state, id); err != nil {
 		t.Helper()
 		return testMedia(newFirstSelectPool(t, pool, interleave), "tokyo", "")
 	}
+	fixture.ReconcileInStores = func(policy store.StoragePolicy) store.MediaReconcile {
+		return NewMediaInStore(pool, "tokyo", policy)
+	}
 	return fixture
 }
 

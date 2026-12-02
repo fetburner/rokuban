@@ -23,15 +23,16 @@ import (
 
 // 一覧・カード用の小さいサムネイルの形（固定。設定キーは設けない）:
 //
-//	最大 320×180 の JPEG（縦横比を保ち、枠の外へ余白を足さない）/ JPEG の品質 -q:v 4
+//	最大 672×378 の JPEG（縦横比を保ち、枠の外へ余白を足さない）/ JPEG の品質 -q:v 4
 //
-// 320 は一覧の行（約 85px 幅）を DPR 2 で賄い、カード（約 173px 幅）は DPR 2 未満で
-// 賄う。値の根拠は docs/storage/contract.md のサムネイルの節。
+// 672 は、表示幅の最大（1280 幅の録画カードで約 326px）を DPR 2 で拡大せずに賄う最小の 16:9 の幅である。
+// 一覧の行（約 85px）と系列ハブ（192px）は、この幅で DPR 2 を十分に賄う。値の根拠は
+// docs/storage/contract.md のサムネイルの節。
 const smallThumbnailQuality = "4"
 
-// smallThumbnailFilter は入力を 320×180 以内へ縮小する。入力が枠より小さいときは拡大しない。
-// 縦横比は保つので、出力は 16:9 なら 320×180、4:3 なら 240×180 になる（余白は足さない）。
-const smallThumbnailFilter = "scale='min(320,iw)':'min(180,ih)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1"
+// smallThumbnailFilter は入力を 672×378 以内へ縮小する。入力が枠より小さいときは拡大しない。
+// 縦横比は保つので、出力は 16:9 なら 672×378、4:3 なら 504×378 になる（余白は足さない）。
+const smallThumbnailFilter = "scale='min(672,iw)':'min(378,ih)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1"
 
 // SmallThumbnailWorker は派生の置き場にある本体サムネイルを縮小して、thumb_sm として公開する。
 //
@@ -67,7 +68,7 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 		return fmt.Errorf("derived publish target is required")
 	}
 
-	has, err := w.Media.HasActiveSmallThumbnailForSource(ctx, recordingID, args.SourceGeneration)
+	has, err := w.Media.HasActiveSmallThumbnailForSource(ctx, recordingID, args.SourceGeneration, args.Store)
 	if err != nil {
 		return fmt.Errorf("checking existing small thumbnail: %w", err)
 	}
@@ -94,7 +95,7 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 	}
 	defer func() { _ = os.RemoveAll(scratchDir) }()
 
-	inputPath, err := w.fetchSource(ctx, args.Store, args.RelPath, scratchDir)
+	inputPath, err := w.fetchSource(ctx, args.InputStore, args.RelPath, scratchDir)
 	if err != nil {
 		return fmt.Errorf("reading source thumbnail: %w", err)
 	}

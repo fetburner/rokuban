@@ -471,12 +471,9 @@ WHERE a.recording_id = ?
   AND r.deleted_at IS NULL`, s.readableCall(readable, preferred, recordingID, "thumb_sm")...)
 }
 
-// HasActiveSmallThumbnailForSource は同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error) {
-	storeCond, storeArgs := s.derivedStoreCondition("copy.store")
-	args := append([]any{recordingID, sourceGeneration}, storeArgs...)
-	var found int
-	err := s.db.QueryRowContext(ctx, `
+// hasActiveSmallThumbnailForSourceSQL は store の置き場に、同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあるかを返す。
+// HasActiveSmallThumbnailForSource と公開の tx の検査が同じ文を使う。引数は recording_id, source_generation, store。
+const hasActiveSmallThumbnailForSourceSQL = `
 SELECT EXISTS (
     SELECT 1 FROM media_assets asset
     JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = asset.id
@@ -484,45 +481,81 @@ SELECT EXISTS (
       AND EXISTS (
           SELECT 1 FROM media_asset_copies copy
           WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
-            AND `+storeCond+`
+            AND copy.store = ?
       )
-)`, args...).Scan(&found)
+)`
+
+// HasActiveSmallThumbnailForSource は store の置き場に同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
+func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, store string) (bool, error) {
+	var found int
+	err := s.db.QueryRowContext(ctx, hasActiveSmallThumbnailForSourceSQL, recordingID, sourceGeneration, store).Scan(&found)
 	if err != nil {
 		return false, fmt.Errorf("checking active small thumbnail for recording %d: %w", recordingID, err)
 	}
 	return found == 1, nil
 }
 
-// ListMissingSmallThumbnailRecordings は、読める本体サムネイルと同じ世代の小さいサムネイルが無い録画を返す。
-// 候補の SourceGeneration は本体の現行の世代、Store は本体のコピーがある置き場。
+// ListMissingSmallThumbnailRecordings は同じコマの小さいサムネイルが無い録画をページ単位で返す。
+// 選び方は pgstore の SQL（ListMissingSmallThumbnailRecordings）と同じである。本体のコピーは FS の置き場を優先して
+// 1 件選び、投入先（Store）は本体のコピーが FS ならそれ、そうでなければ原本のコピーがある FS の置き場である。
+// FS の置き場が無い構成では候補を返さない。
 func (s *Media) ListMissingSmallThumbnailRecordings(ctx context.Context, page store.MediaReconcilePage) ([]store.SmallThumbnailCandidate, error) {
-	derivedCond, derivedArgs := s.derivedStoreCondition("c.store")
-	smallCond, smallArgs := s.derivedStoreCondition("sc.store")
-	args := []any{page.AfterRecordingID, nullableRecordingID(page.RecordingID), nullableRecordingID(page.RecordingID)}
-	args = append(args, derivedArgs...)
-	args = append(args, smallArgs...)
-	args = append(args, page.RowLimit)
+	fsStores := s.policy.FSStores()
+	if len(fsStores) == 0 {
+		return nil, nil
+	}
+	bodyCond, bodyArgs := s.derivedStoreCondition("c.store")
+	preferCond, preferArgs := s.derivedStoreCondition("bc.store")
+	fsSelf, fsSelfArgs := inSQL("c.store", fsStores)
+	fsOriginal, fsOriginalArgs := inSQL("oc.store", fsStores)
+	fsPrefer, fsPreferArgs := inSQL("bc.store", fsStores)
+	args := make([]any, 0, 12)
+	args = append(args, fsSelfArgs...)
+	args = append(args, fsOriginalArgs...)
+	args = append(args, bodyArgs...)
+	args = append(args, preferArgs...)
+	args = append(args, fsPreferArgs...)
+	args = append(args, page.AfterRecordingID, nullableRecordingID(page.RecordingID), nullableRecordingID(page.RecordingID), page.RowLimit)
 	rows, err := s.db.QueryContext(ctx, `
-SELECT t.recording_id, c.rel_path, t.derived_generation, c.store
-FROM media_assets t
-JOIN recordings r ON r.id = t.recording_id
-JOIN media_asset_copies c ON c.media_asset_id = t.id AND c.state = 'active' AND c.generation = t.derived_generation
-WHERE t.recording_id > ?
-  AND (? IS NULL OR t.recording_id = ?)
-  AND t.kind = 'thumbnail'
-  AND r.deleted_at IS NULL
-  AND `+derivedCond+`
+SELECT x.recording_id, x.rel_path, x.gen, x.input_store, x.target
+FROM (
+    SELECT t.recording_id, c.rel_path, t.derived_generation AS gen, c.store AS input_store,
+           CASE WHEN `+fsSelf+` THEN c.store ELSE (
+               SELECT oc.store
+               FROM media_assets o
+               JOIN media_asset_copies oc ON oc.media_asset_id = o.id AND oc.state = 'active' AND oc.generation = o.derived_generation
+               WHERE o.recording_id = t.recording_id AND o.kind = 'original' AND `+fsOriginal+`
+               ORDER BY oc.store
+               LIMIT 1
+           ) END AS target
+    FROM media_assets t
+    JOIN recordings r ON r.id = t.recording_id
+    JOIN media_asset_copies c ON c.media_asset_id = t.id AND c.state = 'active' AND c.generation = t.derived_generation
+         AND `+bodyCond+`
+         AND c.store = (
+             SELECT bc.store FROM media_asset_copies bc
+             WHERE bc.media_asset_id = t.id AND bc.state = 'active' AND bc.generation = t.derived_generation
+               AND `+preferCond+`
+             ORDER BY (`+fsPrefer+`) DESC, bc.store
+             LIMIT 1
+         )
+    WHERE t.recording_id > ?
+      AND (? IS NULL OR t.recording_id = ?)
+      AND t.kind = 'thumbnail'
+      AND r.deleted_at IS NULL
+) x
+WHERE x.target IS NOT NULL
   AND NOT EXISTS (
       SELECT 1 FROM media_assets s
       JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
-      WHERE s.recording_id = t.recording_id AND s.kind = 'thumb_sm' AND src.source_generation = t.derived_generation
+      WHERE s.recording_id = x.recording_id AND s.kind = 'thumb_sm' AND src.source_generation = x.gen
         AND EXISTS (
             SELECT 1 FROM media_asset_copies sc
             WHERE sc.media_asset_id = s.id AND sc.state = 'active' AND sc.generation = s.derived_generation
-              AND `+smallCond+`
+              AND sc.store = x.target
         )
   )
-ORDER BY t.recording_id
+ORDER BY x.recording_id
 LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing missing small thumbnail recordings: %w", err)
@@ -531,7 +564,7 @@ LIMIT ?`, args...)
 	var out []store.SmallThumbnailCandidate
 	for rows.Next() {
 		var c store.SmallThumbnailCandidate
-		if err := rows.Scan(&c.RecordingID, &c.RelPath, &c.SourceGeneration, &c.Store); err != nil {
+		if err := rows.Scan(&c.RecordingID, &c.RelPath, &c.SourceGeneration, &c.InputStore, &c.Store); err != nil {
 			return nil, fmt.Errorf("scanning missing small thumbnail recording: %w", err)
 		}
 		out = append(out, c)

@@ -20,6 +20,14 @@ import {
 
 const URL_BASE = process.env.E2E_URL ?? 'http://localhost:40773'
 const DPR = 2
+/** 小さい版の画素幅。カードの表示幅の最大（1280 幅で約 326px）を DPR 2 で拡大せずに賄う幅。 */
+const SMALL_WIDTH = 672
+/** 判定する表示枠。390 は phone、1280 と 1440 は DPR 2 のデスクトップ。 */
+const VIEWPORTS = [
+  { name: '390', width: 390, height: 844 },
+  { name: '1280', width: 1280, height: 800 },
+  { name: '1440', width: 1440, height: 900 },
+]
 const EAGER_ROWS = 6
 const TRASH_ID = 100
 const ng = []
@@ -51,7 +59,7 @@ function makeRecording(id, { trash = false } = {}) {
 const rows = Array.from({ length: 12 }, (_, i) => makeRecording(i + 1))
 const trashRows = [makeRecording(TRASH_ID, { trash: true })]
 
-/** thumbnailSvg は幅だけ決まる合成画像。小さい版 320px・本体 1920px の寸法を再現する。 */
+/** thumbnailSvg は幅だけ決まる合成画像。小さい版 672px（672×378）・本体 1920px の寸法を再現する。 */
 function thumbnailSvg(width) {
   const height = (width * 9) / 16
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#4a6c8a"/></svg>`
@@ -68,7 +76,7 @@ async function apiHandler({ path, url, json, route }) {
   if (thumb) {
     thumbRequests.push({ id: Number(thumb[1]), query: url.search })
     const small = url.searchParams.get('size') === 'small'
-    return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: thumbnailSvg(small ? 320 : 1920) })
+    return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: thumbnailSvg(small ? SMALL_WIDTH : 1920) })
   }
   if (path === '/api/recordings') return json(url.searchParams.get('trash') === 'true' ? trashRows : rows)
   return json([])
@@ -89,10 +97,10 @@ await verifyBundleMatchesOrExit(URL_BASE, ng)
 
 const browser = await launchBrowser()
 
-/** open は 390px・DPR 2 で録画一覧を開き、目印の行が出るまで待つ。 */
-async function open(query = '', title = 'サムネイル判定 1') {
+/** open は指定の表示枠（既定 390px）・DPR 2 で録画一覧を開き、目印の行が出るまで待つ。 */
+async function open(query = '', title = 'サムネイル判定 1', viewport = VIEWPORTS[0]) {
   const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
+    viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: DPR,
     locale: 'ja-JP',
     timezoneId: 'Asia/Tokyo',
@@ -157,23 +165,25 @@ function checkImages(label, images) {
   const visible = images.filter((i) => i.inView && i.complete)
   if (visible.length === 0) ng.push(`${label}: 画面内に読み込み済みの画像が無い`)
   for (const i of visible) {
-    const ratio = i.natural / (i.width * DPR)
-    log(`    ${label}: 表示 ${i.width.toFixed(0)}px / 画素 ${i.natural}px / 比 ${ratio.toFixed(2)}`)
-    if (!(ratio >= 0.5)) ng.push(`${label}: 画素比 ${ratio.toFixed(2)} < 0.5（表示 ${i.width.toFixed(0)}px・画素 ${i.natural}px）`)
+    log(`    ${label}: 表示 ${i.width.toFixed(0)}px / 画素 ${i.natural}px（DPR ${DPR} の必要 ${(i.width * DPR).toFixed(0)}px）`)
+    // 拡大しない: 画素幅は表示幅の DPR 倍以上であること。
+    if (!(i.natural >= i.width * DPR)) {
+      ng.push(`${label}: 画素幅 ${i.natural} < 表示幅 ${i.width.toFixed(0)}px × DPR ${DPR}（拡大になる）`)
+    }
   }
   log(`  ${label}: 画像 ${images.length} 件・eager ${images.filter((i) => i.loading === 'eager').length} 件・fetchpriority=high ${high} 件・画面内 ${visible.length} 件`)
 }
 
-log('\n=== ① 一覧（リスト表示）: 要求 URL・loading・画素比 ===')
-{
-  const { context, page } = await open()
+for (const viewport of VIEWPORTS) {
+  log(`\n=== ① 一覧（リスト表示）: 要求 URL・loading・画素幅（${viewport.name}px）===`)
+  const { context, page } = await open('', 'サムネイル判定 1', viewport)
   await settle(page)
   const requested = thumbRequests.filter((r) => r.id !== TRASH_ID)
   log(`  サムネイル要求 ${requested.length} 件: ${[...new Set(requested.map((r) => r.query || '(無し)'))].join(', ')}`)
-  if (requested.length === 0) ng.push('① 一覧でサムネイルを要求していない')
+  if (requested.length === 0) ng.push(`① 一覧（${viewport.name}）でサムネイルを要求していない`)
   const notSmall = requested.filter((r) => r.query !== '?size=small')
-  if (notSmall.length > 0) ng.push(`① 一覧の要求のうち小さい版（?size=small）でないもの ${notSmall.length} 件`)
-  checkImages('① 一覧', await measure(page))
+  if (notSmall.length > 0) ng.push(`① 一覧（${viewport.name}）の要求のうち小さい版（?size=small）でないもの ${notSmall.length} 件`)
+  checkImages(`① 一覧 ${viewport.name}`, await measure(page))
   await context.close()
 }
 
@@ -189,16 +199,16 @@ log('\n=== ② ごみ箱: 要求を出さない（プレースホルダー固定
   await context.close()
 }
 
-log('\n=== ③ カード表示: 要求 URL・loading・画素比（表示幅が大きい形） ===')
-{
-  const { context, page } = await open()
+for (const viewport of VIEWPORTS) {
+  log(`\n=== ③ カード表示: 要求 URL・loading・画素幅（${viewport.name}px）（表示幅が大きい形） ===`)
+  const { context, page } = await open('', 'サムネイル判定 1', viewport)
   await page.getByRole('button', { name: 'カード表示', exact: true }).click()
   await page.getByTestId('recording-card').first().waitFor({ timeout: 15000 })
   await settle(page)
   const requested = thumbRequests.filter((r) => r.id !== TRASH_ID)
   const notSmall = requested.filter((r) => r.query !== '?size=small')
-  if (notSmall.length > 0) ng.push(`③ カードの要求のうち小さい版でないもの ${notSmall.length} 件`)
-  checkImages('③ カード', await measure(page))
+  if (notSmall.length > 0) ng.push(`③ カード（${viewport.name}）の要求のうち小さい版でないもの ${notSmall.length} 件`)
+  checkImages(`③ カード ${viewport.name}`, await measure(page))
   await context.close()
 }
 

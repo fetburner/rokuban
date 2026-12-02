@@ -289,8 +289,9 @@ func (w *ThumbnailReconcileWorker) enqueueMissingSeekTiles(
 }
 
 // enqueueMissingSmallThumbnails は、本体と同じ世代の小さいサムネイルの desired−observed ギャップを埋める。
-// 窓の形と戻り値は enqueueMissingSeekTiles と同じ。投入先と入力の置き場は、候補の本体のコピーがある置き場
-// （ListMissingSmallThumbnailRecordings が返す Store）で、原本の置き場は見ない。
+// 窓の形と戻り値は enqueueMissingSeekTiles と同じ。投入先（Store）は FS の置き場で、本体のコピーが FS ならそれ、
+// そうでなければ原本のコピーがある FS の置き場である。入力（InputStore）は本体のコピーの置き場で、S3 でもよい。
+// 選び方は ListMissingSmallThumbnailRecordings が決める。
 func (w *ThumbnailReconcileWorker) enqueueMissingSmallThumbnails(
 	ctx context.Context,
 	rowLimit int32,
@@ -313,7 +314,8 @@ func (w *ThumbnailReconcileWorker) enqueueMissingSmallThumbnails(
 
 	for _, c := range cands {
 		_, err := w.Enqueuer.Enqueue(ctx, jobs.SmallThumbnailJobArgs{
-			RecordingID: c.RecordingID, Store: c.Store, RelPath: c.RelPath, SourceGeneration: c.SourceGeneration,
+			RecordingID: c.RecordingID, Store: c.Store, InputStore: c.InputStore, RelPath: c.RelPath,
+			SourceGeneration: c.SourceGeneration,
 		})
 		if err != nil {
 			failed++

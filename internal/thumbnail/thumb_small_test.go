@@ -63,10 +63,7 @@ func decodeSmallThumbnail(t *testing.T, path string) image.Image {
 	return img
 }
 
-// TestSmallThumbnail_ResizesTo320x180WithoutUpscaling は縮小の ffmpeg 引数を、実際の ffmpeg で確かめる。
-// 出力は常に 320×180 で、入力が枠より小さい（SD の 160×90）ときは拡大せず黒で余白を埋める。
-// 拡大していれば左上の角は白（映像の色）になる。16:9 の全画面入力は角まで白のまま。
-// TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling は、縦横比を保って 320×180 以内へ縮小し、
+// TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling は、縦横比を保って 672×378 以内へ縮小し、
 // 余白を足さず、入力より大きくしないことを確かめる。出力の寸法そのものを見る（余白を足すと寸法が枠に揃う）。
 func TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling(t *testing.T) {
 	dir := t.TempDir()
@@ -77,9 +74,9 @@ func TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling(t *testing.T) {
 		wantW int
 		wantH int
 	}{
-		{"16:9 full HD fills the box", "1920x1080", 320, 180},
-		{"4:3 HD keeps 4:3 with no padding", "1440x1080", 240, 180},
-		{"3:2 SD keeps 3:2 with no padding", "720x480", 270, 180},
+		{"16:9 full HD fills the box", "1920x1080", 672, 378},
+		{"4:3 HD keeps 4:3 with no padding", "1440x1080", 504, 378},
+		{"3:2 SD keeps 3:2 with no padding", "720x480", 567, 378},
 		{"small source is not upscaled", "160x90", 160, 90},
 	}
 	for _, tt := range tests {
@@ -97,14 +94,14 @@ func TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling(t *testing.T) {
 	}
 }
 
-// TestSmallThumbnail_ReconcileEnqueuesEachCandidateOnItsBodyStore は reconcile が候補を、本体のコピーが
-// ある置き場（候補の Store）のジョブへ送り、本体の rel_path と世代を引数に載せることを確かめる。
-// 原本の置き場は引かない（原本が無い録画も候補なら投入する）。
-func TestSmallThumbnail_ReconcileEnqueuesEachCandidateOnItsBodyStore(t *testing.T) {
+// TestSmallThumbnail_ReconcileEnqueuesEachCandidateOnItsTargetStore は reconcile が候補を、候補の Store
+// （FS の投入先）のジョブへ送り、入力の置き場（InputStore）と本体の rel_path と世代を引数に載せることを確かめる。
+// 入力が S3 の置き場にあっても、投入先は FS の置き場である。どの置き場も引けない候補は SQL が返さないので、ここには来ない。
+func TestSmallThumbnail_ReconcileEnqueuesEachCandidateOnItsTargetStore(t *testing.T) {
 	media := &fakeSmallCandidates{
 		candidates: []store.SmallThumbnailCandidate{
-			{RecordingID: 7, RelPath: "thumbnails/7.g2.jpg", SourceGeneration: 2, Store: "primary"},
-			{RecordingID: 8, RelPath: "thumbnails/8.jpg", SourceGeneration: 0, Store: "s3-derived"},
+			{RecordingID: 7, RelPath: "thumbnails/7.g2.jpg", SourceGeneration: 2, InputStore: "primary", Store: "primary"},
+			{RecordingID: 8, RelPath: "thumbnails/8.jpg", SourceGeneration: 0, InputStore: "s3-derived", Store: "osaka"},
 		},
 	}
 	enq := jobqfaketest.NewRecordingEnqueuer()
@@ -116,8 +113,8 @@ func TestSmallThumbnail_ReconcileEnqueuesEachCandidateOnItsBodyStore(t *testing.
 	}
 	got := recordedArgs[jobs.SmallThumbnailJobArgs](t, enq.CallsOfKind("thumb_small"))
 	want := []jobs.SmallThumbnailJobArgs{
-		{RecordingID: 7, Store: "primary", RelPath: "thumbnails/7.g2.jpg", SourceGeneration: 2},
-		{RecordingID: 8, Store: "s3-derived", RelPath: "thumbnails/8.jpg", SourceGeneration: 0},
+		{RecordingID: 7, Store: "primary", InputStore: "primary", RelPath: "thumbnails/7.g2.jpg", SourceGeneration: 2},
+		{RecordingID: 8, Store: "osaka", InputStore: "s3-derived", RelPath: "thumbnails/8.jpg", SourceGeneration: 0},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("enqueued %d jobs, want %d: %+v", len(got), len(want), got)

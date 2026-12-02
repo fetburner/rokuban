@@ -180,6 +180,9 @@ VALUES (?, 'tokyo', ?, 0, ?, CASE WHEN ? = 'deleted' THEN CURRENT_TIMESTAMP(6) E
 		}
 		return id
 	}
+	f.ReconcileInStores = func(policy store.StoragePolicy) store.MediaReconcile {
+		return NewMediaInStore(db, "tokyo", policy)
+	}
 	f.AddCopy = func(t *testing.T, assetID int64, storeName, relPath string) int64 {
 		t.Helper()
 		res := execFixture(t, db, `

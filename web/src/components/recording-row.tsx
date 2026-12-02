@@ -151,7 +151,7 @@ export function RecordingRow({
         />
       )}
       {/*
-        サムネイルは OpenAPI 外の streamer 経路。一覧・カードは API が返す `recording.media.thumbnailSmallUrl`（320×180）。
+        サムネイルは OpenAPI 外の streamer 経路。一覧・カードは API が返す `recording.media.thumbnailSmallUrl`（672×378）。
         未生成時は 404 → onError でプレースホルダ。hasThumbnail 列は持たない（M3-4）。
         ごみ箱の録画は配信側が deleted_at IS NOT NULL を 404 にする契約（docs/api.md
         §メディア配信）なので、そもそもリクエストを出さずプレースホルダ固定にする

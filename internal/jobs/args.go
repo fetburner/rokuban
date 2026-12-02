@@ -122,10 +122,13 @@ func (SeekTilesJobArgs) Kind() string { return "seek_tiles" }
 // 入力は縮小元の本体サムネイルで、原本は読まない。
 type SmallThumbnailJobArgs struct {
 	RecordingID int64 `json:"recording_id"`
-	// Store は縮小元の本体サムネイルのコピーがある置き場。投入側が選び、物理キュー `{queue}_{store}` を決め、
-	// 入力の読み取りも同じ名前の置き場で行う。
+	// Store は実行する置き場（FS の置き場）である。投入側が選び、物理キュー `{queue}_{store}` を決め、
+	// 出力（小さいサムネイル）もこの置き場に公開する。
 	Store string `json:"store"`
-	// RelPath は縮小元の本体サムネイルの rel_path（Store の中）。
+	// InputStore は縮小元の本体サムネイルのコピーがある置き場である。Store と同じこともあり、
+	// S3 の派生物の置き場に本体があるときは別の置き場になる（読み取りは InputObjects から名前で引く）。
+	InputStore string `json:"input_store"`
+	// RelPath は縮小元の本体サムネイルの rel_path（InputStore の中）。
 	RelPath string `json:"rel_path"`
 	// SourceGeneration は縮小元の本体の世代（derived_generation）。公開の tx が active な本体の世代と一致するかを確かめる。
 	SourceGeneration int64 `json:"source_generation"`

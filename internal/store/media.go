@@ -306,20 +306,22 @@ type ThumbnailReconcileMedia interface {
 }
 
 // SmallThumbnailCandidate は小さいサムネイルを作る入力を表す。
-// RelPath と Store は本体サムネイルのコピーの場所、SourceGeneration はその本体の現行の世代である。
-// Store はジョブの投入先と入力の読み取り先を兼ねる（本体のコピーがある置き場）。
+// InputStore と RelPath は縮小元の本体サムネイルのコピーの場所、SourceGeneration はその本体の現行の世代である。
+// Store は小さいサムネイルを作って公開する FS の置き場（ジョブの投入先）で、本体のコピーが FS ならそれ、
+// そうでなければ原本のコピーがある FS の置き場である。
 type SmallThumbnailCandidate struct {
 	RecordingID      int64
 	RelPath          string
 	SourceGeneration int64
+	InputStore       string
 	Store            string
 }
 
 // SmallThumbnailMedia は small thumbnail worker が本体の世代を読み、同じコマの有無を確かめる契約である。
 type SmallThumbnailMedia interface {
 	DerivedMediaAssetGenerationReader
-	// HasActiveSmallThumbnailForSource は、同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
-	HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error)
+	// HasActiveSmallThumbnailForSource は、store の置き場に同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
+	HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, store string) (bool, error)
 }
 
 // SeekTilesMedia は seek tiles worker が原本と世代を読む契約である。
