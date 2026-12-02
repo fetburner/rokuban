@@ -104,7 +104,7 @@ tabular-nums（[design.md](design.md)「数字は tabular-nums」）が実際に
 
 #### サイズへの影響（実測）
 
-和文フォントの配信は現行の構成（メイン CSS に同居、表示は swap）のまま変えない。測った代替案は、転送量を減らすか描画の遅れを防ぐかのどちらかで代償が大きかった。
+和文フォントの配信は現行の構成（メイン CSS に同居、表示は swap）のまま変えない。Geist と Noto Sans JP の 2 書体、文字単位のフォールバック、tabular-nums も変えない。測った代替案は、どれも得られる改善より代償（CLS の増加、FCP の遅れ、新しいビルド依存、欠字）の方が大きかった。
 
 測定は 2026-12-03、main の f81aa0de の上に作ったビルドで行った。転送量は `vite preview` の gzip 量で、キャッシュなしで読み込んだ。モバイルは 390×844、1.6Mbps・RTT 150ms・CPU 4 倍。デスクトップは 1350×940、10Mbps・RTT 40ms・CPU 1 倍。データは `web/e2e/design-fixtures.mjs` の応答。計測スクリプトはリポジトリに入れていない。
 
@@ -120,15 +120,14 @@ tabular-nums（[design.md](design.md)「数字は tabular-nums」）が実際に
 
 Noto の字種チャンクは `go:embed` で単一バイナリに入るので、その分だけバイナリが大きくなる。外部 CDN を増やさず単一バイナリで配る要件を優先した結果である。
 
-今でも浮かぶ案と、測った失敗:
+今でも浮かぶ案と、測って分かった失敗は次のとおり。
 
-- Noto の CSS を描画阻害から外す（`media="print"` で先読み、JS での挿入、動的 import）。メイン CSS は減っても FCP は縮まず、データのある画面で差し替えのシフトが増える。
-- 書体の wght を 400〜600 に絞る。転送は約 9% 減るが、ビルドに fontTools が要る。
-- 400・500・600 の静的インスタンス。描画を止める CSS が 372 面増え、モバイルの FCP が約 290 ms 遅れる。
+- Noto の CSS を `media="print"` で先読みする。FCP は縮まず、データのある画面で遅延時の CLS が増える（一部の回で 0.2 を超えた）。
+- Noto の CSS を JS で挿入する、または動的 import で読む。FCP は約 160〜190 ms 縮むが、データのある画面で CLS が増える。JS 挿入では遅延なしでも CLS が 0.0909 から 0.1212 に上がり、動的 import では `/recordings` モバイルの CLS が 0.104 になった。
+- 書体の wght を 400〜600 に絞る。転送は約 9% 減る（`/` 358,308 B、`/recordings` 451,460 B）が、ビルドに fontTools が要る。
+- 400・500・600 の静的インスタンス。転送量は画面で逆に振れる（`/` は +9%、`/recordings` は −21%、`/search` はほぼ同じ）。メイン CSS の @font-face が 372 個増え、モバイルの FCP が約 290 ms 遅れる。
 - 字の範囲に絞ったサブセット。任意の番組名の字が欠ける。
-- Geist の preload。全フォントが遅れる条件で CLS が増える。
-
-採用は現行の構成のまま。Geist と Noto Sans JP の 2 書体、文字単位のフォールバック、tabular-nums は変えない。
+- Geist の preload。全フォントが遅れる条件で CLS が増える（0.0670 から 0.1433）。
 
 未解決: データのある `/recordings`（モバイル、スロットル無し）で全 woff2 を 3 秒遅らせると、CLS の中央値が 0.0675 から 0.1042 に上がる。フォールバックの計量を合わせて抑えられるかは未測定。
 
@@ -136,6 +135,6 @@ Noto の字種チャンクは `go:embed` で単一バイナリに入るので、
 
 - 転送量の出典: `vite preview` が返す gzip 転送量。Go 配信も gzip に固定されている（`internal/api/compression.go`）。
 - 字の範囲の分割: `@fontsource-variable/noto-sans-jp` の `unicode-range`
-- 判定の実装: `web/e2e/font-delivery.mjs`（② 任意字種の欠字、③ `font-display`）。2 書体と tabular-nums は `web/e2e/checks/design.md` の `design-appearance.mjs`。
+- 判定の実装: `web/e2e/font-delivery.mjs`（① 任意字種の欠字、② `font-display`）。2 書体と tabular-nums は `web/e2e/checks/design.md` の `design-appearance.mjs`。
 
 </details>

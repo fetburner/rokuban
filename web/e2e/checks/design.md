@@ -101,11 +101,11 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs font-scale
 
 ### 和文フォントの配信（`font-delivery.mjs`）
 
-和文フォントが読み込み中・失敗時にもフォールバックで本文を出す仕組みと、任意の字種が欠けない配信を、実ブラウザで確かめる。
+任意の字種が欠けないことと、和文フォントの表示方式が swap のまま定義されていることを、実ブラウザで確かめる。
 
 - 任意字種の欠字: 拡張漢字・丸数字・全角英数・半角カナ・記号を /search のフォントスタックで描き、どのフォントにも無い字（U+10FFFD の tofu）と画素が一致しないことを見る。Noto が担う字は、その字を含む Noto の面が読み込まれていることも見る。
-- `font-display`: Geist と Noto の全 `@font-face` の display が `swap` であることを見る（`document.fonts` の `FontFace.display`）。
-- 2 書体と tabular-nums は `design-appearance.mjs` の判定に任せる。CLS の数値は判定しない。フォントの取得失敗で本文が描けるかは、この判定では見ていない。
+- `font-display`: Geist と Noto の全 `@font-face` の display が `swap` と定義されていることを見る（`document.fonts` の `FontFace.display`）。この判定が見ているのは定義であり、フォントの取得に失敗したときに本文が実際に描けるかは見ていない。
+- 2 書体と tabular-nums は `design-appearance.mjs` の判定に任せる。CLS の数値は判定しない。
 
 `swap` を `block` にする変異（全面・Geist のみ）と、Noto を `optional` にする変異のどれでも、`font-display` の判定が落ちることを確認した。
 

@@ -1,9 +1,9 @@
 // 和文フォントの配信の判定（Noto Sans JP の @font-face をメイン CSS に同居させる現行構成）。
 //
-//   ② 任意字種が欠字しない。拡張漢字・丸数字・全角英数・半角カナ・記号を、フォントスタックで
+//   ① 任意字種が欠字しない。拡張漢字・丸数字・全角英数・半角カナ・記号を、フォントスタックで
 //      描いたときに「どのフォントにも無い字（tofu）」と画素が同じにならない。Noto が担う字は
 //      Noto の面が実際に読み込まれていることまで見る（システムフォールバックで偶然描けるのを除く）
-//   ③ 読み込み中・失敗時にフォールバックで本文を出す仕組みが残っている。Geist と Noto の
+//   ② 読み込み中・失敗時にフォールバックで本文を出す仕組みが残っている。Geist と Noto の
 //      全 @font-face の display が 'swap' であること（`document.fonts` の FontFace.display）
 //
 // 2 書体の使い分けと tabular-nums は checks/design.md の `design-appearance.mjs` が判定する。
@@ -106,16 +106,16 @@ await page.getByRole('button', { name: '詳細条件を表示', exact: true }).w
 // Noto の面は CSS が読まれた後に現れる。読み込みを待ってから判定する
 await page.waitForFunction(() => document.fonts.status === 'loaded')
 
-log('\n=== ② 任意字種の欠字 ===')
+log('\n=== ① 任意字種の欠字 ===')
 const probe = await probeFonts(page)
 log(`  stack: ${probe.stack}`)
 for (const r of probe.results) {
   log(`  ${r.ch} tofu=${r.tofu} Noto面loaded=${r.notoLoaded} 期待Noto=${r.notoExpected}`)
-  if (r.tofu) ng.push(`② 「${r.ch}」が欠字（tofu と同じ描き方）`)
-  if (r.notoExpected && r.notoLoaded === 0) ng.push(`② 「${r.ch}」は Noto が担う字なのに Noto の面が読めていない`)
+  if (r.tofu) ng.push(`① 「${r.ch}」が欠字（tofu と同じ描き方）`)
+  if (r.notoExpected && r.notoLoaded === 0) ng.push(`① 「${r.ch}」は Noto が担う字なのに Noto の面が読めていない`)
 }
 
-log('\n=== ③ @font-face の display が swap か ===')
+log('\n=== ② @font-face の display が swap か ===')
 const FAMILIES = ['Noto Sans JP Variable', 'Geist Variable']
 const faces = await page.evaluate(() => [...document.fonts].map((f) => ({ family: f.family, display: f.display })))
 const ours = faces.filter((f) => FAMILIES.some((name) => f.family.includes(name)))
@@ -123,13 +123,13 @@ for (const name of FAMILIES) {
   const n = ours.filter((f) => f.family.includes(name)).length
   log(`  ${name} の @font-face: ${n} 面`)
   // 面が 1 つも無いと、下の display の判定が空振りして通ってしまう
-  if (n === 0) ng.push(`③ ${name} の @font-face が 1 つも定義されていない（display の判定が空振りする）`)
+  if (n === 0) ng.push(`② ${name} の @font-face が 1 つも定義されていない（display の判定が空振りする）`)
 }
 const notSwap = ours.filter((f) => f.display !== 'swap')
 log(`  display が swap でない面: ${notSwap.length}`)
 if (notSwap.length > 0) {
   const names = [...new Set(notSwap.map((f) => `${f.family}=${f.display}`))].join(', ')
-  ng.push(`③ display が swap でない @font-face がある（${names}）。読み込み中・失敗時の本文の表示を保証できない`)
+  ng.push(`② display が swap でない @font-face がある（${names}）。読み込み中・失敗時の本文の表示を保証できない`)
 }
 await context.close()
 
