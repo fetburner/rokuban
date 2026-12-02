@@ -387,17 +387,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.browser-s3-go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: rokuban-go-cache-module-
-      - name: Download Go modules for the S3 fixture
-        run: go mod download
-      - name: Save Go module cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.browser-s3-module-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ steps.browser-s3-go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
+          key: rokuban-go-cache-module-browser-${{ hashFiles('go.mod', 'go.sum') }}
       - id: browser-s3-go-cache
         uses: actions/cache/restore@v6
         with:
@@ -407,6 +397,13 @@ jobs:
             rokuban-go-cache-browser-${{ runner.os }}-${{ runner.arch }}-${{ steps.browser-s3-go-dirs.outputs.goos }}-${{ steps.browser-s3-go-dirs.outputs.goarch }}-${{ steps.browser-s3-go-dirs.outputs.goversion }}-s3fixture-${{ hashFiles('go.mod', 'go.sum') }}-
       - name: Build application streamer conformance fixture
         run: go build -tags s3conformance -o "$RUNNER_TEMP/rokuban-s3streamer-conformance" ./internal/streamer/conformance
+      - name: Save browser S3 module cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.browser-s3-module-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.browser-s3-go-dirs.outputs.gomodcache }}
+          key: rokuban-go-cache-module-browser-${{ hashFiles('go.mod', 'go.sum') }}
       - name: Save S3 fixture build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.browser-s3-go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -608,17 +605,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.mysql-go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: rokuban-go-cache-module-
-      - name: Download Go modules for MySQL contract tests
-        run: go mod download
-      - name: Save Go module cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mysql-module-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ steps.mysql-go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
+          key: rokuban-go-cache-module-mysql-${{ hashFiles('go.mod', 'go.sum') }}
       - id: mysql-go-cache
         uses: actions/cache/restore@v6
         with:
@@ -630,6 +617,13 @@ jobs:
         run: |
           read -r -a pkgs <<< "$MYSQL_CONTRACT_PACKAGES"
           go test -race -count=1 "${pkgs[@]}"
+      - name: Save MySQL module cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mysql-module-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.mysql-go-dirs.outputs.gomodcache }}
+          key: rokuban-go-cache-module-mysql-${{ hashFiles('go.mod', 'go.sum') }}
       - name: Save MySQL contract build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mysql-go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
