@@ -3,6 +3,7 @@ package asynqadapter
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -18,17 +19,34 @@ import (
 	"github.com/fetburner/rokuban/internal/jobq/contracttest"
 )
 
+// TestMain defaults only this Redis-backed package to 16 concurrent tests.
+// An explicit -parallel value remains available for serial and parallel comparisons.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	parallelSet := false
+	flag.Visit(func(f *flag.Flag) {
+		parallelSet = parallelSet || f.Name == "test.parallel"
+	})
+	if !parallelSet {
+		if err := flag.Set("test.parallel", "16"); err != nil {
+			panic(err)
+		}
+	}
+	m.Run()
+}
+
 // TestContract は process death ケースで孤児の回収を実時間で待つ。並列で重ねてよい根拠は testQueue の doc comment。
 func TestContract(t *testing.T) {
 	t.Parallel()
 	options := redisOptions(t)
-	contracttest.Run(t, func(t *testing.T, registry *jobq.Registry, worker jobq.Worker[contracttest.Args], name string) contracttest.Fixture {
+	contracttest.RunParallel(t, func(t *testing.T, registry *jobq.Registry, worker jobq.Worker[contracttest.Args], name string) contracttest.Fixture {
 		jobq.Register(registry, worker)
 		return newRedisFixture(t, options, registry, name)
 	})
 }
 
 func TestEnqueuePreservesLongWorkTimeout(t *testing.T) {
+	t.Parallel()
 	fixture := newRedisFixture(t, redisOptions(t), jobq.NewRegistry(), "default")
 	enqueuedAt := time.Now()
 	enqueueTestJob(t, fixture.Adapter, contracttest.Args{TimeoutMS: 43_200_000})
@@ -173,6 +191,7 @@ func (hook *crashCommandHook) ProcessPipelineHook(next redis.ProcessPipelineHook
 }
 
 func TestCrashCommandHookBlocksRedisCommands(t *testing.T) {
+	t.Parallel()
 	var dialed atomic.Bool
 	connection := redis.NewClient(&redis.Options{
 		Dialer: func(context.Context, string, string) (net.Conn, error) {

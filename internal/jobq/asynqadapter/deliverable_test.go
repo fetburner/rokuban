@@ -16,6 +16,7 @@ import (
 )
 
 func TestCountDeliverablePendingTasks(t *testing.T) {
+	t.Parallel()
 	fixture := newRedisFixture(t, redisOptions(t), jobq.NewRegistry(), "pending-count")
 	for i := range 4 {
 		enqueueTestJob(t, fixture.Adapter, contracttest.Args{Value: fmt.Sprintf("pending-%d", i), TimeoutMS: 2000})
@@ -31,6 +32,7 @@ func TestCountDeliverablePendingTasks(t *testing.T) {
 }
 
 func TestCountDeliverableDoesNotCountLeasedActiveTask(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	registry := jobq.NewRegistry()
 	jobq.Register(registry, testWorker(func(ctx context.Context, _ contracttest.Args) error {
@@ -53,6 +55,7 @@ func TestCountDeliverableDoesNotCountLeasedActiveTask(t *testing.T) {
 }
 
 func TestCountDeliverableSnoozedTaskOnlyAfterDue(t *testing.T) {
+	t.Parallel()
 	registry := jobq.NewRegistry()
 	jobq.Register(registry, testWorker(func(context.Context, contracttest.Args) error {
 		return jobq.Snooze(time.Hour)
@@ -95,6 +98,7 @@ func TestCountDeliverableSnoozedTaskOnlyAfterDue(t *testing.T) {
 }
 
 func TestCountDeliverableScheduledTaskOnlyAfterDue(t *testing.T) {
+	t.Parallel()
 	fixture := newRedisFixture(t, redisOptions(t), jobq.NewRegistry(), "scheduled-count")
 	connection := redis.NewClient(fixture.options)
 	client := asynq.NewClientFromRedisClient(connection)
@@ -177,6 +181,7 @@ func TestCountDeliverableCountsOrphanedActiveTask(t *testing.T) {
 }
 
 func TestCountDeliverablePaginatesPastDefaultPage(t *testing.T) {
+	t.Parallel()
 	fixture := newRedisFixture(t, redisOptions(t), jobq.NewRegistry(), "page-count")
 	connection := redis.NewClient(fixture.options)
 	client := asynq.NewClientFromRedisClient(connection)
@@ -200,6 +205,7 @@ func TestCountDeliverablePaginatesPastDefaultPage(t *testing.T) {
 }
 
 func TestCountDeliverableNeverCreatedQueueIsZero(t *testing.T) {
+	t.Parallel()
 	fixture := newRedisFixture(t, redisOptions(t), jobq.NewRegistry(), "known")
 	missingQueue := testQueue("never-created")
 	got, err := fixture.CountDeliverable(t.Context(), missingQueue)
@@ -212,6 +218,7 @@ func TestCountDeliverableNeverCreatedQueueIsZero(t *testing.T) {
 }
 
 func TestCountDeliverableReturnsErrorWhenRedisIsUnavailable(t *testing.T) {
+	t.Parallel()
 	connection := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", DialTimeout: 25 * time.Millisecond, MaxRetries: -1})
 	t.Cleanup(func() { closeRedis(t, connection) })
 	registry := jobq.NewRegistry()
@@ -226,6 +233,7 @@ func TestCountDeliverableReturnsErrorWhenRedisIsUnavailable(t *testing.T) {
 }
 
 func TestCountDeliverableHonorsCanceledContext(t *testing.T) {
+	t.Parallel()
 	fixture := newRedisFixture(t, redisOptions(t), jobq.NewRegistry(), "cancel-count")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

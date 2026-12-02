@@ -8,6 +8,7 @@ import (
 )
 
 func TestNewFromRedisURLRejectsInvalidURLWithoutCredentials(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, url, want string }{
 		{"scheme", "http://user:secret@redis.example/0", "expected a redis:// or rediss:// URL with a host"},
 		{"host", "redis://user:secret@/0", "expected a redis:// or rediss:// URL with a host"},
