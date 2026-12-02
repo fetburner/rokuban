@@ -134,7 +134,7 @@ flowchart TD
 <details><summary>根拠</summary>
 
 - 共有時計で表示時計と番組窓を更新する: `useNow`
-- 応答待ちの間に旧窓の番組が終わる境界: `LivePage / 番組境界の再取得` の「現在の窓の応答待ちでも旧窓の番組は境界ちょうどに消える」
+- 応答待ちの間に旧窓の番組が終わる境界: `pages/live-program-boundary.test.tsx`「現在の窓の応答待ちでも旧窓の番組は境界ちょうどに消える」
 - 番組を持つ局の判定: `hasPrograms`
 
 </details>
