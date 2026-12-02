@@ -1006,10 +1006,11 @@ func (s *Media) GetSmallThumbnailMediaAssetForServing(ctx context.Context, recor
 }
 
 // HasSmallThumbnailMediaAsset は小さいサムネイルの行があれば true を返す（コピーの状態は見ない）。
-// HasActiveSmallThumbnailForSource は store の置き場に同じ本体（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, store string) (bool, error) {
+// HasActiveSmallThumbnailForSource は同じ本体（sourceGeneration）から作った active な小さいサムネイルが、派生の置き場かステージングにあれば true を返す。
+func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error) {
 	has, err := sqlcgen.New(s.pool).HasActiveSmallThumbnailForSource(ctx, sqlcgen.HasActiveSmallThumbnailForSourceParams{
-		RecordingID: recordingID, SourceGeneration: sourceGeneration, StoreName: store,
+		RecordingID: recordingID, SourceGeneration: sourceGeneration,
+		DerivedStore: s.derivedStoreName(), StagingStores: s.derivedStagingStores(),
 	})
 	if err != nil {
 		return false, fmt.Errorf("checking active small thumbnail for recording %d: %w", recordingID, err)

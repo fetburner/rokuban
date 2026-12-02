@@ -320,8 +320,10 @@ type SmallThumbnailCandidate struct {
 // SmallThumbnailMedia は small thumbnail worker が本体の世代を読み、同じコマの有無を確かめる契約である。
 type SmallThumbnailMedia interface {
 	DerivedMediaAssetGenerationReader
-	// HasActiveSmallThumbnailForSource は、store の置き場に同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
-	HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, store string) (bool, error)
+	// HasActiveSmallThumbnailForSource は、同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルが
+	// 派生の置き場（またはステージング）にあれば true を返す。投入先の置き場では判定しない。
+	// 遠隔の派生物は転送の後で FS から消えるため、投入先で判定すると作り直しが止まらなくなる。
+	HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error)
 }
 
 // SeekTilesMedia は seek tiles worker が原本と世代を読む契約である。

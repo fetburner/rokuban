@@ -29,6 +29,9 @@ func RunSmallThumbnail(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("small thumbnail candidate with no FS copy of the body or the original is not listed", func(t *testing.T) {
 		runSmallThumbnailRoutingNoFSCopy(t, newFixture)
 	})
+	t.Run("small thumbnail active only on the S3 derived store is neither a candidate nor published again", func(t *testing.T) {
+		runSmallThumbnailPresentOnlyOnDerived(t, newFixture)
+	})
 }
 
 // smallThumbRoutingPolicy は小さいサムネイルの投入先の検査に使う方針である。FS の置き場は osaka だけで、
@@ -310,5 +313,48 @@ func runSmallThumbnailRoutingNoFSCopy(t *testing.T, newFixture NewMediaFixture) 
 
 	if cand, ok := smallThumbCandidateIn(t, f.ReconcileInStores(smallThumbRoutingPolicy()), id); ok {
 		t.Fatalf("candidate = %+v, want none when neither the body nor the original is on an FS store", cand)
+	}
+}
+
+// runSmallThumbnailPresentOnlyOnDerived は、同じ世代の小さい版が S3 の派生の置き場にだけ active なら、
+// 候補にならず、同じ世代での公開も何もしないことを確かめる。転送の後で FS のコピーが消えても作り直さない。
+func runSmallThumbnailPresentOnlyOnDerived(t *testing.T, newFixture NewMediaFixture) {
+	f := newFixture(t)
+	ctx := context.Background()
+	policy := smallThumbRoutingPolicy()
+	id := f.NewRecording(t)
+	originalPath := fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id)
+	original := f.NewAsset(t, id, "original", nil, originalPath, "active")
+	f.AddCopy(t, original, "osaka", originalPath)
+	bodyPath := fmt.Sprintf("thumbnails/%d.jpg", id)
+	body := f.NewAsset(t, id, "thumbnail", nil, bodyPath, "active")
+	f.AddCopy(t, body, "remote", bodyPath)
+
+	smallPath := fmt.Sprintf("thumbnails/%d_sm.jpg", id)
+	publisher := f.PublisherInStores(policy)
+	if published, err := publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
+		RecordingID: id, RelPath: smallPath, SizeBytes: 320, DerivedGeneration: 0,
+		SHA256: smallThumbSHA(0x21), SourceGeneration: 0, PendingCopy: false,
+	}, func() error { return nil }); err != nil || !published {
+		t.Fatalf("first PublishSmallThumbnail = (%v, %v), want (true, nil)", published, err)
+	}
+	// 小さい版を S3 の派生の置き場にだけ active にする（投入先の FS のコピーは転送で消えた状態）。
+	row, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id)
+	if err != nil {
+		t.Fatalf("serving row after the first publication: %v", err)
+	}
+	f.DeleteCopy(t, f.CopyID(t, row.ID))
+	f.AddCopy(t, row.ID, "remote", smallPath)
+
+	if cand, ok := smallThumbCandidateIn(t, f.ReconcileInStores(policy), id); ok {
+		t.Fatalf("candidate = %+v, want none while the same generation is active on the derived store", cand)
+	}
+	calls := 0
+	published, err := publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
+		RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d_sm_again.jpg", id), SizeBytes: 320, DerivedGeneration: 1,
+		SHA256: smallThumbSHA(0x22), SourceGeneration: 0, PendingCopy: false,
+	}, func() error { calls++; return nil })
+	if err != nil || published || calls != 0 {
+		t.Fatalf("PublishSmallThumbnail while active on the derived store = (%v, %v) with %d calls, want (false, nil) and none", published, err, calls)
 	}
 }

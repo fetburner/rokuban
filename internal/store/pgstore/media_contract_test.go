@@ -246,6 +246,9 @@ WHERE media_asset_id = $2`, state, id); err != nil {
 	fixture.ReconcileInStores = func(policy store.StoragePolicy) store.MediaReconcile {
 		return NewMediaInStore(pool, "tokyo", policy)
 	}
+	fixture.PublisherInStores = func(policy store.StoragePolicy) store.MediaPublish {
+		return NewMediaInStore(pool, "tokyo", policy)
+	}
 	return fixture
 }
 

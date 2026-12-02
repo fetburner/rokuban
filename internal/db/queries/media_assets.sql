@@ -311,7 +311,7 @@ SELECT EXISTS (
       AND src.source_generation = sqlc.arg('source_generation')
       AND EXISTS (
           SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
-          WHERE copy.store = sqlc.arg('store_name')::text
+          WHERE copy.store = sqlc.arg('derived_store')::text OR copy.store = ANY(sqlc.narg('staging_stores')::text[])
       )
 );
 

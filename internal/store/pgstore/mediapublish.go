@@ -739,7 +739,8 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 		return false, fmt.Errorf("loading active thumbnail generation for small thumbnail: %w", err)
 	}
 	has, err := q.HasActiveSmallThumbnailForSource(ctx, sqlcgen.HasActiveSmallThumbnailForSourceParams{
-		RecordingID: in.RecordingID, SourceGeneration: in.SourceGeneration, StoreName: s.storeName,
+		RecordingID: in.RecordingID, SourceGeneration: in.SourceGeneration,
+		DerivedStore: s.derivedStoreName(), StagingStores: s.derivedStagingStores(),
 	})
 	if err != nil {
 		return false, fmt.Errorf("checking active small thumbnail: %w", err)

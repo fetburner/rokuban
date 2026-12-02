@@ -68,7 +68,7 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 		return fmt.Errorf("derived publish target is required")
 	}
 
-	has, err := w.Media.HasActiveSmallThumbnailForSource(ctx, recordingID, args.SourceGeneration, args.Store)
+	has, err := w.Media.HasActiveSmallThumbnailForSource(ctx, recordingID, args.SourceGeneration)
 	if err != nil {
 		return fmt.Errorf("checking existing small thumbnail: %w", err)
 	}

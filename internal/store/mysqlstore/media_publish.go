@@ -1010,7 +1010,7 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 			// 本体が無い、または作り直されて入力と違う世代（別のコマ）。
 			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
 		}
-		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceGeneration, s.storeName)
+		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceGeneration)
 		if err != nil {
 			return err
 		}
@@ -1065,10 +1065,13 @@ LIMIT 1`, args...).Scan(&generation)
 	return generation, true, nil
 }
 
-// hasActiveSmallThumbnailForSourceTx は store の置き場に同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID, sourceGeneration int64, store string) (bool, error) {
+// hasActiveSmallThumbnailForSourceTx は同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルが、
+// 派生の置き場かステージングにあれば true を返す。
+func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID, sourceGeneration int64) (bool, error) {
+	cond, condArgs := s.smallThumbnailPresentCond()
+	args := append([]any{recordingID, sourceGeneration}, condArgs...)
 	var found int
-	err := tx.QueryRowContext(ctx, hasActiveSmallThumbnailForSourceSQL, recordingID, sourceGeneration, store).Scan(&found)
+	err := tx.QueryRowContext(ctx, hasActiveSmallThumbnailForSourceSQL(cond), args...).Scan(&found)
 	if err != nil {
 		return false, fmt.Errorf("checking active small thumbnail: %w", err)
 	}

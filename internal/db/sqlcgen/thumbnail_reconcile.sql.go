@@ -107,7 +107,7 @@ WHERE t.recording_id > $4::bigint
       AND src.source_generation = t.derived_generation
       AND EXISTS (
           SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
-          WHERE copy.store = CASE WHEN body.store = ANY($1::text[]) THEN body.store ELSE orig.store END
+          WHERE copy.store = $2::text OR copy.store = ANY($3::text[])
       )
   )
 ORDER BY t.recording_id

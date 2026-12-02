@@ -471,9 +471,30 @@ WHERE a.recording_id = ?
   AND r.deleted_at IS NULL`, s.readableCall(readable, preferred, recordingID, "thumb_sm")...)
 }
 
-// hasActiveSmallThumbnailForSourceSQL は store の置き場に、同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあるかを返す。
-// HasActiveSmallThumbnailForSource と公開の tx の検査が同じ文を使う。引数は recording_id, source_generation, store。
-const hasActiveSmallThumbnailForSourceSQL = `
+// smallThumbnailPresentCond は、同じ本体の世代の小さいサムネイルが派生の置き場かステージングに active にあるかの述語である。
+// 投入先の置き場では判定しない（遠隔の派生物は転送の後で FS から消える）。引数は recording_id, source_generation の後に続く。
+func (s *Media) smallThumbnailPresentCond() (string, []any) {
+	cond, args := s.derivedStoreCondition("copy.store")
+	return cond, args
+}
+
+// HasActiveSmallThumbnailForSource は同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルが、
+// 派生の置き場かステージングにあれば true を返す。
+func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error) {
+	cond, condArgs := s.smallThumbnailPresentCond()
+	args := append([]any{recordingID, sourceGeneration}, condArgs...)
+	var found int
+	err := s.db.QueryRowContext(ctx, hasActiveSmallThumbnailForSourceSQL(cond), args...).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("checking active small thumbnail for recording %d: %w", recordingID, err)
+	}
+	return found == 1, nil
+}
+
+// hasActiveSmallThumbnailForSourceSQL は、cond（copy.store の述語）で置き場を絞った存在の検査の文である。
+// 引数は recording_id, source_generation, cond の引数。
+func hasActiveSmallThumbnailForSourceSQL(cond string) string {
+	return `
 SELECT EXISTS (
     SELECT 1 FROM media_assets asset
     JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = asset.id
@@ -481,18 +502,9 @@ SELECT EXISTS (
       AND EXISTS (
           SELECT 1 FROM media_asset_copies copy
           WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
-            AND copy.store = ?
+            AND ` + cond + `
       )
 )`
-
-// HasActiveSmallThumbnailForSource は store の置き場に同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルがあれば true を返す。
-func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, store string) (bool, error) {
-	var found int
-	err := s.db.QueryRowContext(ctx, hasActiveSmallThumbnailForSourceSQL, recordingID, sourceGeneration, store).Scan(&found)
-	if err != nil {
-		return false, fmt.Errorf("checking active small thumbnail for recording %d: %w", recordingID, err)
-	}
-	return found == 1, nil
 }
 
 // ListMissingSmallThumbnailRecordings は同じコマの小さいサムネイルが無い録画をページ単位で返す。
@@ -509,13 +521,16 @@ func (s *Media) ListMissingSmallThumbnailRecordings(ctx context.Context, page st
 	fsSelf, fsSelfArgs := inSQL("c.store", fsStores)
 	fsOriginal, fsOriginalArgs := inSQL("oc.store", fsStores)
 	fsPrefer, fsPreferArgs := inSQL("bc.store", fsStores)
-	args := make([]any, 0, 12)
+	smallCond, smallArgs := s.derivedStoreCondition("sc.store")
+	args := make([]any, 0, 16)
 	args = append(args, fsSelfArgs...)
 	args = append(args, fsOriginalArgs...)
 	args = append(args, bodyArgs...)
 	args = append(args, preferArgs...)
 	args = append(args, fsPreferArgs...)
-	args = append(args, page.AfterRecordingID, nullableRecordingID(page.RecordingID), nullableRecordingID(page.RecordingID), page.RowLimit)
+	args = append(args, page.AfterRecordingID, nullableRecordingID(page.RecordingID), nullableRecordingID(page.RecordingID))
+	args = append(args, smallArgs...)
+	args = append(args, page.RowLimit)
 	rows, err := s.db.QueryContext(ctx, `
 SELECT x.recording_id, x.rel_path, x.gen, x.input_store, x.target
 FROM (
@@ -552,7 +567,7 @@ WHERE x.target IS NOT NULL
         AND EXISTS (
             SELECT 1 FROM media_asset_copies sc
             WHERE sc.media_asset_id = s.id AND sc.state = 'active' AND sc.generation = s.derived_generation
-              AND sc.store = x.target
+              AND `+smallCond+`
         )
   )
 ORDER BY x.recording_id

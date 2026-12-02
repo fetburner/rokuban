@@ -194,7 +194,7 @@ WHERE t.recording_id > sqlc.arg('after_recording_id')::bigint
       AND src.source_generation = t.derived_generation
       AND EXISTS (
           SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
-          WHERE copy.store = CASE WHEN body.store = ANY(sqlc.arg('fs_stores')::text[]) THEN body.store ELSE orig.store END
+          WHERE copy.store = sqlc.arg('derived_store')::text OR copy.store = ANY(sqlc.narg('staging_stores')::text[])
       )
   )
 ORDER BY t.recording_id

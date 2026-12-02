@@ -669,7 +669,7 @@ SELECT EXISTS (
       AND src.source_generation = $2
       AND EXISTS (
           SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
-          WHERE copy.store = $3::text
+          WHERE copy.store = $3::text OR copy.store = ANY($4::text[])
       )
 )
 `
@@ -677,12 +677,18 @@ SELECT EXISTS (
 type HasActiveSmallThumbnailForSourceParams struct {
 	RecordingID      int64
 	SourceGeneration int64
-	StoreName        string
+	DerivedStore     string
+	StagingStores    []string
 }
 
 // 同じ本体の世代（source_generation）から作った thumb_sm が active にあれば true。
 func (q *Queries) HasActiveSmallThumbnailForSource(ctx context.Context, arg HasActiveSmallThumbnailForSourceParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasActiveSmallThumbnailForSource, arg.RecordingID, arg.SourceGeneration, arg.StoreName)
+	row := q.db.QueryRow(ctx, hasActiveSmallThumbnailForSource,
+		arg.RecordingID,
+		arg.SourceGeneration,
+		arg.DerivedStore,
+		arg.StagingStores,
+	)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
