@@ -440,10 +440,7 @@ jobs:
       ROKUBAN_REQUIRE_FFMPEG: "1"
     steps:
       - uses: actions/checkout@v7
-      # setup-go の cache は使わず、モジュールと build キャッシュは下の actions/cache で持つ。
-      # setup-go の README: 「By default, the action looks for `go.mod` in the repository root and
-      # uses its hash as part of the cache key.」 shard が復元する setup-go キャッシュは 52 MiB で、
-      # hit した後も shard のログに `go: downloading` が出た。誰が保存したかは確かめていない。
+      # setup-go caching stays disabled so module sources and compiler outputs have separate lifetimes.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -458,29 +455,32 @@ jobs:
             echo "goarch=$(go env GOARCH)"
             echo "goversion=$(go env GOVERSION)"
           } >> "$GITHUB_OUTPUT"
-      # build キャッシュは古いキーの中身でも再利用してよい。`go help cache` が「correctly accounts for
-      # changes to Go source files, compilers, compiler options, and so on」と書いており、中身が
-      # 合わなければ使われないだけで誤った結果にはならないため。
-      # キーは OS / arch / Go 版 / shard / 依存ごとに分け、main の run ごとに世代を進める。
-      # 変更した main source の世代を保存し、restore-keys では直前世代を読む。
-      # 保存は main への push で、完全一致が無かったときだけ行う（actions/cache の README:
-      # 「If the provided `key` matches an existing cache, a new cache is not created」）。
-      # PR は読むだけ。PR が main の cache を読めるのは actions/cache の README（Cache scopes 節）の
-      # 「The default branch cache is available to other branches.」による。
-      # ponytail: キーは go.mod / go.sum が変わるまで同じなので、中身は最初に保存した時点のまま残る。main が進むと、
-      # 自前パッケージのビルド結果は当たらなくなっていき、確実に効くのは std・race ランタイム・依存だけになる。
-      # 振り分け（scripts/shardcount）が変わると、shard 番号と中身もずれる。保存は 3 件で計 608 MiB（圧縮後）。
-      # 振り分けが変わった直後の PR の実測で、テストのビルドは 38〜92 秒から 8〜24 秒に縮んだ。
-      # 効きが落ちたら、run ごとのキーにして古い entry を消す形へ移る。
+      # Module source/download data is portable and keyed by go.mod and go.sum.
+      - id: race-module-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.go-dirs.outputs.gomodcache }}
+          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: rokuban-go-cache-module-
+      - name: Download Go modules for race tests
+        run: go mod download
+      - name: Save Go module cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.race-module-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.go-dirs.outputs.gomodcache }}
+          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
+      # Build keys identify runner OS/arch, GOOS/GOARCH, exact Go version, race mode, shard, dependencies, and run generation.
+      # The restore prefix drops only generation, so a source-updating main run reuses its prior compile cache safely.
+      # Go checks source/compiler inputs. PRs and forks may restore main but cannot save or prune these entries.
       - id: race-cache
         uses: actions/cache/restore@v6
         with:
-          path: |
-            ${{ steps.go-dirs.outputs.gocache }}
-            ${{ steps.go-dirs.outputs.gomodcache }}
-          key: go-race-build-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          path: ${{ steps.go-dirs.outputs.gocache }}
+          key: rokuban-go-cache-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
           restore-keys: |
-            go-race-build-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            rokuban-go-cache-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-
       - uses: ./.github/actions/install-apt-cached
       # API / streamer のテストは DistFS に fstest.MapFS を渡し、go:embed all:dist の置き場は追跡済みの web/dist/.gitkeep が満たす。そのためフロントエンドのビルドは要らない。
       # DB を使うテストはパッケージごとに専用データベースを作るため（internal/testutil.SetupDB）、
@@ -505,20 +505,14 @@ jobs:
         run: |
           read -r -a pkgs <<< "$PACKAGES"
           go tool gotestsum --jsonfile "$TIMING_FILE" -- -race -p 8 -count=1 -timeout 10m "${pkgs[@]}"
-      # restore が完全一致しなかった main の実行だけ保存する。cache-hit は完全一致のときだけ 'true'
-      # （actions/cache の README: 「A string value to indicate an exact match was found for the key.」）。
-      # main は cancel-in-progress で止めないので、続けて push されると 2 つの run が両方 miss して
-      # 同じキーを save しうる。2 本目の save の振る舞いは README に書かれていない。キャッシュ保存の
-      # 失敗でテストジョブを赤くしないため continue-on-error にする。
-      - name: Save go build cache
-        if: github.event_name == 'push' && steps.race-cache.outputs.cache-hit != 'true'
+      # The test command above remains -race -p 8 -count=1. Cache save errors do not change its result.
+      - name: Save go race build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.race-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
-          path: |
-            ${{ steps.go-dirs.outputs.gocache }}
-            ${{ steps.go-dirs.outputs.gomodcache }}
-          key: go-race-build-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          path: ${{ steps.go-dirs.outputs.gocache }}
+          key: rokuban-go-cache-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
       - uses: actions/upload-artifact@v7
         with:
           name: go-test-timing-${{ matrix.id }}
