@@ -18,38 +18,23 @@ jobs:
           go-version-file: go.mod
           cache: false
       - uses: actions/cache/restore@v6
-        id: modules
-        with:
-          path: .verify-modules
-          key: rokuban-2406-verification-modules-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
-      - uses: actions/cache/restore@v6
-        id: mysql
-        with:
-          path: ${{ runner.temp }}/verify-mysql-gocache
-          key: rokuban-2406-verification-mysql-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
-          restore-keys: rokuban-2406-verification-mysql-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-
-      - uses: actions/cache/restore@v6
-        id: s3
-        with:
-          path: ${{ runner.temp }}/verify-s3-gocache
-          key: rokuban-2406-verification-s3-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
-          restore-keys: rokuban-2406-verification-s3-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-
-      - name: Measure full module download policy
-        run: |
-          /usr/bin/time -f 'FULL_MODULE_DOWNLOAD_SECONDS=%e' go mod download
-          du -sb .verify-modules
-      - name: Measure MySQL test compilation
-        env:
-          GOCACHE: ${{ runner.temp }}/verify-mysql-gocache
-        run: |
-          mkdir -p "$RUNNER_TEMP/mysql-bins"
-          /usr/bin/time -f 'MYSQL_COMPILE_SECONDS=%e' go test -race -count=1 -c -o "$RUNNER_TEMP/mysql-bins/" ./internal/mysqldb ./internal/mysqltest ./internal/store/mysqlstore ./internal/notifier/mysqlsource
-      - name: Measure S3 fixture compilation
-        env:
-          GOCACHE: ${{ runner.temp }}/verify-s3-gocache
-        run: /usr/bin/time -f 'S3_COMPILE_SECONDS=%e' go build -tags s3conformance -o "$RUNNER_TEMP/s3-fixture" ./internal/streamer/conformance
-      - name: Save full module universe
-        uses: actions/cache/save@v6
         with:
           path: .verify-modules
           key: rokuban-2406-verification-modules-all-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Measure warm full module download
+        run: /usr/bin/time -f 'WARM_FULL_MODULE_DOWNLOAD_SECONDS=%e' go mod download
+      - name: Check cache helper tests
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
+      - name: Lint workflow expressions and shell scripts
+        run: go tool actionlint
+      - name: Verify existing CI planning tests
+        run: go test -race -count=1 ./scripts/...
+  slim:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify helper runs on existing slim timing runner
+        run: |
+          python3 --version
+          python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
