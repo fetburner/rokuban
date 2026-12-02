@@ -78,12 +78,12 @@ live:
 // 生成ルート自体はロールに関わらず生えるため、notifier 単独のプロセスに聞くと
 // live:false が返っていた）。config → 公開面の写しを部分的に再現するテストでは
 // この配線ミスを一度も通らない。
-func startTestServer(t *testing.T, roles string, liveYAML string, extraArgs ...string) string {
+func startTestServer(t *testing.T, roles string, liveYAML string) string {
 	t.Helper()
 
 	// パッケージ専用のテスト DB を用意し、その接続情報で config を書く。
 	pool := testutil.SetupDB(t)
-	return startTestServerWithPool(t, roles, liveYAML, pool, extraArgs...)
+	return startTestServerWithPool(t, roles, liveYAML, pool)
 }
 
 // startTestServerWithPool は指定された DB を使って runServer を通る HTTP サーバーを起動する。

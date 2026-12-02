@@ -640,3 +640,17 @@ func accelURI(location, store, relPath string) string {
 	}
 	return base + "/" + strings.Join(segments, "/")
 }
+
+// parseCanonicalRecordingID accepts only the decimal spelling used by
+// recordings.id in URLs. Aliases such as 00123 are rejected so one recording
+// cannot have multiple cache or session identities.
+func parseCanonicalRecordingID(raw string) (int64, bool) {
+	if raw == "" || (len(raw) > 1 && raw[0] == '0') {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 || strconv.FormatInt(v, 10) != raw {
+		return 0, false
+	}
+	return v, true
+}

@@ -1020,7 +1020,7 @@ func TestAddRecordingEncodeProfiles_Empty_Returns400(t *testing.T) {
 	}
 }
 
-// config.encode.profiles に無い名前は 400（既存の validateEncodeProfiles を
+// config.encode.profiles に無い名前は 400（既存の validateEncodeProfileNames を
 // ルール/overrides と共有していることの固定。issue #64 と同じ検査）。
 func TestAddRecordingEncodeProfiles_UnknownProfile_Returns400(t *testing.T) {
 	pool := testutil.SetupDB(t)

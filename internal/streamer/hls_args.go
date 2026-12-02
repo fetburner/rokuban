@@ -55,6 +55,9 @@ func BuildLiveFFmpegArgs(cfg LiveConfig, dir string, withSubtitles bool) []strin
 	return buildHLSFFmpegArgsForPlaylistType(cfg, dir, withSubtitles, hlsLivePlaylist, "pipe:0", 0, 1)
 }
 
+// recordingHLSFFmpegInputPath は録画入力を fd 3 から読むときの入力パス。
+const recordingHLSFFmpegInputPath = "/dev/fd/3"
+
 // BuildRecordingHLSFFmpegArgs builds the EVENT playlist used by recording HLS
 // timeline fixtures. Production recording HLS uses the same lower-level builder
 // with a PTS-aligned seek derived from the current recording input.

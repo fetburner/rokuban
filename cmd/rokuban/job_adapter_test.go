@@ -159,7 +159,7 @@ func TestBuildHTTPServer_QueueCountHostExemption(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel() // The listener handler is under test. Prevent the notifier from dialing Postgres.
 			group, ctx := errgroup.WithContext(ctx)
-			server, err := buildHTTPServer(ctx, cfg, policy, []string{tc.role}, nil, nil, &dbHandle{pg: pool}, group, true, nil, tc.counter)
+			server, err := buildHTTPServer(ctx, cfg, policy, []string{tc.role}, nil, nil, &dbHandle{pg: pool}, group, nil, tc.counter)
 			if err != nil {
 				t.Fatal(err)
 			}

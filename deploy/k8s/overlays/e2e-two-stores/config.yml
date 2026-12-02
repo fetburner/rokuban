@@ -55,10 +55,6 @@ storage:
   transfer:
     overlap: 32m
 
-recording_hls:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-recording-hls
-
 live:
   enabled: true
   segment_dir: /dev/shm/rokuban-live
