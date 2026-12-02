@@ -69,7 +69,7 @@ async function setup(initial: {
     markMetadataLoaded: vi.fn(),
     markFinalized: vi.fn(),
     markReportingBlocked: vi.fn(),
-    readRecoveryPosition: vi.fn(() => undefined),
+    readRecoveryPosition: vi.fn((_key: string, seconds: number | null) => seconds ?? undefined),
     settleResumePosition: vi.fn(() => null),
     finishSession: vi.fn(),
   }
@@ -109,7 +109,7 @@ async function setup(initial: {
   })
   // player は load の後の microtask で作られるので、ここで 1 回流しておく。
   await act(async () => {})
-  return { rendered, players, createPlayer, position, onDiagnostics }
+  return { rendered, players, createPlayer, position, recovery, onDiagnostics }
 }
 
 afterEach(() => {
@@ -185,6 +185,28 @@ describe('useTsSession の player', () => {
     expect(position.markFinalized).not.toHaveBeenCalled()
     rendered.rerender({ follow: false })
     expect(position.markFinalized).toHaveBeenCalledWith('key-1')
+  })
+})
+
+describe('復帰位置（MEDIA_ERR_DECODE の後）', () => {
+  it('error の時点で currentTime が 0 に戻っていても、error 前に観測した 60 秒で復帰する', async () => {
+    const { players, recovery } = await setup({ follow: false })
+    const video = players[0]!.video
+    // 実機の要素は media error の後に currentTime を 0・readyState を 0 にする。ここでは同じ状態を作る。
+    let seconds = 0
+    Object.defineProperty(video, 'currentTime', { configurable: true, get: () => seconds, set: (v: number) => { seconds = v } })
+    Object.defineProperty(video, 'readyState', { configurable: true, get: () => 4 })
+    seconds = 60
+    await act(async () => {
+      video.dispatchEvent(new Event('timeupdate'))
+    })
+    seconds = 0
+    Object.defineProperty(video, 'readyState', { configurable: true, get: () => 0 })
+    await act(async () => {
+      video.dispatchEvent(new Event('timeupdate'))
+      players[0]?.emit('error', { error: new Error('PIPELINE_ERROR_DECODE') })
+    })
+    expect(recovery.handoffRecordingError).toHaveBeenCalledWith(expect.objectContaining({ positionSeconds: 60 }))
   })
 })
 

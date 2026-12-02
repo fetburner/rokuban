@@ -184,6 +184,20 @@ export function useTsSession(options: {
     const markLoaded = () => {
       if (isCurrent()) position.markMetadataLoaded(sessionKey)
     }
+    // MEDIA_ERR_DECODE の後、要素は currentTime を 0 に戻す（readyState も 0）。error を受けた時点で
+    // 読むと 0:00 から復帰してしまうので、readyState > 0 の間に観測した位置を覚えておく。
+    let lastObservedSeconds: number | null = null
+    if (video && isRecordingTS) {
+      const observe = () => {
+        if (isCurrent() && video.readyState > 0) lastObservedSeconds = video.currentTime
+      }
+      video.addEventListener('timeupdate', observe)
+      video.addEventListener('seeking', observe)
+      teardown.push(() => {
+        video.removeEventListener('timeupdate', observe)
+        video.removeEventListener('seeking', observe)
+      })
+    }
     if (video && isRecordingTS) {
       video.addEventListener('loadedmetadata', markLoaded, { once: true })
       teardown.push(() => video.removeEventListener('loadedmetadata', markLoaded))
@@ -215,7 +229,7 @@ export function useTsSession(options: {
         recordingId: options.recordingId,
         sourceURL: url,
         media,
-        positionSeconds: position.readRecoveryPosition(sessionKey, media),
+        positionSeconds: position.readRecoveryPosition(sessionKey, lastObservedSeconds ?? media?.currentTime ?? null),
         allowSameSourceRetry: true,
       })
     }
