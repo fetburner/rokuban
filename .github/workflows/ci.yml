@@ -293,9 +293,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.go-e2e-dirs.outputs.gocache }}
-          key: rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          key: rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ matrix.shard }}-${{ github.run_number }}
           restore-keys: |
-            rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ matrix.shard }}-
             rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ hashFiles('go.mod', 'go.sum') }}-
       - uses: ./.github/actions/setup-web
       # Playwright のブラウザとその依存も入れる（キャッシュのキーは install-apt-cached/action.yml）。
@@ -315,7 +315,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.go-e2e-dirs.outputs.gocache }}
-          key: rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          key: rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ matrix.shard }}-${{ github.run_number }}
 
   # 必須チェック名 `browser-e2e` を保つ集約ジョブ。判定は alls-green（冒頭の役割分担に従う）。
   browser-e2e:
@@ -647,16 +647,31 @@ jobs:
 
   # main の実行だけが見積もりを更新する。PR はこの保存を行わず、main のキャッシュを読むだけ。
   test-timings:
-    needs: test-shard
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test-shard, browser-e2e, browser-s3-302, mysql-contract-test]
+    if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-slim
+    permissions:
+      actions: write
+      contents: read
     steps:
+      - uses: actions/checkout@v7
+        if: always()
+      # This main-only job runs after all four Go cache writers and prunes only rokuban-go-cache-* entries.
+      # Its actions:write permission is absent from all PR and fork jobs.
+      - name: Prune old Go build caches
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/prune_go_caches.py
       - uses: actions/download-artifact@v8
+        if: needs.test-shard.result == 'success'
         with:
           pattern: go-test-timing-*
           merge-multiple: true
           path: timings
       - uses: actions/cache/save@v6
+        if: needs.test-shard.result == 'success'
         with:
           path: timings
           key: go-test-timings-${{ github.run_id }}
