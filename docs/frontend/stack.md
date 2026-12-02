@@ -55,6 +55,8 @@
 
 orval で型付きフックまで生成物にできる。例えば録画一覧の取得フックである。CI に組み込み、契約の破壊的変更は生成物の差分として検知する（参照: [api.md](../api.md) の REST API）。
 
+本番コードが使う Zod 検証スキーマは、OpenAPI の `operationId` ごとに生成先を分ける。生成時に使う query / body だけを出力し、未使用の response schema を初期化しない。制約は `openapi.yaml` から生成し、手書きで複製しない。全操作の `src/api/zod.ts` は E2E の fixture 契約検査用に残す。
+
 <details><summary>根拠</summary>
 
 - 生成されるフックの例: `useListRecordings()`

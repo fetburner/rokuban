@@ -13,10 +13,6 @@ import * as zod from 'zod';
  * 先頭付近と終端 90% 以降の位置はクライアントが送らない。
  * @summary Save a recording playback position
  */
-export const PutRecordingPlaybackPositionParams = zod.object({
-  "id": zod.int()
-})
-
 export const putRecordingPlaybackPositionBodyPositionMsMin = 2000;
 
 
@@ -24,5 +20,3 @@ export const putRecordingPlaybackPositionBodyPositionMsMin = 2000;
 export const PutRecordingPlaybackPositionBody = zod.object({
   "positionMs": zod.int().min(putRecordingPlaybackPositionBodyPositionMsMin).describe('原本先頭からのミリ秒')
 })
-
-export const PutRecordingPlaybackPositionResponse = zod.void()

@@ -1,5 +1,5 @@
 /**
- * URL クエリの検証を openapi.yaml 由来の zod スキーマ（`src/api/zod.ts`）へ
+ * URL クエリの検証を openapi.yaml 由来の zod スキーマ（`src/api/zod/*.ts`）へ
  * 委ねるための薄いアダプタ。
  *
  * **制約を手で書き写さない。** `minimum` / `pattern` / `enum` は openapi.yaml が

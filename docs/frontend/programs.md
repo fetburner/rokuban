@@ -409,7 +409,7 @@ API が返す番組を、無条件にリストの先頭へ出さない。API は
 <details><summary>根拠</summary>
 
 - service の URL 型: `ProgramsPageSearch.service`
-- URL の検証: `lib/programs-search.ts`、`src/api/zod.ts`、`lib/url-search.ts`、`Service.id`
+- URL の検証: `lib/programs-search.ts`、`src/api/zod/list-programs.ts`、`lib/url-search.ts`、`Service.id`
 - 容量帯からの番組表リンク: `search={{ view: 'grid', at }}`
 - 表示形式の URL 値: `list`、`replace`、`navigate`
 - 容量不足バッジの遷移先: `view=grid`

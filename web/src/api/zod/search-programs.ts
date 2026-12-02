@@ -67,15 +67,3 @@ export const SearchProgramsBody = zod.object({
 })).optional(),
   "sites": zod.array(zod.string()).optional().describe('絞り込み条件。空または省略 = 全サイト（`GET /api/recordings` の `?site=` と 同じ軸の規約: 軸内は OR、他の絞り込み軸とは AND）。指定した site 名は レジストリに存在する必要がある。')
 }).describe('ルール条件の条件部分と同じ形。rulequery.Conditions に写像される。\n検索対象のサイトは `sites`（空または省略 = 全サイト）が決める。\n')
-
-export const SearchProgramsResponseItem = zod.object({
-  "site": zod.string().describe('マッチした放送のサイト'),
-  "programId": zod.int().describe('マッチした放送の programId（`GET /api/sites/{site}/programs/{programId}` などで使う ID）。同一放送は全サイトで同じ値を持つ（Mirakurun の ID 合成）'),
-  "networkId": zod.int().describe('マッチした放送のネットワーク識別子'),
-  "serviceId": zod.int().describe('マッチした放送のサービス識別子'),
-  "startAt": zod.iso.datetime({"offset":true}).describe('マッチした放送の開始時刻'),
-  "durationMs": zod.int().describe('マッチした放送の長さ（ミリ秒）'),
-  "name": zod.string().describe('マッチした放送の番組名'),
-  "isFree": zod.boolean().describe('マッチした放送が無料かどうか')
-}).describe('検索がマッチした 1 件（1 サイトの 1 放送）')
-export const SearchProgramsResponse = zod.array(SearchProgramsResponseItem)

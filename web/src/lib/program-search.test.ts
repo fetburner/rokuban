@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { Rule } from '@/api/generated'
-import { SearchProgramsBody } from '@/api/zod'
+import { SearchProgramsBody } from '@/api/zod/search-programs'
 import {
   allWeekdays,
   buildRuleInput,

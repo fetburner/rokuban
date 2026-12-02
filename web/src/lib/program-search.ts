@@ -19,7 +19,7 @@ import type {
   RuleTextMatchMode,
   RuleTextMatchTarget,
 } from '@/api/generated'
-import { SearchProgramsBody } from '@/api/zod'
+import { SearchProgramsBody } from '@/api/zod/search-programs'
 import { encodeSettingsError, type KeepOriginal } from '@/lib/encode-settings'
 import { genreLabel } from '@/lib/genre'
 import { validValue } from '@/lib/url-search'

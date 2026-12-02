@@ -10,7 +10,7 @@
  */
 
 import { ServiceChannelType, type Service } from '@/api/generated'
-import { ListProgramsQueryParams } from '@/api/zod'
+import { ListProgramsQueryParams } from '@/api/zod/list-programs'
 import type { ProgramSearchRequest } from '@/api/generated'
 import { dayOrigin } from '@/lib/day-offset'
 import { ascending, asInteger, parseEnum, validArray } from '@/lib/url-search'
