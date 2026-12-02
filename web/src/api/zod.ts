@@ -1234,6 +1234,7 @@ export const ListRecordingsResponseItem = zod.object({
   "media": zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
+  "playbackUrl": zod.string().optional().describe('原本の放送 TS をブラウザで再生する URL（Range 対応、`video/MP2T`）。\n`/api/media/stores/{store}/recordings/{id}/ts/v{gen}`。録画中は ingest の temp を、commit 後は原本を\n同じ URL で返す。store と gen の選び方は録画 HLS と同じ（active な原本の ingest_generation（NULL は 0）を優先し、\n無ければ進捗行の temp_generation）。ごみ箱・完全削除・置き換え済み、原本と進捗がともに無いなら省略する。\nファイルの存在は検査しない。\n'),
   "thumbnailUrl": zod.string(),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({
@@ -1407,6 +1408,7 @@ export const ListContinueWatchingResponseItem = zod.object({
   "media": zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
+  "playbackUrl": zod.string().optional().describe('原本の放送 TS をブラウザで再生する URL（Range 対応、`video/MP2T`）。\n`/api/media/stores/{store}/recordings/{id}/ts/v{gen}`。録画中は ingest の temp を、commit 後は原本を\n同じ URL で返す。store と gen の選び方は録画 HLS と同じ（active な原本の ingest_generation（NULL は 0）を優先し、\n無ければ進捗行の temp_generation）。ごみ箱・完全削除・置き換え済み、原本と進捗がともに無いなら省略する。\nファイルの存在は検査しない。\n'),
   "thumbnailUrl": zod.string(),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({
@@ -1516,6 +1518,7 @@ export const GetRecordingResponse = zod.object({
   "media": zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
+  "playbackUrl": zod.string().optional().describe('原本の放送 TS をブラウザで再生する URL（Range 対応、`video/MP2T`）。\n`/api/media/stores/{store}/recordings/{id}/ts/v{gen}`。録画中は ingest の temp を、commit 後は原本を\n同じ URL で返す。store と gen の選び方は録画 HLS と同じ（active な原本の ingest_generation（NULL は 0）を優先し、\n無ければ進捗行の temp_generation）。ごみ箱・完全削除・置き換え済み、原本と進捗がともに無いなら省略する。\nファイルの存在は検査しない。\n'),
   "thumbnailUrl": zod.string(),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({

@@ -2169,7 +2169,14 @@ type RecordingMedia struct {
 	FrameUrl *string `json:"frameUrl,omitempty"`
 
 	// OriginalUrl 原本のファイル URL。active な原本のコピーが無ければ省略する。
-	OriginalUrl  *string `json:"originalUrl,omitempty"`
+	OriginalUrl *string `json:"originalUrl,omitempty"`
+
+	// PlaybackUrl 原本の放送 TS をブラウザで再生する URL（Range 対応、`video/MP2T`）。
+	// `/api/media/stores/{store}/recordings/{id}/ts/v{gen}`。録画中は ingest の temp を、commit 後は原本を
+	// 同じ URL で返す。store と gen の選び方は録画 HLS と同じ（active な原本の ingest_generation（NULL は 0）を優先し、
+	// 無ければ進捗行の temp_generation）。ごみ箱・完全削除・置き換え済み、原本と進捗がともに無いなら省略する。
+	// ファイルの存在は検査しない。
+	PlaybackUrl  *string `json:"playbackUrl,omitempty"`
 	SeekTilesUrl string  `json:"seekTilesUrl"`
 	ThumbnailUrl string  `json:"thumbnailUrl"`
 }

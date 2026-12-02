@@ -26,6 +26,16 @@ func (c recordingPlaybackConfig) urls(r store.RecordingQueryRow) []RecordingHLSP
 	return result
 }
 
+// playbackURL は原本の放送 TS をブラウザで再生する URL を返す。録画中は temp、commit 後は原本を
+// 同じ URL で読む（store と世代は録画 HLS と同じ選び方）。入力が無ければ nil を返す。
+func playbackURL(r store.RecordingQueryRow) *string {
+	if r.HLSGeneration == nil || r.HLSStore == nil {
+		return nil
+	}
+	u := fmt.Sprintf("/api/media/stores/%s/recordings/%d/ts/v%d", *r.HLSStore, r.ID, *r.HLSGeneration)
+	return &u
+}
+
 // storeMediaURL は置き場ごとの URL（原本・コマ）を返す。置き場が無ければ nil を返す。
 func storeMediaURL(storeName *string, recordingID int64, name string) *string {
 	if storeName == nil {
@@ -44,6 +54,7 @@ func recordingMediaURLs(r store.RecordingQueryRow, encodedProfiles []string) Rec
 		encoded = append(encoded, RecordingEncodedMedia{Profile: profile, Url: base, SubtitlesUrl: base + "&track=subtitles"})
 	}
 	return RecordingMedia{
+		PlaybackUrl:  playbackURL(r),
 		OriginalUrl:  storeMediaURL(r.OriginalStore, r.ID, "file"),
 		FrameUrl:     storeMediaURL(r.OriginalStore, r.ID, "frame"),
 		ThumbnailUrl: fmt.Sprintf("/api/media/recordings/%d/thumbnail", r.ID),

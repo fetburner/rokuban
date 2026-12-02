@@ -93,6 +93,17 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 						if !reflect.DeepEqual(detail.HlsPlayback, want) {
 							t.Errorf("detail hlsPlayback=%#v, want %#v", detail.HlsPlayback, want)
 						}
+						wantPlayback := ""
+						if tc.playable {
+							wantPlayback = fmt.Sprintf("/api/media/stores/%s/recordings/%d/ts/v%d", dbtest.StoreName, id, tc.wantGen)
+						}
+						got := ""
+						if detail.Media.PlaybackUrl != nil {
+							got = *detail.Media.PlaybackUrl
+						}
+						if got != wantPlayback {
+							t.Errorf("detail media.playbackUrl=%q, want %q", got, wantPlayback)
+						}
 					}
 					var list []Recording
 					listURL := srv.URL + "/api/recordings"
