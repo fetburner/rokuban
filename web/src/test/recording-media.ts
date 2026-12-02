@@ -18,6 +18,7 @@ export function recordingMedia(
     originalUrl: original ? `/api/media/stores/takamatsu/recordings/${id}/file` : undefined,
     frameUrl: original ? `/api/media/stores/takamatsu/recordings/${id}/frame` : undefined,
     thumbnailUrl: `/api/media/recordings/${id}/thumbnail?fixture=1`,
+    thumbnailSmallUrl: `/api/media/recordings/${id}/thumbnail?size=small&fixture=1`,
     seekTilesUrl: `/api/media/recordings/${id}/seek-tiles?fixture=1`,
     encoded: encodedAssets.map(({ profile }) => ({
       profile,

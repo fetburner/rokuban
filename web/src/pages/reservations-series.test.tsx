@@ -72,6 +72,7 @@ function shelf(value: string | null, overrides: Partial<RecordingShelf> = {}): R
     latestStartAt: at(1),
     representativeId: 71,
     thumbnailUrl: '/api/media/recordings/71/thumbnail?fixture=1',
+    thumbnailSmallUrl: '/api/media/recordings/71/thumbnail?size=small&fixture=1',
     ...overrides,
   }
 }
@@ -156,12 +157,12 @@ describe('予約一覧のシリーズ表示', () => {
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/recording-shelves'))).toBe(true)
   })
 
-  it('棚のサムネイルは棚が返した thumbnailUrl をそのまま使う', async () => {
+  it('棚のサムネイルは棚が返した thumbnailSmallUrl をそのまま使う', async () => {
     renderPage({ reservations: [reservation(1, '毎週ドラマ', '毎週ドラマ', 18)], shelves: [shelf('毎週ドラマ')] })
 
     const row = await screen.findByTestId('reservation-series-row')
     await waitFor(() =>
-      expect(row.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/71/thumbnail?fixture=1'),
+      expect(row.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/71/thumbnail?size=small&fixture=1'),
     )
   })
 

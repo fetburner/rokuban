@@ -1068,7 +1068,7 @@ export function RecordingDetail({
                   >
                     <span className="relative aspect-video w-20 shrink-0 overflow-hidden rounded bg-muted">
                       <img
-                        src={item.media.thumbnailUrl}
+                        src={item.media.thumbnailSmallUrl}
                         alt=""
                         loading="lazy"
                         className="size-full object-cover"

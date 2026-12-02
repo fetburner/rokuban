@@ -571,6 +571,11 @@ export interface RecordingMedia {
   /** コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。 */
   frameUrl?: string;
   thumbnailUrl: string;
+  /**
+     * 一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。
+     * 小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。
+     */
+  thumbnailSmallUrl: string;
   seekTilesUrl: string;
   /** 再生できる encoded のプロファイルごとの URL（`encodedAssets` と同じ順）。 */
   encoded: RecordingEncodedMedia[];
@@ -1430,6 +1435,8 @@ export interface RecordingShelf {
   representativeId: number;
   /** 代表の録画のサムネイルの URL（`Recording.media.thumbnailUrl` と同じ形）。クライアントは組み立てない。 */
   thumbnailUrl: string;
+  /** 代表の録画の小さいサムネイルの URL（`Recording.media.thumbnailSmallUrl` と同じ形）。クライアントは組み立てない。 */
+  thumbnailSmallUrl: string;
 }
 
 export type RuleInputChannelTypesItem = typeof RuleInputChannelTypesItem[keyof typeof RuleInputChannelTypesItem];

@@ -330,6 +330,7 @@ function HomeThumbnail({
           src={recording.media.thumbnailUrl}
           alt=""
           loading={hero ? 'eager' : 'lazy'}
+          fetchPriority={hero ? 'high' : undefined}
           className="size-full object-cover"
           onError={() => setFailed(true)}
         />
