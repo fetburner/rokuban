@@ -1,26 +1,26 @@
-// 和文フォントの配信（Noto Sans JP を描画を止めずに読む構成）の受け入れ判定。
+// 和文フォントの配信（Noto Sans JP の @font-face をメイン CSS に同居させる現行構成）の判定。
 //
 // 見るのは次の 3 点。jsdom では @font-face の取得もフォントの当たり方も測れないので、
 // ここが唯一の判定手段になる（web/e2e/README.md「jsdom が測れないもの」）。
 //
-//   ① 2 書体と tabular-nums が実際に効いている。Noto の @font-face が読めていて、
+//   ① 2 書体と tabular-nums が実際に効いている。Noto の @font-face が定義されていて、
 //      数字は Geist の tnum で等幅になる（比べる対照は通常の比例数字）
 //   ② 任意字種で欠字しない。拡張漢字・丸数字・全角英数・半角カナ・記号を、
 //      フォントスタック（`body` の font-family）で描いたときに「どのフォントにも
 //      無い字（tofu）」と画素が同じにならない。Noto が担う字は Noto の面が実際に
 //      読み込まれていることまで見る（システムフォールバックで偶然描けるのを除く）
-//   ③ 取得失敗・低速でも崩れない。フォントファイル（woff2）を中断・遅延させても、
-//      本文はシステムフォールバックで描かれ、読み込み中の CLS が 0.10 以下。
-//      見ているのは一覧が空の画面のレイアウトシフトだけ。データのある画面で
-//      フォントが遅れて差し替わる分（実測で約 0.03）は判定に含めていない
-//      （docs/frontend/stack.md「サイズへの影響」）
+//   ③ 取得失敗・遅延で本文がフォールバックで描かれ、CLS の増分が小さい。フォントファイル
+//      （woff2）を中断・遅延させ、データのある /recordings で 3 回の中央値を取り、
+//      遅延なしの中央値との差が 0.02 以下であること。現行の構成は遅延時に約 0.037 増え、
+//      この判定は現行で NG になる（未解決。docs/frontend/stack.md「サイズへの影響」）
 //
-// 対象は /search。API は空の応答で差し替える。
+// ① ② は /search、③ は /recordings。API は design-fixtures の応答で差し替える。
 //
 //   pnpm build && pnpm preview --port 4173 --strictPort &
 //   E2E_URL=http://localhost:4173 node e2e/run.mjs font-delivery
 //
 // 合格なら exit 0、1 つでも NG なら exit 1。
+import { apiHandler } from "./design-fixtures.mjs"
 import {
   finish,
   installApiStubs,
@@ -31,6 +31,8 @@ import {
 
 const URL_BASE = process.env.E2E_URL ?? 'http://localhost:4173'
 const CLS_THRESHOLD = 0.1
+/** 取得失敗・遅延で増えてよい CLS の幅（遅延なしの中央値との差）。 */
+const CLS_INCREASE_THRESHOLD = 0.02
 const ng = []
 
 /**
@@ -122,7 +124,7 @@ async function probeDigits(page) {
 }
 
 /**
- * measureCls は /search をモバイル幅で開き、Noto の CSS の取得を `mode` に従って
+ * measureCls は /recordings（データあり）をモバイル幅で開き、フォントファイルの取得を `mode` に従って
  * 乱す（none: 通常 / abort: 失敗 / delay: 3 秒遅延）ときの読み込み CLS を返す。
  */
 async function measureCls(browser, mode) {
@@ -141,12 +143,7 @@ async function measureCls(browser, mode) {
       }
     }).observe({ type: 'layout-shift', buffered: true })
   })
-  await installApiStubs(page, async ({ path: p, json, route }) => {
-    if (p === '/api/events') return route.fulfill({ status: 204 })
-    if (p === '/api/sites') return json(['default'])
-    if (p === '/api/capabilities') return json({ live: false, cmDetect: false })
-    return json([])
-  })
+  await installApiStubs(page, apiHandler())
   // 乱す対象はフォントファイル（woff2）。CSS は乱さない（CSS が失敗すると本文の
   // スタイルごと消えるので、「フォントが取れない」の判定にならない）。乱した回数を
   // 返し、空振りを検出する
@@ -157,12 +154,14 @@ async function measureCls(browser, mode) {
     if (mode === 'delay') await new Promise((resolve) => setTimeout(resolve, 3000))
     return route.continue()
   })
-  await page.goto(URL_BASE + '/search', { waitUntil: 'load' })
-  await page.getByRole('button', { name: '詳細条件を表示', exact: true }).waitFor({ timeout: 15000 })
-  await page.waitForTimeout(3500)
+  await page.goto(URL_BASE + '/recordings', { waitUntil: 'load' })
+  // innerText は非表示要素を含まないので、本文が描けていることの判定になる
+  const shown = () => document.body.innerText.includes('録画')
+  await page.waitForFunction(shown, null, { timeout: 15000 })
+  await page.waitForTimeout(4500)
   const cls = await page.evaluate(() => window.__clsTotal)
   // 失敗時も本文は描けていること（フォールバックで表示される）
-  const visible = await page.getByRole('button', { name: '詳細条件を表示', exact: true }).isVisible()
+  const visible = await page.evaluate(shown)
   await context.close()
   return { cls, visible, hits }
 }
@@ -199,8 +198,8 @@ if (Math.abs(digits.proportionalOnes - digits.proportionalEights) < 0.5) {
 const notoFaces = await page.evaluate(() =>
   [...document.fonts].filter((f) => f.family.includes('Noto Sans JP Variable')).length,
 )
-log(`  Noto の @font-face 数: ${notoFaces}`)
-if (notoFaces < 124) ng.push(`① Noto Sans JP の @font-face が 124 個読めていない（${notoFaces}）`)
+log(`  Noto Sans JP の @font-face の定義数: ${notoFaces}`)
+if (notoFaces === 0) ng.push("① Noto Sans JP の @font-face が 1 つも定義されていない")
 
 log('\n=== ② 任意字種の欠字 ===')
 const probe = await probeFonts(page)
@@ -212,17 +211,29 @@ for (const r of probe.results) {
 }
 await context.close()
 
-log('\n=== ③ 取得失敗・低速時の CLS ===')
+log('\n=== ③ 取得失敗・低速時の CLS（/recordings、3 回の中央値）===')
+const RUNS = 3
+const median = (xs) => {
+  const sorted = [...xs].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)]
+}
+const byMode = {}
 for (const mode of ['none', 'abort', 'delay']) {
-  const { cls, visible, hits } = await measureCls(browser, mode)
-  log(`  mode=${mode} CLS=${cls} 本文表示=${visible} Noto CSS の要求=${hits}`)
-  if (hits === 0) ng.push(`③ mode=${mode}: Noto CSS が要求されず、乱しが効いていない（空振り）`)
-  if (cls === undefined) {
-    ng.push(`③ mode=${mode}: layout-shift が計測できない（判定不能）`)
-  } else if (cls > CLS_THRESHOLD) {
-    ng.push(`③ mode=${mode}: 読み込み CLS が ${cls.toFixed(3)}（しきい値 ${CLS_THRESHOLD} 超）`)
-  }
-  if (!visible) ng.push(`③ mode=${mode}: Noto の取得失敗・遅延で本文が描けていない`)
+  const runs = []
+  for (let i = 0; i < RUNS; i++) runs.push(await measureCls(browser, mode))
+  const clsList = runs.map((r) => r.cls)
+  byMode[mode] = { cls: median(clsList), clsList, visible: runs.every((r) => r.visible), hits: runs.reduce((a, r) => a + r.hits, 0) }
+  log(`  mode=${mode} CLS 中央値=${byMode[mode].cls} 各回=[${clsList.join(' ')}] 本文表示=${byMode[mode].visible} woff2 の要求（計）=${byMode[mode].hits}`)
+  if (byMode[mode].hits === 0) ng.push(`③ mode=${mode}: woff2 が 1 つも要求されず、乱しが効いていない（空振り）`)
+  if (!byMode[mode].visible) ng.push(`③ mode=${mode}: フォントの取得失敗・遅延で本文が描けていない`)
+  if (clsList.some((c) => c === undefined)) ng.push(`③ mode=${mode}: layout-shift が計測できない（判定不能）`)
+}
+const base = byMode.none.cls
+for (const mode of ['abort', 'delay']) {
+  const delta = byMode[mode].cls - base
+  log(`  mode=${mode} の増分（中央値 − 遅延なし）= ${delta.toFixed(4)}`)
+  if (delta > CLS_INCREASE_THRESHOLD) ng.push(`③ mode=${mode}: 取得失敗・遅延で CLS が遅延なしより ${delta.toFixed(3)} 増えた（許容 ${CLS_INCREASE_THRESHOLD}）`)
+  if (byMode[mode].cls > CLS_THRESHOLD) ng.push(`③ mode=${mode}: CLS 中央値が ${byMode[mode].cls.toFixed(3)}（しきい値 ${CLS_THRESHOLD} 超）`)
 }
 
 await finish(ng, browser)
