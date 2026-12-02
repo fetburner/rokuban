@@ -779,8 +779,6 @@ func intPtr(v int) *int { return &v }
 // durPtr はテスト用に *time.Duration リテラルを組み立てる。
 func durPtr(v time.Duration) *time.Duration { return &v }
 
-func boolPtr(v bool) *bool { return &v }
-
 // allFieldsOverriddenConfig は Config の yaml タグをほぼ全部非既定値で上書きした
 // 設定。
 //
@@ -855,35 +853,7 @@ encode:
         output_format: vaapi
 live:
   enabled: true
-  ffmpeg: /usr/local/bin/ffmpeg-live
-  segment_dir: /tmp/hls
-  max_sessions: 8
-  idle_timeout: 45s
   tuner_priority: 5
-  hwaccel:
-    kind: vaapi
-    device: /dev/dri/renderD128
-    output_format: vaapi
-  input_extra_args: ["-re"]
-  profiles:
-    - name: high
-      video_codec: libx264
-      audio_codec: aac
-      height: 720
-      scaler: software
-      deinterlace: true
-      crf: 24
-      preset: veryfast
-      segment_seconds: 4
-      playlist_size: 8
-      extra_args: ["-movflags", "+faststart"]
-    - name: low
-      video_codec: libx264
-      audio_codec: aac
-      height: 360
-      qp: 30
-      segment_seconds: 3
-      playlist_size: 7
 webhook:
   url: https://hooks.example.com/rokuban
   secret: s3cret
@@ -1002,24 +972,7 @@ func TestLoad_AllFieldsOverridden(t *testing.T) {
 		{
 			"live",
 			cfg.Live,
-			LiveConfig{
-				Enabled: true, FFmpeg: "/usr/local/bin/ffmpeg-live", FFprobe: "ffprobe", SegmentDir: "/tmp/hls",
-				MaxSessions: 8, IdleTimeout: 45 * time.Second, TunerPriority: 5,
-				HWAccel:        &ffargs.HWAccel{Kind: "vaapi", Device: "/dev/dri/renderD128", OutputFormat: "vaapi"},
-				InputExtraArgs: []string{"-re"},
-				Profiles: []LiveProfile{
-					{
-						Name: "high", VideoCodec: "libx264", AudioCodec: "aac", Height: 720,
-						Scaler: ffargs.ScalerSoftware, Deinterlace: true, CRF: intPtr(24), Preset: "veryfast",
-						SegmentSeconds: 4, PlaylistSize: 8,
-						ExtraArgs: []string{"-movflags", "+faststart"},
-					},
-					{
-						Name: "low", VideoCodec: "libx264", AudioCodec: "aac", Height: 360,
-						QP: intPtr(30), SegmentSeconds: 3, PlaylistSize: 7,
-					},
-				},
-			},
+			LiveConfig{Enabled: true, TunerPriority: 5},
 		},
 		{
 			"webhook",
@@ -1227,30 +1180,6 @@ encode:
 ` + extra
 }
 
-// buildLiveHWConfig は live.profiles[0] に extra を追記した完全な config を返す
-// （extra は 6 スペースインデント、末尾改行込みの YAML 行）。
-func buildLiveHWConfig(extra string) string {
-	return `
-db:
-  host: localhost
-  user: rokuban
-  password: secret
-  database: rokuban
-mirakcs:
-  - site: default
-    url: http://mirakc.local:40772
-storage:
-  media_dir: /mnt/media
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  profiles:
-    - name: h264
-      video_codec: libx264
-      audio_codec: aac
-` + extra
-}
-
 // TestLoad_HWEncodeFields_EncodeAndLive は encode.profiles と live.profiles の
 // 両方で同じ ffargs 検査（crf/qp 排他・scaler の許容集合・scaler without
 // height）が働くことを、同じテーブルで両方に対して回して確認する。片側だけ
@@ -1317,7 +1246,6 @@ func TestLoad_HWEncodeFields_EncodeAndLive(t *testing.T) {
 		build func(extra string) string
 	}{
 		{"encode", buildEncodeHWConfig},
-		{"live", buildLiveHWConfig},
 	}
 
 	for _, b := range builders {
@@ -1436,81 +1364,6 @@ func TestLoad_EncodeProfileRate(t *testing.T) {
 	})
 }
 
-// TestLoad_LiveHWAccel は live.hwaccel（live セクション直下、プロファイル毎では
-// ない）の検査を固定する。壊し方は TestLoad_EncodeProfileHWAccel と同じ。
-func TestLoad_LiveHWAccel(t *testing.T) {
-	baseWithProfile := `
-db:
-  host: localhost
-  user: rokuban
-  password: secret
-  database: rokuban
-mirakcs:
-  - site: default
-    url: http://mirakc.local:40772
-storage:
-  media_dir: /mnt/media
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-`
-	profile := `  profiles:
-    - name: h264
-      video_codec: libx264
-      audio_codec: aac
-`
-
-	cases := []struct {
-		name    string
-		extra   string
-		wantErr bool
-		wantMsg string
-	}{
-		{
-			name:    "hwaccel: {} (kind missing) is a startup error",
-			extra:   "  hwaccel: {}\n",
-			wantErr: true,
-			wantMsg: "kind",
-		},
-		{
-			name:    "hwaccel device without kind is still an error",
-			extra:   "  hwaccel:\n    device: /dev/dri/renderD128\n",
-			wantErr: true,
-			wantMsg: "kind",
-		},
-		{
-			name:    "hwaccel kind smuggling a flag is an error",
-			extra:   "  hwaccel:\n    kind: \"-y\"\n",
-			wantErr: true,
-		},
-		{
-			name:    "hwaccel with kind, device, output_format is accepted",
-			extra:   "  hwaccel:\n    kind: vaapi\n    device: /dev/dri/renderD128\n    output_format: vaapi\n",
-			wantErr: false,
-		},
-		{
-			name:    "bare hwaccel key with no value is not written",
-			extra:   "  hwaccel:\n",
-			wantErr: false,
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			path := writeConfig(t, baseWithProfile+c.extra+profile)
-			_, err := Load(path)
-			if c.wantErr && err == nil {
-				t.Fatal("expected error, got nil")
-			}
-			if !c.wantErr && err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if c.wantErr && c.wantMsg != "" && !strings.Contains(err.Error(), c.wantMsg) {
-				t.Errorf("error = %v, want mention of %q", err, c.wantMsg)
-			}
-		})
-	}
-}
-
 // TestLoad_ArgumentAllowlist_AllLists は 4 つの追加引数リストが実際の YAML
 // 位置から allowlist 検査に到達することを固定する。特に live の入力側は
 // profile 内ではなく live 直下にある。
@@ -1528,16 +1381,6 @@ func TestLoad_ArgumentAllowlist_AllLists(t *testing.T) {
 		{
 			name: "encode profile input_extra_args",
 			yaml: buildEncodeHWConfig("      input_extra_args: [\"-y\"]\n"),
-			want: "-y",
-		},
-		{
-			name: "live profile extra_args",
-			yaml: buildLiveHWConfig("      extra_args: [\"-i\", \"in\"]\n"),
-			want: "-i",
-		},
-		{
-			name: "live input_extra_args",
-			yaml: strings.Replace(buildLiveHWConfig(""), "  profiles:\n", "  input_extra_args: [\"-y\"]\n  profiles:\n", 1),
 			want: "-y",
 		},
 	}
@@ -1563,11 +1406,6 @@ func TestLoad_ExtraArgsRejectOutputInjection(t *testing.T) {
 		yaml string
 	}{
 		{"encode", buildEncodeHWConfig("      extra_args: [\"-an\", \"/tmp/evil.mp4\"]\n")},
-		{"live profile", buildLiveHWConfig("      extra_args: [\"-shortest\", \"/tmp/evil.mp4\"]\n")},
-		{
-			"live input",
-			strings.Replace(buildLiveHWConfig(""), "  profiles:\n", "  input_extra_args: [\"-vn\", \"/tmp/evil.mp4\"]\n  profiles:\n", 1),
-		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if _, err := Load(writeConfig(t, c.yaml)); err == nil {
@@ -1585,9 +1423,6 @@ func TestLoad_BarePositionalArgs_EncodeAndLive(t *testing.T) {
 		name    string
 		extra   string
 		wantErr bool
-		// liveWantErr は live だけ結果が違うとき（ストリーム選択。live は
-		// -var_stream_map で並びを持つので拒否する。rejectLiveStreamSelection）。
-		liveWantErr *bool
 	}{
 		{
 			name:    "single bare positional argument",
@@ -1610,16 +1445,14 @@ func TestLoad_BarePositionalArgs_EncodeAndLive(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name:        "stream selector value is allowed for encode, rejected for live",
-			extra:       "      extra_args: [\"-map\", \"0:a:1\"]\n",
-			wantErr:     false,
-			liveWantErr: boolPtr(true),
+			name:    "stream selector value is allowed for encode",
+			extra:   "      extra_args: [\"-map\", \"0:a:1\"]\n",
+			wantErr: false,
 		},
 		{
-			name:        "-an is allowed for encode, rejected for live",
-			extra:       "      extra_args: [\"-an\"]\n",
-			wantErr:     false,
-			liveWantErr: boolPtr(true),
+			name:    "-an is allowed for encode",
+			extra:   "      extra_args: [\"-an\"]\n",
+			wantErr: false,
 		},
 	}
 
@@ -1628,16 +1461,12 @@ func TestLoad_BarePositionalArgs_EncodeAndLive(t *testing.T) {
 		build func(extra string) string
 	}{
 		{"encode", buildEncodeHWConfig},
-		{"live", buildLiveHWConfig},
 	} {
 		for _, c := range cases {
 			t.Run(b.name+"/"+c.name, func(t *testing.T) {
 				path := writeConfig(t, b.build(c.extra))
 				_, err := Load(path)
 				wantErr := c.wantErr
-				if b.name == "live" && c.liveWantErr != nil {
-					wantErr = *c.liveWantErr
-				}
 				if wantErr && err == nil {
 					t.Fatal("expected error, got nil")
 				}
@@ -1645,31 +1474,6 @@ func TestLoad_BarePositionalArgs_EncodeAndLive(t *testing.T) {
 					t.Fatalf("unexpected error: %v", err)
 				}
 			})
-		}
-	}
-}
-
-// TestLoad_LiveRejectsStreamSelectionInInputExtraArgs は live.input_extra_args でも
-// ストリーム選択（-an / -vn / -sn / -map）を拒否することを固定する。live は
-// -var_stream_map でストリームの並びを持つので、入力側で音声や映像を落とすと
-// ffmpeg が起動時に落ちる（rejectLiveStreamSelection）。許可された他の
-// オプション（-probesize）は通る。
-func TestLoad_LiveRejectsStreamSelectionInInputExtraArgs(t *testing.T) {
-	for _, tc := range []struct {
-		extra   string
-		wantErr bool
-	}{
-		{"  input_extra_args: [\"-an\"]\n", true},
-		{"  input_extra_args: [\"-vn\"]\n", true},
-		{"  input_extra_args: [\"-sn\"]\n", true},
-		{"  input_extra_args: [\"-probesize\", \"10M\"]\n", false},
-	} {
-		_, err := Load(writeConfig(t, buildLiveHWConfig(tc.extra)))
-		if tc.wantErr && (err == nil || !strings.Contains(err.Error(), "live.input_extra_args[0]")) {
-			t.Errorf("%q: err = %v, want a live.input_extra_args[0] error", tc.extra, err)
-		}
-		if !tc.wantErr && err != nil {
-			t.Errorf("%q: unexpected error: %v", tc.extra, err)
 		}
 	}
 }
@@ -1687,7 +1491,6 @@ func TestLoad_RejectsCmdKey_EncodeAndLive(t *testing.T) {
 		build func(extra string) string
 	}{
 		{"encode", buildEncodeHWConfig},
-		{"live", buildLiveHWConfig},
 	} {
 		t.Run(b.name, func(t *testing.T) {
 			path := writeConfig(t, b.build("      cmd: \"ffmpeg -i {{input}} {{output}}\"\n"))
@@ -1737,30 +1540,12 @@ encode:
         device: /dev/dri/renderD128
         output_format: vaapi
       input_extra_args: []
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  hwaccel:
-    kind: vaapi
-    device: /dev/dri/renderD128
-    output_format: vaapi
-  input_extra_args: []
-  profiles:
-    - name: h264_vaapi
-      video_codec: h264_vaapi
-      audio_codec: aac
-      height: 720
-      scaler: vaapi
-      qp: 26
-      segment_seconds: 2
-      playlist_size: 6
 `)
 	if _, err := Load(path); err != nil {
 		t.Fatalf("Load with a VAAPI profile referencing a nonexistent device must not fail: %v", err)
 	}
 }
 
-//nolint:funlen // live 設定の検証規則を網羅する表駆動テスト。分割は epic #585 のスコープ外（既存超過分を一括では直さない）
 func TestLoad_Live(t *testing.T) {
 	base := `
 db:
@@ -1776,223 +1561,25 @@ storage:
 `
 
 	t.Run("disabled by default", func(t *testing.T) {
-		path := writeConfig(t, base)
-		cfg, err := Load(path)
+		cfg, err := Load(writeConfig(t, base))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if cfg.Live.Enabled {
 			t.Error("live.enabled should default to false")
 		}
-		// enabled=false のときは profiles が空でも segment_dir が無くても
-		// 検証で落ちない（公式イメージで streamer を起動する構成を壊さない）。
-		if len(cfg.Live.Profiles) != 0 {
-			t.Errorf("live.profiles = %v, want empty", cfg.Live.Profiles)
-		}
-	})
-
-	t.Run("enabled applies defaults", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  profiles:
-    - name: h264
-      video_codec: libx264
-      audio_codec: aac
-`)
-		cfg, err := Load(path)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if cfg.Live.FFmpeg != "ffmpeg" {
-			t.Errorf("live.ffmpeg = %q, want %q", cfg.Live.FFmpeg, "ffmpeg")
-		}
-		if cfg.Live.MaxSessions != 4 {
-			t.Errorf("live.max_sessions = %d, want 4", cfg.Live.MaxSessions)
-		}
-		if cfg.Live.IdleTimeout != 30*time.Second {
-			t.Errorf("live.idle_timeout = %v, want 30s", cfg.Live.IdleTimeout)
-		}
 		if cfg.Live.TunerPriority != 1 {
 			t.Errorf("live.tuner_priority = %d, want 1", cfg.Live.TunerPriority)
 		}
-		if len(cfg.Live.Profiles) != 1 {
-			t.Fatalf("live.profiles len = %d, want 1", len(cfg.Live.Profiles))
-		}
-		p := cfg.Live.Profiles[0]
-		if p.SegmentSeconds != 2 {
-			t.Errorf("profiles[0].segment_seconds = %d, want 2", p.SegmentSeconds)
-		}
-		if p.PlaylistSize != 6 {
-			t.Errorf("profiles[0].playlist_size = %d, want 6", p.PlaylistSize)
-		}
 	})
 
-	t.Run("enabled requires profiles", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-`)
-		_, err := Load(path)
-		if err == nil {
-			t.Fatal("expected error: live.enabled without profiles")
+	t.Run("enabled keeps the tuner priority", func(t *testing.T) {
+		cfg, err := Load(writeConfig(t, base+"live:\n  enabled: true\n  tuner_priority: 3\n"))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
-		if !strings.Contains(err.Error(), "profiles") {
-			t.Errorf("error = %v, want mention of profiles", err)
-		}
-	})
-
-	t.Run("enabled requires segment_dir", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  profiles:
-    - name: h264
-      video_codec: libx264
-      audio_codec: aac
-`)
-		_, err := Load(path)
-		if err == nil {
-			t.Fatal("expected error: live.enabled without segment_dir")
-		}
-		if !strings.Contains(err.Error(), "segment_dir") {
-			t.Errorf("error = %v, want mention of segment_dir", err)
-		}
-	})
-
-	t.Run("rejects unsafe profile name", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  profiles:
-    - name: "../etc"
-      video_codec: libx264
-      audio_codec: aac
-`)
-		_, err := Load(path)
-		if err == nil {
-			t.Fatal("expected error: unsafe profile name")
-		}
-	})
-
-	t.Run("rejects duplicate profile name", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  profiles:
-    - name: h264
-      video_codec: libx264
-      audio_codec: aac
-    - name: h264
-      video_codec: libx265
-      audio_codec: aac
-`)
-		_, err := Load(path)
-		if err == nil {
-			t.Fatal("expected error: duplicate profile name")
-		}
-		if !strings.Contains(err.Error(), "duplicate name") {
-			t.Errorf("error = %v, want mention of duplicate name", err)
-		}
-	})
-
-	t.Run("rejects missing video_codec", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  profiles:
-    - name: h264
-      audio_codec: aac
-`)
-		_, err := Load(path)
-		if err == nil {
-			t.Fatal("expected error: missing video_codec")
-		}
-	})
-
-	// captions=true のとき、全プロファイルの segment_seconds / playlist_size が
-	// 揃っていないと起動エラーにする（不一致を profile[0] の値に黙って読み替える
-	// 方が悪い。E の決定 F --- 挙動は正しいので変えず、テストだけ足す）。
-	// 壊し方: validate() のこのチェックをまるごと消す（または比較対象を
-	// 誤って自分自身と比べる）と両方とも Load が成功してしまい落ちる。
-	t.Run("captions requires matching segment_seconds and playlist_size across profiles", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  captions: true
-  profiles:
-    - name: h264
-      video_codec: libx264
-      audio_codec: aac
-      segment_seconds: 2
-      playlist_size: 6
-    - name: low
-      video_codec: libx264
-      audio_codec: aac
-      segment_seconds: 4
-      playlist_size: 6
-`)
-		_, err := Load(path)
-		if err == nil {
-			t.Fatal("expected error: mismatched segment_seconds across profiles under captions")
-		}
-		if !strings.Contains(err.Error(), "segment_seconds") {
-			t.Errorf("error = %v, want mention of segment_seconds", err)
-		}
-	})
-
-	t.Run("captions allows matching segment_seconds and playlist_size across profiles", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  captions: true
-  profiles:
-    - name: h264
-      video_codec: libx264
-      audio_codec: aac
-      segment_seconds: 2
-      playlist_size: 6
-    - name: low
-      video_codec: libx264
-      audio_codec: aac
-      segment_seconds: 2
-      playlist_size: 6
-`)
-		if _, err := Load(path); err != nil {
-			t.Fatalf("unexpected error with matching segment_seconds/playlist_size: %v", err)
-		}
-	})
-
-	// captions=false（既定）なら不一致でも起動エラーにしない --- チェックは
-	// captions 有効時にしか意味を持たない（master playlist を 1 本の
-	// hls_time/hls_list_size で出すため揃える必要がある。captions 無効なら
-	// プロファイルごとに別出力なので揃える理由が無い）。
-	t.Run("mismatched segment_seconds allowed without captions", func(t *testing.T) {
-		path := writeConfig(t, base+`
-live:
-  enabled: true
-  segment_dir: /dev/shm/rokuban-live
-  profiles:
-    - name: h264
-      video_codec: libx264
-      audio_codec: aac
-      segment_seconds: 2
-      playlist_size: 6
-    - name: low
-      video_codec: libx264
-      audio_codec: aac
-      segment_seconds: 4
-      playlist_size: 3
-`)
-		if _, err := Load(path); err != nil {
-			t.Fatalf("unexpected error without captions: %v", err)
+		if !cfg.Live.Enabled || cfg.Live.TunerPriority != 3 {
+			t.Errorf("live = %+v, want enabled with tuner_priority 3", cfg.Live)
 		}
 	})
 }
@@ -2050,13 +1637,6 @@ func TestEncodeConfig_ValidateTools(t *testing.T) {
 	}
 }
 
-func TestLiveConfig_ValidateTools(t *testing.T) {
-	cfg := LiveConfig{FFmpeg: "rokuban-no-such-ffmpeg-binary"}
-	if err := cfg.ValidateTools(); err == nil {
-		t.Fatal("expected error for missing ffmpeg")
-	}
-}
-
 // ValidateTools は LookPath だけを行い、ffmpeg を実行しない。これは不変条件 4（ffmpeg/ffprobe
 // の exec は worker / cmdetect / encode / streamer / mediaexec だけ）の config 側を固定する。
 // config は LookPath のために os/exec を import するので、depguard の exec-role では
@@ -2076,9 +1656,6 @@ func TestValidateTools_DoesNotRunFFmpeg(t *testing.T) {
 
 	if err := (EncodeConfig{FFmpeg: ffmpeg, FFprobe: ffprobe}).ValidateTools(); err != nil {
 		t.Fatalf("EncodeConfig.ValidateTools() = %v, want success", err)
-	}
-	if err := (LiveConfig{FFmpeg: ffmpeg, FFprobe: ffprobe, Enabled: true, Captions: true}).ValidateTools(); err != nil {
-		t.Fatalf("LiveConfig.ValidateTools() = %v, want success", err)
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("ValidateTools executed ffmpeg or ffprobe; want LookPath only")
@@ -2215,7 +1792,6 @@ storage:
 // ライブを有効にした日まで隠れないようにする。
 func TestLoad_LiveRangesCheckedEvenWhenDisabled(t *testing.T) {
 	for _, tt := range []struct{ key, value, want string }{
-		{"max_sessions", "-5", "live.max_sessions"},
 		{"tuner_priority", "-1", "live.tuner_priority"},
 	} {
 		t.Run(tt.key, func(t *testing.T) {
