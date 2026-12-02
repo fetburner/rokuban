@@ -21,8 +21,8 @@ const apiPathPrefix = "/api/"
 // 「404」と「HTML 200」に分かれるのを防ぐ。
 const apiPathExact = "/api"
 
-// assetContentHash は Vite の既定のハッシュ付き名（assets/<name>-<8 文字>.<拡張子>）に合わせる。
-// 形が合わない名前は no-cache になるだけで安全側。
+// assetContentHash は Vite の出力名の形（assets/<name>-<8 文字>.<拡張子>）だけで判定する。
+// ハッシュの文字集合に - を含むので、- を含む 8 文字で終わる非ハッシュ名も immutable と判定される。
 var assetContentHash = regexp.MustCompile(`^assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
 
 // isAPIPath は SPA フォールバックの対象外（= API 側）かを返す。
@@ -134,7 +134,7 @@ func serveSPAFile(w http.ResponseWriter, r *http.Request, distFS fs.FS, path str
 		}
 		selected, ok := selectContentEncoding(r.Header, available)
 		if !ok {
-			// 406 は表現が特定の内容に紐づかないので、ハッシュ付きアセットの immutable を上書きする。
+			// 406 は Accept-Encoding で決まる応答でアセットの内容ではないため、immutable を引き継がず no-store にする。
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusNotAcceptable)
@@ -181,8 +181,23 @@ func serveSPAFile(w http.ResponseWriter, r *http.Request, distFS fs.FS, path str
 	if len(r.Header.Values("Range")) == 0 {
 		w.Header().Set("Content-Length", strconv.FormatInt(stat.Size(), 10))
 	}
-	http.ServeContent(w, r, path, info.ModTime(), content)
+	http.ServeContent(statusHeaderWriter{w}, r, path, info.ModTime(), content)
 }
+
+// statusHeaderWriter は 200 以外の応答から Content-Length を外す。
+// ServeContent は 304 や 412 で本体を書かないが、先に設定した長さが残ると
+// クライアントは本体の不足として読み切れない。
+type statusHeaderWriter struct{ http.ResponseWriter }
+
+func (w statusHeaderWriter) WriteHeader(status int) {
+	if status != http.StatusOK {
+		w.Header().Del("Content-Length")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// Unwrap は http.ResponseController のために元の ResponseWriter を返す。
+func (w statusHeaderWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func isCompressibleSPAPath(path string) bool {
 	switch strings.ToLower(pathpkg.Ext(path)) {

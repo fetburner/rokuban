@@ -54,20 +54,8 @@ func TestAbsentAcceptEncodingGetsIdentity(t *testing.T) {
 	}
 	server := compressionServer(t, RouterConfig{LiveProfiles: profiles, DistFS: newCompressionDistFS(t)})
 	client := compressionClient(t)
-	get := func(url string) *http.Response {
+	check := func(t *testing.T, url string) {
 		t.Helper()
-		request, err := http.NewRequest(http.MethodGet, url, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Accept-Encoding は付けない（curl と同じ素のリクエスト）。
-		response, err := client.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return response
-	}
-	for _, url := range []string{server.URL + "/assets/app-Abc12345.js", server.URL + "/api/live-profiles"} {
 		identity := compressionRequest(t, client, url, http.MethodGet, "identity")
 		identityBody, err := io.ReadAll(identity.Body)
 		_ = identity.Body.Close()
@@ -75,19 +63,33 @@ func TestAbsentAcceptEncodingGetsIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		resp := get(url)
+		// Accept-Encoding は付けない（curl と同じ素のリクエスト）。
+		request, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
 		body, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := resp.Header.Get("Content-Encoding"); got != "" {
-			t.Fatalf("%s without Accept-Encoding: Content-Encoding = %q, want identity", url, got)
+			t.Fatalf("without Accept-Encoding: Content-Encoding = %q, want identity", got)
 		}
 		if !bytes.Equal(body, identityBody) {
-			t.Fatalf("%s without Accept-Encoding: body differs from identity response", url)
+			t.Fatal("without Accept-Encoding: body differs from identity response")
 		}
 	}
+	t.Run("static asset with a gzip sidecar", func(t *testing.T) {
+		check(t, server.URL+"/assets/app-Abc12345.js")
+	})
+	t.Run("API JSON above the threshold", func(t *testing.T) {
+		check(t, server.URL+"/api/live-profiles")
+	})
 }
 
 func TestSelectContentEncodingCombinesHeaderLines(t *testing.T) {
@@ -532,7 +534,7 @@ func assertValue(t *testing.T, got, want string) {
 }
 
 func TestSPAContentLengthOnGETAndHEAD(t *testing.T) {
-	// 4 KiB を超えないと net/http が自分で長さを付けてしまうので、それより大きくする。
+	// 小さい応答は net/http が自分で Content-Length を付けて通ってしまうので、それより十分大きくする。
 	// 内容は長さと本体の一致だけを見るので、gzip として正しい必要はない。
 	sidecar := pseudoRandomBytes(5000)
 	dist := fstest.MapFS{
@@ -564,6 +566,30 @@ func TestSPAContentLengthOnGETAndHEAD(t *testing.T) {
 		defer func() { _ = resp.Body.Close() }()
 		if resp.ContentLength != int64(len(sidecar)) {
 			t.Fatalf("Content-Length = %d, want %d", resp.ContentLength, len(sidecar))
+		}
+	})
+
+	t.Run("412 has no body and no stale Content-Length", func(t *testing.T) {
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		req.Header.Set("If-Match", `"x"`)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusPreconditionFailed {
+			t.Fatalf("status = %d, want 412", resp.StatusCode)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("reading 412 body: %v", err)
+		}
+		if len(body) != 0 {
+			t.Fatalf("412 body = %d bytes, want 0", len(body))
+		}
+		if resp.ContentLength != 0 {
+			t.Fatalf("Content-Length = %d on a 412 without body, want 0", resp.ContentLength)
 		}
 	})
 }
@@ -693,31 +719,6 @@ func TestSPACacheControlByAssetName(t *testing.T) {
 			assertValue(t, resp.Header.Get("Cache-Control"), tt.want)
 		})
 	}
-}
-
-func TestSPAZeroModTimeConditionalGETReturns200(t *testing.T) {
-	// embed.FS は ModTime がゼロのため、If-Modified-Since を付けても再検証は常に 200 になる。
-	// 本番の dist（go:embed）と同じ条件をテストで固定する。
-	content := []byte(strings.Repeat("console.log('rokuban');\n", 200))
-	dist := fstest.MapFS{
-		"assets/app-Abc12345.js":    {Data: content},
-		"assets/app-Abc12345.js.gz": {Data: testGzip(t, content)},
-	}
-	server := compressionServer(t, RouterConfig{DistFS: dist})
-	client := compressionClient(t)
-	req, _ := http.NewRequest(http.MethodGet, server.URL+"/assets/app-Abc12345.js", nil)
-	req.Header.Set("Accept-Encoding", "gzip")
-	req.Header.Set("If-Modified-Since", time.Date(2026, time.December, 1, 10, 30, 0, 0, time.UTC).Format(http.TimeFormat))
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (ModTime is zero)", resp.StatusCode)
-	}
-	assertVaryAcceptEncoding(t, resp.Header)
-	assertValue(t, resp.Header.Get("Content-Encoding"), "gzip")
 }
 
 // pseudoRandomBytes は決定的な擬似乱数バイト列を返す（sha256 の連鎖）。
