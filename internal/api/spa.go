@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -14,6 +15,11 @@ const apiPathPrefix = "/api/"
 // SPA のクライアントルートに `/api` は無いので、末尾スラッシュの有無で
 // 「404」と「HTML 200」に分かれるのを防ぐ。
 const apiPathExact = "/api"
+
+// assetContentHash は Vite の出力名の形（assets/<name>-<8 文字>.<拡張子>）だけで判定する。
+// 拡張子の直前の 8 文字（[A-Za-z0-9_-]）の直前が - なら、内容を見ずにハッシュ付きと見なす。
+// そのため assets/icon-settings.svg のような普通の単語の名前も immutable になる（既知の誤判定）。
+var assetContentHash = regexp.MustCompile(`^assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
 
 // isAPIPath は SPA フォールバックの対象外（= API 側）かを返す。
 func isAPIPath(path string) bool {
@@ -61,9 +67,10 @@ func writeBindError(w http.ResponseWriter, _ *http.Request, err error) {
 }
 
 // NewSPAHandler は Vite ビルド出力を配信する http.Handler を返す。
-// - /assets/* のハッシュ付きファイルには immutable キャッシュヘッダーを付与
+// - /assets/ のハッシュ付きファイル（assetContentHash）には immutable キャッシュヘッダーを付与
 // - それ以外は no-cache（デプロイ直後に最新を返すため）
 // - 存在しないパスはすべて index.html へフォールバック（SPA クライアントルーティング対応）
+// - テキスト系の応答は、小さいものを除いて Accept-Encoding に応じて gzip する（compressStatic。対象は compression.go が決める）
 //
 // ハッシュを持たないのは index.html と public/ 由来のファイル（favicon.svg,
 // favicon.ico, apple-touch-icon.png）で、いずれも内容が変わってもパスが変わらない。
@@ -73,14 +80,14 @@ func writeBindError(w http.ResponseWriter, _ *http.Request, err error) {
 func NewSPAHandler(distFS fs.FS) http.Handler {
 	fileServer := http.FileServerFS(distFS)
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return compressStatic(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/")
 
 		// ファイルが実在すればそのまま配信（キャッシュヘッダー付き）
 		if f, err := distFS.Open(path); err == nil {
 			_ = f.Close()
 
-			if strings.HasPrefix(path, "assets/") {
+			if assetContentHash.MatchString(path) {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else {
 				w.Header().Set("Cache-Control", "no-cache")
@@ -94,5 +101,5 @@ func NewSPAHandler(distFS fs.FS) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		r.URL.Path = "/"
 		fileServer.ServeHTTP(w, r)
-	})
+	}))
 }
