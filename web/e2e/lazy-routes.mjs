@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { ListRecordingsResponseItem } from '../src/api/zod.ts'
-import { apiHandler, FIXED_NOW, fixturePairs, recordings, iso } from './design-fixtures.mjs'
+import { apiHandler, fixturePairs, recordings } from './design-fixtures.mjs'
 import {
   finish,
   installApiStubs,
@@ -32,6 +32,30 @@ const routeExports = [
   ['series-hub', 'SeriesHubPage'],
   ['live', 'LivePage'],
 ]
+
+const previousWindowFrom = new Date(
+  new Date('2026-08-12T00:00:00+09:00').getTime() - 24 * 60 * 60_000,
+).toISOString()
+const nextWindowFrom = new Date(
+  new Date('2026-08-13T00:00:00+09:00').getTime() - 24 * 60 * 60_000,
+).toISOString()
+const previousWindowRecording = {
+  ...recordings[1],
+  id: 991,
+  title: '前の時間窓の録画',
+  startAt: new Date('2026-08-12T23:40:00+09:00').toISOString(),
+  durationMs: 60 * 60_000,
+  createdAt: new Date('2026-08-12T23:40:00+09:00').toISOString(),
+  media: recordingMedia(991, ['hevc-1080p']),
+}
+const nextWindowRecording = {
+  ...recordings[1],
+  id: 992,
+  title: '新しい窓の録画',
+  startAt: new Date('2026-08-13T02:00:00+09:00').toISOString(),
+  createdAt: new Date('2026-08-13T02:00:00+09:00').toISOString(),
+  media: recordingMedia(992, ['hevc-1080p']),
+}
 
 function exportedNames(source) {
   const names = []
@@ -86,10 +110,16 @@ async function installFixtures(page, {
   timelineState,
 } = {}) {
   const designHandler = apiHandler({ emptyHome: true })
+  let resolveCapabilities
+  const capabilitiesSettled = new Promise((resolve) => { resolveCapabilities = resolve })
   await installApiStubs(page, async (args) => {
     const { path: pathname, url, json, route } = args
     if (pathname === '/api/events') return sseKeepAlive(route)
-    if (pathname === '/api/capabilities') return json({ live: liveEnabled, cmDetect: false })
+    if (pathname === '/api/capabilities') {
+      await json({ live: liveEnabled, cmDetect: false })
+      resolveCapabilities()
+      return
+    }
     if (pathname === '/api/recordings/12/chapters') {
       return json({
         version: 'auto-editor-fixture',
@@ -114,6 +144,7 @@ async function installFixtures(page, {
     }
     return designHandler(args)
   })
+  return { capabilitiesSettled }
 }
 
 async function failFast(browser) {
@@ -122,7 +153,11 @@ async function failFast(browser) {
 
 async function main() {
   log('\n=== 契約検証: API fixture ===')
-  await validateFixturesOrExit(fixturePairs, ng)
+  await validateFixturesOrExit([
+    ...fixturePairs,
+    ['previousWindowRecording', ListRecordingsResponseItem, previousWindowRecording],
+    ['nextWindowRecording', ListRecordingsResponseItem, nextWindowRecording],
+  ], ng)
 
   // Build inspection deliberately follows fixture-only validation so `pnpm e2e:fixtures`
   // can run without a production dist directory.
@@ -166,10 +201,11 @@ async function main() {
     let context = await browser.newContext()
     let page = await context.newPage()
     let scripts = trackScripts(page)
-    await installFixtures(page)
+    const disabledFeatureFixtures = await installFixtures(page)
     await page.goto(URL_BASE, { waitUntil: 'domcontentloaded' })
     await page.getByTestId('home-mode-toggle').waitFor({ timeout: 15_000 })
     await page.getByRole('heading', { name: 'ホーム' }).waitFor()
+    await disabledFeatureFixtures.capabilitiesSettled
     await waitForScriptsSettled(scripts)
     const loadedUnvisited = uniqueUnvisitedRouteAssets.filter(
       (asset) => requestCount(scripts, asset) > 0,
@@ -188,6 +224,7 @@ async function main() {
     log(`  初期 JavaScript requests: ${scripts.requested.length}; 未訪問の route module: ${uniqueUnvisitedRouteAssets.length}`)
     await failFast(browser)
 
+    log('\n=== 管理本文は切替時に読み込む ===')
     await page.getByTestId('home-mode-toggle').getByRole('link', { name: '管理' }).click()
     await page.getByText('表示できる項目がありません').waitFor({ timeout: 10_000 })
     await waitForScriptsSettled(scripts)
@@ -270,7 +307,7 @@ async function main() {
     })
     await page.goto(`${URL_BASE}/recordings/12`, { waitUntil: 'domcontentloaded' })
     await page.getByText('画面の読み込みに失敗しました').waitFor({ timeout: 10_000 })
-    check(await page.getByTestId('home-mode-toggle').count() > 0, 'route error leaves the application shell available')
+    check(await page.getByRole('navigation', { name: '主ナビゲーション' }).count() > 0, 'route error leaves the application shell available')
     await page.getByRole('button', { name: '再読み込み' }).click()
     await page.getByRole('heading', { name: '録画の詳細' }).waitFor({ timeout: 15_000 })
     await page.getByText('クラシック音楽館').first().waitFor()
@@ -311,10 +348,12 @@ async function main() {
     context = await browser.newContext()
     page = await context.newPage()
     scripts = trackScripts(page)
-    await installFixtures(page, { liveEnabled: true })
+    const enabledFeatureFixtures = await installFixtures(page, { liveEnabled: true })
     await page.goto(URL_BASE, { waitUntil: 'domcontentloaded' })
     await page.getByTestId('home-mode-toggle').waitFor()
+    await enabledFeatureFixtures.capabilitiesSettled
     const liveAsset = assetsByExport.get('LivePage')
+    await page.getByRole('link', { name: 'ライブ' }).first().waitFor({ state: 'visible', timeout: 10_000 })
     check(await page.getByRole('link', { name: 'ライブ' }).count() > 0, 'enabled live feature has a navigation item')
     check(requestCount(scripts, liveAsset) === 0, 'enabled live page code is absent on home')
     await page.getByRole('link', { name: 'ライブ' }).first().click()
@@ -324,39 +363,16 @@ async function main() {
     await failFast(browser)
 
     log('\n=== 日付をまたいだ管理モード復帰は旧時間軸を保って新窓へ進む ===')
-    const previousWindowFrom = new Date(new Date('2026-08-12T00:00:00+09:00').getTime() - 24 * 60 * 60_000).toISOString()
-    const nextWindowFrom = new Date(new Date('2026-08-13T00:00:00+09:00').getTime() - 24 * 60 * 60_000).toISOString()
     const timelineState = {
       previousWindowFrom,
       nextWindowFrom,
       pending: 0,
       waiters: [],
-      previousWindowRecording: {
-        ...recordings[1],
-        id: 991,
-        title: '前の時間窓の録画',
-        startAt: new Date('2026-08-12T23:40:00+09:00').toISOString(),
-        durationMs: 60 * 60_000,
-        createdAt: new Date('2026-08-12T23:40:00+09:00').toISOString(),
-        media: recordingMedia(991, ['hevc-1080p']),
-      },
-      nextWindowRecording: {
-        ...recordings[1],
-        id: 992,
-        title: '新しい窓の録画',
-        startAt: new Date('2026-08-13T02:00:00+09:00').toISOString(),
-        createdAt: new Date('2026-08-13T02:00:00+09:00').toISOString(),
-        media: recordingMedia(992, ['hevc-1080p']),
-      },
+      previousWindowRecording,
+      nextWindowRecording,
     }
-    await validateFixturesOrExit([
-      ...fixturePairs,
-      ['previousWindowRecording', ListRecordingsResponseItem, timelineState.previousWindowRecording],
-      ['nextWindowRecording', ListRecordingsResponseItem, timelineState.nextWindowRecording],
-    ], ng)
-    await failFast(browser)
 
-    context = await browser.newContext()
+    context = await browser.newContext({ timezoneId: 'Asia/Tokyo' })
     page = await context.newPage()
     scripts = trackScripts(page)
     await page.clock.install({ time: new Date('2026-08-12T23:59:30+09:00') })

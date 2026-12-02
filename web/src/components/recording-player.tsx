@@ -12,11 +12,11 @@ import {
 } from 'react'
 
 import type { ChapterSpan, EncodedAsset, KeepRange, RecordingChapterReview, RecordingChaptersSource, RecordingMedia } from '@/api/generated'
-import {
-  type ChapterBoundaryNavigation,
-  type ChapterDetectionRetry,
-  type ChapterEditorCommands,
-  type ChapterEditorStatus,
+import type {
+  ChapterBoundaryNavigation,
+  ChapterDetectionRetry,
+  ChapterEditorCommands,
+  ChapterEditorStatus,
 } from '@/components/recording-chapter-editor'
 import { LazyModuleBoundary } from '@/components/lazy-module-boundary'
 import { RecordingPlaybackControls } from '@/components/recording-playback-controls'

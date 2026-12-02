@@ -28,7 +28,7 @@
 <details><summary>根拠</summary>
 
 - ルートの遅延読み込みと実ブラウザの配信確認: `web/src/routes.tsx`、`web/e2e/lazy-routes.mjs`「初期要求から未訪問画面を除く」
-- チャンク失敗後の再読み込み: `web/e2e/lazy-routes.mjs`「ルートの chunk 失敗後に再読み込みする」
+- チャンク失敗後の再読み込み: `web/e2e/lazy-routes.mjs`「ルート chunk の失敗は明示的な再読み込みで回復する」
 
 </details>
 

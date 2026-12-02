@@ -10,11 +10,11 @@ import {
 import type { ChapterSpan, RecordingChapterReview, RecordingChaptersSource } from '@/api/generated'
 import { Button } from '@/components/ui/button'
 import { LazyModuleBoundary } from '@/components/lazy-module-boundary'
-import {
-  type ChapterBoundaryNavigation,
-  type ChapterDetectionRetry,
-  type ChapterEditorCommands,
-  type ChapterEditorStatus,
+import type {
+  ChapterBoundaryNavigation,
+  ChapterDetectionRetry,
+  ChapterEditorCommands,
+  ChapterEditorStatus,
 } from '@/components/recording-chapter-editor'
 import {
   RecordingPlaybackControls,
