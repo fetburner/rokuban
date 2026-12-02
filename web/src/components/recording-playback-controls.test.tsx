@@ -451,6 +451,63 @@ describe('共有シークバーのポインタ操作', () => {
     expect(screen.queryByTestId('seek-tile-preview')).toBeNull()
   })
 
+  it('キーを押したまま帯からフォーカスが離れると、保留中のシークを 1 回だけ確定する', () => {
+    const onSeek = vi.fn()
+    render(<RecordingPlaybackControls {...controlProps({ deferKeyboardSeek: true, onSeek })} />)
+    const seekbar = screen.getByTestId('seek-scrub')
+
+    fireEvent.keyDown(seekbar, { key: 'ArrowRight' })
+    expect(onSeek).not.toHaveBeenCalled()
+
+    fireEvent.blur(seekbar)
+    expect(onSeek).toHaveBeenCalledTimes(1)
+    expect(onSeek).toHaveBeenCalledWith(10)
+
+    // キーを離しても二重には確定しない。
+    fireEvent.keyUp(seekbar, { key: 'ArrowRight' })
+    expect(onSeek).toHaveBeenCalledTimes(1)
+  })
+
+  it('読み込みに失敗したタイルは使えない扱いにし、以後のホバーでもプレビューを出さない', () => {
+    render(<RecordingPlaybackControls {...controlProps({
+      recordingId: 92,
+      seekTilesUrl: '/api/media/recordings/92/seek-tiles?fixture=1',
+      seekTilesEnabled: true,
+    })} />)
+    const seekbar = screen.getByTestId('seek-scrub')
+    setSeekbarRect(seekbar)
+    fireEvent.pointerMove(seekbar, { pointerType: 'mouse', clientX: 20 })
+    const image = screen.getByTestId('seek-tiles-image')
+    fireEvent.load(image)
+    expect(screen.getByTestId('seek-tile-preview')).toBeInTheDocument()
+
+    fireEvent.error(image)
+    expect(screen.queryByTestId('seek-tile-preview')).toBeNull()
+
+    fireEvent.pointerMove(seekbar, { pointerType: 'mouse', clientX: 30 })
+    expect(screen.queryByTestId('seek-tile-preview')).toBeNull()
+  })
+
+  it('読み込みに失敗した直後に後から読み込みが成功しても、消したプレビューは戻らない', () => {
+    render(<RecordingPlaybackControls {...controlProps({
+      recordingId: 92,
+      seekTilesUrl: '/api/media/recordings/92/seek-tiles?fixture=1',
+      seekTilesEnabled: true,
+    })} />)
+    const seekbar = screen.getByTestId('seek-scrub')
+    setSeekbarRect(seekbar)
+    fireEvent.pointerMove(seekbar, { pointerType: 'mouse', clientX: 20 })
+    const image = screen.getByTestId('seek-tiles-image')
+    fireEvent.load(image)
+    expect(screen.getByTestId('seek-tile-preview')).toBeInTheDocument()
+
+    fireEvent.error(image)
+    expect(screen.queryByTestId('seek-tile-preview')).toBeNull()
+    // ポインタは動かさない。読み込みが後で成功しても、失敗時に消した前のホバーのプレビューは戻さない。
+    fireEvent.load(image)
+    expect(screen.queryByTestId('seek-tile-preview')).toBeNull()
+  })
+
   it('編集画面の先読みは時間軸の尺が未確定でも行う', () => {
     render(<RecordingPlaybackControls {...controlProps({
       recordingId: 92,
