@@ -483,6 +483,8 @@ jobs:
       # 詰めるので長いパッケージが後ろに回ると、ステップ長が「シャード内の合計 ÷ 4」で決まる。
       # 同時実行数を上げると CPU を取り合って各パッケージは遅くなるが、後ろの長いパッケージの
       # 開始が早まるので、ステップ全体は縮む。
+      # テストの並列度（-parallel）は -p とは別である。internal/jobq/asynqadapter だけは、その TestMain が既定を 16 にする。
+      # -parallel を明示すればそちらが優先され、他のパッケージは通常の既定のままである。
       - name: Run go test shard
         shell: bash
         env:
@@ -490,8 +492,6 @@ jobs:
           TIMING_FILE: timing-${{ matrix.id }}.json
         run: |
           read -r -a pkgs <<< "$PACKAGES"
-          # -p 8 controls package concurrency. The asynqadapter package sets its own test.parallel default to 16
-          # in TestMain; an explicit -parallel overrides it, and other packages retain the normal default.
           go tool gotestsum --jsonfile "$TIMING_FILE" -- -race -p 8 -count=1 -timeout 10m "${pkgs[@]}"
       # restore が完全一致しなかった main の実行だけ保存する。cache-hit は完全一致のときだけ 'true'
       # （actions/cache の README: 「A string value to indicate an exact match was found for the key.」）。

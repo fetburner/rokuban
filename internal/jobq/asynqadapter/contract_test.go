@@ -19,8 +19,8 @@ import (
 	"github.com/fetburner/rokuban/internal/jobq/contracttest"
 )
 
-// TestMain defaults only this Redis-backed package to 16 concurrent tests.
-// An explicit -parallel value remains available for serial and parallel comparisons.
+// TestMain は Redis を使うこのパッケージだけ、テストの並列度（test.parallel）の既定を 16 にする。
+// -parallel を明示したときはその値を優先する（逐次と並列の比較に使える）。
 func TestMain(m *testing.M) {
 	flag.Parse()
 	parallelSet := false
