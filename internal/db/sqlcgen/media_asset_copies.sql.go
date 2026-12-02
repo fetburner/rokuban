@@ -179,10 +179,10 @@ func (q *Queries) GetMediaAssetIDForPendingCopy(ctx context.Context, arg GetMedi
 }
 
 const insertMediaAssetForPendingCopy = `-- name: InsertMediaAssetForPendingCopy :one
-INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation)
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, source_sha256)
 VALUES (
     $1, $2, $3,
-    $4, $5
+    $4, $5, $6
 )
 ON CONFLICT (recording_id, kind, profile) DO NOTHING
 RETURNING id
@@ -194,6 +194,7 @@ type InsertMediaAssetForPendingCopyParams struct {
 	Profile           *string
 	SizeBytes         int64
 	DerivedGeneration int64
+	SourceSha256      []byte
 }
 
 // S3 の置き場は、PUT の前に pending のコピー行を commit する。コピー行は論理行を必要とするので、
@@ -205,6 +206,7 @@ func (q *Queries) InsertMediaAssetForPendingCopy(ctx context.Context, arg Insert
 		arg.Profile,
 		arg.SizeBytes,
 		arg.DerivedGeneration,
+		arg.SourceSha256,
 	)
 	var id int64
 	err := row.Scan(&id)

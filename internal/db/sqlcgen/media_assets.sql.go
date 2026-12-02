@@ -182,6 +182,34 @@ func (q *Queries) GetActiveThumbnailMediaAssetID(ctx context.Context, arg GetAct
 	return id, err
 }
 
+const getActiveThumbnailSHA256 = `-- name: GetActiveThumbnailSHA256 :one
+SELECT a.sha256
+FROM media_assets a
+WHERE a.recording_id = $1
+  AND a.kind = 'thumbnail'
+  AND EXISTS (
+      SELECT 1 FROM active_media_asset_copies(a.id, NULL) copy
+      WHERE $2::text IS NULL
+         OR copy.store = $2::text
+         OR copy.store = ANY($3::text[])
+  )
+`
+
+type GetActiveThumbnailSHA256Params struct {
+	RecordingID   int64
+	StoreName     *string
+	StagingStores []string
+}
+
+// thumb_sm（一覧・カード用の小さいサムネイル）の公開前に、本体サムネイルの SHA-256 を読む。
+// 本体が置き場に無ければ NULL ではなく行が無い（ErrNoRows）。
+func (q *Queries) GetActiveThumbnailSHA256(ctx context.Context, arg GetActiveThumbnailSHA256Params) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getActiveThumbnailSHA256, arg.RecordingID, arg.StoreName, arg.StagingStores)
+	var sha256 []byte
+	err := row.Scan(&sha256)
+	return sha256, err
+}
+
 const getDerivedMediaAssetGeneration = `-- name: GetDerivedMediaAssetGeneration :one
 SELECT GREATEST(
     asset.derived_generation,
@@ -540,6 +568,49 @@ func (q *Queries) GetSeekTilesMediaAssetForServing(ctx context.Context, arg GetS
 	return i, err
 }
 
+const getSmallThumbnailMediaAssetForServing = `-- name: GetSmallThumbnailMediaAssetForServing :one
+SELECT a.id, c.rel_path, a.size_bytes, a.updated_at, r.title, c.store
+FROM media_assets a
+JOIN recordings r ON r.id = a.recording_id
+JOIN LATERAL (
+    SELECT copy.rel_path, copy.store
+    FROM preferred_readable_media_asset_copy(a.id, $2::text, $3::text[]) copy
+) c ON true
+WHERE a.recording_id = $1
+  AND a.kind = 'thumb_sm'
+  AND r.deleted_at IS NULL
+`
+
+type GetSmallThumbnailMediaAssetForServingParams struct {
+	RecordingID    int64
+	PreferredStore *string
+	ReadableStores []string
+}
+
+type GetSmallThumbnailMediaAssetForServingRow struct {
+	ID        int64
+	RelPath   string
+	SizeBytes int64
+	UpdatedAt time.Time
+	Title     string
+	Store     string
+}
+
+// 配信対象の小さいサムネイルを引く。行が無い・コピーが読めないときは ErrNoRows（呼び出し側が本体へ戻す）。
+func (q *Queries) GetSmallThumbnailMediaAssetForServing(ctx context.Context, arg GetSmallThumbnailMediaAssetForServingParams) (GetSmallThumbnailMediaAssetForServingRow, error) {
+	row := q.db.QueryRow(ctx, getSmallThumbnailMediaAssetForServing, arg.RecordingID, arg.PreferredStore, arg.ReadableStores)
+	var i GetSmallThumbnailMediaAssetForServingRow
+	err := row.Scan(
+		&i.ID,
+		&i.RelPath,
+		&i.SizeBytes,
+		&i.UpdatedAt,
+		&i.Title,
+		&i.Store,
+	)
+	return i, err
+}
+
 const getThumbnailMediaAssetForServing = `-- name: GetThumbnailMediaAssetForServing :one
 SELECT asset.id AS asset_id, copy.rel_path,
        asset.size_bytes, asset.updated_at, recording.title, copy.store
@@ -584,6 +655,56 @@ func (q *Queries) GetThumbnailMediaAssetForServing(ctx context.Context, arg GetT
 		&i.Store,
 	)
 	return i, err
+}
+
+const hasActiveSmallThumbnailForSource = `-- name: HasActiveSmallThumbnailForSource :one
+SELECT EXISTS (
+    SELECT 1 FROM media_assets s
+    WHERE s.recording_id = $1
+      AND s.kind = 'thumb_sm'
+      AND s.source_sha256 = $2
+      AND EXISTS (
+          SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
+          WHERE $3::text IS NULL
+             OR copy.store = $3::text
+             OR copy.store = ANY($4::text[])
+      )
+)
+`
+
+type HasActiveSmallThumbnailForSourceParams struct {
+	RecordingID   int64
+	SourceSha256  []byte
+	StoreName     *string
+	StagingStores []string
+}
+
+// 同じ本体（source_sha256）から作った thumb_sm が active にあれば true。
+func (q *Queries) HasActiveSmallThumbnailForSource(ctx context.Context, arg HasActiveSmallThumbnailForSourceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActiveSmallThumbnailForSource,
+		arg.RecordingID,
+		arg.SourceSha256,
+		arg.StoreName,
+		arg.StagingStores,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasSmallThumbnailMediaAsset = `-- name: HasSmallThumbnailMediaAsset :one
+SELECT EXISTS (
+    SELECT 1 FROM media_assets a
+    WHERE a.recording_id = $1 AND a.kind = 'thumb_sm'
+)
+`
+
+// thumb_sm の行が（コピーの有無によらず）あるか。行があってコピーが読めないときは 404 にする。
+func (q *Queries) HasSmallThumbnailMediaAsset(ctx context.Context, recordingID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, hasSmallThumbnailMediaAsset, recordingID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertMediaAssetCuts = `-- name: InsertMediaAssetCuts :exec
@@ -758,4 +879,40 @@ type UpsertMediaAssetThumbnailSeekParams struct {
 func (q *Queries) UpsertMediaAssetThumbnailSeek(ctx context.Context, arg UpsertMediaAssetThumbnailSeekParams) error {
 	_, err := q.db.Exec(ctx, upsertMediaAssetThumbnailSeek, arg.MediaAssetID, arg.SeekMs)
 	return err
+}
+
+const upsertSmallThumbnailMediaAsset = `-- name: UpsertSmallThumbnailMediaAsset :one
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, sha256, source_sha256)
+VALUES ($1, 'thumb_sm', NULL, $2, $3,
+        $4, $5)
+ON CONFLICT (recording_id, kind, profile) DO UPDATE SET
+    size_bytes = EXCLUDED.size_bytes,
+    derived_generation = EXCLUDED.derived_generation,
+    sha256     = EXCLUDED.sha256,
+    source_sha256 = EXCLUDED.source_sha256,
+    updated_at = now()
+WHERE EXCLUDED.derived_generation >= media_assets.derived_generation
+RETURNING id
+`
+
+type UpsertSmallThumbnailMediaAssetParams struct {
+	RecordingID       int64
+	SizeBytes         int64
+	DerivedGeneration int64
+	Sha256            []byte
+	SourceSha256      []byte
+}
+
+// thumb_sm の行を公開する。同じ録画の thumb_sm は 1 行で、本体が変わると世代と元の SHA-256 を差し替える。
+func (q *Queries) UpsertSmallThumbnailMediaAsset(ctx context.Context, arg UpsertSmallThumbnailMediaAssetParams) (int64, error) {
+	row := q.db.QueryRow(ctx, upsertSmallThumbnailMediaAsset,
+		arg.RecordingID,
+		arg.SizeBytes,
+		arg.DerivedGeneration,
+		arg.Sha256,
+		arg.SourceSha256,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }

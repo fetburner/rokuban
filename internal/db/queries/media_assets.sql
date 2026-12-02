@@ -286,3 +286,66 @@ FROM media_assets a
 JOIN LATERAL preferred_active_media_asset_copy(a.id, NULL::text) c ON true
 WHERE a.kind = 'original'
   AND a.recording_id = ANY(sqlc.arg('recording_ids')::bigint[]);
+
+-- thumb_sm（一覧・カード用の小さいサムネイル）の公開前に、本体サムネイルの SHA-256 を読む。
+-- 本体が置き場に無ければ NULL ではなく行が無い（ErrNoRows）。
+-- name: GetActiveThumbnailSHA256 :one
+SELECT a.sha256
+FROM media_assets a
+WHERE a.recording_id = $1
+  AND a.kind = 'thumbnail'
+  AND EXISTS (
+      SELECT 1 FROM active_media_asset_copies(a.id, NULL) copy
+      WHERE sqlc.narg('store_name')::text IS NULL
+         OR copy.store = sqlc.narg('store_name')::text
+         OR copy.store = ANY(sqlc.narg('staging_stores')::text[])
+  );
+
+-- 同じ本体（source_sha256）から作った thumb_sm が active にあれば true。
+-- name: HasActiveSmallThumbnailForSource :one
+SELECT EXISTS (
+    SELECT 1 FROM media_assets s
+    WHERE s.recording_id = sqlc.arg('recording_id')
+      AND s.kind = 'thumb_sm'
+      AND s.source_sha256 = sqlc.arg('source_sha256')
+      AND EXISTS (
+          SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
+          WHERE sqlc.narg('store_name')::text IS NULL
+             OR copy.store = sqlc.narg('store_name')::text
+             OR copy.store = ANY(sqlc.narg('staging_stores')::text[])
+      )
+);
+
+-- thumb_sm の行を公開する。同じ録画の thumb_sm は 1 行で、本体が変わると世代と元の SHA-256 を差し替える。
+-- name: UpsertSmallThumbnailMediaAsset :one
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, sha256, source_sha256)
+VALUES (sqlc.arg('recording_id'), 'thumb_sm', NULL, sqlc.arg('size_bytes'), sqlc.arg('derived_generation'),
+        sqlc.narg('sha256'), sqlc.arg('source_sha256'))
+ON CONFLICT (recording_id, kind, profile) DO UPDATE SET
+    size_bytes = EXCLUDED.size_bytes,
+    derived_generation = EXCLUDED.derived_generation,
+    sha256     = EXCLUDED.sha256,
+    source_sha256 = EXCLUDED.source_sha256,
+    updated_at = now()
+WHERE EXCLUDED.derived_generation >= media_assets.derived_generation
+RETURNING id;
+
+-- 配信対象の小さいサムネイルを引く。行が無い・コピーが読めないときは ErrNoRows（呼び出し側が本体へ戻す）。
+-- name: GetSmallThumbnailMediaAssetForServing :one
+SELECT a.id, c.rel_path, a.size_bytes, a.updated_at, r.title, c.store
+FROM media_assets a
+JOIN recordings r ON r.id = a.recording_id
+JOIN LATERAL (
+    SELECT copy.rel_path, copy.store
+    FROM preferred_readable_media_asset_copy(a.id, sqlc.narg('preferred_store')::text, sqlc.narg('readable_stores')::text[]) copy
+) c ON true
+WHERE a.recording_id = $1
+  AND a.kind = 'thumb_sm'
+  AND r.deleted_at IS NULL;
+
+-- thumb_sm の行が（コピーの有無によらず）あるか。行があってコピーが読めないときは 404 にする。
+-- name: HasSmallThumbnailMediaAsset :one
+SELECT EXISTS (
+    SELECT 1 FROM media_assets a
+    WHERE a.recording_id = $1 AND a.kind = 'thumb_sm'
+);

@@ -28,6 +28,8 @@ type MediaAssetParams struct {
 	Profile   *string
 	RelPath   string
 	SizeBytes int64
+	// SourceSHA256 は thumb_sm の縮小元の本体サムネイルの SHA-256。thumb_sm では必須で、他の kind では空にする。
+	SourceSHA256 []byte
 }
 
 // StoreName はテストの media_asset_copies が使う置き場の名前。コピー行は実在の置き場名が要る。
@@ -132,12 +134,22 @@ func MediaAssetWithError(ctx context.Context, db sqlcgen.DBTX, recordingID int64
 		opt(&params)
 	}
 
-	id, err := sqlcgen.New(db).CreateMediaAsset(ctx, sqlcgen.CreateMediaAssetParams{
-		RecordingID: recordingID,
-		Kind:        params.Kind,
-		Profile:     params.Profile,
-		SizeBytes:   params.SizeBytes,
-	})
+	var id int64
+	var err error
+	if params.SourceSHA256 != nil {
+		// source_sha256 は CreateMediaAsset の引数に無いので、列を含めて直接挿入する。
+		err = db.QueryRow(ctx, `
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, source_sha256)
+VALUES ($1, $2, $3, $4, 0, $5)
+RETURNING id`, recordingID, params.Kind, params.Profile, params.SizeBytes, params.SourceSHA256).Scan(&id)
+	} else {
+		id, err = sqlcgen.New(db).CreateMediaAsset(ctx, sqlcgen.CreateMediaAssetParams{
+			RecordingID: recordingID,
+			Kind:        params.Kind,
+			Profile:     params.Profile,
+			SizeBytes:   params.SizeBytes,
+		})
+	}
 	if err != nil {
 		return 0, fmt.Errorf("create test media asset: %w", err)
 	}

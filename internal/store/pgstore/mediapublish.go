@@ -1,6 +1,7 @@
 package pgstore
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -705,4 +706,71 @@ func (s *Media) ReportEncodeProgress(ctx context.Context, progress store.EncodeP
 		return fmt.Errorf("notifying encode progress for recording %d profile %q: %w", progress.RecordingID, progress.Profile, err)
 	}
 	return nil
+}
+
+// PublishSmallThumbnail は録画・本体サムネイル・小さいサムネイルの状態を再確認し、ファイルの SHA-256 とともに公開する。
+// 本体が active でその SHA-256 が入力と一致するときだけ公開する。同じ本体の小さいサムネイルが active なら公開しない。
+func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbnailPublishInput, publish func() error) (bool, error) {
+	if publish == nil {
+		return false, errors.New("publishing small thumbnail: publisher is nil")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, fmt.Errorf("beginning small thumbnail commit: %w", err)
+	}
+	defer rollback(tx)
+	q := sqlcgen.New(tx)
+	locked, err := lockRecordingState(ctx, q, in.RecordingID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		}
+		return false, err
+	}
+	if locked.IsTrashed || locked.IsPurged {
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+	}
+	thumbSHA, err := q.GetActiveThumbnailSHA256(ctx, sqlcgen.GetActiveThumbnailSHA256Params{
+		RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !bytes.Equal(thumbSHA, in.SourceSHA256)) {
+		// 本体が無い、または作り直されて入力と違う（別のコマ）。
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+	} else if err != nil {
+		return false, fmt.Errorf("loading active thumbnail for small thumbnail: %w", err)
+	}
+	has, err := q.HasActiveSmallThumbnailForSource(ctx, sqlcgen.HasActiveSmallThumbnailForSourceParams{
+		RecordingID: in.RecordingID, SourceSha256: in.SourceSHA256,
+		StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
+	})
+	if err != nil {
+		return false, fmt.Errorf("checking active small thumbnail: %w", err)
+	}
+	if has {
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+	}
+	if _, err := q.GetActiveOriginalMediaAsset(ctx, sqlcgen.GetActiveOriginalMediaAssetParams{
+		RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.originalStore),
+	}); errors.Is(err, pgx.ErrNoRows) {
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+	} else if err != nil {
+		return false, fmt.Errorf("loading active original for small thumbnail: %w", err)
+	}
+	assetID, err := q.UpsertSmallThumbnailMediaAsset(ctx, sqlcgen.UpsertSmallThumbnailMediaAssetParams{
+		RecordingID: in.RecordingID, SizeBytes: in.SizeBytes, DerivedGeneration: in.DerivedGeneration,
+		Sha256: in.SHA256, SourceSha256: in.SourceSHA256,
+	})
+	if err != nil {
+		return false, fmt.Errorf("upserting small thumbnail media asset: %w", mapStaleDerivedGeneration(err))
+	}
+	if err := s.recordCopy(ctx, q, assetID, in.RelPath, in.DerivedGeneration, in.PendingCopy); err != nil {
+		return false, fmt.Errorf("recording small thumbnail media asset copy: %w", err)
+	}
+	if err := publish(); err != nil {
+		return false, fmt.Errorf("publishing small thumbnail file: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("committing small thumbnail media asset: %w", mapDatabaseError(err))
+	}
+	return true, nil
 }

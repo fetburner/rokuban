@@ -23,4 +23,6 @@ const (
 	AssetKindEncoded   = "encoded"
 	AssetKindThumbnail = "thumbnail"
 	AssetKindSeekTiles = "seek_tiles"
+	// AssetKindThumbSmall は一覧・カード用の小さいサムネイル。本体サムネイルと同じコマを縮小したもの。
+	AssetKindThumbSmall = "thumb_sm"
 )

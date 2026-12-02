@@ -40,6 +40,8 @@ const (
 	// seek_tiles は合成 TS で測った 45 ms/枚を 1080 枚へ外挿すると約 49 秒である。
 	// 外挿も実録画・J4125 での生成時間も未検証（測定は 10 分・60 枚）。
 	seekTilesJobTimeout = 15 * time.Minute
+	// smallThumbnailJobTimeout は本体サムネイルを縮小するだけなので、サムネイルより短い。
+	smallThumbnailJobTimeout = 5 * time.Minute
 	// thumbnail_reconcile は候補の読み取りと投入だけを行う（抽出は ThumbnailWorker）。
 	thumbnailReconcileJobTimeout = 5 * time.Minute
 	cmDetectReconcileJobTimeout  = 5 * time.Minute
@@ -168,6 +170,11 @@ func (a ThumbnailJobArgs) Spec() jobq.Spec {
 // Spec は seek tiles の論理キュー、15 分締切、優先度 4、合流ヒントを返す。
 func (a SeekTilesJobArgs) Spec() jobq.Spec {
 	return spec(ThumbnailQueue, fixedTimeout(seekTilesJobTimeout), 0, true, 4)
+}
+
+// Spec は小さいサムネイルの論理キュー、5 分締切、優先度 4、合流ヒントを返す。
+func (a SmallThumbnailJobArgs) Spec() jobq.Spec {
+	return spec(ThumbnailQueue, fixedTimeout(smallThumbnailJobTimeout), 0, true, 4)
 }
 
 // Spec は thumbnail reconcile の論理キュー、5 分締切、合流ヒントを返す。

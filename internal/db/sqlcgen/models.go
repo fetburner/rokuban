@@ -205,6 +205,7 @@ type MediaAsset struct {
 	Sha256 []byte
 	// ContentRevision は、内容を差し替える書き手が進め、TS 解析の保存と計測記録の照合に使う局所のリビジョンである。catalog 文書には含めない。
 	ContentRevision int64
+	SourceSha256    []byte
 }
 
 // Physical copies of logical media assets; an asset without a copy row has not been assigned by storage adopt

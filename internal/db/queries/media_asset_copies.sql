@@ -80,10 +80,10 @@ FOR UPDATE OF asset, copy;
 -- S3 の置き場は、PUT の前に pending のコピー行を commit する。コピー行は論理行を必要とするので、
 -- 初回の公開だけは論理行をここで作る。物理パスはコピー行だけが持つ。
 -- name: InsertMediaAssetForPendingCopy :one
-INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation)
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, source_sha256)
 VALUES (
     sqlc.arg('recording_id'), sqlc.arg('kind'), sqlc.narg('profile'),
-    sqlc.arg('size_bytes'), sqlc.arg('derived_generation')
+    sqlc.arg('size_bytes'), sqlc.arg('derived_generation'), sqlc.narg('source_sha256')
 )
 ON CONFLICT (recording_id, kind, profile) DO NOTHING
 RETURNING id;

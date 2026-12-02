@@ -1,6 +1,7 @@
 package mysqlstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -786,8 +787,8 @@ SELECT id FROM media_assets WHERE recording_id = ? AND kind = ? AND profile_key 
 				return err
 			}
 			res, err := tx.ExecContext(ctx, `
-INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, updated_at)
-VALUES (?, ?, ?, ?, ?, ?)`, in.RecordingID, in.Kind, optionalValue(in.Profile), in.SizeBytes, in.DerivedGeneration, now)
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, source_sha256, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)`, in.RecordingID, in.Kind, optionalValue(in.Profile), in.SizeBytes, in.DerivedGeneration, nullBytes(in.SourceSHA256), now)
 			if err != nil && mysqldb.IsUniqueViolation(err) {
 				// READ COMMITTED では、無い行への FOR UPDATE はギャップロックを取らないので、同じ論理資産の初回予約が
 				// 並ぶと後の INSERT が一意違反になる。先に作られた行を読み直して続ける（pgstore の ON CONFLICT DO NOTHING の後の読み直し）。
@@ -977,4 +978,148 @@ func scanStrings(rows *sql.Rows) ([]string, error) {
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// PublishSmallThumbnail は録画・本体サムネイル・小さいサムネイルの状態を再確認して公開する。
+// 本体が active でその SHA-256 が入力と一致するときだけ公開し、同じ本体の小さいサムネイルが active なら公開しない。
+// 同じ録画のごみ箱移動・完全削除と直列化し、ごみ箱か削除済みの録画は公開しない。
+func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbnailPublishInput, publish func() error) (bool, error) {
+	if publish == nil {
+		return false, errors.New("publishing small thumbnail: publisher is nil")
+	}
+	published := false
+	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
+		now, err := transactionTime(ctx, tx)
+		if err != nil {
+			return err
+		}
+		trashed, purged, err := lockRecordingFlags(ctx, tx, in.RecordingID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
+			}
+			return err
+		}
+		if trashed || purged {
+			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
+		}
+		thumbSHA, found, err := s.activeThumbnailSHA256Tx(ctx, tx, in.RecordingID)
+		if err != nil {
+			return err
+		}
+		if !found || !bytes.Equal(thumbSHA, in.SourceSHA256) {
+			// 本体が無い、または作り直されて入力と違う（別のコマ）。
+			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
+		}
+		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceSHA256)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
+		}
+		if _, err := s.activeOriginalIDTx(ctx, tx, in.RecordingID); errors.Is(err, sql.ErrNoRows) {
+			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
+		} else if err != nil {
+			return fmt.Errorf("loading active original for small thumbnail: %w", err)
+		}
+		assetID, stale, err := upsertSmallThumbnailMediaAsset(ctx, tx, now, in.RecordingID, in.SizeBytes, in.DerivedGeneration, in.SHA256, in.SourceSHA256)
+		if err != nil {
+			return err
+		}
+		if stale {
+			return staleDerivedError("thumb_sm")
+		}
+		if err := recordCopy(ctx, tx, now, assetID, s.storeName, in.RelPath, in.DerivedGeneration, in.PendingCopy); err != nil {
+			return fmt.Errorf("recording small thumbnail media asset copy: %w", err)
+		}
+		if err := publish(); err != nil {
+			return fmt.Errorf("publishing small thumbnail file: %w", err)
+		}
+		published = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return published, nil
+}
+
+// activeThumbnailSHA256Tx は派生の置き場で active な本体サムネイルの SHA-256 を返す。無ければ found=false。
+func (s *Media) activeThumbnailSHA256Tx(ctx context.Context, tx *sql.Tx, recordingID int64) (sha []byte, found bool, err error) {
+	storeCond, storeArgs := s.derivedStoreCondition("copy.store")
+	args := append([]any{recordingID}, storeArgs...)
+	err = tx.QueryRowContext(ctx, `
+SELECT asset.sha256
+FROM media_assets asset
+WHERE asset.recording_id = ? AND asset.kind = 'thumbnail'
+  AND EXISTS (
+      SELECT 1 FROM media_asset_copies copy
+      WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
+        AND `+storeCond+`
+  )
+LIMIT 1`, args...).Scan(&sha)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("loading active thumbnail sha256: %w", err)
+	}
+	return sha, true, nil
+}
+
+// hasActiveSmallThumbnailForSourceTx は同じ本体（sourceSHA256）から作った active な小さいサムネイルがあれば true を返す。
+func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID int64, sourceSHA256 []byte) (bool, error) {
+	storeCond, storeArgs := s.derivedStoreCondition("copy.store")
+	args := append([]any{recordingID, sourceSHA256}, storeArgs...)
+	var found int
+	err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM media_assets asset
+    WHERE asset.recording_id = ? AND asset.kind = 'thumb_sm' AND asset.source_sha256 = ?
+      AND EXISTS (
+          SELECT 1 FROM media_asset_copies copy
+          WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
+            AND `+storeCond+`
+      )
+)`, args...).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("checking active small thumbnail: %w", err)
+	}
+	return found == 1, nil
+}
+
+// upsertSmallThumbnailMediaAsset は thumb_sm の行を、縮小元の SHA-256 と同じ文で書く。
+// source_sha256 の CHECK は kind = 'thumb_sm' の行に値を求めるので、汎用の upsertDerivedMediaAsset では INSERT 時点で違反する。
+func upsertSmallThumbnailMediaAsset(ctx context.Context, tx *sql.Tx, now time.Time, recordingID, sizeBytes, generation int64, sha, sourceSHA []byte) (int64, bool, error) {
+	const kind = "thumb_sm"
+	var id, current int64
+	err := tx.QueryRowContext(ctx, `
+SELECT id, derived_generation FROM media_assets
+WHERE recording_id = ? AND kind = ? AND profile_key = '' FOR UPDATE`, recordingID, kind).Scan(&id, &current)
+	if errors.Is(err, sql.ErrNoRows) {
+		res, err := tx.ExecContext(ctx, `
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, sha256, source_sha256, updated_at)
+VALUES (?, ?, NULL, ?, ?, ?, ?, ?)`, recordingID, kind, sizeBytes, generation, nullBytes(sha), sourceSHA, now)
+		if err != nil {
+			return 0, false, fmt.Errorf("inserting %s media asset: %w", kind, translateError(err))
+		}
+		id, err = res.LastInsertId()
+		if err != nil {
+			return 0, false, fmt.Errorf("reading %s media asset ID: %w", kind, err)
+		}
+		return id, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("locking %s media asset: %w", kind, err)
+	}
+	if generation < current {
+		return id, true, nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE media_assets SET size_bytes = ?, derived_generation = ?, sha256 = ?, source_sha256 = ?, updated_at = ?
+WHERE id = ?`, sizeBytes, generation, nullBytes(sha), sourceSHA, now, id); err != nil {
+		return 0, false, fmt.Errorf("updating %s media asset: %w", kind, translateError(err))
+	}
+	return id, false, nil
 }

@@ -789,12 +789,14 @@ CREATE TABLE public.media_assets (
     derived_generation bigint DEFAULT 0 NOT NULL,
     sha256 bytea,
     content_revision bigint DEFAULT 0 NOT NULL,
+    source_sha256 bytea,
     CONSTRAINT media_assets_check CHECK (((kind = 'encoded'::text) = (profile IS NOT NULL))),
     CONSTRAINT media_assets_derived_generation_check CHECK ((((kind <> 'original'::text) OR (derived_generation = 0)) AND (derived_generation >= 0))),
     CONSTRAINT media_assets_ingest_generation_kind_check CHECK (((kind = 'original'::text) OR (ingest_generation IS NULL))),
     CONSTRAINT media_assets_ingest_generation_positive_check CHECK (((ingest_generation IS NULL) OR (ingest_generation > 0))),
-    CONSTRAINT media_assets_kind_check CHECK ((kind = ANY (ARRAY['original'::text, 'encoded'::text, 'thumbnail'::text, 'seek_tiles'::text]))),
-    CONSTRAINT media_assets_sha256_length_check CHECK (((sha256 IS NULL) OR (octet_length(sha256) = 32)))
+    CONSTRAINT media_assets_kind_check CHECK ((kind = ANY (ARRAY['original'::text, 'encoded'::text, 'thumbnail'::text, 'seek_tiles'::text, 'thumb_sm'::text]))),
+    CONSTRAINT media_assets_sha256_length_check CHECK (((sha256 IS NULL) OR (octet_length(sha256) = 32))),
+    CONSTRAINT media_assets_source_sha256_check CHECK ((((kind = 'thumb_sm'::text) = (source_sha256 IS NOT NULL)) AND ((source_sha256 IS NULL) OR (octet_length(source_sha256) = 32))))
 );
 
 --

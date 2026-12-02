@@ -118,18 +118,38 @@ func (a SeekTilesJobArgs) QueueStore() string { return a.Store }
 // Kind はジョブ種別名を返す。
 func (SeekTilesJobArgs) Kind() string { return "seek_tiles" }
 
+// SmallThumbnailJobArgs は一覧・カード用の小さいサムネイル（kind = 'thumb_sm'）ジョブの引数。
+// 入力は派生の置き場にある本体サムネイルで、原本は読まない。
+type SmallThumbnailJobArgs struct {
+	RecordingID int64 `json:"recording_id"`
+	// Store は原本のコピーがある置き場。投入側が選び、物理キュー `{queue}_{store}` を決める。
+	Store string `json:"store"`
+	// RelPath は縮小元の本体サムネイルの rel_path（派生の置き場の中）。
+	RelPath string `json:"rel_path"`
+	// SourceSHA256 は縮小元の本体サムネイルの SHA-256。公開の tx が active な本体と一致するかを確かめる。
+	SourceSHA256 []byte `json:"source_sha256"`
+}
+
+// QueueStore は実行する置き場のキューの置き場を返す。
+func (a SmallThumbnailJobArgs) QueueStore() string { return a.Store }
+
+// Kind はジョブ種別名を返す。
+func (SmallThumbnailJobArgs) Kind() string { return "thumb_small" }
+
 // ThumbnailReconcileArgs は thumbnail の desired−observed reconcile ジョブの引数。
 // RecordingID が 0 なら全件パス、非 0 なら指定録画だけを確認する。
 // After* は全件パスの継続位置で、*Done は継続チェーンで短いページを返した窓を表す。
 // 対象録画の指定と継続状態を同時に載せる経路は無い。
 type ThumbnailReconcileArgs struct {
-	RecordingID               int64 `json:"recording_id,omitempty"`
-	AfterRecordingID          int64 `json:"after_recording_id,omitempty"`
-	AfterReselectRecordingID  int64 `json:"after_reselect_recording_id,omitempty"`
-	AfterSeekTilesRecordingID int64 `json:"after_seek_tiles_recording_id,omitempty"`
-	MissingDone               bool  `json:"missing_done,omitempty"`
-	ReselectDone              bool  `json:"reselect_done,omitempty"`
-	SeekTilesDone             bool  `json:"seek_tiles_done,omitempty"`
+	RecordingID                int64 `json:"recording_id,omitempty"`
+	AfterRecordingID           int64 `json:"after_recording_id,omitempty"`
+	AfterReselectRecordingID   int64 `json:"after_reselect_recording_id,omitempty"`
+	AfterSeekTilesRecordingID  int64 `json:"after_seek_tiles_recording_id,omitempty"`
+	AfterSmallThumbRecordingID int64 `json:"after_small_thumb_recording_id,omitempty"`
+	MissingDone                bool  `json:"missing_done,omitempty"`
+	ReselectDone               bool  `json:"reselect_done,omitempty"`
+	SeekTilesDone              bool  `json:"seek_tiles_done,omitempty"`
+	SmallThumbDone             bool  `json:"small_thumb_done,omitempty"`
 }
 
 // Kind はジョブ種別名を返す。
@@ -323,6 +343,7 @@ var (
 	_ jobq.Args = EncodeJobArgs{}
 	_ jobq.Args = ThumbnailJobArgs{}
 	_ jobq.Args = SeekTilesJobArgs{}
+	_ jobq.Args = SmallThumbnailJobArgs{}
 	_ jobq.Args = ThumbnailReconcileArgs{}
 	_ jobq.Args = CMDetectJobArgs{}
 	_ jobq.Args = CMDetectReconcileArgs{}

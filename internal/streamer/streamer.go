@@ -178,6 +178,9 @@ func (s *Streamer) RecordingFile(w http.ResponseWriter, r *http.Request) {
 // RecordingThumbnail は GET /api/media/recordings/{id}/thumbnail を処理する。
 //
 // kind = 'thumbnail' の active アセットを JPEG で返す。未生成・ごみ箱は 404。
+// ?size=small は一覧・カード用の小さいサムネイル（kind = 'thumb_sm'）を返す。
+// 小さい版の行が無い録画は本体を返す（既存録画の表示を壊さない）。行はあるのに
+// 読めるコピーが無いときは 404 にし、本体へは落とさない。size の未知の値は 400。
 // openapi には載せない（原本 /file と同じ。docs/api.md）。
 func (s *Streamer) RecordingThumbnail(w http.ResponseWriter, r *http.Request) {
 	id, err := parseRecordingID(r)
@@ -185,7 +188,54 @@ func (s *Streamer) RecordingThumbnail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid recording id", http.StatusBadRequest)
 		return
 	}
+	switch size := r.URL.Query().Get("size"); size {
+	case "":
+		s.serveThumbnailBody(w, r, id)
+	case "small":
+		s.serveSmallThumbnail(w, r, id)
+	default:
+		http.Error(w, "invalid size", http.StatusBadRequest)
+	}
+}
 
+// serveSmallThumbnail は小さいサムネイルを返す。行の有無は DB で決め、ファイルの有無では決めない。
+func (s *Streamer) serveSmallThumbnail(w http.ResponseWriter, r *http.Request, id int64) {
+	row, err := s.media.GetSmallThumbnailMediaAssetForServing(r.Context(), id)
+	if err == nil {
+		s.serveAsset(w, r, id, serveAsset{
+			relPath:     row.RelPath,
+			store:       row.Store,
+			sizeBytes:   row.SizeBytes,
+			derived:     true,
+			contentType: thumbnailContentType,
+		})
+		return
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		slog.Error("streamer: looking up small thumbnail asset", "recording_id", id, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	hasRow, err := s.media.HasSmallThumbnailMediaAsset(r.Context(), id)
+	if err != nil {
+		slog.Error("streamer: checking small thumbnail row", "recording_id", id, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if !hasRow {
+		// 小さい版をまだ作っていない録画は本体を返す。
+		s.serveThumbnailBody(w, r, id)
+		return
+	}
+	// 行はあるが読めるコピーが無い。ごみ箱・削除済みなら本体も無いので黙って 404 にする。
+	if _, err := s.media.GetThumbnailMediaAssetForServing(r.Context(), id); err == nil {
+		slog.Warn("streamer: small thumbnail row has no readable copy", "recording_id", id)
+	}
+	http.NotFound(w, r)
+}
+
+// serveThumbnailBody は本体のサムネイル（kind = 'thumbnail'）を返す。
+func (s *Streamer) serveThumbnailBody(w http.ResponseWriter, r *http.Request, id int64) {
 	row, err := s.media.GetThumbnailMediaAssetForServing(r.Context(), id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
