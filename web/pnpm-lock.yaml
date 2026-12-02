@@ -22,6 +22,9 @@ importers:
       '@fontsource-variable/noto-sans-jp':
         specifier: ^5.3.1
         version: 5.3.1
+      '@mpeg2toh264/player':
+        specifier: file:vendor/mpeg2toh264/player
+        version: file:vendor/mpeg2toh264/player
       '@tanstack/react-query':
         specifier: ^5.108.4
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
@@ -525,6 +528,9 @@ packages:
   '@modelcontextprotocol/server@2.4.0':
     resolution: {integrity: sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==}
     engines: {node: '>=20'}
+
+  '@mpeg2toh264/player@file:vendor/mpeg2toh264/player':
+    resolution: {directory: vendor/mpeg2toh264/player, type: directory}
 
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
@@ -3131,6 +3137,8 @@ snapshots:
     dependencies:
       '@modelcontextprotocol/core': 2.4.0
       zod: 4.6.7
+
+  '@mpeg2toh264/player@file:vendor/mpeg2toh264/player': {}
 
   '@nodelib/fs.scandir@2.1.5':
     dependencies:

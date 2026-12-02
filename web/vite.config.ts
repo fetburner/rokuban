@@ -7,6 +7,9 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // The player's worker finds its WebAssembly through `new URL(..., import.meta.url)`.
+  // Prebundling would move that URL out from under it.
+  optimizeDeps: { exclude: ['@mpeg2toh264/player'] },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
