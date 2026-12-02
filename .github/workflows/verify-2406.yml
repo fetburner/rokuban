@@ -1,0 +1,23 @@
+name: Verify Go cache change
+on:
+  push:
+    branches: [codex/2406-go-cache-verification]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Measure real compilation and archive costs
+        run: python3 .github/scripts/verify_go_cache_poc.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: go-cache-poc
+          path: go-cache-poc-results.json
+          retention-days: 3
