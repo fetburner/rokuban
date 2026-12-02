@@ -496,17 +496,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: rokuban-go-cache-module-
-      - name: Download Go modules for race tests
-        run: go mod download
-      - name: Save Go module cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.race-module-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ steps.go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
+          key: rokuban-go-cache-module-race-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}
       # Build keys identify runner OS/arch, GOOS/GOARCH, exact Go version, race mode, shard, dependencies, and run generation.
       # The restore prefix drops only generation, so a source-updating main run reuses its prior compile cache safely.
       # Go checks source/compiler inputs. PRs and forks may restore main but cannot save or prune these entries.
@@ -541,6 +531,13 @@ jobs:
         run: |
           read -r -a pkgs <<< "$PACKAGES"
           go tool gotestsum --jsonfile "$TIMING_FILE" -- -race -p 8 -count=1 -timeout 10m "${pkgs[@]}"
+      - name: Save race module cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.race-module-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.go-dirs.outputs.gomodcache }}
+          key: rokuban-go-cache-module-race-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}
       # The test command above remains -race -p 8 -count=1. Cache save errors do not change its result.
       - name: Save go race build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.race-cache.outputs.cache-hit != 'true'
