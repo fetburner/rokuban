@@ -283,8 +283,10 @@ func selectContentEncoding(header http.Header, available []string) (string, bool
 				q = qualities["*"]
 			}
 		}
-		if !present {
-			q = 1
+		// ヘッダが無いときは圧縮を選ばない（--compressed なしの curl が
+		// Brotli / gzip の本体を受け取らないように）。identity の q は上の case で 1 になる。
+		if !present && coding != "identity" {
+			continue
 		}
 		if q > bestQ && q > 0 {
 			best, bestQ = coding, q

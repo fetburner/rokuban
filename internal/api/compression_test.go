@@ -23,7 +23,7 @@ func TestSelectContentEncoding(t *testing.T) {
 		values []string
 		want   string
 	}{
-		{name: "absent allows available encodings", want: "br"},
+		{name: "absent requests identity only", want: "identity"},
 		{name: "empty field requests identity", values: []string{""}, want: "identity"},
 		{name: "highest q wins", values: []string{"br;q=0.4, gzip;q=0.8, identity;q=0.2"}, want: "gzip"},
 		{name: "identity refusal and wildcard", values: []string{"identity;q=0, *;q=0.5"}, want: "br"},
@@ -42,6 +42,49 @@ func TestSelectContentEncoding(t *testing.T) {
 				t.Fatalf("selectContentEncoding() = (%q, %t), want (%q, %t)", got, ok, tt.want, tt.want != "")
 			}
 		})
+	}
+}
+
+func TestAbsentAcceptEncodingGetsIdentity(t *testing.T) {
+	profiles := make([]LiveProfileSummary, 20)
+	for i := range profiles {
+		profiles[i].Name = fmt.Sprintf("profile-%02d-%s", i, strings.Repeat("x", 100))
+	}
+	server := compressionServer(t, RouterConfig{LiveProfiles: profiles, DistFS: newCompressionDistFS(t)})
+	client := compressionClient(t)
+	get := func(url string) *http.Response {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Accept-Encoding は付けない（curl と同じ素のリクエスト）。
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	for _, url := range []string{server.URL + "/assets/app-Abc12345.js", server.URL + "/api/live-profiles"} {
+		identity := compressionRequest(t, client, url, http.MethodGet, "identity")
+		identityBody, err := io.ReadAll(identity.Body)
+		_ = identity.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		resp := get(url)
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Header.Get("Content-Encoding"); got != "" {
+			t.Fatalf("%s without Accept-Encoding: Content-Encoding = %q, want identity", url, got)
+		}
+		if !bytes.Equal(body, identityBody) {
+			t.Fatalf("%s without Accept-Encoding: body differs from identity response", url)
+		}
 	}
 }
 
@@ -399,6 +442,16 @@ func TestJSONCompressionPanicStaysRecoverable(t *testing.T) {
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/test", nil))
 	if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), "internal server error") {
 		t.Fatalf("recovery response = %d %q, want JSON 500", response.Code, response.Body.String())
+	}
+}
+
+func newCompressionDistFS(t *testing.T) fstest.MapFS {
+	t.Helper()
+	content := []byte(strings.Repeat("console.log('rokuban');\n", 200))
+	return fstest.MapFS{
+		"index.html":                {Data: []byte("<html>rokuban</html>")},
+		"assets/app-Abc12345.js":    {Data: content, ModTime: time.Date(2026, time.December, 1, 10, 30, 0, 0, time.UTC)},
+		"assets/app-Abc12345.js.gz": {Data: testGzip(t, content)},
 	}
 }
 
