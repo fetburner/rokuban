@@ -767,7 +767,6 @@ func newTestDistFS() fstest.MapFS {
 	return fstest.MapFS{
 		"index.html":               {Data: []byte("<html>app</html>")},
 		"assets/index-Ab1cDe23.js": {Data: []byte("console.log('app')")},
-		"assets/unhashed.js":       {Data: []byte("console.log('legacy')")},
 		"favicon.svg":              {Data: []byte("<svg/>")},
 	}
 }
@@ -788,26 +787,6 @@ func TestSPA_IndexHTML(t *testing.T) {
 	}
 	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
 		t.Errorf("Cache-Control = %q, want %q", cc, "no-cache")
-	}
-}
-
-func TestSPA_HashedAssetImmutable(t *testing.T) {
-	srv := NewTestServer(t, nil, func(c *RouterConfig) {
-		c.DistFS = newTestDistFS()
-	})
-
-	resp, err := http.Get(srv.URL + "/assets/index-Ab1cDe23.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-	want := "public, max-age=31536000, immutable"
-	if cc := resp.Header.Get("Cache-Control"); cc != want {
-		t.Errorf("Cache-Control = %q, want %q", cc, want)
 	}
 }
 
@@ -849,24 +828,44 @@ func TestSPA_DirectIndexHTMLNoCache(t *testing.T) {
 	}
 }
 
-// public/ 由来のファイルはハッシュを持たないので、差し替えても URL が変わらない。
-// immutable を付けたり無指定にすると古いファビコンが出続ける。
-func TestSPA_UnhashedAssetNoCache(t *testing.T) {
+// Cache-Control は名前の形だけで決まる。public/ 由来のファイルはハッシュを持たないので、
+// 差し替えても URL が変わらず、immutable を付けると古いファビコンが出続ける。
+// icon-settings.svg は普通の単語だが、拡張子の直前 8 文字の前が - なので immutable になる（既知の誤判定）。
+func TestSPA_CacheControlByAssetName(t *testing.T) {
+	const immutable = "public, max-age=31536000, immutable"
+	dist := newTestDistFS()
+	dist["assets/Inter-latin-400-normal-ab_c-d12.woff2"] = &fstest.MapFile{Data: []byte("b")}
+	dist["assets/logo-placeholder.svg"] = &fstest.MapFile{Data: []byte("c")}
+	dist["assets/icon-settings.svg"] = &fstest.MapFile{Data: []byte("d")}
+	dist["assets/foo-12345678.js.map"] = &fstest.MapFile{Data: []byte("e")}
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
-		c.DistFS = newTestDistFS()
+		c.DistFS = dist
 	})
 
-	resp, err := http.Get(srv.URL + "/favicon.svg")
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		path, want string
+	}{
+		{"assets/index-Ab1cDe23.js", immutable},
+		{"assets/Inter-latin-400-normal-ab_c-d12.woff2", immutable},
+		{"assets/icon-settings.svg", immutable},
+		{"assets/logo-placeholder.svg", "no-cache"},
+		{"assets/foo-12345678.js.map", "no-cache"},
+		{"favicon.svg", "no-cache"},
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
-	}
-	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
-		t.Errorf("Cache-Control = %q, want %q", cc, "no-cache")
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			resp, err := http.Get(srv.URL + "/" + tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusOK)
+			}
+			if cc := resp.Header.Get("Cache-Control"); cc != tt.want {
+				t.Errorf("Cache-Control = %q, want %q", cc, tt.want)
+			}
+		})
 	}
 }
 

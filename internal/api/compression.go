@@ -15,9 +15,12 @@ var (
 	// Mounter の SSE・メディア経路は生成 API グループの外にあるため対象にならない。
 	compressJSON = newCompressor(gzip.BestSpeed, []string{"application/json"})
 
-	// compressStatic は SPA の配信物（HTML・JS・CSS・SVG・JSON）を gzip する。
+	// compressStatic は SPA の配信物のうちテキスト系の応答を gzip する。
+	// JS の型は環境の mime 表で application/javascript にもなりうるので両方入れる。
+	// text/plain は拡張子の無いテキスト（THIRD_PARTY_NOTICES など）に付く。
 	compressStatic = newCompressor(gzip.DefaultCompression, []string{
-		"text/html", "text/javascript", "text/css", "image/svg+xml", "application/json",
+		"text/html", "text/javascript", "application/javascript", "text/css", "text/plain",
+		"image/svg+xml", "application/json",
 	})
 )
 

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -84,12 +83,71 @@ func TestJSONGzipNegotiation(t *testing.T) {
 	}
 }
 
-func TestJSONBelowMinimumSizeStaysIdentity(t *testing.T) {
-	server := compressionServer(t, RouterConfig{})
-	client := compressionClient(t)
-	resp, body := compressionFetch(t, client, server.URL+"/api/live-profiles", map[string]string{"Accept-Encoding": "gzip"})
-	assertValue(t, resp.Header.Get("Content-Encoding"), "")
-	assertValue(t, string(body), "[]\n")
+// JSON の最小サイズの境界。1023 B は圧縮せず、1024 B は圧縮する。
+func TestJSONMinimumSizeBoundary(t *testing.T) {
+	for _, tt := range []struct {
+		size     int
+		wantGzip bool
+	}{
+		{1023, false},
+		{1024, true},
+	} {
+		t.Run(fmt.Sprintf("%d bytes", tt.size), func(t *testing.T) {
+			body := bytes.Repeat([]byte("x"), tt.size)
+			server := httptest.NewServer(compressJSON(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(body)
+			})))
+			t.Cleanup(server.Close)
+			resp, got := compressionFetch(t, compressionClient(t), server.URL+"/", map[string]string{"Accept-Encoding": "gzip"})
+			if !tt.wantGzip {
+				assertValue(t, resp.Header.Get("Content-Encoding"), "")
+				assertValue(t, string(got), string(body))
+				return
+			}
+			assertValue(t, resp.Header.Get("Content-Encoding"), "gzip")
+			if !bytes.Equal(testGunzip(t, got), body) {
+				t.Fatal("decoded body differs")
+			}
+		})
+	}
+}
+
+// compressStatic は Content-Type ごとに対象かどうかを決める。本文は 2000 B で、最小サイズは超えている。
+func TestStaticCompressionByContentType(t *testing.T) {
+	body := []byte(strings.Repeat("rokuban ", 250))
+	tests := []struct {
+		contentType string
+		wantGzip    bool
+	}{
+		{"text/html; charset=utf-8", true},
+		{"text/css; charset=utf-8", true},
+		{"text/javascript; charset=utf-8", true},
+		{"application/javascript", true},
+		{"text/plain; charset=utf-8", true},
+		{"image/svg+xml", true},
+		{"application/json", true},
+		{"application/octet-stream", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.contentType, func(t *testing.T) {
+			server := httptest.NewServer(compressStatic(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tt.contentType)
+				_, _ = w.Write(body)
+			})))
+			t.Cleanup(server.Close)
+			resp, got := compressionFetch(t, compressionClient(t), server.URL+"/", map[string]string{"Accept-Encoding": "gzip"})
+			if !tt.wantGzip {
+				assertValue(t, resp.Header.Get("Content-Encoding"), "")
+				assertValue(t, string(got), string(body))
+				return
+			}
+			assertValue(t, resp.Header.Get("Content-Encoding"), "gzip")
+			if !bytes.Equal(testGunzip(t, got), body) {
+				t.Fatal("decoded body differs")
+			}
+		})
+	}
 }
 
 func TestSPAGzip(t *testing.T) {
@@ -97,8 +155,6 @@ func TestSPAGzip(t *testing.T) {
 	dist := fstest.MapFS{
 		"index.html":             {Data: []byte("<html>rokuban</html>")},
 		"assets/app-Abc12345.js": {Data: js},
-		// 圧縮済みの形式は、大きくても対象の MIME タイプに入らない。
-		"assets/blob-Abc12345.bin": {Data: pseudoRandomBytes(4000)},
 	}
 	server := compressionServer(t, RouterConfig{DistFS: dist})
 	client := compressionClient(t)
@@ -108,7 +164,6 @@ func TestSPAGzip(t *testing.T) {
 		resp, body := compressionFetch(t, client, server.URL+"/assets/app-Abc12345.js", gzipHeader)
 		assertValue(t, resp.Header.Get("Content-Encoding"), "gzip")
 		assertValue(t, resp.Header.Get("Cache-Control"), "public, max-age=31536000, immutable")
-		assertValue(t, resp.Header.Get("Content-Type"), "text/javascript; charset=utf-8")
 		assertVaryAcceptEncoding(t, resp.Header)
 		if !bytes.Equal(testGunzip(t, body), js) {
 			t.Fatal("decoded JS differs from the file")
@@ -123,43 +178,22 @@ func TestSPAGzip(t *testing.T) {
 		assertValue(t, resp.Header.Get("Content-Encoding"), "")
 		assertValue(t, string(body), string(js[:5]))
 	})
+	t.Run("multi-range 206 stays identity", func(t *testing.T) {
+		resp, _ := compressionFetch(t, client, server.URL+"/assets/app-Abc12345.js",
+			map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-999,2000-2999"})
+		if resp.StatusCode != http.StatusPartialContent {
+			t.Fatalf("status = %d, want 206", resp.StatusCode)
+		}
+		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "multipart/byteranges") {
+			t.Fatalf("Content-Type = %q, want multipart/byteranges", resp.Header.Get("Content-Type"))
+		}
+		assertValue(t, resp.Header.Get("Content-Encoding"), "")
+	})
 	t.Run("small index.html stays identity", func(t *testing.T) {
 		resp, body := compressionFetch(t, client, server.URL+"/", gzipHeader)
 		assertValue(t, resp.Header.Get("Content-Encoding"), "")
 		assertValue(t, string(body), "<html>rokuban</html>")
 	})
-	t.Run("other content types stay identity", func(t *testing.T) {
-		resp, _ := compressionFetch(t, client, server.URL+"/assets/blob-Abc12345.bin", gzipHeader)
-		assertValue(t, resp.Header.Get("Content-Encoding"), "")
-	})
-}
-
-func TestSPACacheControlByAssetName(t *testing.T) {
-	const immutable = "public, max-age=31536000, immutable"
-	dist := fstest.MapFS{
-		"assets/index-Ab1cDe23.js":                     {Data: []byte("a")},
-		"assets/Inter-latin-400-normal-ab_c-d12.woff2": {Data: []byte("b")},
-		"assets/logo-placeholder.svg":                  {Data: []byte("c")},
-		"assets/unhashed.js":                           {Data: []byte("d")},
-		"assets/foo-12345678.js.map":                   {Data: []byte("e")},
-	}
-	server := compressionServer(t, RouterConfig{DistFS: dist})
-	client := compressionClient(t)
-	tests := []struct {
-		path, want string
-	}{
-		{"assets/index-Ab1cDe23.js", immutable},
-		{"assets/Inter-latin-400-normal-ab_c-d12.woff2", immutable},
-		{"assets/logo-placeholder.svg", "no-cache"},
-		{"assets/unhashed.js", "no-cache"},
-		{"assets/foo-12345678.js.map", "no-cache"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.path, func(t *testing.T) {
-			resp, _ := compressionFetch(t, client, server.URL+"/"+tt.path, nil)
-			assertValue(t, resp.Header.Get("Cache-Control"), tt.want)
-		})
-	}
 }
 
 func TestCompressionLeavesSSEAndMediaRangeAlone(t *testing.T) {
@@ -173,6 +207,11 @@ func TestCompressionLeavesSSEAndMediaRangeAlone(t *testing.T) {
 			_, _ = io.WriteString(w, "data: ok\n\n")
 			w.(http.Flusher).Flush()
 			<-releaseEvents
+		})
+		// 1 KiB を超える application/json。生成 API のグループの外なので圧縮されない。
+		r.Get("/api/large-json", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"pad":"`+strings.Repeat("x", 2000)+`"}`)
 		})
 		r.Get("/api/media", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "video/mp2t")
@@ -212,6 +251,10 @@ func TestCompressionLeavesSSEAndMediaRangeAlone(t *testing.T) {
 		t.Fatalf("first SSE line = %q, err = %v", line, err)
 	}
 	release()
+
+	jsonResp, jsonBody := compressionFetch(t, client, server.URL+"/api/large-json", map[string]string{"Accept-Encoding": "gzip"})
+	assertValue(t, jsonResp.Header.Get("Content-Encoding"), "")
+	assertValue(t, string(jsonBody), `{"pad":"`+strings.Repeat("x", 2000)+`"}`)
 
 	resp, body := compressionFetch(t, client, server.URL+"/api/media",
 		map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=2-5"})
@@ -325,16 +368,4 @@ func assertValue(t *testing.T, got, want string) {
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-}
-
-// pseudoRandomBytes は決定的な擬似乱数バイト列を返す（sha256 の連鎖）。圧縮してもほとんど縮まない。
-func pseudoRandomBytes(n int) []byte {
-	out := make([]byte, 0, n+sha256.Size)
-	seed := []byte("rokuban")
-	for len(out) < n {
-		sum := sha256.Sum256(seed)
-		out = append(out, sum[:]...)
-		seed = sum[:]
-	}
-	return out[:n]
 }

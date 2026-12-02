@@ -17,7 +17,8 @@ const apiPathPrefix = "/api/"
 const apiPathExact = "/api"
 
 // assetContentHash は Vite の出力名の形（assets/<name>-<8 文字>.<拡張子>）だけで判定する。
-// ハッシュの文字集合に - を含むので、- を含む 8 文字で終わる非ハッシュ名も immutable と判定される。
+// 拡張子の直前の 8 文字（[A-Za-z0-9_-]）の直前が - なら、内容を見ずにハッシュ付きと見なす。
+// そのため assets/icon-settings.svg のような普通の単語の名前も immutable になる（既知の誤判定）。
 var assetContentHash = regexp.MustCompile(`^assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
 
 // isAPIPath は SPA フォールバックの対象外（= API 側）かを返す。
@@ -69,7 +70,7 @@ func writeBindError(w http.ResponseWriter, _ *http.Request, err error) {
 // - /assets/ のハッシュ付きファイル（assetContentHash）には immutable キャッシュヘッダーを付与
 // - それ以外は no-cache（デプロイ直後に最新を返すため）
 // - 存在しないパスはすべて index.html へフォールバック（SPA クライアントルーティング対応）
-// - 1 KiB 以上の HTML・JS・CSS・SVG・JSON は、Accept-Encoding に応じて gzip する（compressStatic）
+// - テキスト系の応答は、小さいものを除いて Accept-Encoding に応じて gzip する（compressStatic。対象は compression.go が決める）
 //
 // ハッシュを持たないのは index.html と public/ 由来のファイル（favicon.svg,
 // favicon.ico, apple-touch-icon.png）で、いずれも内容が変わってもパスが変わらない。
