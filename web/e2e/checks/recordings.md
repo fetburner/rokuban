@@ -27,6 +27,23 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs recording-next-episode
 ```
 
+### 一覧・カードのサムネイル（`recording-thumbnail-size.mjs`）
+
+録画一覧とカード表示のサムネイルを実ブラウザで見る。要求の URL（小さい版かどうか）・読み込み属性・表示画素との比は jsdom では測れない。画像は幅と高さだけを持つ合成の SVG で、録画の実写は使わない。
+
+- ⓪ 配っている bundle と `dist/` が一致する
+- ① 一覧の要求 URL・`loading`・画素比（表示幅に対して画素が 0.5 倍以上）
+- ② ごみ箱の要求を出さない（プレースホルダー固定）
+- ③ カード表示の要求が小さい版（`?size=small`）だけである
+
+<details><summary>根拠</summary>
+
+- 実行の前に `cd web && corepack pnpm build` で作り、`corepack pnpm preview --port 4173 --strictPort` で配る
+- 実行: `E2E_URL=http://localhost:4173 node e2e/run.mjs recording-thumbnail-size`
+- 画素比の閾値: `recording-thumbnail-size.mjs` の `ratio >= 0.5`
+
+</details>
+
 ### CM 検出のロゴ位置（`cm-logo-area.mjs`）
 
 CM 検出のロゴ画面は `/cm-logos/{networkId}/{serviceId}` を局の資源として開く。旧い query 形式は画面側のリダイレクト契約であり、この判定は新しい局ルートを使う。API はブラウザ側で差し替え、1x1 PNG と `X-Coded-Width: 1440`、`X-Coded-Height: 1080`、`X-Sample-Aspect-Ratio: 4:3` を返す。画像の画素数ではなく coded size と SAR を使えていることを測る。⑩ の右上のケースだけは、拡大後も枠内の映像が見えることを実画素で判定するため、枠の位置（1311, 18, 92, 49）だけをマゼンタで塗った 1440×1080 の SVG を返す。
