@@ -1222,6 +1222,30 @@ describe('RecordingPlayer のチャプター', () => {
     expect(enter).toHaveBeenCalledOnce()
   })
 
+  it('「チャプターを直す」で編集モードへ入ると、フォーカスは歯車へ戻らず本体（BODY）に落ちる', async () => {
+    const enter = vi.fn()
+    const { container, getByRole } = render(
+      <RecordingPlayer
+        recordingId={100}
+        encodedAssets={asset}
+        chapters={[cmSpan]}
+        chapterVersion="v1"
+        onEnterChapterEditing={enter}
+        onSaveChapters={() => Promise.resolve()}
+        onResetChapters={() => {}}
+      />,
+    )
+    const menu = openPlaybackSettings(container)
+    // メニューを開くとフォーカスは effect で項目へ入る。待たないと、下の BODY の期待が開いた直後から成り立って空虚になる。
+    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true))
+    fireEvent.click(getByRole('menuitem', { name: 'チャプターを直す' }))
+    expect(enter).toHaveBeenCalledOnce()
+    await act(async () => {})
+    // 押した項目はメニューを閉じると DOM から外れ、編集画面側にフォーカスを移す処理が無いので BODY に落ちる。
+    // 仕様として固定したのではなく、現状の行き先を固定している（歯車へ戻すなら、この期待を変える）。
+    expect(document.activeElement).toBe(document.body)
+  })
+
   it('cut版ではチャプター編集の入口を出さない', () => {
     const { container, queryByRole } = render(
       <RecordingPlayer
