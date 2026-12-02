@@ -15,22 +15,27 @@ from typing import Any
 
 CACHE_PREFIX = "rokuban-go-cache-"
 MAIN_REF = "refs/heads/main"
+TOTAL_SIZE_LIMIT_BYTES = 5 * 1024**3
 RETENTION_LIMITS = {
-    # GOCACHE is split by workload. These bounds retain about two generations
-    # for the current shard counts while remaining bounded after repartitioning.
-    "race": 6,
-    "e2e": 6,
-    "conformance": 6,
-    "module": 2,
+    # Build and module caches stay separate. These caps retain about two generations
+    # for current shard counts and remain bounded across dependency/toolchain changes.
+    "race": 8,
+    "e2e": 8,
     "mysql": 2,
-    "s3": 2,
     "browser": 2,
+    "module-race": 8,
+    "module-e2e": 8,
+    "module-mysql": 2,
+    "module-browser": 2,
 }
 
 
 def cache_group(key: str) -> str:
-    """Return the first cache lane after the dedicated Rokuban namespace."""
-    return key[len(CACHE_PREFIX) :].split("-", maxsplit=1)[0]
+    """Return the workload lane after the dedicated Rokuban namespace."""
+    parts = key[len(CACHE_PREFIX) :].split("-")
+    if parts[0] == "module" and len(parts) > 1:
+        return "-".join(parts[:2])
+    return parts[0]
 
 
 def _rank(cache: dict[str, Any]) -> tuple[int, str, int]:
@@ -42,7 +47,7 @@ def _rank(cache: dict[str, Any]) -> tuple[int, str, int]:
 
 
 def stale_cache_ids(caches: list[dict[str, Any]]) -> list[int]:
-    """Return old main-branch cache IDs, limited to this workflow's namespace."""
+    """Return old main-branch IDs, limited by lane count and total archive size."""
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for cache in caches:
         key = str(cache.get("key", ""))
@@ -50,12 +55,29 @@ def stale_cache_ids(caches: list[dict[str, Any]]) -> list[int]:
             continue
         groups[cache_group(key)].append(cache)
 
-    stale: list[int] = []
+    stale: set[int] = set()
+    retained: list[dict[str, Any]] = []
     for group, entries in groups.items():
         entries.sort(key=_rank, reverse=True)
-        for cache in entries[RETENTION_LIMITS.get(group, 2) :]:
-            stale.append(int(cache["id"]))
-    return stale
+        keep = RETENTION_LIMITS.get(group, 2)
+        retained.extend(entries[:keep])
+        stale.update(int(cache["id"]) for cache in entries[keep:])
+
+    # Count limits bound generations even when dependencies, toolchains, or shards
+    # change. The size limit leaves room for BuildKit, timings, and other workflows.
+    total_size = sum(int(cache.get("size_in_bytes", 0)) for cache in retained)
+    if total_size > TOTAL_SIZE_LIMIT_BYTES:
+        retained.sort(key=_rank, reverse=True)
+        kept_bytes = 0
+        for cache in retained:
+            cache_id = int(cache["id"])
+            size = int(cache.get("size_in_bytes", 0))
+            if kept_bytes + size <= TOTAL_SIZE_LIMIT_BYTES:
+                kept_bytes += size
+            else:
+                stale.add(cache_id)
+
+    return sorted(stale)
 
 
 def _api_json(url: str, token: str) -> tuple[dict[str, Any], dict[str, str]]:
