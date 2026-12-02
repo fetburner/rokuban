@@ -8,16 +8,55 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      GOMODCACHE: ${{ github.workspace }}/.verify-modules
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
+        id: go
         with:
           go-version-file: go.mod
           cache: false
-      - name: Measure real compilation and archive costs
-        run: python3 .github/scripts/verify_go_cache_poc.py
-      - uses: actions/upload-artifact@v7
+      - uses: actions/cache/restore@v6
+        id: modules
         with:
-          name: go-cache-poc
-          path: go-cache-poc-results.json
-          retention-days: 3
+          path: .verify-modules
+          key: rokuban-2406-verification-modules-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - uses: actions/cache/restore@v6
+        id: mysql
+        with:
+          path: ${{ runner.temp }}/verify-mysql-gocache
+          key: rokuban-2406-verification-mysql-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          restore-keys: rokuban-2406-verification-mysql-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-
+      - uses: actions/cache/restore@v6
+        id: s3
+        with:
+          path: ${{ runner.temp }}/verify-s3-gocache
+          key: rokuban-2406-verification-s3-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          restore-keys: rokuban-2406-verification-s3-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-
+      - name: Measure MySQL test compilation
+        env:
+          GOCACHE: ${{ runner.temp }}/verify-mysql-gocache
+        run: |
+          mkdir -p "$RUNNER_TEMP/mysql-bins"
+          /usr/bin/time -f 'MYSQL_COMPILE_SECONDS=%e' go test -race -count=1 -c -o "$RUNNER_TEMP/mysql-bins/" ./internal/mysqldb ./internal/mysqltest ./internal/store/mysqlstore ./internal/notifier/mysqlsource
+      - name: Measure S3 fixture compilation
+        env:
+          GOCACHE: ${{ runner.temp }}/verify-s3-gocache
+        run: /usr/bin/time -f 'S3_COMPILE_SECONDS=%e' go build -tags s3conformance -o "$RUNNER_TEMP/s3-fixture" ./internal/streamer/conformance
+      - name: Save verification module cache
+        if: steps.modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .verify-modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+      - name: Save verification MySQL build cache
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/verify-mysql-gocache
+          key: ${{ steps.mysql.outputs.cache-primary-key }}
+      - name: Save verification S3 build cache
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/verify-s3-gocache
+          key: ${{ steps.s3.outputs.cache-primary-key }}
