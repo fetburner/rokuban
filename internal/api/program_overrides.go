@@ -57,7 +57,7 @@ func (h *Server) PatchProgramOverrides(ctx context.Context, req PatchProgramOver
 	}
 	// 未知プロファイル名は overrides でも拒否する（ルールと同じ規律。issue #64）。
 	if req.Body.EncodeProfiles != nil {
-		if err := h.validateEncodeProfiles(*req.Body.EncodeProfiles); err != nil {
+		if err := h.validateEncodeProfileNames(*req.Body.EncodeProfiles); err != nil {
 			return PatchProgramOverrides400JSONResponse{Error: err.Error()}, nil //nolint:nilerr // 検証の失敗は API の型付き 400 応答として返す。
 		}
 	}

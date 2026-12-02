@@ -416,7 +416,7 @@ func TestRuleSites_UnknownSiteRejected(t *testing.T) {
 
 // sites に空文字列要素があると 400 になることを確認する（issue #315 のレビューで発見:
 // 空文字列を黙って無視すると「絞り込みたい」意図が黙って「全サイト」に反転する。
-// validateEncodeProfiles が空名を拒否する流儀に揃える）。
+// validateEncodeProfileNames が空名を拒否する流儀に揃える）。
 func TestRuleSites_EmptyElementRejected(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {

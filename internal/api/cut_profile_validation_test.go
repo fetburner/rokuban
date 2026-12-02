@@ -19,118 +19,9 @@ import (
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
-// TestCutProfileSelection_RejectedOnEveryAPIPath は recording_hls.enabled=false の構成で
-// cut のみのルール / override / 追記 API が拒否され、cut でない profile を含めば
-// 通ることを API の 3 経路ぶん固定する（4 経路目は ingest の凍結）。live.enabled=true
-// を渡しても拒否されることで、判定が live ではなく録画 HLS を見ていることも固定する。
-//
-// **1 経路でも抜けると、その経路からしか作れない録画が「確認に再生が要り、
-// 再生に encode が要り、encode に確認が要る」循環に落ちる。**
-func TestCutProfileSelection_RejectedOnEveryAPIPath(t *testing.T) {
-	pool := testutil.SetupDB(t)
-	ctx := context.Background()
-	srv := api.NewTestServer(t, nil, func(c *api.RouterConfig) {
-		c.Ready = pool.Ping
-		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)
-		c.ProgramSearch = pgstoretest.EPG(pool)
-		c.EncodePolicyStore = pgstoretest.Media(pool)
-		c.ReservationStore = pgstoretest.Reservations(pool)
-		c.MediaReader = pgstoretest.Media(pool)
-		c.EncodeProfileNames = []string{"h264", "cut"}
-		c.CutProfileNames = []string{"cut"}
-		c.LiveEnabled = true
-		c.RecordingHLSEnabled = false
-	})
-
-	// 1. ルール（POST /api/rules）。
-	t.Run("rule", func(t *testing.T) {
-		raw, _ := json.Marshal(map[string]any{"name": "cut-only", "encodeProfiles": []string{"cut"}})
-		resp, err := http.Post(srv.URL+"/api/rules", "application/json", bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("cut-only rule status = %d, want 400", resp.StatusCode)
-		}
-
-		// cut でないプロファイルを 1 つ含めば通る（片側だけ見ていないことの確認）。
-		raw, _ = json.Marshal(map[string]any{"name": "cut-plus-h264", "encodeProfiles": []string{"cut", "h264"}})
-		resp2, err := http.Post(srv.URL+"/api/rules", "application/json", bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp2.Body.Close() }()
-		if resp2.StatusCode != http.StatusCreated {
-			t.Fatalf("cut+h264 rule status = %d, want 201", resp2.StatusCode)
-		}
-	})
-
-	// 2. 予約 overrides（PATCH /api/sites/{site}/programs/{programId}/overrides）。
-	t.Run("overrides", func(t *testing.T) {
-		const programID int64 = 2100000110011234
-		ruleID := insertRuleFixture(t, pool, ctx)
-		insertReservationDirect(t, pool, ctx, programID, &ruleID, 21000, 2100)
-		resp := doPatch(t, srv, overridesPath(programID),
-			`{"encodeProfiles":["cut"],"keepOriginal":"until_encoded"}`)
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("cut-only overrides status = %d, want 400", resp.StatusCode)
-		}
-		resp = doPatch(t, srv, overridesPath(programID),
-			`{"encodeProfiles":["cut","h264"],"keepOriginal":"until_encoded"}`)
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusNoContent {
-			t.Fatalf("cut+h264 overrides status = %d, want 204", resp.StatusCode)
-		}
-	})
-
-	// 3. 録画への事後追加（POST /api/recordings/{id}/encode-profiles）。
-	t.Run("append", func(t *testing.T) {
-		id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
-			p.NetworkID = 21000
-			p.ServiceID = 2100
-			p.ProgramStartAt = time.Now().Add(-24 * time.Hour)
-		})
-		dbtest.MediaAsset(t, pool, id)
-		raw, _ := json.Marshal(map[string]any{"profiles": []string{"cut"}})
-		resp, err := http.Post(srv.URL+"/api/recordings/"+itoa(id)+"/encode-profiles",
-			"application/json", bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("cut-only append status = %d, want 400", resp.StatusCode)
-		}
-		// cut でないプロファイルは通る（この経路が死んでいないことの確認）。
-		raw, _ = json.Marshal(map[string]any{"profiles": []string{"h264"}})
-		resp2, err := http.Post(srv.URL+"/api/recordings/"+itoa(id)+"/encode-profiles",
-			"application/json", bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp2.Body.Close() }()
-		if resp2.StatusCode != http.StatusNoContent {
-			t.Fatalf("h264 append status = %d, want 204", resp2.StatusCode)
-		}
-		raw, _ = json.Marshal(map[string]any{"profiles": []string{"cut"}})
-		resp3, err := http.Post(srv.URL+"/api/recordings/"+itoa(id)+"/encode-profiles",
-			"application/json", bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp3.Body.Close() }()
-		if resp3.StatusCode != http.StatusNoContent {
-			t.Fatalf("cut append after h264 status = %d, want 204", resp3.StatusCode)
-		}
-	})
-}
-
-// TestCutProfileSelection_AllowedOnEveryAPIPathWithLive は recording_hls.enabled=true の
-// 構成で録画 HLS を確認に使えるため、cut だけのルール / override / 追記 API が通ることを
-// 固定する。live.enabled=false でも通るので、条件が live へ戻るとこのテストが失敗する。
-func TestCutProfileSelection_AllowedOnEveryAPIPathWithLive(t *testing.T) {
+// TestCutProfileSelection_AllowedOnEveryAPIPath は cut だけのルール / override / 追記 API が
+// 通ることを固定する。確認は原本の放送 TS をブラウザで再生して行うので、encode を待つ循環は無い。
+func TestCutProfileSelection_AllowedOnEveryAPIPath(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, nil, func(c *api.RouterConfig) {
@@ -143,7 +34,6 @@ func TestCutProfileSelection_AllowedOnEveryAPIPathWithLive(t *testing.T) {
 		c.EncodeProfileNames = []string{"h264", "cut"}
 		c.CutProfileNames = []string{"cut"}
 		c.LiveEnabled = false
-		c.RecordingHLSEnabled = true
 	})
 
 	t.Run("rule", func(t *testing.T) {
@@ -188,53 +78,6 @@ func TestCutProfileSelection_AllowedOnEveryAPIPathWithLive(t *testing.T) {
 			t.Fatalf("cut-only append status = %d, want 204", resp.StatusCode)
 		}
 	})
-}
-
-// TestAddEncodeProfiles_CutRuleAppliesToMergedSelection は事後追加の cut 規則が
-// 「追加分だけ」ではなく「既存 ∪ 追加分」に当たることを両方向で固定する。
-func TestAddEncodeProfiles_CutRuleAppliesToMergedSelection(t *testing.T) {
-	pool := testutil.SetupDB(t)
-	ctx := context.Background()
-	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
-		c.EncodePolicyStore = pgstoretest.Media(pool)
-		c.EncodeProfileNames = []string{"h264", "cut"}
-		c.CutProfileNames = []string{"cut"}
-	})
-
-	add := func(id int64, profile string) int {
-		raw, _ := json.Marshal(map[string]any{"profiles": []string{profile}})
-		resp, err := http.Post(srv.URL+"/api/recordings/"+itoa(id)+"/encode-profiles",
-			"application/json", bytes.NewReader(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		return resp.StatusCode
-	}
-	withPolicy := func(profiles string) int64 {
-		id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
-			p.NetworkID = 21000
-			p.ServiceID = 2100
-			p.ProgramStartAt = time.Now().Add(-24 * time.Hour)
-		})
-		dbtest.MediaAsset(t, pool, id)
-		if _, err := pool.Exec(ctx,
-			`INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles) VALUES ($1, 'always', $2::text[])`,
-			id, profiles); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-
-	if got := add(withPolicy(`{h264}`), "cut"); got != http.StatusNoContent {
-		t.Errorf("[h264] + cut status = %d, want 204", got)
-	}
-	if got := add(withPolicy(`{cut}`), "cut"); got != http.StatusBadRequest {
-		t.Errorf("[cut] + cut status = %d, want 400", got)
-	}
-	if got := add(withPolicy(`{}`), "cut"); got != http.StatusBadRequest {
-		t.Errorf("[] + cut status = %d, want 400", got)
-	}
 }
 
 // seedDesiredEncodeProfiles は録画の凍結済み desired を作る（reencode は desired に

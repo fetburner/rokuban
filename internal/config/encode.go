@@ -228,10 +228,8 @@ type EncodeProfile struct {
 	// Cut は確認済みチャプターの cut=true 区間を除いたカット版を作る。
 	//
 	// 切る対象（どの区間か）は録画側の事実でチャプターが持ち、この出力に
-	// 切り取りを適用するかは出力の性質でプロファイルが持つ。recording_hls.enabled が
-	// false の構成では cut プロファイルを選ぶとき cut でないプロファイルを 1 つ以上含める
-	// こと（cutselect.ValidateCutSelection）。録画 HLS が使えず確認の再生に encode が要るため。
-	// recording_hls.enabled が true なら録画 HLS で確認できるので cut だけでも選べる。
+	// 切り取りを適用するかは出力の性質でプロファイルが持つ。cut だけのプロファイル選択も
+	// 許す（確認は原本の放送 TS をブラウザで再生して行い、encode を待たない）。
 	Cut bool `yaml:"cut"`
 
 	// Height はスケール先の高さ。0 または省略ならスケールしない。

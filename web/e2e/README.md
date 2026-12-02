@@ -52,8 +52,6 @@ node e2e/run.mjs checks
 
 ```sh
 cd web
-node e2e/run.mjs recording-segmented-vod                      # Chrome。ffmpeg が要る
-E2E_BROWSER=webkit node e2e/run.mjs recording-segmented-vod   # 診断用
 ```
 
 チャンネル選択と「その他」のモバイルシート、録画・シリーズ絞り込み内のチャンネル選択は次で判定する。デスクトップのチャンネル選択も合わせて確認する。
@@ -93,7 +91,6 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 |---|---|
 | LivePlayer の 503 文言・離脱ヒント（`live-player-modes.mjs`） | [checks/playback.md](checks/playback.md) |
 | 録画 HLS の時間軸・世代切替・再開（`recording-playback-timeline.mjs`） | [checks/playback.md](checks/playback.md) |
-| 録画 HLS の再起動境界（`recording-segmented-vod.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の署名付き URL への 302（`s3-302.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の streamer 中継（`s3-proxy.mjs`） | [checks/playback.md](checks/playback.md) |
 | 暗号化した S3 の streamer 中継（`s3-crypt-proxy.mjs`） | [checks/playback.md](checks/playback.md) |

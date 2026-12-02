@@ -705,20 +705,6 @@ func (ls *LiveStreamer) Leave(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// parseCanonicalRecordingID accepts only the decimal spelling used by
-// recordings.id in URLs. Aliases such as 00123 are rejected so one recording
-// cannot have multiple cache or session identities.
-func parseCanonicalRecordingID(raw string) (int64, bool) {
-	if raw == "" || (len(raw) > 1 && raw[0] == '0') {
-		return 0, false
-	}
-	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || v < 0 || strconv.FormatInt(v, 10) != raw {
-		return 0, false
-	}
-	return v, true
-}
-
 // resolveRequest はパスから (site, networkId, serviceId) を取り出し、site が
 // このプロセスの担当（`--sites` で束縛された site）と一致することを確かめたうえで、
 // mirakc に渡す合成 service id を返す。DB は引かない（issue #91 の決定 3）---

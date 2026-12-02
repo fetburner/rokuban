@@ -789,7 +789,7 @@ storage:
 		t.Fatalf("building storage policy: %v", err)
 	}
 	var eg errgroup.Group
-	server, err := buildHTTPServer(ctx, cfg, storagePolicy, []string{"api"}, nil, nil, &dbHandle{pg: pool}, &eg, true, newRiverEnqueuer(t, pool), nil)
+	server, err := buildHTTPServer(ctx, cfg, storagePolicy, []string{"api"}, nil, nil, &dbHandle{pg: pool}, &eg, newRiverEnqueuer(t, pool), nil)
 	if err != nil {
 		t.Fatalf("building API HTTP server: %v", err)
 	}
@@ -847,7 +847,7 @@ storage:
 	}
 	var eg errgroup.Group
 	httpServer, err := buildHTTPServer(ctx, cfg, storagePolicy, []string{"streamer"}, nil,
-		map[string]string{dbtest.StoreName: mediaDir}, &dbHandle{pg: pool}, &eg, true, nil, nil)
+		map[string]string{dbtest.StoreName: mediaDir}, &dbHandle{pg: pool}, &eg, nil, nil)
 	if err != nil {
 		t.Fatalf("building streamer HTTP server: %v", err)
 	}
@@ -1701,22 +1701,6 @@ func TestServerCmd_FFmpegDecoderCheckFailsStartup(t *testing.T) {
   ffprobe: %s
   segment_dir: %s
 %s`, ffmpeg, ffprobe, t.TempDir(), profile))
-		_, err := runServerCmdBounded(t, 10*time.Second, path, "--roles", "streamer")
-		if err == nil || !strings.Contains(err.Error(), "libaribcaption") {
-			t.Fatalf("err = %v, want startup error naming libaribcaption", err)
-		}
-	})
-
-	t.Run("recording HLS with captions", func(t *testing.T) {
-		path := writeWorkerTestConfig(t, "http://127.0.0.1:1", fmt.Sprintf(`recording_hls:
-  enabled: true
-  segment_dir: %s
-live:
-  enabled: false
-  captions: true
-  ffmpeg: %s
-  ffprobe: %s
-%s`, t.TempDir(), ffmpeg, ffprobe, profile))
 		_, err := runServerCmdBounded(t, 10*time.Second, path, "--roles", "streamer")
 		if err == nil || !strings.Contains(err.Error(), "libaribcaption") {
 			t.Fatalf("err = %v, want startup error naming libaribcaption", err)

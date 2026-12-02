@@ -1198,9 +1198,9 @@ func TestLiveStreamerScratchBudget(t *testing.T) {
 	}
 }
 
-// TestRecordingHLSWorkloadKeepsStatePodLocal は URL の世代内キャッシュと変換状態を
-// 1 Pod に閉じる Deployment、専用 tmpfs、read-only 原本 mount を固定する。
-func TestRecordingHLSWorkloadKeepsStatePodLocal(t *testing.T) {
+// TestRecordingTSWorkloadMountsOriginalReadOnly は、置き場ごとの streamer が原本の
+// 放送 TS を読み取り専用の置き場 mount で配ること、そして録画 HLS の scratch を持たないことを固定する。
+func TestRecordingTSWorkloadMountsOriginalReadOnly(t *testing.T) {
 	const deploymentID = "Deployment/rokuban-recording-hls"
 	var deployment *workload
 	for _, w := range loadWorkloads(t) {
@@ -1212,50 +1212,25 @@ func TestRecordingHLSWorkloadKeepsStatePodLocal(t *testing.T) {
 	if deployment == nil {
 		t.Fatalf("%s not found", deploymentID)
 	}
-	if got := fmt.Sprint(mapAt(deployment.doc, "spec")["replicas"]); got != "1" {
-		t.Errorf("%s replicas = %s, want 1 while transform state is process-local", deploymentID, got)
-	}
 	container := soleContainer(t, *deployment)
-	if got := fmt.Sprint(mapAt(container, "resources", "limits")["memory"]); got != "3584Mi" {
-		t.Errorf("%s memory limit = %q, want %q for 2Gi scratch plus 3 transform allowances", deploymentID, got, "3584Mi")
-	}
-	image := strAt(container, "image")
-	if name, _, _ := strings.Cut(image, ":"); name != fullImage {
-		t.Errorf("%s image = %q, want %q for ffmpeg/ffprobe", deploymentID, image, fullImage)
+	if got := strAt(container, "image"); !strings.HasPrefix(got, fullImage+":") {
+		t.Errorf("%s image = %q, want %q", deploymentID, got, fullImage)
 	}
 	args := argsOf(container)
-	if slices.Contains(args, "--no-recording-hls") {
-		t.Errorf("%s args opt out of the recording HLS handler it exists to serve: %v", deploymentID, args)
-	}
 	if !slices.Contains(args, "--sites=") {
 		t.Errorf("%s args must be site independent: %v", deploymentID, args)
 	}
-	// 録画 HLS は 1 プロセス 1 置き場。置き場は 1 つだけ、`--stores <名前>` で渡す
-	// （カンマ区切りで 2 つ渡すと起動時に拒まれる）。
+	// 1 Pod は 1 つの置き場だけを配る。置き場は 1 つだけ、`--stores <名前>` で渡す。
 	if got, ok := flagValue(args, "stores"); !ok || got != baseStoreName {
 		t.Errorf("%s --stores = %q (present=%v), want exactly %q", deploymentID, got, ok, baseStoreName)
 	}
 
 	spec := mapAt(podTemplate(deployment.object), "spec")
-	volumes := sliceAt(spec, "volumes")
-	var scratch map[string]any
-	for _, raw := range volumes {
-		volume, ok := raw.(map[string]any)
-		if ok && strAt(volume, "name") == "recording-hls-scratch" {
-			scratch = volume
-			break
+	for _, raw := range sliceAt(spec, "volumes") {
+		if volume, ok := raw.(map[string]any); ok && strAt(volume, "name") == "recording-hls-scratch" {
+			t.Errorf("%s still has the recording HLS scratch volume", deploymentID)
 		}
 	}
-	if scratch == nil {
-		t.Fatalf("%s has no recording HLS scratch volume", deploymentID)
-	}
-	if got := strAt(scratch, "emptyDir", "medium"); got != "Memory" {
-		t.Errorf("%s scratch medium = %q, want Memory", deploymentID, got)
-	}
-	if got := fmt.Sprint(mapAt(scratch, "emptyDir")["sizeLimit"]); got != "2Gi" {
-		t.Errorf("%s scratch sizeLimit = %q, want 2Gi", deploymentID, got)
-	}
-
 	var mediaMount map[string]any
 	for _, raw := range sliceAt(container, "volumeMounts") {
 		mount, ok := raw.(map[string]any)
@@ -1488,26 +1463,5 @@ func TestBaseIsSiteIndependent(t *testing.T) {
 	if got := fmt.Sprint(doc.Mirakcs[0]["site"]); got != baseSiteName {
 		t.Errorf("%s/%s names site %q, want %q (deploy/k8s/site binds --sites %s)",
 			baseDir, configFileName, got, baseSiteName, baseSiteName)
-	}
-}
-
-// TestStreamersOptOutOfRecordingHLS は、config を全 Pod で共有するため
-// recording_hls.enabled が全 streamer に届く中で、世代付き録画 HLS を載せるのが
-// rokuban-recording-hls だけであることを argv で固定する。
-func TestStreamersOptOutOfRecordingHLS(t *testing.T) {
-	for _, id := range []string{"Deployment/rokuban-streamer", "Deployment/rokuban-live-streamer"} {
-		var found bool
-		for _, w := range loadWorkloads(t) {
-			if w.id() != id {
-				continue
-			}
-			found = true
-			if args := argsOf(soleContainer(t, w)); !slices.Contains(args, "--no-recording-hls") {
-				t.Errorf("%s args = %v, want --no-recording-hls", id, args)
-			}
-		}
-		if !found {
-			t.Errorf("%s not found", id)
-		}
 	}
 }
