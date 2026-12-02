@@ -675,7 +675,7 @@ async function checkRestoredDetails() {
   // 件数（issue #685）が入るとアクセシブル名が `詳細条件を表示（2件）` になる
   // （アクセシブル名は可視テキストと同じ。WCAG 2.5.3 Label in Name。この
   // フィクスチャは常に条件 2 件なので厳密にはこの文字列でも当てられるが、
-  // `pages/search.test.tsx` / `condition-fields.test.tsx` と同じ規約（先頭一致）
+  // `test/search-page.tsx`（`openSearchDetails`）/ `condition-fields.test.tsx` と同じ規約（先頭一致）
   // に揃える）。
   const toggle = page.getByRole('button', { name: /^詳細条件を表示/ })
   if ((await toggle.getAttribute('aria-expanded')) !== 'false') {
