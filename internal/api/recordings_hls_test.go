@@ -12,7 +12,7 @@ import (
 )
 
 // TestRecordingsHLSPlayback は media.playbackUrl が入力（原本か temp）と世代から決まり、
-// 入力が無いときだけ nil になることを見る。hlsPlayback は録画 HLS を廃止したので常に空。
+// 入力が無いときだけ nil になることを見る。
 func TestRecordingsHLSPlayback(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {})
@@ -80,9 +80,6 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 				}
 			} else {
 				detail = GetJSON[Recording](t, detailURL)
-				if len(detail.HlsPlayback) != 0 {
-					t.Errorf("detail hlsPlayback=%#v, want none", detail.HlsPlayback)
-				}
 				wantPlayback := ""
 				if tc.playable {
 					wantPlayback = fmt.Sprintf("/api/media/stores/%s/recordings/%d/ts/v%d", dbtest.StoreName, id, tc.wantGen)
@@ -105,9 +102,6 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 			for _, rec := range list {
 				if rec.Id == id {
 					found = true
-					if len(rec.HlsPlayback) != 0 {
-						t.Errorf("list hlsPlayback=%#v, want none", rec.HlsPlayback)
-					}
 				}
 			}
 			if found == hidden {

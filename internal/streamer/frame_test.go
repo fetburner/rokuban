@@ -398,3 +398,18 @@ func TestRecordingFrameRejectsSizeMismatchBetweenJPEGAndProbe(t *testing.T) {
 		t.Errorf("status = %d, want 500", res.StatusCode)
 	}
 }
+
+// lookPathFFmpeg は ffmpeg のパスを返す。無ければ skip するが、ROKUBAN_REQUIRE_FFMPEG
+// が設定されていれば落とす --- CI で ffmpeg の導入が壊れたときに、実経路の判定が
+// 黙って skip に戻らないようにする。
+func lookPathFFmpeg(t *testing.T) string {
+	t.Helper()
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		if os.Getenv("ROKUBAN_REQUIRE_FFMPEG") != "" {
+			t.Fatalf("ffmpeg not in PATH but ROKUBAN_REQUIRE_FFMPEG is set: %v", err)
+		}
+		t.Skip("ffmpeg not in PATH")
+	}
+	return ffmpeg
+}

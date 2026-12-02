@@ -192,8 +192,6 @@ func currentKeepRanges(r store.RecordingQueryRow) ([]chapters.Range, error) {
 // nil なら「設定から消えたプロファイル」の判定をスキップする）。
 func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, profiles profileSets) (Recording, error) {
 	rec := Recording{
-		// 原本の再生は playbackUrl で足りるので、hlsPlayback（録画 HLS）は常に空。
-		HlsPlayback:  []RecordingHLSPlayback{},
 		Id:           r.ID,
 		Site:         r.Site,
 		RuleId:       r.RuleID,

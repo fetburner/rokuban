@@ -28,43 +28,15 @@ func freePort(t *testing.T) int {
 	return port
 }
 
-// テスト用の `live:` 節。**一覧 API（issue #869）と能力 API（issue #209）が同じ
-// config の別の面を写す**ので、どちらのテストからも同じ定義を使う。
+// テスト用の `live:` 節。
 const (
 	// liveAbsentYAML は `live:` 節そのものが無い config（既定の出荷形）。
 	liveAbsentYAML = ""
 
-	// liveEnabledYAML は有効 + 3 プロファイル。**height を書かない 1 件を混ぜる**
-	// のは、一覧が「未設定」を省略する（0 を詰めない）ことを通すため。
+	// liveEnabledYAML は有効にした `live:` 節。
 	liveEnabledYAML = `
 live:
   enabled: true
-  segment_dir: /tmp/rokuban-capabilities-test
-  profiles:
-    - name: hd
-      video_codec: libx264
-      audio_codec: aac
-      height: 720
-    - name: sd
-      video_codec: libx264
-      audio_codec: aac
-      height: 480
-    - name: original
-      video_codec: libx264
-      audio_codec: aac
-`
-
-	// liveDisabledWithProfilesYAML は `config.compose.yml` と同じ形
-	// （`enabled: false` と profiles が同居する）。**`enabled: false` でも一覧は
-	// 空にならない**ことを固定するために要る（`TestServerLiveProfiles_*`）。
-	liveDisabledWithProfilesYAML = `
-live:
-  enabled: false
-  profiles:
-    - name: hd
-      video_codec: libx264
-      audio_codec: aac
-      height: 720
 `
 )
 

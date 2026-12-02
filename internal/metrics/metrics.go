@@ -630,109 +630,6 @@ var (
 	}, []string{"store", "root"})
 )
 
-// ライブ視聴（HLS streamer、issue #91）のメトリクス。
-func newLiveActiveSessions() *prometheus.GaugeVec {
-	g := prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "rokuban_live_active_sessions",
-		Help: "Live-viewing sessions (ffmpeg processes) currently held by this process, by kind: live.",
-	}, []string{"kind"})
-	// GaugeVec は WithLabelValues が呼ばれるまで系列を exposition しない。live
-	// streamer を持たない api / worker ロールでも、起動直後の 0 を観測できるよう
-	// 固定ラベルの系列をここで作っておく。
-	g.WithLabelValues("live").Set(0)
-	return g
-}
-
-var (
-	// LiveActiveSessions はこのプロセスが現在持っているライブセッション
-	// （≒ ffmpeg プロセス）数。
-	//
-	// **per-process gauge。** グローバルな天井はチューナー数で裁定者は mirakc
-	// であり、この値を全体像として読む UI を作らない（docs/operations.md §5
-	// 「既定を 1 にする根拠と、増やす判定基準」）。全体を見たいときは Prometheus 側で
-	// sum する。
-	//
-	// ラベル kind の値は常に "live"（newLiveActiveSessions と streamer のセッション数の
-	// 更新が書く）。
-	LiveActiveSessions = newLiveActiveSessions()
-
-	// LiveSessionStartFailures はライブセッションの開始に失敗した回数の理由別件数。
-	//
-	// reason の値は internal/streamer/session.go の各
-	// LiveSessionStartFailures.WithLabelValues が文字列リテラルで書き、1 か所に
-	// 閉じていないので Help には列挙しない。下は各値の意味である。
-	//
-	// reason:
-	//   - "session_limit": このプロセスの同時セッション上限（live.max_sessions、
-	//     プロセスローカル）に達していた
-	//   - "upstream_error": mirakc への stream 要求が失敗した（チューナー枯渇を含む）
-	//   - "ffmpeg_error": ffmpeg の起動に失敗した
-	LiveSessionStartFailures = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "rokuban_live_session_start_failures_total",
-		Help: "Live-viewing session start failures by reason.",
-	}, []string{"reason"})
-
-	// LiveSessionEvictions は、起動失敗からの再試行のためにライブ
-	// セッションを退避した回数。reason は再試行のトリガー、result は退避後の再試行結果。
-	//
-	// reason:
-	//   - "upstream": mirakc への stream 要求が拒否された
-	//   - "session_limit": このプロセスの同時セッション上限に達した
-	//
-	// result:
-	//   - "retry_succeeded": 退避後の再試行が成功した
-	//   - "retry_failed": 退避後の再試行も失敗した
-	//   - "retry_abandoned": 退避（idle セッションの stop）自体は完了したが、mirakc の
-	//     tuner 解放待ち中に呼び出し元の ctx が切れた（クライアントが切断した）ため
-	//     再試行を行わなかった。**"retry_failed" に混ぜない** --- mirakc 側の失敗では
-	//     なく呼び出し元の離脱なので、読み違えると「退避しても mirakc が拒否し続けて
-	//     いる」と誤診断する
-	LiveSessionEvictions = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "rokuban_live_session_evictions_total",
-		Help: "Live-viewing sessions evicted to retry a failed start, by reason (upstream or session_limit) and result (retry_succeeded, retry_failed, or retry_abandoned).",
-	}, []string{"reason", "result"})
-
-	// LiveIdleGCReclaimed は idle GC が回収した（クライアントが離れて ffmpeg を
-	// 止めた）ライブセッションの累計件数。
-	LiveIdleGCReclaimed = prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "rokuban_live_idle_gc_reclaimed_total",
-		Help: "Live-viewing sessions stopped by the idle GC because no segment request arrived within the idle timeout.",
-	})
-
-	// LiveLeaveHints は離脱ヒント（POST .../live/leave）の受信数。
-	//
-	// **LiveIdleGCReclaimed と対で読む。** ヒントは停止命令ではなく idle 期限を
-	// 詰めるだけなので、「ヒントを受けた数」と「実際に回収した数」は一致しない
-	// （他に視聴者がいれば次のセグメント要求が期限を戻す）。差が常に 0 に近ければ
-	// 「離脱＝即回収」、開いていれば「共有セッションが多い」と読める。
-	//
-	// result:
-	//   - "deadline_shortened": 該当セッションがあり、idle 期限を実際に詰めた
-	//   - "no_session": 該当サービスのセッションが無かった（既に回収済み・未開始）。
-	//     ヒントは何も起こさない --- セッションを作らないことがこの口の契約
-	//   - "no_effect": セッションはあったが期限は動かなかった。**設定上ヒントが
-	//     効かない**（猶予 = 3×segment_seconds + 2s が live.idle_timeout 以上）か、
-	//     **連打の 2 発目以降**（既に詰めた期限より後ろにしか詰められない）。
-	//     前者が定常的に出ているなら「離脱ヒントが効かない設定」を意味する
-	LiveLeaveHints = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "rokuban_live_leave_hints_total",
-		Help: "Live-viewing leave hints received, by result (deadline_shortened, no_session, no_effect). A hint shortens the idle deadline; it never stops a session directly.",
-	}, []string{"result"})
-
-	// LiveIdleGCLastPass は最後に完走した idle GC パスの時刻（UNIX 秒）。
-	//
-	// EPG 同期の確定時刻と同じ理由（ゲージの凍結対策。
-	// docs/operations.md の「ゲージには最後に成功した時刻を対で持つ」規律）。
-	// LiveActiveSessions は idle GC ループが止まっても直近の値のまま凍結するため、
-	// それだけでは「セッションが本当にゼロになった」のか「GC ループが死んでいて
-	// チューナーを解放できていない」のかを区別できない。time() - この値 で
-	// idle GC の停止を検出する。
-	LiveIdleGCLastPass = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "rokuban_live_idle_gc_last_pass_timestamp_seconds",
-		Help: "Unix time of the last completed live idle-GC pass.",
-	})
-)
-
 // NewRegistry は Rokuban のメトリクスを登録した registry を返す。
 //
 // dbCollectors は scrape のたびに DB から値を取り直す collector 群。未 ingest
@@ -825,13 +722,6 @@ func NewRegistry(dbCollectors ...prometheus.Collector) *prometheus.Registry {
 		StorageRootTotalBytes,
 		StorageRootUsedBytes,
 		StorageRootAvailableBytes,
-
-		LiveActiveSessions,
-		LiveSessionStartFailures,
-		LiveSessionEvictions,
-		LiveIdleGCReclaimed,
-		LiveLeaveHints,
-		LiveIdleGCLastPass,
 	)
 
 	for _, collector := range dbCollectors {

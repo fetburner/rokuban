@@ -1127,28 +1127,13 @@ func TestLongLivedPodsAreScrapable(t *testing.T) {
 	}
 }
 
-// --- site streamer の scratch 予算 -------------------------------------------
+// --- site streamer は中継だけ --------------------------------------------------
 
-// TestLiveStreamerScratchBudget は、site streamer の tmpfs 上限と、その上限に
-// 合わせたメモリ予算がマニフェストから消えないことを固定する。
-func TestLiveStreamerScratchBudget(t *testing.T) {
+// TestLiveStreamerIsRelayOnly は、site streamer が変換用の scratch（tmpfs）を持たず、
+// メモリ予算が中継の規模に合っていることを固定する。ffmpeg を止めた後に、その
+// scratch や大きな予算が戻ってくるのを防ぐ。
+func TestLiveStreamerIsRelayOnly(t *testing.T) {
 	const deploymentID = "Deployment/rokuban-live-streamer"
-	rawConfig, err := os.ReadFile(filepath.Join(baseDir, configFileName))
-	if err != nil {
-		t.Fatalf("reading %s/%s: %v", baseDir, configFileName, err)
-	}
-	var cfg struct {
-		Live struct {
-			MaxSessions int `yaml:"max_sessions"`
-		} `yaml:"live"`
-	}
-	if err := yaml.Unmarshal(rawConfig, &cfg); err != nil {
-		t.Fatalf("decoding %s/%s: %v", baseDir, configFileName, err)
-	}
-	if got := cfg.Live.MaxSessions; got != 4 {
-		t.Fatalf("live.max_sessions = %d, want 4; recalculate the fixed memory budget when this changes", got)
-	}
-
 	var streamer *workload
 	for _, w := range loadWorkloads(t) {
 		if w.id() == deploymentID {
@@ -1167,34 +1152,18 @@ func TestLiveStreamerScratchBudget(t *testing.T) {
 	if got := strAt(container, "name"); got != "live-streamer" {
 		t.Fatalf("%s container = %q, want %q", deploymentID, got, "live-streamer")
 	}
-	if got := fmt.Sprint(mapAt(container, "resources", "requests")["memory"]); got != "1Gi" {
-		t.Errorf("%s memory request = %q, want %q", deploymentID, got, "1Gi")
+	if got := fmt.Sprint(mapAt(container, "resources", "requests")["memory"]); got != "64Mi" {
+		t.Errorf("%s memory request = %q, want %q", deploymentID, got, "64Mi")
 	}
-	if got := fmt.Sprint(mapAt(container, "resources", "limits")["memory"]); got != "2176Mi" {
-		t.Errorf("%s memory limit = %q, want %q", deploymentID, got, "2176Mi")
+	if got := fmt.Sprint(mapAt(container, "resources", "limits")["memory"]); got != "256Mi" {
+		t.Errorf("%s memory limit = %q, want %q", deploymentID, got, "256Mi")
 	}
 
 	spec := mapAt(podTemplate(streamer.object), "spec")
-	var scratch map[string]any
 	for _, raw := range sliceAt(spec, "volumes") {
-		volume, ok := raw.(map[string]any)
-		if !ok || strAt(volume, "name") != "live-segments" {
-			continue
+		if volume, ok := raw.(map[string]any); ok && strAt(volume, "name") == "live-segments" {
+			t.Errorf("%s still has the live-segments scratch volume", deploymentID)
 		}
-		if scratch != nil {
-			t.Fatalf("%s has multiple live-segments volumes", deploymentID)
-		}
-		scratch = volume
-	}
-	if scratch == nil {
-		t.Fatalf("%s has no live-segments volume", deploymentID)
-	}
-	emptyDir := mapAt(scratch, "emptyDir")
-	if got := strAt(emptyDir, "medium"); got != "Memory" {
-		t.Errorf("%s emptyDir.medium = %q, want %q", deploymentID, got, "Memory")
-	}
-	if got := fmt.Sprint(emptyDir["sizeLimit"]); got != "128Mi" {
-		t.Errorf("%s emptyDir.sizeLimit = %q, want %q", deploymentID, got, "128Mi")
 	}
 }
 

@@ -102,34 +102,6 @@ export const ListEncodeProfilesResponse = zod.array(ListEncodeProfilesResponseIt
 
 
 /**
- * `config.live.profiles` に定義されたプロファイルの公開面。`/live` の
- * 画質セレクタが選べる名前を出すために使う（M4-21 / issue #869）。
- *
- * **機微情報は載せない。** ffmpeg のパス・extra_args・品質指定は出さない。
- * 名前と表示用の `height` だけを返す（`GET /api/encode-profiles` と同じ規律）。
- *
- * **順序が既定の根拠である。** 先頭が `?profile=` を省略したときの既定で、
- * サーバー側の `live.profiles` の並びがそのまま順序になる。フロントは並びを
- * 変えない。
- *
- * **`live.enabled` は見ない。** 返すのは `config.live.profiles` の写しそのもので、
- * **無効なデプロイでも profiles が書かれていれば返る**。有効かどうかは
- * `GET /api/capabilities` の `live` の側の問いである（2 箇所で判定しない）。
- * 未定義なら空配列。
- *
- * **ロール分割で api と streamer に別の config を配る構成では、この一覧と
- * 実際に配られるプロファイルはずれる。** ずれを検出する手段は無い ---
- * 一覧にあるから見られる、とは言えない（下界主義。docs/api/media.md）。
- * @summary List configured live (HLS) profile names
- */
-export const ListLiveProfilesResponseItem = zod.object({
-  "name": zod.string().describe('`?profile=` が参照する名前。config.live.profiles[].name と一致する。\n**並びは設定順で、先頭が既定**（`?profile=` を省略したときの\nプロファイル）。フロントは並びを変えない。\n'),
-  "height": zod.int().optional().describe('スケール先の高さ（表示用。0 または省略ならスケールしない = 元の解像度）。\n**設定の再現に使う値ではない** --- セレクタの表示だけに使う。\n')
-})
-export const ListLiveProfilesResponse = zod.array(ListLiveProfilesResponseItem)
-
-
-/**
  * @summary List recording rules
  */
 export const listRulesResponseOneEnabledDefault = true;
@@ -1243,10 +1215,6 @@ export const ListRecordingsResponseItem = zod.object({
   "subtitlesUrl": zod.string().describe('encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。')
 })).describe('再生できる encoded のプロファイルごとの URL（`encodedAssets` と同じ順）。')
 }).describe('録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。\n置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。\n原本・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、\n派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL\n（`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。\n'),
-  "hlsPlayback": zod.array(zod.object({
-  "profile": zod.string(),
-  "masterUrl": zod.string().describe('世代付き録画 HLS のルート相対 URL。')
-})).describe('世代付き録画 HLS で再生できる live.profiles の一覧（設定順）。\nmasterUrl は /api/media/stores/{store}/recordings/{id}/hls/v{gen}/{profile}/master.m3u8。\nstore は録画 HLS が読む入力（active な原本のコピー、無ければ ingest temp）がある置き場。gen は active な原本の ingest_generation\n（NULL なら 0）を優先し、active な原本が無ければ進捗行の temp_generation を使う。\nrecording_hls.enabled が false、ごみ箱・完全削除・置き換え済み、原本と進捗が\nともに無いなら空配列。ファイルの存在は検査しない。\n'),
   "id": zod.int(),
   "site": zod.string().describe('この録画がどのサイト（mirakc インスタンス）のものか。`recordings.site`\nそのまま。`GET /api/recordings` は全サイトの録画を返すため\n（issue #184 M4-12）、クライアントはこの値で区別する。\n'),
   "ruleId": zod.int().optional(),
@@ -1417,10 +1385,6 @@ export const ListContinueWatchingResponseItem = zod.object({
   "subtitlesUrl": zod.string().describe('encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。')
 })).describe('再生できる encoded のプロファイルごとの URL（`encodedAssets` と同じ順）。')
 }).describe('録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。\n置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。\n原本・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、\n派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL\n（`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。\n'),
-  "hlsPlayback": zod.array(zod.object({
-  "profile": zod.string(),
-  "masterUrl": zod.string().describe('世代付き録画 HLS のルート相対 URL。')
-})).describe('世代付き録画 HLS で再生できる live.profiles の一覧（設定順）。\nmasterUrl は /api/media/stores/{store}/recordings/{id}/hls/v{gen}/{profile}/master.m3u8。\nstore は録画 HLS が読む入力（active な原本のコピー、無ければ ingest temp）がある置き場。gen は active な原本の ingest_generation\n（NULL なら 0）を優先し、active な原本が無ければ進捗行の temp_generation を使う。\nrecording_hls.enabled が false、ごみ箱・完全削除・置き換え済み、原本と進捗が\nともに無いなら空配列。ファイルの存在は検査しない。\n'),
   "id": zod.int(),
   "site": zod.string().describe('この録画がどのサイト（mirakc インスタンス）のものか。`recordings.site`\nそのまま。`GET /api/recordings` は全サイトの録画を返すため\n（issue #184 M4-12）、クライアントはこの値で区別する。\n'),
   "ruleId": zod.int().optional(),
@@ -1527,10 +1491,6 @@ export const GetRecordingResponse = zod.object({
   "subtitlesUrl": zod.string().describe('encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。')
 })).describe('再生できる encoded のプロファイルごとの URL（`encodedAssets` と同じ順）。')
 }).describe('録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。\n置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。\n原本・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、\n派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL\n（`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。\n'),
-  "hlsPlayback": zod.array(zod.object({
-  "profile": zod.string(),
-  "masterUrl": zod.string().describe('世代付き録画 HLS のルート相対 URL。')
-})).describe('世代付き録画 HLS で再生できる live.profiles の一覧（設定順）。\nmasterUrl は /api/media/stores/{store}/recordings/{id}/hls/v{gen}/{profile}/master.m3u8。\nstore は録画 HLS が読む入力（active な原本のコピー、無ければ ingest temp）がある置き場。gen は active な原本の ingest_generation\n（NULL なら 0）を優先し、active な原本が無ければ進捗行の temp_generation を使う。\nrecording_hls.enabled が false、ごみ箱・完全削除・置き換え済み、原本と進捗が\nともに無いなら空配列。ファイルの存在は検査しない。\n'),
   "id": zod.int(),
   "site": zod.string().describe('この録画がどのサイト（mirakc インスタンス）のものか。`recordings.site`\nそのまま。`GET /api/recordings` は全サイトの録画を返すため\n（issue #184 M4-12）、クライアントはこの値で区別する。\n'),
   "ruleId": zod.int().optional(),

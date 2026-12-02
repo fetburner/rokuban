@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -15,20 +14,14 @@ import (
 
 // TestLiveSites_DispatchesByURLSite は issue #532 の受け入れ基準 5 を固定する:
 // 2 site 束縛かつ live.enabled のとき、
-// `/api/sites/{site}/networks/.../live/...` が URL の site の mirakc から
+// `/api/sites/{site}/networks/.../live/stream` が URL の site の mirakc から
 // 引くこと。
 //
 // LiveStreamer.Mount はどのインスタンスも同じ固定パターンを登録するため、
 // 素朴に N 回 Mount すると chi が黙って上書きし「最後に登録した 1 site の
 // LiveStreamer が全リクエストに応答する」壊れ方になる（liveSites の doc
-// コメント参照。chi の重複登録が panic しないことは別途確認済み）。このテストは
-// その壊れ方を検出する: tokyo 宛のリクエストが tokyo の mirakc スタブに届き、
+// コメント参照）。このテストはその壊れ方を検出する: tokyo 宛のリクエストが tokyo の mirakc スタブに届き、
 // takamatsu のスタブには一切届かないこと（逆方向も見る）。
-//
-// mirakc への到達を StreamService の 1 呼び出しで確認できるところまでで
-// 止める --- 実際の ffmpeg 起動やセグメント配信までは検証しない
-// （そこは internal/streamer 自身のテストの責務。ffmpeg の exec は
-// worker/streamer パッケージのみという不変条件 4 の境界内で完結している）。
 //
 // このテストが検出すべき変異: liveSites.Mount が同じ *streamer.LiveStreamer を
 // 全 site 分登録する（重複 Mount に戻す）、または dispatch が
@@ -47,13 +40,7 @@ func TestLiveSites_DispatchesByURLSite(t *testing.T) {
 	takamatsuSrv := newStub(&takamatsuRequests)
 	defer takamatsuSrv.Close()
 
-	cfg := streamer.LiveConfig{
-		Enabled:     true,
-		SegmentDir:  t.TempDir(),
-		MaxSessions: 4,
-		IdleTimeout: time.Minute,
-		Profiles:    []streamer.LiveProfile{{Name: "default"}},
-	}
+	cfg := streamer.LiveConfig{Enabled: true, TunerPriority: 1}
 	sites := newLiveStreamersBySite([]config.MirakcSite{
 		{Site: "tokyo", URL: tokyoSrv.URL},
 		{Site: "takamatsu", URL: takamatsuSrv.URL},
@@ -66,7 +53,7 @@ func TestLiveSites_DispatchesByURLSite(t *testing.T) {
 
 	get := func(t *testing.T, site string) int {
 		t.Helper()
-		resp, err := http.Get(ts.URL + "/api/sites/" + site + "/networks/1/services/2/live/playlist.m3u8")
+		resp, err := http.Get(ts.URL + "/api/sites/" + site + "/networks/1/services/2/live/stream")
 		if err != nil {
 			t.Fatalf("GET (site=%s): %v", site, err)
 		}
@@ -114,7 +101,7 @@ func TestLiveSites_MountRegistersNothingWhenUnbound(t *testing.T) {
 	ts := httptest.NewServer(r)
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/api/sites/tokyo/networks/1/services/2/live/playlist.m3u8")
+	resp, err := http.Get(ts.URL + "/api/sites/tokyo/networks/1/services/2/live/stream")
 	if err != nil {
 		t.Fatalf("GET: %v", err)
 	}
