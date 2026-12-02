@@ -1,5 +1,6 @@
+import { realpathSync } from 'node:fs'
 import { readdir, readFile, unlink, writeFile } from 'node:fs/promises'
-import { extname, join, resolve } from 'node:path'
+import { extname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 
@@ -59,7 +60,13 @@ async function removeIfPresent(file) {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+// import.meta.url は実体パスに解決されるので、argv[1] も symlink を外して比べる。
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   const variants = await generateCompressedAssets()
-  console.log(`Generated ${variants} precompressed static variants.`)
+  if (variants === 0) {
+    console.error(`No compressible assets were found under ${dist}; nothing was generated.`)
+    process.exitCode = 1
+  } else {
+    console.log(`Generated ${variants} precompressed static variants.`)
+  }
 }

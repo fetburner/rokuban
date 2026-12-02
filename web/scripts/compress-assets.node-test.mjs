@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -89,6 +89,49 @@ test('build command generates variants under its default dist directory', async 
     assert.match(output, /Generated 2 precompressed static variants\./)
     assert.deepEqual(gunzipSync(await readFile(`${sourcePath}.gz`)), source)
     assert.deepEqual(brotliDecompressSync(await readFile(`${sourcePath}.br`)), source)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('build command runs when the script is reached through a symlink', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'rokuban-assets-link-'))
+  try {
+    const real = path.join(root, 'real')
+    const scripts = path.join(real, 'scripts')
+    const dist = path.join(real, 'dist')
+    const sourcePath = path.join(dist, 'bundle.js')
+    const source = Buffer.from('export const rokuban = true;\n'.repeat(1000))
+    await mkdir(scripts, { recursive: true })
+    await mkdir(dist)
+    await writeFile(path.join(scripts, 'compress-assets.mjs'), await readFile(fileURLToPath(new URL('./compress-assets.mjs', import.meta.url))))
+    await writeFile(sourcePath, source)
+    // 明示的に作った symlink 経由で起動する（macOS の tmpdir と同じ形）。
+    await symlink(real, path.join(root, 'link'))
+
+    const script = path.join(root, 'link', 'scripts', 'compress-assets.mjs')
+    const output = execFileSync(process.execPath, [script], { encoding: 'utf8' })
+    assert.match(output, /Generated 2 precompressed static variants\./)
+    assert.deepEqual(gunzipSync(await readFile(`${sourcePath}.gz`)), source)
+    assert.deepEqual(brotliDecompressSync(await readFile(`${sourcePath}.br`)), source)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('build command fails when dist has nothing to compress', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'rokuban-assets-empty-'))
+  try {
+    const scripts = path.join(root, 'scripts')
+    const dist = path.join(root, 'dist')
+    await mkdir(scripts)
+    await mkdir(dist)
+    await writeFile(path.join(scripts, 'compress-assets.mjs'), await readFile(fileURLToPath(new URL('./compress-assets.mjs', import.meta.url))))
+    await writeFile(path.join(dist, 'tiny.js'), 'x')
+
+    const result = spawnSync(process.execPath, [path.join(scripts, 'compress-assets.mjs')], { encoding: 'utf8' })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /nothing was generated/)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
