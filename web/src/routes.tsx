@@ -9,7 +9,7 @@ import {
 
 import type { ProgramSearchRequest } from './api/generated'
 import { AppShell } from './components/app-shell'
-import { ErrorState, PageHeader } from './components/page'
+import { LazyPageError } from './components/lazy-page-error'
 import { pageTitle } from './lib/document-title'
 import { importLazyModule } from './lib/lazy-module'
 import { parseHomeMode, type HomeMode } from './lib/home-mode'
@@ -34,17 +34,6 @@ function lazyPage<TModule extends object, TExport extends keyof TModule & string
   exportName: TExport,
 ) {
   return lazyRouteComponent(importLazyModule(importer), exportName)
-}
-
-function LazyPageError() {
-  return (
-    <>
-      <PageHeader title="画面を読み込めませんでした" />
-      <ErrorState onRetry={() => window.location.reload()} retryLabel="再読み込み">
-        画面の読み込みに失敗しました
-      </ErrorState>
-    </>
-  )
 }
 
 const rootRoute = createRootRoute({
