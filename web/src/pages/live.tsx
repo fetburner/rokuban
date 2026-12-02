@@ -62,7 +62,7 @@ const selectedProgramWindowMs = 6 * 60 * 60_000
 /**
  * cachedProgramWindowAnchor は利用中の予定窓を query cache から導出する。
  * 境界で先行取得した窓はその時刻から使い、期限切れ後に現行番組が欠けた局があれば
- * 現在時刻を含む窓へ追いつく（`LivePage / 番組境界の再取得`「他局に長時間番組が残っていても、遅延後の各局の放送中番組を一覧に出す」）。
+ * 現在時刻を含む窓へ追いつく（`live-program-boundary.test.tsx`「他局に長時間番組が残っていても、遅延後の各局の放送中番組を一覧に出す」）。
  */
 function cachedProgramWindowAnchor(
   queryClient: QueryClient,
@@ -110,7 +110,7 @@ function cachedProgramWindowAnchor(
  * `beforeStartMs` より前に始まる窓のうち、データを持つ最新のものを選ぶ。窓の選択（anchor）
  * には使わない。呼び出し側は必ず現在の時計で `isAiring` を判定する。旧窓の時刻で
  * 判定すると、終了済みの番組を放送中として出す
- * （`LivePage / 番組境界の再取得`「境界窓の prefetch が間に合わない間も、続いている番組の行は残し、終了済みの番組は出さない」）。
+ * （`live-program-boundary.test.tsx`「境界窓の prefetch が間に合わない間も、続いている番組の行は残し、終了済みの番組は出さない」）。
  */
 function latestCachedWindowData(
   queryClient: QueryClient,
@@ -149,7 +149,7 @@ function programWindowStaleTime(
 
 /**
  * programWindowGcTime は予定窓の query を起動時刻まで cache に保持する
- * （`LivePage / 番組境界の再取得` の長い境界テスト）。
+ * （`live-program-boundary.test.tsx` の長い境界テスト）。
  */
 function programWindowGcTime(queryClient: QueryClient, activationAtMs: number, nowMs: number): number {
   const configuredGcTimeMs = queryClient.getDefaultOptions().queries?.gcTime ?? tanstackDefaultQueryGcTimeMs
