@@ -31,11 +31,26 @@ export function lintGlobsFromPackage(packageJSON) {
   if (typeof script !== 'string' || !script.startsWith(`${prefix} `)) {
     throw new Error(`package.json scripts.docs:lint must start with ${prefix} followed by single-quoted globs`)
   }
-  const argumentsText = script.slice(prefix.length).trim()
-  const quoted = [...argumentsText.matchAll(/'([^']+)'/g)]
-  const remainder = argumentsText.replace(/'[^']+'/g, '').trim()
-  const patterns = quoted.map((match) => match[1])
-  if (patterns.length === 0 || remainder !== '') {
+  const argumentsText = script.slice(prefix.length)
+  const patterns = []
+  let offset = 0
+  while (offset < argumentsText.length) {
+    while (/[ \t]/.test(argumentsText[offset] ?? '')) offset++
+    if (offset === argumentsText.length) break
+    if (argumentsText[offset] !== "'") {
+      throw new Error(`cannot read docs:lint glob contract from package.json scripts.docs:lint: ${script}`)
+    }
+    const end = argumentsText.indexOf("'", offset + 1)
+    if (end === -1 || end === offset + 1) {
+      throw new Error(`cannot read docs:lint glob contract from package.json scripts.docs:lint: ${script}`)
+    }
+    patterns.push(argumentsText.slice(offset + 1, end))
+    offset = end + 1
+    if (offset < argumentsText.length && !/[ \t]/.test(argumentsText[offset])) {
+      throw new Error(`docs:lint globs must be separate shell arguments: ${script}`)
+    }
+  }
+  if (patterns.length === 0) {
     throw new Error(`cannot read docs:lint glob contract from package.json scripts.docs:lint: ${script}`)
   }
   return patterns
@@ -92,10 +107,16 @@ export function validateExplicitFiles(files, lintFiles, { root = ROOT } = {}) {
 // Textlint treats each CLI path as a glob. Escape metacharacters with character classes so explicit
 // changed paths (including names containing brackets or extglob characters) resolve literally.
 export function literalTextlintPath(file) {
-  return escapeGlob(file, { windowsPathsNoEscape: true, magicalBraces: true })
+  return escapeGlob(file, { windowsPathsNoEscape: true })
 }
 
-export function assertLiteralPaths(files, { root = ROOT } = {}) {
+export function prepareTextlintPaths(files, { root = ROOT } = {}) {
+  const bracePaths = files.filter((file) => /[{}]/.test(file))
+  if (bracePaths.length > 0) {
+    throw new Error(
+      `textlint CLI treats brace syntax as glob expansion; refusing paths with literal braces: ${bracePaths.join(', ')}`,
+    )
+  }
   const matches = globSync(files.map(literalTextlintPath), globOptions(root))
     .map((file) => file.split(path.sep).join('/'))
     .sort()
@@ -107,6 +128,7 @@ export function assertLiteralPaths(files, { root = ROOT } = {}) {
         `  resolved: ${JSON.stringify(matches)}`,
     )
   }
+  return files
 }
 
 export function partitionBySize(files, workers, sizeOf = (file) => statSync(path.join(ROOT, file)).size) {
@@ -189,13 +211,16 @@ export async function runGroups(groups, launch) {
   )
 }
 
-function runTextlint(group) {
-  const fileArgs = group.files.map(literalTextlintPath)
+export function workerFailed({ code, signal, error }) {
+  return code !== 0 || signal !== null || Boolean(error)
+}
+
+function runTextlintCommand(args) {
   return new Promise((resolve) => {
     let spawnError
     let child
     try {
-      child = spawn('npm', ['run', '--silent', 'docs:lint:files', '--', ...fileArgs], {
+      child = spawn('npm', ['run', '--silent', 'docs:lint:files', '--', ...args], {
         cwd: ROOT,
         stdio: 'inherit',
       })
@@ -210,12 +235,17 @@ function runTextlint(group) {
   })
 }
 
+function runTextlint(group) {
+  prepareTextlintPaths(group.files)
+  return runTextlintCommand(group.files.map(literalTextlintPath))
+}
+
 async function main(argv) {
   try {
     const options = parseArgs(argv)
     const fullSet = discoverLintFiles()
     const files = options.files === null ? fullSet : validateExplicitFiles(options.files, fullSet)
-    assertLiteralPaths(files)
+    prepareTextlintPaths(files)
     const groups = partitionBySize(files, options.workers)
 
     if (options.plan) {
@@ -228,7 +258,7 @@ async function main(argv) {
     }
 
     const results = await runGroups(groups, (group) => runTextlint(group))
-    const failures = results.filter(({ code, signal, error }) => code !== 0 || signal !== null || error)
+    const failures = results.filter(workerFailed)
     for (const result of results) {
       const group = groups[result.index]
       const status = result.error
