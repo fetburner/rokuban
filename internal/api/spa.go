@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -20,7 +21,9 @@ const apiPathPrefix = "/api/"
 // 「404」と「HTML 200」に分かれるのを防ぐ。
 const apiPathExact = "/api"
 
-var assetContentHash = regexp.MustCompile(`-[A-Za-z0-9_-]{8,}\.`)
+// assetContentHash は Vite の既定のハッシュ付き名（assets/<name>-<8 文字>.<拡張子>）に合わせる。
+// 形が合わない名前は no-cache になるだけで安全側。
+var assetContentHash = regexp.MustCompile(`^assets/.+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$`)
 
 // isAPIPath は SPA フォールバックの対象外（= API 側）かを返す。
 func isAPIPath(path string) bool {
@@ -112,47 +115,73 @@ func NewSPAHandler(distFS fs.FS) http.Handler {
 	})
 }
 
+// serveSPAFile は選んだ表現（identity か事前圧縮版）を開いて配信する。
+// Content-Type は常に identity 側のパスの拡張子で決める。
 func serveSPAFile(w http.ResponseWriter, r *http.Request, distFS fs.FS, path string, info fs.FileInfo) {
-	var content []byte
-	var err error
+	coding := "identity"
+	servedPath := path
 	if isCompressibleSPAPath(path) {
 		addVary(w.Header())
 		available := []string{"br", "gzip", "identity"}
 		if len(r.Header.Values("Range")) > 0 {
 			available = []string{"identity"}
 		} else {
-			for _, coding := range []string{"br", "gzip"} {
-				if _, statErr := fs.Stat(distFS, compressionSidecarPath(path, coding)); statErr != nil {
-					available = removeCoding(available, coding)
+			for _, candidate := range []string{"br", "gzip"} {
+				if _, statErr := fs.Stat(distFS, compressionSidecarPath(path, candidate)); statErr != nil {
+					available = removeCoding(available, candidate)
 				}
 			}
 		}
-		coding, ok := selectContentEncoding(r.Header, available)
+		selected, ok := selectContentEncoding(r.Header, available)
 		if !ok {
+			// 406 は表現が特定の内容に紐づかないので、ハッシュ付きアセットの immutable を上書きする。
+			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusNotAcceptable)
 			return
 		}
-		if coding == "identity" {
-			content, err = fs.ReadFile(distFS, path)
-		} else {
-			content, err = fs.ReadFile(distFS, compressionSidecarPath(path, coding))
-			w.Header().Set("Content-Encoding", coding)
+		coding = selected
+		if coding != "identity" {
+			servedPath = compressionSidecarPath(path, coding)
 		}
-	} else {
-		content, err = fs.ReadFile(distFS, path)
 	}
+
+	file, err := distFS.Open(servedPath)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	defer func() { _ = file.Close() }()
+	stat, err := file.Stat()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	// io.ReadSeeker を実装していればそのまま渡す（embed.FS の ReadFile は毎回複製を作る）。
+	// Seek を持たない fs.File は全体を読んで bytes.Reader に包む。
+	content, ok := file.(io.ReadSeeker)
+	if !ok {
+		data, readErr := io.ReadAll(file)
+		if readErr != nil {
+			http.NotFound(w, r)
+			return
+		}
+		content = bytes.NewReader(data)
+	}
+
+	// Content-Encoding は読み込みに成功してから付ける。失敗時に 404 へ残らないように。
+	if coding != "identity" {
+		w.Header().Set("Content-Encoding", coding)
+	}
 	if contentType := mime.TypeByExtension(strings.ToLower(pathpkg.Ext(path))); contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}
-	if r.Method == http.MethodHead && len(r.Header.Values("Range")) == 0 {
-		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+	// http.ServeContent は Content-Encoding が付くと GET の Content-Length を出さないため、
+	// Range が無いときは送る表現のサイズを先に設定する。Range があるときは ServeContent に任せる。
+	if len(r.Header.Values("Range")) == 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(stat.Size(), 10))
 	}
-	http.ServeContent(w, r, path, info.ModTime(), bytes.NewReader(content))
+	http.ServeContent(w, r, path, info.ModTime(), content)
 }
 
 func isCompressibleSPAPath(path string) bool {
@@ -181,7 +210,7 @@ func compressionSidecarPath(path, coding string) string {
 }
 
 func isHashedSPAAsset(path string) bool {
-	return strings.HasPrefix(path, "assets/") && assetContentHash.MatchString(path)
+	return assetContentHash.MatchString(path)
 }
 
 func removeCoding(codings []string, target string) []string {

@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -527,4 +529,205 @@ func assertValue(t *testing.T, got, want string) {
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
+}
+
+func TestSPAContentLengthOnGETAndHEAD(t *testing.T) {
+	// 4 KiB を超えないと net/http が自分で長さを付けてしまうので、それより大きくする。
+	// 内容は長さと本体の一致だけを見るので、gzip として正しい必要はない。
+	sidecar := pseudoRandomBytes(5000)
+	dist := fstest.MapFS{
+		"assets/big-Abc12345.js":    {Data: []byte(strings.Repeat("console.log('rokuban');\n", 200))},
+		"assets/big-Abc12345.js.gz": {Data: sidecar},
+	}
+	server := compressionServer(t, RouterConfig{DistFS: dist})
+	client := compressionClient(t)
+	url := server.URL + "/assets/big-Abc12345.js"
+
+	t.Run("GET sends the selected representation length", func(t *testing.T) {
+		resp := compressionRequest(t, client, url, http.MethodGet, "gzip")
+		defer func() { _ = resp.Body.Close() }()
+		assertValue(t, resp.Header.Get("Content-Encoding"), "gzip")
+		if resp.ContentLength != int64(len(sidecar)) {
+			t.Fatalf("Content-Length = %d, want %d", resp.ContentLength, len(sidecar))
+		}
+		if len(resp.TransferEncoding) != 0 {
+			t.Fatalf("Transfer-Encoding = %v, want none", resp.TransferEncoding)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || !bytes.Equal(body, sidecar) {
+			t.Fatalf("GET body differs from the gzip sidecar: %v", err)
+		}
+	})
+
+	t.Run("HEAD sends the selected representation length", func(t *testing.T) {
+		resp := compressionRequest(t, client, url, http.MethodHead, "gzip")
+		defer func() { _ = resp.Body.Close() }()
+		if resp.ContentLength != int64(len(sidecar)) {
+			t.Fatalf("Content-Length = %d, want %d", resp.ContentLength, len(sidecar))
+		}
+	})
+}
+
+// seeklessFS は Open の結果から Seek を隠す。io.ReadSeeker を実装しない fs.File の経路を通すため。
+type seeklessFS struct{ fs.FS }
+
+func (f seeklessFS) Open(name string) (fs.File, error) {
+	file, err := f.FS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return seeklessFile{file}, nil
+}
+
+type seeklessFile struct{ fs.File }
+
+func TestSPAServesSeekableAndSeeklessFiles(t *testing.T) {
+	content := []byte(strings.Repeat("console.log('rokuban');\n", 200))
+	base := fstest.MapFS{"assets/app-Abc12345.js": {Data: content}}
+	tests := []struct {
+		name string
+		dist fs.FS
+	}{
+		{name: "seekable file", dist: base},
+		{name: "file without Seek", dist: seeklessFS{base}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := compressionServer(t, RouterConfig{DistFS: tt.dist})
+			client := compressionClient(t)
+			url := server.URL + "/assets/app-Abc12345.js"
+
+			full := compressionRequest(t, client, url, http.MethodGet, "identity")
+			defer func() { _ = full.Body.Close() }()
+			body, err := io.ReadAll(full.Body)
+			if err != nil || !bytes.Equal(body, content) {
+				t.Fatalf("full body differs from source: %v", err)
+			}
+
+			req, _ := http.NewRequest(http.MethodGet, url, nil)
+			req.Header.Set("Accept-Encoding", "identity")
+			req.Header.Set("Range", "bytes=2-5")
+			ranged, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ranged.Body.Close() }()
+			if ranged.StatusCode != http.StatusPartialContent {
+				t.Fatalf("status = %d, want 206", ranged.StatusCode)
+			}
+			rangeBody, err := io.ReadAll(ranged.Body)
+			if err != nil || !bytes.Equal(rangeBody, content[2:6]) {
+				t.Fatalf("Range body = %q, err = %v, want %q", rangeBody, err, content[2:6])
+			}
+		})
+	}
+}
+
+// sidecarOpenFailsFS は Stat は通すが .gz の Open だけ失敗させる。
+type sidecarOpenFailsFS struct{ fs.FS }
+
+func (f sidecarOpenFailsFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(f.FS, name) }
+
+func (f sidecarOpenFailsFS) Open(name string) (fs.File, error) {
+	if strings.HasSuffix(name, ".gz") {
+		return nil, fs.ErrPermission
+	}
+	return f.FS.Open(name)
+}
+
+func TestSPAFailedSidecarReadLeavesNoContentEncoding(t *testing.T) {
+	dist := sidecarOpenFailsFS{fstest.MapFS{
+		"assets/app-Abc12345.js":    {Data: []byte("console.log(1)")},
+		"assets/app-Abc12345.js.gz": {Data: []byte("not read")},
+	}}
+	server := compressionServer(t, RouterConfig{DistFS: dist})
+	client := compressionClient(t)
+
+	resp := compressionRequest(t, client, server.URL+"/assets/app-Abc12345.js", http.MethodGet, "gzip")
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Encoding"); got != "" {
+		t.Fatalf("Content-Encoding = %q on a failed read, want none", got)
+	}
+}
+
+func TestSPAHashedAssetNotAcceptableIsNoStore(t *testing.T) {
+	dist := fstest.MapFS{"assets/app-Abc12345.js": {Data: []byte("console.log(1)")}}
+	server := compressionServer(t, RouterConfig{DistFS: dist})
+	client := compressionClient(t)
+
+	resp := compressionRequest(t, client, server.URL+"/assets/app-Abc12345.js", http.MethodGet, "*;q=0")
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNotAcceptable {
+		t.Fatalf("status = %d, want 406", resp.StatusCode)
+	}
+	assertValue(t, resp.Header.Get("Cache-Control"), "no-store")
+}
+
+func TestSPACacheControlByAssetName(t *testing.T) {
+	const immutable = "public, max-age=31536000, immutable"
+	dist := fstest.MapFS{
+		"assets/index-Ab1cDe23.js":                     {Data: []byte("a")},
+		"assets/Inter-latin-400-normal-ab_c-d12.woff2": {Data: []byte("b")},
+		"assets/logo-placeholder.svg":                  {Data: []byte("c")},
+		"assets/unhashed.js":                           {Data: []byte("d")},
+		"assets/foo-12345678.js.map":                   {Data: []byte("e")},
+	}
+	server := compressionServer(t, RouterConfig{DistFS: dist})
+	client := compressionClient(t)
+	tests := []struct {
+		path, want string
+	}{
+		{"assets/index-Ab1cDe23.js", immutable},
+		{"assets/Inter-latin-400-normal-ab_c-d12.woff2", immutable},
+		{"assets/logo-placeholder.svg", "no-cache"},
+		{"assets/unhashed.js", "no-cache"},
+		{"assets/foo-12345678.js.map", "no-cache"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			resp := compressionRequest(t, client, server.URL+"/"+tt.path, http.MethodGet, "identity")
+			defer func() { _ = resp.Body.Close() }()
+			assertValue(t, resp.Header.Get("Cache-Control"), tt.want)
+		})
+	}
+}
+
+func TestSPAZeroModTimeConditionalGETReturns200(t *testing.T) {
+	// embed.FS は ModTime がゼロのため、If-Modified-Since を付けても再検証は常に 200 になる。
+	// 本番の dist（go:embed）と同じ条件をテストで固定する。
+	content := []byte(strings.Repeat("console.log('rokuban');\n", 200))
+	dist := fstest.MapFS{
+		"assets/app-Abc12345.js":    {Data: content},
+		"assets/app-Abc12345.js.gz": {Data: testGzip(t, content)},
+	}
+	server := compressionServer(t, RouterConfig{DistFS: dist})
+	client := compressionClient(t)
+	req, _ := http.NewRequest(http.MethodGet, server.URL+"/assets/app-Abc12345.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	req.Header.Set("If-Modified-Since", time.Date(2026, time.December, 1, 10, 30, 0, 0, time.UTC).Format(http.TimeFormat))
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (ModTime is zero)", resp.StatusCode)
+	}
+	assertVaryAcceptEncoding(t, resp.Header)
+	assertValue(t, resp.Header.Get("Content-Encoding"), "gzip")
+}
+
+// pseudoRandomBytes は決定的な擬似乱数バイト列を返す（sha256 の連鎖）。
+func pseudoRandomBytes(n int) []byte {
+	out := make([]byte, 0, n+sha256.Size)
+	seed := []byte("rokuban")
+	for len(out) < n {
+		sum := sha256.Sum256(seed)
+		out = append(out, sum[:]...)
+		seed = sum[:]
+	}
+	return out[:n]
 }
