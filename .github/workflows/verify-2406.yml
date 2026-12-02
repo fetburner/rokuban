@@ -44,6 +44,38 @@ jobs:
         env:
           GOCACHE: ${{ runner.temp }}/verify-s3-gocache
         run: /usr/bin/time -f 'S3_COMPILE_SECONDS=%e' go build -tags s3conformance -o "$RUNNER_TEMP/s3-fixture" ./internal/streamer/conformance
+      - name: Verify changed source rebuilds after restoration
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import time
+
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          probes = [
+              ("mysql", pathlib.Path("internal/mysqldb"), "", temp / "mysql-bins/mysqldb.test",
+               ["go", "test", "-race", "-count=1", "-c", "-o", str(temp / "mysql-bins") + "/", "./internal/mysqldb", "./internal/mysqltest", "./internal/store/mysqlstore", "./internal/notifier/mysqlsource"]),
+              ("s3", pathlib.Path("internal/streamer/conformance"), "//go:build s3conformance\n\n", temp / "s3-fixture",
+               ["go", "build", "-tags", "s3conformance", "-o", str(temp / "s3-fixture"), "./internal/streamer/conformance"]),
+          ]
+          for lane, package_dir, build_tag, binary, command in probes:
+              existing = next(p for p in package_dir.glob("*.go") if not p.name.endswith("_test.go"))
+              package_name = re.search(r"^package (\w+)", existing.read_text(), re.M).group(1)
+              marker = "rebuilt-source-generation-" + lane
+              source = package_dir / "cache_generation_probe.go"
+              source.write_text(build_tag + "package " + package_name + '\nfunc init() { panic("' + marker + '") }\n')
+              try:
+                  start = time.monotonic()
+                  subprocess.run(command, env=dict(os.environ, GOCACHE=str(temp / ("verify-" + lane + "-gocache"))), check=True)
+                  print(lane.upper() + "_CHANGED_SOURCE_COMPILE_SECONDS=" + str(round(time.monotonic() - start, 3)), flush=True)
+                  result = subprocess.run([str(binary)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                  assert result.returncode != 0 and marker in result.stdout, result.stdout
+                  print("SOURCE_INVALIDATION_PASSED=" + lane, flush=True)
+              finally:
+                  source.unlink()
+          PY
       - name: Save verification module cache
         if: steps.modules.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
