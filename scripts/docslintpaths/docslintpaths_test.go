@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -29,6 +30,19 @@ const (
 type docsLintFilters struct {
 	MD     []string              `yaml:"md"`
 	MDLint []map[string][]string `yaml:"md_lint"`
+	Config []string              `yaml:"config"`
+}
+
+type docsLintJob struct {
+	RunsOn string `yaml:"runs-on"`
+	If     string `yaml:"if"`
+	Steps  []struct {
+		Name string         `yaml:"name"`
+		Uses string         `yaml:"uses"`
+		Run  string         `yaml:"run"`
+		If   string         `yaml:"if"`
+		With map[string]any `yaml:"with"`
+	} `yaml:"steps"`
 }
 
 func TestDocsLintFilterMatchesDocsLintScript(t *testing.T) {
@@ -56,6 +70,66 @@ func TestDocsLintFilterMatchesDocsLintScript(t *testing.T) {
 			"  docs:lint:    %q\n  paths-filter: %q\n"+
 			"md_lint は md の一覧を YAML アンカーで共有する形にする",
 			want, changed)
+	}
+}
+
+func TestDocsLintJobPreservesRunRoutes(t *testing.T) {
+	t.Parallel()
+	job := readDocsLintJob(t)
+	if job.If != "" {
+		t.Fatalf("docs-lint job 自体には if を付けない（必須チェックを毎回作り、予定 skip を fail-closed にする）: %q", job.If)
+	}
+	if job.RunsOn != "ubuntu-latest" {
+		t.Errorf("docs-lint は通常 runner で測る: runs-on=%q", job.RunsOn)
+	}
+
+	const (
+		lintNeeded = "${{ github.event_name == 'push' || steps.changes.outputs.md == 'true' || steps.changes.outputs.config == 'true' }}"
+		fullIf     = "${{ github.event_name == 'push' || steps.changes.outputs.config == 'true' }}"
+		changedIf  = "${{ github.event_name == 'pull_request' && steps.changes.outputs.md_lint == 'true' && steps.changes.outputs.config != 'true' }}"
+		allowIf    = "${{ github.event_name == 'pull_request' && (steps.changes.outputs.md == 'true' || steps.changes.outputs.config == 'true') }}"
+	)
+	var setup, install, tests, fullRun, changedRun, allowRun bool
+	for _, step := range job.Steps {
+		if strings.HasPrefix(step.Uses, "actions/setup-node@") && step.If == lintNeeded {
+			setup = true
+		}
+		if strings.TrimSpace(step.Run) == "npm ci" && step.If == lintNeeded {
+			install = true
+		}
+		if strings.TrimSpace(step.Run) == "npm run test:docs:lint" && step.If == lintNeeded {
+			tests = true
+		}
+		switch step.Name {
+		case "Lint changed Markdown only":
+			changedRun = step.If == changedIf &&
+				strings.Contains(step.Run, "node scripts/docs-lint.mjs --workers 4 --files")
+		case "Check allow counts":
+			allowRun = step.If == allowIf
+		default:
+			if strings.TrimSpace(step.Run) == "npm run docs:lint:parallel -- --workers 4" {
+				fullRun = step.If == fullIf
+			}
+		}
+	}
+	if !setup || !install || !tests {
+		t.Error("Node setup, npm ci, and the regression suite must share the docs-lint input gate")
+	}
+	if !fullRun {
+		t.Error("main push and docs-lint config changes must run the full parallel check")
+	}
+	if !changedRun {
+		t.Error("PRs with added/modified Markdown must lint that changed file list only")
+	}
+	if !allowRun {
+		t.Error("Markdown deletion-only PRs must still run the cross-file allowance gate")
+	}
+
+	filters := readDocsLintFilters(t)
+	for _, pattern := range []string{"scripts/docs-lint*.mjs", ".textlintignore"} {
+		if !slices.Contains(filters.Config, pattern) {
+			t.Errorf("docs-lint config filter must include %q so runner changes trigger full checks", pattern)
+		}
 	}
 }
 
@@ -88,21 +162,7 @@ func docsLintTargets(t *testing.T) []string {
 // filters の文字列は YAML なので、もう一段 YAML として読む。
 func readDocsLintFilters(t *testing.T) docsLintFilters {
 	t.Helper()
-	var wf struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Uses string         `yaml:"uses"`
-				With map[string]any `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	if err := yaml.Unmarshal([]byte(readFile(t, ciPath)), &wf); err != nil {
-		t.Fatalf("ci.yml を解析できない: %v", err)
-	}
-	job, ok := wf.Jobs[jobName]
-	if !ok {
-		t.Fatalf("ci.yml に job %s が無い", jobName)
-	}
+	job := readDocsLintJob(t)
 	var filters string
 	for _, step := range job.Steps {
 		if !strings.HasPrefix(step.Uses, "dorny/paths-filter@") {
@@ -122,6 +182,21 @@ func readDocsLintFilters(t *testing.T) docsLintFilters {
 		t.Fatalf("job %s の filters を解析できない: %v", jobName, err)
 	}
 	return f
+}
+
+func readDocsLintJob(t *testing.T) docsLintJob {
+	t.Helper()
+	var wf struct {
+		Jobs map[string]docsLintJob `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, ciPath)), &wf); err != nil {
+		t.Fatalf("ci.yml を解析できない: %v", err)
+	}
+	job, ok := wf.Jobs[jobName]
+	if !ok {
+		t.Fatalf("ci.yml に job %s が無い", jobName)
+	}
+	return job
 }
 
 func readFile(t *testing.T, path string) string {
