@@ -129,7 +129,10 @@ try {
     }
   }
   await mkdir(path.dirname(output), { recursive: true })
-  await writeFile(output, JSON.stringify({ label, mode, browserVersion, lighthouseVersion, gzipLevel: 5, fixture: 'design-fixtures homeModeFixture + homeOpsFixture', note: 'Production assets over HTTP/1.1 with fixture API. Three cold contexts per runtime profile, HTTP cache disabled; Lighthouse uses fresh Chrome processes and simulated presets. Not a real Go API/DB benchmark.', results }, null, 2))
+  const clock = mode === 'runtime'
+    ? { date: FIXED_NOW.toISOString(), timezoneId: 'Asia/Tokyo' }
+    : { date: 'wall clock', timezoneId: 'browser default' }
+  await writeFile(output, JSON.stringify({ label, mode, browserVersion, lighthouseVersion, clock, gzipLevel: 5, fixture: 'design-fixtures homeModeFixture + homeOpsFixture', note: 'Production assets over HTTP/1.1 with fixture API. Three cold contexts per runtime profile, HTTP cache disabled; Lighthouse uses fresh Chrome processes and simulated presets. Not a real Go API/DB benchmark.', results }, null, 2))
 } finally {
   if (browser) await browser.close()
   server.closeAllConnections()
