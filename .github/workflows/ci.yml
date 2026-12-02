@@ -271,22 +271,11 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.go-e2e-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: rokuban-go-cache-module-
-      - name: Download Go modules for E2E fixtures
-        if: matrix.needs_go == true
-        run: go mod download
-      - name: Save Go module cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.needs_go == true && steps.go-e2e-module-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ steps.go-e2e-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-${{ hashFiles('go.mod', 'go.sum') }}
+          key: rokuban-go-cache-module-e2e-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}
       # A main source update gets a new immutable build generation. Go validates cached objects against source and tool inputs.
       # The prefix keeps runner OS/arch, actual GOOS/GOARCH, exact Go version, fixture purpose, shard, and dependency hash fixed.
       # The second prefix permits a partial PR shard to reuse another shard's safe Go build entries.
-      # go mod download fills the portable module-source cache before save. No generated fixture outputs are cached.
+      # Module sources are separate from compiler outputs. No generated fixture outputs are cached.
       # Fixture tests still execute with -count=1.
       - id: go-e2e-cache
         if: matrix.needs_go == true
@@ -309,6 +298,13 @@ jobs:
         run: node e2e/run.mjs --scripts "$E2E_SCRIPTS" --shard "$E2E_SHARD" --preview
         working-directory: web
       # Only main saves build generations; PRs and forks only restore. Save failures do not affect E2E results.
+      - name: Save E2E module cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.needs_go == true && steps.go-e2e-module-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.go-e2e-dirs.outputs.gomodcache }}
+          key: rokuban-go-cache-module-e2e-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}
       - name: Save Go E2E fixture build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.needs_go == true && steps.go-e2e-cache.outputs.cache-hit != 'true'
         continue-on-error: true
