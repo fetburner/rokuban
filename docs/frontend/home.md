@@ -104,7 +104,7 @@ URL の有効な `mode` を読み、無い / 未知の値なら `localStorage` �
 
 desktop では、16:9 のサムネイルに本文幅の過半を使い、題名・放送日時・局・再生位置・主ボタンを横に並べる。phone ではサムネイルを全幅にし、その下へ縦に並べる。
 
-次に見る 1 本のサムネイルは本体（`thumbnailUrl`）を使い、`loading="eager"` と `fetchpriority="high"` を付ける。画面の LCP になる 1 枚だけに high を付ける。ほかの新着の一覧・カードは小さい版（`thumbnailSmallUrl`）を使う（[録画 API](../api/media/recording.md) の `?size=small`）。一覧の先頭 6 行だけ `loading="eager"` にし、それ以降は lazy にする。一覧では `fetchpriority` を付けない。
+次に見る 1 本のサムネイルは本体（`thumbnailUrl`）を使い、`loading="eager"` と `fetchpriority="high"` を付ける。画面の LCP になる 1 枚だけに high を付ける。ほかの新着の一覧・カードは小さい版（`thumbnailSmallUrl`、[録画 API](../api/media/recording.md) の `?size=small`）を使う。読み込みの属性は[録画一覧の節](recordings/search.md)に従う。
 
 #### 先頭に出す 1 本の選び方
 

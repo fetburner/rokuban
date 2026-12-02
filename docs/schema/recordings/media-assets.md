@@ -20,8 +20,6 @@ CREATE TABLE media_assets (
     ingest_generation bigint,         -- kind = 'original' のみ: 原本にした temp の世代
     CHECK (ingest_generation IS NULL OR ingest_generation > 0),
     CHECK (kind = 'original' OR ingest_generation IS NULL),
-    source_sha256 bytea,              -- kind = 'thumb_sm' のみ: 縮小元の本体サムネイルの sha256。同じコマかどうかの判定に使う
-    CHECK ((kind = 'thumb_sm') = (source_sha256 IS NOT NULL)),
 
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now(),
@@ -219,5 +217,27 @@ CREATE TABLE media_asset_thumbnail_seeks (
 
 - 抽出位置の列: `seek_ms`
 - 同じ時間軸の列: `recording_chapter_spans` / `media_asset_cuts.keep_ranges`
+
+</details>
+
+### media_asset_thumb_sm_sources — 小さいサムネイルの元の本体の世代
+
+**小さいサムネイル（thumb_sm）が、どの世代の本体サムネイルから作られたかは、そのファイルを作った時点の事実である**（不変条件 9）。本体の現行の世代と一致するかで「同じコマか」を判定する。
+
+```sql
+CREATE TABLE media_asset_thumb_sm_sources (
+    media_asset_id    bigint PRIMARY KEY REFERENCES media_assets (id) ON DELETE CASCADE,
+    source_generation bigint NOT NULL CHECK (source_generation >= 0)
+);
+```
+
+書き手は小さいサムネイルの worker だけで、thumb_sm の論理行と同じ公開の transaction で書く（不変条件 13）。`media_assets` に kind 依存の列を足すと、kind を問わない表の CHECK が thumb_sm だけの条件に縛られ、カタログ復元で行を書けなくなるので、列は足さない。行の不在は、この表が無い時期に作られた、または復元で運ばれなかったことを表し、配信しない（本体へ戻す）。次の reconcile が作り直す。
+
+本体は作り直すたびに新しい世代を予約するので、同じ世代の本体からしか作られていない小さい版は現行の本体と同じコマである。sha256 は判定に使わない（既存の録画は sha256 を埋めずに、世代だけで判定する）。
+
+<details><summary>根拠</summary>
+
+- 元の本体を示す列: `source_generation`
+- 本体の現行の世代: `media_assets.derived_generation`
 
 </details>
