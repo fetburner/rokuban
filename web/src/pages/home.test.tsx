@@ -67,7 +67,6 @@ function recording(id: number, title: string, status: Recording['status'], overr
     durationMs: HOUR,
     status,
     keepOriginal: 'always',
-    hlsPlayback: [],
     media: recordingMedia(overrides.id ?? id, overrides.encodedAssets),
     cmDetection: { state: 'disabled' },
     createdAt: iso(-HOUR),

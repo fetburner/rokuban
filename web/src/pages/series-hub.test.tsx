@@ -33,7 +33,6 @@ function recording(over: Partial<Recording> & { id: number }): Recording {
     status: 'finished',
     source: 'manual',
     keepOriginal: 'always',
-    hlsPlayback: [],
     media: recordingMedia(over.id),
     createdAt: '2026-09-01T12:00:00Z',
     cmDetection: { state: 'disabled' },

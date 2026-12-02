@@ -24,7 +24,6 @@ function recording(
     durationMs: 60_000,
     status: 'finished',
     keepOriginal: 'always',
-    hlsPlayback: [],
     media: recordingMedia(overrides.id ?? id, overrides.encodedAssets),
     cmDetection: { state: 'disabled' },
     createdAt: startAt,
