@@ -59,7 +59,7 @@ UI と API のデプロイのタイミングはずれうるので、運用開始
 - immutable を付けるヘッダ: `Cache-Control: immutable`
 - 先に notifier へ振り分ける SSE のパス: `/api/events`
 - 静的圧縮の交渉・HEAD・Range・SPA fallback: `TestSPACompressionAndHTTPSemantics`（304 はこのテストの ModTime を持つ MapFS でだけ確認する）
-- `embed.FS` は ModTime がゼロのため、条件付き GET は常に 200: `TestSPAZeroModTimeConditionalGETReturns200`
+- `embed.FS` は ModTime がゼロのため、条件付き GET は常に 200: `TestEmbeddedSPAZeroModTime`（実際の `embed.FS` で確認）
 - Accept-Encoding が無いときは identity: `TestAbsentAcceptEncodingGetsIdentity`
 - GET の Content-Length（Content-Encoding 付き）: `TestSPAContentLengthOnGETAndHEAD`
 - ハッシュ付き名の判定と Cache-Control: `TestSPACacheControlByAssetName`
