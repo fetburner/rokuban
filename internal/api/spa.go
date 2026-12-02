@@ -1,15 +1,10 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"io/fs"
-	"mime"
 	"net/http"
-	pathpkg "path"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -71,9 +66,10 @@ func writeBindError(w http.ResponseWriter, _ *http.Request, err error) {
 }
 
 // NewSPAHandler は Vite ビルド出力を配信する http.Handler を返す。
-// - /assets/* のハッシュ付きファイルには immutable キャッシュヘッダーを付与
+// - /assets/ のハッシュ付きファイル（assetContentHash）には immutable キャッシュヘッダーを付与
 // - それ以外は no-cache（デプロイ直後に最新を返すため）
 // - 存在しないパスはすべて index.html へフォールバック（SPA クライアントルーティング対応）
+// - 1 KiB 以上の HTML・JS・CSS・SVG・JSON は、Accept-Encoding に応じて gzip する（compressStatic）
 //
 // ハッシュを持たないのは index.html と public/ 由来のファイル（favicon.svg,
 // favicon.ico, apple-touch-icon.png）で、いずれも内容が変わってもパスが変わらない。
@@ -83,157 +79,26 @@ func writeBindError(w http.ResponseWriter, _ *http.Request, err error) {
 func NewSPAHandler(distFS fs.FS) http.Handler {
 	fileServer := http.FileServerFS(distFS)
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return compressStatic(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/")
-		if isCompressionSidecarPath(path) {
-			http.NotFound(w, r)
-			return
-		}
 
 		// ファイルが実在すればそのまま配信（キャッシュヘッダー付き）
-		if info, err := fs.Stat(distFS, path); err == nil {
-			if isHashedSPAAsset(path) {
+		if f, err := distFS.Open(path); err == nil {
+			_ = f.Close()
+
+			if assetContentHash.MatchString(path) {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else {
 				w.Header().Set("Cache-Control", "no-cache")
 			}
-			if info.IsDir() {
-				fileServer.ServeHTTP(w, r)
-				return
-			}
-			serveSPAFile(w, r, distFS, path, info)
+
+			fileServer.ServeHTTP(w, r)
 			return
 		}
 
 		// SPA フォールバック: index.html を no-cache で返す
 		w.Header().Set("Cache-Control", "no-cache")
-		if info, err := fs.Stat(distFS, "index.html"); err == nil && !info.IsDir() {
-			serveSPAFile(w, r, distFS, "index.html", info)
-			return
-		}
-		http.NotFound(w, r)
-	})
-}
-
-// serveSPAFile は選んだ表現（identity か事前圧縮版）を開いて配信する。
-// Content-Type は常に identity 側のパスの拡張子で決める。
-func serveSPAFile(w http.ResponseWriter, r *http.Request, distFS fs.FS, path string, info fs.FileInfo) {
-	coding := "identity"
-	servedPath := path
-	if isCompressibleSPAPath(path) {
-		addVary(w.Header())
-		available := []string{"br", "gzip", "identity"}
-		if len(r.Header.Values("Range")) > 0 {
-			available = []string{"identity"}
-		} else {
-			for _, candidate := range []string{"br", "gzip"} {
-				if _, statErr := fs.Stat(distFS, compressionSidecarPath(path, candidate)); statErr != nil {
-					available = removeCoding(available, candidate)
-				}
-			}
-		}
-		selected, ok := selectContentEncoding(r.Header, available)
-		if !ok {
-			// 406 は Accept-Encoding で決まる応答でアセットの内容ではないため、immutable を引き継がず no-store にする。
-			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(http.StatusNotAcceptable)
-			return
-		}
-		coding = selected
-		if coding != "identity" {
-			servedPath = compressionSidecarPath(path, coding)
-		}
-	}
-
-	file, err := distFS.Open(servedPath)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer func() { _ = file.Close() }()
-	stat, err := file.Stat()
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	// io.ReadSeeker を実装していればそのまま渡す（embed.FS の ReadFile は毎回複製を作る）。
-	// Seek を持たない fs.File は全体を読んで bytes.Reader に包む。
-	content, ok := file.(io.ReadSeeker)
-	if !ok {
-		data, readErr := io.ReadAll(file)
-		if readErr != nil {
-			http.NotFound(w, r)
-			return
-		}
-		content = bytes.NewReader(data)
-	}
-
-	// Content-Encoding は読み込みに成功してから付ける。失敗時に 404 へ残らないように。
-	if coding != "identity" {
-		w.Header().Set("Content-Encoding", coding)
-	}
-	if contentType := mime.TypeByExtension(strings.ToLower(pathpkg.Ext(path))); contentType != "" {
-		w.Header().Set("Content-Type", contentType)
-	}
-	// http.ServeContent は Content-Encoding が付くと GET の Content-Length を出さないため、
-	// Range が無いときは送る表現のサイズを先に設定する。Range があるときは ServeContent に任せる。
-	if len(r.Header.Values("Range")) == 0 {
-		w.Header().Set("Content-Length", strconv.FormatInt(stat.Size(), 10))
-	}
-	http.ServeContent(statusHeaderWriter{w}, r, path, info.ModTime(), content)
-}
-
-// statusHeaderWriter は 200 以外の応答から Content-Length を外す。
-// ServeContent は 304 や 412 で本体を書かないが、先に設定した長さが残ると
-// クライアントは本体の不足として読み切れない。
-type statusHeaderWriter struct{ http.ResponseWriter }
-
-func (w statusHeaderWriter) WriteHeader(status int) {
-	if status != http.StatusOK {
-		w.Header().Del("Content-Length")
-	}
-	w.ResponseWriter.WriteHeader(status)
-}
-
-// Unwrap は http.ResponseController のために元の ResponseWriter を返す。
-func (w statusHeaderWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-func isCompressibleSPAPath(path string) bool {
-	switch strings.ToLower(pathpkg.Ext(path)) {
-	case ".js", ".css", ".json", ".html":
-		return true
-	default:
-		return false
-	}
-}
-
-func isCompressionSidecarPath(path string) bool {
-	for _, coding := range []string{".br", ".gz"} {
-		if strings.HasSuffix(path, coding) && isCompressibleSPAPath(strings.TrimSuffix(path, coding)) {
-			return true
-		}
-	}
-	return false
-}
-
-func compressionSidecarPath(path, coding string) string {
-	if coding == "gzip" {
-		return path + ".gz"
-	}
-	return path + "." + coding
-}
-
-func isHashedSPAAsset(path string) bool {
-	return assetContentHash.MatchString(path)
-}
-
-func removeCoding(codings []string, target string) []string {
-	result := make([]string, 0, len(codings)-1)
-	for _, coding := range codings {
-		if coding != target {
-			result = append(result, coding)
-		}
-	}
-	return result
+		r.URL.Path = "/"
+		fileServer.ServeHTTP(w, r)
+	}))
 }

@@ -6,10 +6,10 @@
   "packageManager": "pnpm@9.15.4",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && node scripts/compress-assets.mjs",
+    "build": "tsc -b && vite build",
     "lint": "oxlint --max-warnings=2 --report-unused-disable-directives-severity=error && node scripts/check-lint-suppressions.mjs",
     "preview": "vite preview",
-    "test": "vitest run && node --test scripts/compress-assets.node-test.mjs",
+    "test": "vitest run",
     "check:colors": "node scripts/check-colors.mjs",
     "check:lint-suppressions": "node scripts/check-lint-suppressions.mjs",
     "e2e": "node e2e/run.mjs",

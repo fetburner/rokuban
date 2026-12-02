@@ -223,7 +223,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	})
 	r.Group(func(api chi.Router) {
 		api.Use(limitJSONBody)
-		api.Use(jsonCompression)
+		api.Use(compressJSON)
 		HandlerWithOptions(strict, ChiServerOptions{
 			BaseRouter: api,
 			// 生成ハンドラのパラメータ束縛が失敗したとき（`?limit=abc` のように
