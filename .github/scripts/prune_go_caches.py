@@ -16,6 +16,7 @@ from typing import Any
 CACHE_PREFIX = "rokuban-go-cache-"
 MAIN_REF = "refs/heads/main"
 TOTAL_SIZE_LIMIT_BYTES = 5 * 1024**3
+TOTAL_SIZE_LIMIT_BYTES = 5 * 1024**3
 RETENTION_LIMITS = {
     # Build and module caches stay separate. These caps retain about two generations
     # for current shard counts and remain bounded across dependency/toolchain changes.
