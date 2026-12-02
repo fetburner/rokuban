@@ -19,6 +19,17 @@ function RecordingPlayer(
   return <RecordingPlayerBase media={recordingMedia(props.recordingId, props.encodedAssets)} {...props} />
 }
 
+async function renderWithChapterEditor(ui: ReactElement) {
+  let view!: ReturnType<typeof render>
+  await act(async () => {
+    view = render(ui)
+    await import('@/components/recording-chapter-editor')
+    await vi.dynamicImportSettled()
+  })
+  await view.findByTestId('chapter-span-list')
+  return view
+}
+
 afterEach(() => {
   vi.useRealTimers()
   localStorage.clear()
@@ -1148,7 +1159,7 @@ describe('RecordingPlayer のチャプター', () => {
   const asset = [{ profile: 'h264', sizeBytes: 123 }]
   const cmSpan = { startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }
 
-  it('編集中の下書き編集を編集バーの区間名へ両方向に反映する', () => {
+  it('編集中の下書き編集を編集バーの区間名へ両方向に反映する', async () => {
     const baseProps = {
       recordingId: 1020,
       encodedAssets: asset,
@@ -1157,7 +1168,7 @@ describe('RecordingPlayer のチャプター', () => {
       onSaveChapters: () => Promise.resolve(),
       onResetChapters: () => {},
     }
-    const cmView = render(<RecordingPlayer {...baseProps} chapters={[cmSpan]} />)
+    const cmView = await renderWithChapterEditor(<RecordingPlayer {...baseProps} chapters={[cmSpan]} />)
     const cmVideo = cmView.container.querySelector('video')!
     setMediaProps(cmVideo, { duration: 120, currentTime: 15, paused: true })
     fireEvent.loadedMetadata(cmVideo)
@@ -1167,7 +1178,7 @@ describe('RecordingPlayer のチャプター', () => {
     expect(cmView.getByTestId('chapter-edit-current-name')).toHaveTextContent('本編')
     cmView.unmount()
 
-    const mainView = render(<RecordingPlayer {...baseProps} chapters={[]} />)
+    const mainView = await renderWithChapterEditor(<RecordingPlayer {...baseProps} chapters={[]} />)
     const mainVideo = mainView.container.querySelector('video')!
     setMediaProps(mainVideo, { duration: 120, currentTime: 15, paused: true })
     fireEvent.loadedMetadata(mainVideo)
@@ -1262,9 +1273,9 @@ describe('RecordingPlayer のチャプター', () => {
     expect(queryByRole('menuitem', { name: 'チャプターを直す' })).toBeNull()
   })
 
-  it('編集モードではCM自動スキップと通常目盛りを止め、filmstrip操作を残す', () => {
+  it('編集モードではCM自動スキップと通常目盛りを止め、filmstrip操作を残す', async () => {
     const commandsRef = { current: null }
-    const { container, queryByRole } = render(
+    const { container, queryByRole } = await renderWithChapterEditor(
       <RecordingPlayer
         recordingId={102}
         encodedAssets={asset}
@@ -1292,8 +1303,8 @@ describe('RecordingPlayer のチャプター', () => {
     ['最初', 5, 'ArrowRight', '前の境界', '次の境界', '0:20.000', 20.0033166667],
     ['最後', 25, 'ArrowLeft', '次の境界', '前の境界', '0:10.000', 10.0266833333],
   ] as const)('編集バーと矢印キーが同じ境界へ移り、%sの境界では外側へ移らない',
-    (_edge, start, inwardKey, outwardName, inwardName, destination, frameCenter) => {
-      const { container, getByRole, getByTestId } = render(
+    async (_edge, start, inwardKey, outwardName, inwardName, destination, frameCenter) => {
+      const { container, getByRole, getByTestId } = await renderWithChapterEditor(
         <RecordingPlayer
           recordingId={102}
           encodedAssets={asset}
@@ -1424,10 +1435,9 @@ describe('RecordingPlayer のチャプター編集中速度', () => {
     expect(localStorage.getItem('rokuban:playback-rate')).toBe('1.5')
   })
 
-  function renderEditing() {
-    vi.useFakeTimers()
+  async function renderEditing() {
     localStorage.setItem('rokuban:chapter-edit-playback-rate', '2')
-    const { container, getByRole, getByTestId } = render(
+    const { container, getByRole, getByTestId } = await renderWithChapterEditor(
       <RecordingPlayer
         recordingId={103}
         encodedAssets={[{ profile: 'h264', sizeBytes: 100 }]}
@@ -1438,6 +1448,7 @@ describe('RecordingPlayer のチャプター編集中速度', () => {
         onResetChapters={() => {}}
       />,
     )
+    vi.useFakeTimers()
     const video = container.querySelector('video')!
     const pause = vi.spyOn(video, 'pause').mockImplementation(() => setMediaProps(video, { paused: true }))
     vi.spyOn(video, 'play').mockImplementation(() => {
@@ -1452,7 +1463,7 @@ describe('RecordingPlayer のチャプター編集中速度', () => {
   }
 
   it('前後再生中に速度を下げると、保険タイマーを新しい速度で測り直す', async () => {
-    const { video, pause, getByTestId } = renderEditing()
+    const { video, pause, getByTestId } = await renderEditing()
     fireEvent.click(getByTestId('chapter-edit-playback-rate'))
     expect(video.playbackRate).toBe(0.5)
     fireEvent.rateChange(video)
@@ -1466,7 +1477,7 @@ describe('RecordingPlayer のチャプター編集中速度', () => {
   })
 
   it('前後再生中に再生が進まなくても、残り時間 + 2 秒後の保険タイマーで止める', async () => {
-    const { pause } = renderEditing()
+    const { pause } = await renderEditing()
     await vi.advanceTimersByTimeAsync(4_999)
     expect(pause).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(2)

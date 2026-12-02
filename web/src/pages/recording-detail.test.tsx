@@ -1821,7 +1821,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     await user.click(screen.getByRole('button', { name: '再生設定' }))
     await user.click(screen.getByRole('menuitem', { name: 'チャプターを直す' }))
     const editor = await screen.findByTestId('chapter-edit-layout')
-    const label = within(editor).getByLabelText('ラベル')
+    const label = await within(editor).findByLabelText('ラベル')
     await user.clear(label)
     await user.type(label, '前の回の下書き')
     expect(editor).toHaveTextContent('未保存の変更があります')
