@@ -1,9 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"io/fs"
+	"mime"
 	"net/http"
+	pathpkg "path"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +19,8 @@ const apiPathPrefix = "/api/"
 // SPA のクライアントルートに `/api` は無いので、末尾スラッシュの有無で
 // 「404」と「HTML 200」に分かれるのを防ぐ。
 const apiPathExact = "/api"
+
+var assetContentHash = regexp.MustCompile(`-[A-Za-z0-9_-]{8,}\.`)
 
 // isAPIPath は SPA フォールバックの対象外（= API 側）かを返す。
 func isAPIPath(path string) bool {
@@ -75,24 +82,114 @@ func NewSPAHandler(distFS fs.FS) http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/")
+		if isCompressionSidecarPath(path) {
+			http.NotFound(w, r)
+			return
+		}
 
 		// ファイルが実在すればそのまま配信（キャッシュヘッダー付き）
-		if f, err := distFS.Open(path); err == nil {
-			_ = f.Close()
-
-			if strings.HasPrefix(path, "assets/") {
+		if info, err := fs.Stat(distFS, path); err == nil {
+			if isHashedSPAAsset(path) {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else {
 				w.Header().Set("Cache-Control", "no-cache")
 			}
-
-			fileServer.ServeHTTP(w, r)
+			if info.IsDir() {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+			serveSPAFile(w, r, distFS, path, info)
 			return
 		}
 
 		// SPA フォールバック: index.html を no-cache で返す
 		w.Header().Set("Cache-Control", "no-cache")
-		r.URL.Path = "/"
-		fileServer.ServeHTTP(w, r)
+		if info, err := fs.Stat(distFS, "index.html"); err == nil && !info.IsDir() {
+			serveSPAFile(w, r, distFS, "index.html", info)
+			return
+		}
+		http.NotFound(w, r)
 	})
+}
+
+func serveSPAFile(w http.ResponseWriter, r *http.Request, distFS fs.FS, path string, info fs.FileInfo) {
+	var content []byte
+	var err error
+	if isCompressibleSPAPath(path) {
+		addVary(w.Header())
+		available := []string{"br", "gzip", "identity"}
+		if len(r.Header.Values("Range")) > 0 {
+			available = []string{"identity"}
+		} else {
+			for _, coding := range []string{"br", "gzip"} {
+				if _, statErr := fs.Stat(distFS, compressionSidecarPath(path, coding)); statErr != nil {
+					available = removeCoding(available, coding)
+				}
+			}
+		}
+		coding, ok := selectContentEncoding(r.Header, available)
+		if !ok {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
+		if coding == "identity" {
+			content, err = fs.ReadFile(distFS, path)
+		} else {
+			content, err = fs.ReadFile(distFS, compressionSidecarPath(path, coding))
+			w.Header().Set("Content-Encoding", coding)
+		}
+	} else {
+		content, err = fs.ReadFile(distFS, path)
+	}
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if contentType := mime.TypeByExtension(strings.ToLower(pathpkg.Ext(path))); contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	if r.Method == http.MethodHead && len(r.Header.Values("Range")) == 0 {
+		w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+	}
+	http.ServeContent(w, r, path, info.ModTime(), bytes.NewReader(content))
+}
+
+func isCompressibleSPAPath(path string) bool {
+	switch strings.ToLower(pathpkg.Ext(path)) {
+	case ".js", ".css", ".json", ".html":
+		return true
+	default:
+		return false
+	}
+}
+
+func isCompressionSidecarPath(path string) bool {
+	for _, coding := range []string{".br", ".gz"} {
+		if strings.HasSuffix(path, coding) && isCompressibleSPAPath(strings.TrimSuffix(path, coding)) {
+			return true
+		}
+	}
+	return false
+}
+
+func compressionSidecarPath(path, coding string) string {
+	if coding == "gzip" {
+		return path + ".gz"
+	}
+	return path + "." + coding
+}
+
+func isHashedSPAAsset(path string) bool {
+	return strings.HasPrefix(path, "assets/") && assetContentHash.MatchString(path)
+}
+
+func removeCoding(codings []string, target string) []string {
+	result := make([]string, 0, len(codings)-1)
+	for _, coding := range codings {
+		if coding != target {
+			result = append(result, coding)
+		}
+	}
+	return result
 }

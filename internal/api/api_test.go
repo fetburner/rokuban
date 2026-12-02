@@ -765,9 +765,10 @@ func TestAllowedHosts_TrustedForwardedHostStillPasses(t *testing.T) {
 
 func newTestDistFS() fstest.MapFS {
 	return fstest.MapFS{
-		"index.html":          {Data: []byte("<html>app</html>")},
-		"assets/index-Ab1.js": {Data: []byte("console.log('app')")},
-		"favicon.svg":         {Data: []byte("<svg/>")},
+		"index.html":               {Data: []byte("<html>app</html>")},
+		"assets/index-Ab1cDe23.js": {Data: []byte("console.log('app')")},
+		"assets/unhashed.js":       {Data: []byte("console.log('legacy')")},
+		"favicon.svg":              {Data: []byte("<svg/>")},
 	}
 }
 
@@ -795,7 +796,7 @@ func TestSPA_HashedAssetImmutable(t *testing.T) {
 		c.DistFS = newTestDistFS()
 	})
 
-	resp, err := http.Get(srv.URL + "/assets/index-Ab1.js")
+	resp, err := http.Get(srv.URL + "/assets/index-Ab1cDe23.js")
 	if err != nil {
 		t.Fatal(err)
 	}

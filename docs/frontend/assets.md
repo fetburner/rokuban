@@ -12,13 +12,14 @@
 
 ## 両立のための規約
 
-両モードで同じ挙動にするために、SPA フォールバック・API パス・SSE の振り分け・キャッシュ・後方互換の 5 点を揃える。各規約の要点は次の表の通り。
+両モードで同じ挙動にするために、SPA フォールバック・API パス・SSE の振り分け・圧縮・キャッシュ・後方互換の 6 点を揃える。各規約の要点は次の表の通り。
 
 | 規約 | 要点 |
 |---|---|
 | SPA フォールバック | 両モードで用意 |
 | API パス | 常に相対パス `/api/*` |
 | SSE の振り分け | notifier（常駐）へ |
+| 圧縮 | 同じ `dist/` から Go 用の符号化済みアセットを作る |
 | キャッシュ規約 | 内容ハッシュ付きだけ immutable |
 | 後方互換 | 運用開始後は API を保つ |
 
@@ -40,15 +41,27 @@ API のパスの中で例外になるのは `/api/events` だけで、`/api/*` �
 
 付けるヘッダは `Cache-Control` である。
 
+### 圧縮の生成元
+
+事前圧縮したファイルを、Go 直接配信と S3 同期の両方で使う。
+
+Vite のビルド後に `web/scripts/compress-assets.mjs` が JS・CSS・JSON・HTML の gzip / Brotli 版を `dist/` に作る。Go の直接配信は `Accept-Encoding` を見て対応する版を返し、十分な大きさの JSON 応答は Go が gzip する。バイナリへの埋め込みと S3 への同期は、この同じ `dist/` を使う。
+
+アセットの事前圧縮と生成処理の権威は上記スクリプトだけに置く。SSE と動画・画像の範囲配信は圧縮しない。
+
 ### 後方互換
 
 UI と API のデプロイのタイミングはずれうるので、運用開始後は API の後方互換を保つ。運用開始前は保たない（[api/rest.md](../api/rest.md) §契約の保護）。破壊的変更は、OpenAPI 生成クライアントの差分として CI で検知する。
 
 <details><summary>根拠</summary>
 
-- ハッシュ付きアセットの置き場: `assets/*`
+- Vite のハッシュ付きアセット名: `assets/<name>-<content-hash>.<ext>`
 - immutable を付けるヘッダ: `Cache-Control: immutable`
 - 先に notifier へ振り分ける SSE のパス: `/api/events`
+- 静的圧縮の交渉・HEAD・304・Range・SPA fallback: `TestSPACompressionAndHTTPSemantics`
+- API JSON の圧縮: `TestJSONCompressionNegotiatesGeneratedResponses`
+- Range と SSE / media の除外: `TestJSONCompressionRangeNegotiatesIdentity` / `TestJSONCompressionLeavesSSEAndMediaRangeAlone`
+- gzip / Brotli の展開一致・再現性: `web/scripts/compress-assets.node-test.mjs`
 
 </details>
 
@@ -68,4 +81,6 @@ UI と API のデプロイのタイミングはずれうるので、運用開始
 
 ## 配信経路の整理
 
-go:embed 配信では、ハッシュ付きアセットに immutable、それ以外に no-cache のヘッダーを正しく付ければ十分である。本気の配信最適化は S3+CDN 経路の仕事であり、ここに nginx キャッシュを挟むと配信経路が 3 つになるため行わない（参照: [api.md](../api.md) のメディア配信）。
+初回転送と再訪の両方を改善し、自己完結の構成を保つ。
+
+キャッシュヘッダーだけでは初回の転送量は減らない。`--all` ではビルド時の gzip / Brotli 版を Go が選ぶ。S3+CDN は canonical asset を edge で圧縮する。この圧縮と `Accept-Encoding` をキャッシュキーへ含める設定はリポジトリ外にあり、未検証である。nginx を追加すると配信経路が 3 つになるため行わない（参照: [api.md](../api.md) のメディア配信）。
