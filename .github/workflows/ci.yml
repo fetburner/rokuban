@@ -52,8 +52,6 @@ jobs:
       mirakc_conformance_planned_skip: ${{ steps.plan-mirakc-conformance.outputs.planned_skip }}
     steps:
       - uses: actions/checkout@v7
-      - name: Test Go cache retention policy
-        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
       - uses: dorny/paths-filter@v4
         id: changes
         if: github.event_name == 'pull_request'
@@ -236,8 +234,8 @@ jobs:
   # 必須チェック名 `browser-e2e` は下の集約ジョブが担う。
   browser-e2e-shard:
     name: browser-e2e-shard (${{ matrix.shard }}/${{ matrix.count }})
-    needs: [plan, test-timings]
-    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.browser_e2e_planned_skip != 'true' }}
+    needs: plan
+    if: needs.plan.outputs.browser_e2e_planned_skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -249,7 +247,8 @@ jobs:
       E2E_SHARD: ${{ matrix.shard }}/${{ matrix.count }}
     steps:
       - uses: actions/checkout@v7
-      # Go fixture compilation uses an isolated module-source cache and GOCACHE. Fixture outputs are never cached.
+      # Go を子プロセスで起動する判定（e2e-go-deps）のフィクスチャ生成用。setup-go の cache を使わない
+      # 理由は test-shard の setup-go と同じ（そちらのコメントを参照）。
       - uses: actions/setup-go@v7
         if: matrix.needs_go == true
         with:
@@ -266,26 +265,31 @@ jobs:
             echo "goarch=$(go env GOARCH)"
             echo "goversion=$(go env GOVERSION)"
           } >> "$GITHUB_OUTPUT"
+      # 縮める手段は build キャッシュ（モジュールと build 結果）だけにする。生成物（フィクスチャ出力）の
+      # キャッシュは選ばない。キーに入力を入れ漏らすと、製品のビルダーを変えた PR が古いフィクスチャの
+      # まま緑になる。生成物までキャッシュしても、build キャッシュに上乗せで縮むのはテスト本体だけになる。
+      # CI のランナーで fixture の go test を段階ごとに測った値（秒）は次のとおり。
+      # コンパイルは、空のキャッシュで 21〜29、復元後で 0〜3。モジュール取得は、どちらでも 0〜1。
+      # テスト本体は worker が 5〜6、streamer が 11〜14（ffmpeg を含む）で、キャッシュの有無で変わらない。
+      # フィクスチャは `go test -count=1` で毎回生成する。
+      # キーの作り・保存・古い世代の片付けは test-shard と同じ（そちらのコメントを参照）。lane は e2e、slot は shard 番号。
+      # 部分実行では対象の判定だけを詰め直すので、shard 番号が main と合わないことがある。restore-keys の
+      # 2 行目は shard を外し、別 shard の中身でも std と依存のビルド結果が当たるようにする。
       - id: go-e2e-module-cache
         if: matrix.needs_go == true
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.go-e2e-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-e2e-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}
-      # A main source update gets a new immutable build generation. Go validates cached objects against source and tool inputs.
-      # The prefix keeps runner OS/arch, actual GOOS/GOARCH, exact Go version, fixture purpose, shard, and dependency hash fixed.
-      # The second prefix permits a partial PR shard to reuse another shard's safe Go build entries.
-      # Module sources are separate from compiler outputs. No generated fixture outputs are cached.
-      # Fixture tests still execute with -count=1.
+          key: rokuban-go-mod-e2e-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}
       - id: go-e2e-cache
         if: matrix.needs_go == true
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.go-e2e-dirs.outputs.gocache }}
-          key: rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ matrix.shard }}-${{ github.run_number }}
+          key: rokuban-go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
           restore-keys: |
-            rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ matrix.shard }}-
-            rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            rokuban-go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ matrix.shard }}-
+            rokuban-go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-
       - uses: ./.github/actions/setup-web
       # Playwright のブラウザとその依存も入れる（キャッシュのキーは install-apt-cached/action.yml）。
       - uses: ./.github/actions/install-apt-cached
@@ -297,21 +301,21 @@ jobs:
         if: ${{ !cancelled() }}
         run: node e2e/run.mjs --scripts "$E2E_SCRIPTS" --shard "$E2E_SHARD" --preview
         working-directory: web
-      # Only main saves build generations; PRs and forks only restore. Save failures do not affect E2E results.
-      - name: Save E2E module cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.test-timings.outputs.go_cache_profiles || '[]'), format('e2e:{0}', matrix.shard)) && matrix.needs_go == true && steps.go-e2e-module-cache.outputs.cache-hit != 'true'
+      # 保存の条件と continue-on-error の理由は test-shard の保存と同じ（そちらのコメントを参照）。
+      - name: Save go e2e module cache
+        if: github.event_name == 'push' && matrix.needs_go == true && steps.go-e2e-module-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.go-e2e-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-e2e-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}
-      - name: Save Go E2E fixture build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.test-timings.outputs.go_cache_profiles || '[]'), format('e2e:{0}', matrix.shard)) && matrix.needs_go == true && steps.go-e2e-cache.outputs.cache-hit != 'true'
+          key: rokuban-go-mod-e2e-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Save go e2e build cache
+        if: github.event_name == 'push' && matrix.needs_go == true && steps.go-e2e-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.go-e2e-dirs.outputs.gocache }}
-          key: rokuban-go-cache-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ matrix.shard }}-${{ github.run_number }}
+          key: rokuban-go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
 
   # 必須チェック名 `browser-e2e` を保つ集約ジョブ。判定は alls-green（冒頭の役割分担に従う）。
   browser-e2e:
@@ -328,8 +332,8 @@ jobs:
   # のは、RustFS の固定イメージと実 Chrome（`playwright install chrome`）を用意するため。
   # 実 Safari の測定は macOS のローカルで行い、CI には載せない。
   browser-s3-302:
-    needs: [plan, test-timings]
-    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_browser_s3_302 == 'true' }}
+    needs: plan
+    if: needs.plan.outputs.run_browser_s3_302 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -369,11 +373,12 @@ jobs:
       E2E_S3_APP_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v7
+      # フィクスチャのビルド用。setup-go の cache を使わない理由は test-shard の setup-go と同じ（そちらのコメントを参照）。
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
-      - id: browser-s3-go-dirs
+      - id: s3-go-dirs
         shell: bash
         run: |
           {
@@ -383,34 +388,36 @@ jobs:
             echo "goarch=$(go env GOARCH)"
             echo "goversion=$(go env GOVERSION)"
           } >> "$GITHUB_OUTPUT"
-      - id: browser-s3-module-cache
+      # フィクスチャの出力はキャッシュせず、毎回ビルドする。理由は browser-e2e-shard のフィクスチャのコメントと同じ。
+      # キーの作り・保存・古い世代の片付けは test-shard と同じ（そちらのコメントを参照）。lane は s3fixture、slot は all。
+      - id: s3-module-cache
         uses: actions/cache/restore@v6
         with:
-          path: ${{ steps.browser-s3-go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-browser-${{ hashFiles('go.mod', 'go.sum') }}
-      - id: browser-s3-go-cache
+          path: ${{ steps.s3-go-dirs.outputs.gomodcache }}
+          key: rokuban-go-mod-s3fixture-all-${{ hashFiles('go.mod', 'go.sum') }}
+      - id: s3-go-cache
         uses: actions/cache/restore@v6
         with:
-          path: ${{ steps.browser-s3-go-dirs.outputs.gocache }}
-          key: rokuban-go-cache-browser-${{ runner.os }}-${{ runner.arch }}-${{ steps.browser-s3-go-dirs.outputs.goos }}-${{ steps.browser-s3-go-dirs.outputs.goarch }}-${{ steps.browser-s3-go-dirs.outputs.goversion }}-s3fixture-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          path: ${{ steps.s3-go-dirs.outputs.gocache }}
+          key: rokuban-go-build-s3fixture-${{ runner.os }}-${{ runner.arch }}-${{ steps.s3-go-dirs.outputs.goos }}-${{ steps.s3-go-dirs.outputs.goarch }}-${{ steps.s3-go-dirs.outputs.goversion }}-all-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
           restore-keys: |
-            rokuban-go-cache-browser-${{ runner.os }}-${{ runner.arch }}-${{ steps.browser-s3-go-dirs.outputs.goos }}-${{ steps.browser-s3-go-dirs.outputs.goarch }}-${{ steps.browser-s3-go-dirs.outputs.goversion }}-s3fixture-${{ hashFiles('go.mod', 'go.sum') }}-
+            rokuban-go-build-s3fixture-${{ runner.os }}-${{ runner.arch }}-${{ steps.s3-go-dirs.outputs.goos }}-${{ steps.s3-go-dirs.outputs.goarch }}-${{ steps.s3-go-dirs.outputs.goversion }}-all-
       - name: Build application streamer conformance fixture
         run: go build -tags s3conformance -o "$RUNNER_TEMP/rokuban-s3streamer-conformance" ./internal/streamer/conformance
-      - name: Save browser S3 module cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.test-timings.outputs.go_cache_profiles || '[]'), 'browser:all') && steps.browser-s3-module-cache.outputs.cache-hit != 'true'
+      - name: Save go s3 fixture module cache
+        if: github.event_name == 'push' && steps.s3-module-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
-          path: ${{ steps.browser-s3-go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-browser-${{ hashFiles('go.mod', 'go.sum') }}
-      - name: Save S3 fixture build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.test-timings.outputs.go_cache_profiles || '[]'), 'browser:all') && steps.browser-s3-go-cache.outputs.cache-hit != 'true'
+          path: ${{ steps.s3-go-dirs.outputs.gomodcache }}
+          key: rokuban-go-mod-s3fixture-all-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Save go s3 fixture build cache
+        if: github.event_name == 'push' && steps.s3-go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
-          path: ${{ steps.browser-s3-go-dirs.outputs.gocache }}
-          key: rokuban-go-cache-browser-${{ runner.os }}-${{ runner.arch }}-${{ steps.browser-s3-go-dirs.outputs.goos }}-${{ steps.browser-s3-go-dirs.outputs.goarch }}-${{ steps.browser-s3-go-dirs.outputs.goversion }}-s3fixture-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          path: ${{ steps.s3-go-dirs.outputs.gocache }}
+          key: rokuban-go-build-s3fixture-${{ runner.os }}-${{ runner.arch }}-${{ steps.s3-go-dirs.outputs.goos }}-${{ steps.s3-go-dirs.outputs.goarch }}-${{ steps.s3-go-dirs.outputs.goversion }}-all-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
       - uses: ./.github/actions/setup-web
       - uses: ./.github/actions/install-apt-cached
         with:
@@ -436,8 +443,8 @@ jobs:
   # 必須チェック名 `test` は下の集約ジョブが担う。
   test-shard:
     name: test (${{ matrix.description }})
-    needs: [plan, test-timings]
-    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.test_planned_skip != 'true' }}
+    needs: plan
+    if: needs.plan.outputs.test_planned_skip != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -473,7 +480,10 @@ jobs:
       ROKUBAN_REQUIRE_FFMPEG: "1"
     steps:
       - uses: actions/checkout@v7
-      # setup-go caching stays disabled so module sources and compiler outputs have separate lifetimes.
+      # setup-go の cache は使わず、モジュールと build キャッシュは下の actions/cache で持つ。
+      # setup-go の README: 「By default, the action looks for `go.mod` in the repository root and
+      # uses its hash as part of the cache key.」 shard が復元する setup-go キャッシュは 52 MiB で、
+      # hit した後も shard のログに `go: downloading` が出た。誰が保存したかは確かめていない。
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -488,22 +498,36 @@ jobs:
             echo "goarch=$(go env GOARCH)"
             echo "goversion=$(go env GOVERSION)"
           } >> "$GITHUB_OUTPUT"
-      # Module source/download data is portable and keyed by go.mod and go.sum.
+      # build キャッシュは古いキーの中身でも再利用してよい。`go help cache` が「correctly accounts for
+      # changes to Go source files, compilers, compiler options, and so on」と書いており、中身が
+      # 合わなければ使われないだけで誤った結果にはならないため。
+      # モジュール（GOMODCACHE）と build キャッシュ（GOCACHE）は別のキーで持つ。モジュールは依存が変わるまで
+      # 中身が変わらないので、キーは go.mod と go.sum のハッシュで決める。分けておくと、run ごとに保存する build キャッシュに
+      # モジュールが入らない。
+      # build キャッシュは main の run ごとに、末尾を run_number にした新しいキー（世代）で保存する。キーを依存の
+      # ハッシュで固定すると、最初に保存した中身が残り続け、main が進むほど自前パッケージのビルド結果が当たらなくなるため。
+      # キーの並びは scripts/gocacheprune の doc コメントにある。lane は race、slot は shard の id。
+      # restore-keys は依存のハッシュと世代を外した前方一致にする。一致が複数あれば、最も新しく作られた entry を読む
+      # （GitHub Docs の Dependency caching:「If there are multiple partial matches for a restore key, the action
+      # returns the most recently created cache.」）。依存を更新した PR と、そのマージ後の main の最初の run でも、
+      # 依存の更新で変わらないパッケージ（std や race ランタイムなど）のビルド結果は使える。Go の版は前方一致に残す。
+      # 版が違うとコンパイラが違い、上の引用のとおり中身は使われないため。
+      # PR は読むだけ。PR が main の cache を読めるのは actions/cache の README（Cache scopes 節）の
+      # 「The default branch cache is available to other branches.」による。
+      # 古い世代は go-build-cache-prune ジョブが消す。モジュールの古いキーは消さず、使われなくなった entry が
+      # 消えるのを待つ（同じ Docs:「GitHub will remove any cache entries that have not been accessed in over 7 days.」）。
       - id: race-module-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-race-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}
-      # Build keys identify runner OS/arch, GOOS/GOARCH, exact Go version, race mode, shard, dependencies, and run generation.
-      # The restore prefix drops only generation, so a source-updating main run reuses its prior compile cache safely.
-      # Go checks source/compiler inputs. PRs and forks may restore main but cannot save or prune these entries.
+          key: rokuban-go-mod-race-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}
       - id: race-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.go-dirs.outputs.gocache }}
-          key: rokuban-go-cache-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          key: rokuban-go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
           restore-keys: |
-            rokuban-go-cache-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            rokuban-go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-
       - uses: ./.github/actions/install-apt-cached
       # API / streamer のテストは DistFS に fstest.MapFS を渡し、go:embed all:dist の置き場は追跡済みの web/dist/.gitkeep が満たす。そのためフロントエンドのビルドは要らない。
       # DB を使うテストはパッケージごとに専用データベースを作るため（internal/testutil.SetupDB）、
@@ -528,21 +552,27 @@ jobs:
         run: |
           read -r -a pkgs <<< "$PACKAGES"
           go tool gotestsum --jsonfile "$TIMING_FILE" -- -race -p 8 -count=1 -timeout 10m "${pkgs[@]}"
-      - name: Save race module cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.test-timings.outputs.go_cache_profiles || '[]'), format('race:{0}', matrix.id)) && steps.race-module-cache.outputs.cache-hit != 'true'
+      # restore が完全一致しなかった main の実行だけ保存する。cache-hit は完全一致のときだけ 'true'
+      # （actions/cache の README: 「A string value to indicate an exact match was found for the key.」）。
+      # build キャッシュのキーは run ごとに違うので、完全一致するのは同じ run の再実行だけになる。
+      # モジュールのキーは依存が変わるまで同じなので、保存するのは依存が変わった後の最初の run になる。
+      # main は cancel-in-progress で止めないので、続けて push されると 2 つの run が両方 miss して
+      # 同じモジュールのキーを save しうる。2 本目の save の振る舞いは README に書かれていない。キャッシュ保存の
+      # 失敗でテストジョブを赤くしないため continue-on-error にする。
+      - name: Save go module cache
+        if: github.event_name == 'push' && steps.race-module-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-race-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}
-      # The test command above remains -race -p 8 -count=1. Cache save errors do not change its result.
-      - name: Save go race build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.test-timings.outputs.go_cache_profiles || '[]'), format('race:{0}', matrix.id)) && steps.race-cache.outputs.cache-hit != 'true'
+          key: rokuban-go-mod-race-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Save go build cache
+        if: github.event_name == 'push' && steps.race-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.go-dirs.outputs.gocache }}
-          key: rokuban-go-cache-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          key: rokuban-go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-dirs.outputs.goos }}-${{ steps.go-dirs.outputs.goarch }}-${{ steps.go-dirs.outputs.goversion }}-${{ matrix.id }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
       - uses: actions/upload-artifact@v7
         with:
           name: go-test-timing-${{ matrix.id }}
@@ -560,8 +590,8 @@ jobs:
   #   mysqlsource は約 27 秒のまま変わらない。変更前は親コミットの main の run 45823453043、変更後はこの変更の PR の run 45825070291。
   mysql-contract-test:
     name: mysql contract test (${{ matrix.mysql }})
-    needs: [plan, test-timings]
-    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_mysql_contract == 'true' }}
+    needs: plan
+    if: needs.plan.outputs.run_mysql_contract == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -587,6 +617,7 @@ jobs:
       ROKUBAN_REQUIRE_MYSQL: "1"
     steps:
       - uses: actions/checkout@v7
+      # setup-go の cache を使わない理由は test-shard の setup-go と同じ（そちらのコメントを参照）。
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -601,61 +632,83 @@ jobs:
             echo "goarch=$(go env GOARCH)"
             echo "goversion=$(go env GOVERSION)"
           } >> "$GITHUB_OUTPUT"
+      # キーの作り・保存・古い世代の片付けは test-shard と同じ（そちらのコメントを参照）。lane は mysql、slot は all。
       - id: mysql-module-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.mysql-go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-mysql-${{ hashFiles('go.mod', 'go.sum') }}
+          key: rokuban-go-mod-mysql-all-${{ hashFiles('go.mod', 'go.sum') }}
       - id: mysql-go-cache
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.mysql-go-dirs.outputs.gocache }}
-          key: rokuban-go-cache-mysql-${{ runner.os }}-${{ runner.arch }}-${{ steps.mysql-go-dirs.outputs.goos }}-${{ steps.mysql-go-dirs.outputs.goarch }}-${{ steps.mysql-go-dirs.outputs.goversion }}-race-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          key: rokuban-go-build-mysql-${{ runner.os }}-${{ runner.arch }}-${{ steps.mysql-go-dirs.outputs.goos }}-${{ steps.mysql-go-dirs.outputs.goarch }}-${{ steps.mysql-go-dirs.outputs.goversion }}-all-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
           restore-keys: |
-            rokuban-go-cache-mysql-${{ runner.os }}-${{ runner.arch }}-${{ steps.mysql-go-dirs.outputs.goos }}-${{ steps.mysql-go-dirs.outputs.goarch }}-${{ steps.mysql-go-dirs.outputs.goversion }}-race-${{ hashFiles('go.mod', 'go.sum') }}-
+            rokuban-go-build-mysql-${{ runner.os }}-${{ runner.arch }}-${{ steps.mysql-go-dirs.outputs.goos }}-${{ steps.mysql-go-dirs.outputs.goarch }}-${{ steps.mysql-go-dirs.outputs.goversion }}-all-
       - name: Run MySQL store contract tests
         run: |
           read -r -a pkgs <<< "$MYSQL_CONTRACT_PACKAGES"
           go test -race -count=1 "${pkgs[@]}"
-      - name: Save MySQL module cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.test-timings.outputs.go_cache_profiles || '[]'), 'mysql:all') && steps.mysql-module-cache.outputs.cache-hit != 'true'
+      - name: Save go mysql module cache
+        if: github.event_name == 'push' && steps.mysql-module-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.mysql-go-dirs.outputs.gomodcache }}
-          key: rokuban-go-cache-module-mysql-${{ hashFiles('go.mod', 'go.sum') }}
-      - name: Save MySQL contract build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(fromJSON(needs.test-timings.outputs.go_cache_profiles || '[]'), 'mysql:all') && steps.mysql-go-cache.outputs.cache-hit != 'true'
+          key: rokuban-go-mod-mysql-all-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Save go mysql build cache
+        if: github.event_name == 'push' && steps.mysql-go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.mysql-go-dirs.outputs.gocache }}
-          key: rokuban-go-cache-mysql-${{ runner.os }}-${{ runner.arch }}-${{ steps.mysql-go-dirs.outputs.goos }}-${{ steps.mysql-go-dirs.outputs.goarch }}-${{ steps.mysql-go-dirs.outputs.goversion }}-race-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+          key: rokuban-go-build-mysql-${{ runner.os }}-${{ runner.arch }}-${{ steps.mysql-go-dirs.outputs.goos }}-${{ steps.mysql-go-dirs.outputs.goarch }}-${{ steps.mysql-go-dirs.outputs.goversion }}-all-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
 
-  # Main-only cache admission runs before writers. PRs and forks only restore caches.
-  # A denied/failed admission never gates a test job; it only suppresses optional cache saves.
+  # main の実行だけが見積もりを更新する。PR はこの保存を行わず、main のキャッシュを読むだけ。
   test-timings:
-    needs: plan
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: test-shard
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-slim
-    timeout-minutes: 2
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: go-test-timing-*
+          merge-multiple: true
+          path: timings
+      - uses: actions/cache/save@v6
+        with:
+          path: timings
+          key: go-test-timings-${{ github.run_id }}
+
+  # main の Go の build キャッシュを、lane と slot の組ごとに最新の世代だけ残して消す。どれを消すかは scripts/gocacheprune が決める。
+  # 消さないと、main の push のたびに世代が 1 組ずつ増える。1 組の大きさの目安は、旧キーの保存で race 3 件が 1,057 MiB、
+  # e2e 3 件が 330 MiB（2026-12-03 の cache 一覧）。リポジトリの上限を超えると、最終アクセスの古い順に追い出される（GitHub Docs の
+  # Dependency caching:「deleting the caches in order of last access date, from oldest to most recent.」）。
+  # buildkit や go-test-timings- のキャッシュも追い出しの対象になる。
+  # キャッシュを保存するジョブの後に走らせ、それらのジョブを待たせない。保存するジョブが失敗・skip しても走らせる。
+  # 残すのは組ごとの最新の世代なので、保存できなかった組は前の世代が残る。
+  # actions: write はこのジョブだけに渡す。このジョブは main への push でしか走らないので、PR のコードはこの権限で動かない。
+  # 消し損ねた世代は次の main の実行が消す。そのため片付けの失敗で main を赤くしないよう continue-on-error にする。
+  go-build-cache-prune:
+    needs: [test-shard, browser-e2e-shard, mysql-contract-test, browser-s3-302]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
     permissions:
       actions: write
       contents: read
-    outputs:
-      go_cache_profiles: ${{ steps.admission.outputs.go_cache_profiles }}
     steps:
       - uses: actions/checkout@v7
-      - id: admission
-        name: Retire legacy caches and admit Go cache saves
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Prune old Go build cache generations
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          GO_DEPENDENCY_HASH: ${{ hashFiles('go.mod', 'go.sum') }}
-          GO_TEST_MATRIX: ${{ needs.plan.outputs.test_matrix }}
-          GO_E2E_MATRIX: ${{ needs.plan.outputs.browser_e2e_matrix }}
-          GO_RUN_MYSQL_CONTRACT: ${{ needs.plan.outputs.run_mysql_contract }}
-          GO_RUN_BROWSER_S3_302: ${{ needs.plan.outputs.run_browser_s3_302 }}
-        run: python3 .github/scripts/prune_go_caches.py
+        run: go run ./scripts/gocacheprune
+
   # 必須チェック名 test を保つ集約ジョブ。判定は alls-green（冒頭の役割分担に従う）。
   test:
     needs: [plan, test-shard]
@@ -666,19 +719,6 @@ jobs:
         with:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: ${{ needs.plan.outputs.test_planned_skip == 'true' && 'test-shard' || '' }}
-      - uses: actions/download-artifact@v8
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test-shard.result == 'success'
-        continue-on-error: true
-        with:
-          pattern: go-test-timing-*
-          merge-multiple: true
-          path: timings
-      - uses: actions/cache/save@v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test-shard.result == 'success'
-        continue-on-error: true
-        with:
-          path: timings
-          key: go-test-timings-${{ github.run_id }}
 
   # rokuban が mirakc に期待する API 挙動を実物のコンテナに対して判定する。
   # 各病態ケースは独立したパッケージなので、長い EventIDReset / ingest resume / TestRecordLifecycle なども
