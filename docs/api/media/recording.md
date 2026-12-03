@@ -103,6 +103,8 @@ URL には site ではなく置き場の名前を入れる。規則しだいで 
 
 ##### 原本の TS の URL
 
+原本の放送 TS は、録画中から完了後まで同じ世代付き URL から Range で読める。
+
 録画 API の `media.playbackUrl` は、原本の放送 TS をそのまま返す URL である。録画中は ingest temp、commit 後は原本を同じ URL で読む。どの置き場と世代を選ぶかは [playback.md](playback.md#入力と世代) の規則に従う。API は DB の行だけから URL を組み、ファイルの存在は検査しない。`recording_hls.enabled` の設定にも左右されない。
 
 ```text
@@ -124,7 +126,8 @@ GET と HEAD は Range に対応し、`video/MP2T` を返す。temp は開いた
 <details><summary>根拠</summary>
 
 - 入力と世代の選択: [playback.md](playback.md#入力と世代)、`TestRecordingsHLSPlayback`
-- GET / Range / HEAD / 416 / 固定サイズ: `TestRecordingTSOriginal`、`TestRecordingTSTemp`、`TestRecordingTSEmptyTempRangeReturns416`、`TestRecordingTSTempSizeIsFrozenBeforeTargetRecheck`
+- GET / Range / HEAD: `TestRecordingTSOriginal`、`TestRecordingTSTemp`
+- 空 temp の 416 と開いたサイズ: `TestRecordingTSEmptyTempRangeReturns416`、`TestRecordingTSTempSizeIsFrozenBeforeTargetRecheck`
 - 状態応答と DB 引き直し: `TestRecordingTSRejects`、`TestRecordingTSRevalidatesOpenedTarget`、`TestRecordingTSDatabaseErrorsAreRetryable`
 - streamer のロール・置き場ごとの登録: `TestServerStreamerMountsRecordingTS`、`TestServerStreamerMountsRecordingHLS`
 
