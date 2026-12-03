@@ -25,6 +25,8 @@ done
 
 (
   cd "$src"
+  # The patches carry their own tests; a patch that breaks the library stops here.
+  cargo test --quiet -p mpeg2toh264
   ./tools/build-wasm.sh
   npm ci --no-audit --no-fund
   npm run build --workspace @mpeg2toh264/player

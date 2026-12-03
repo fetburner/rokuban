@@ -1,0 +1,240 @@
+diff --git a/crates/mpeg2toh264/src/container/adts.rs b/crates/mpeg2toh264/src/container/adts.rs
+index d292f97..47ab7ae 100644
+--- a/crates/mpeg2toh264/src/container/adts.rs
++++ b/crates/mpeg2toh264/src/container/adts.rs
+@@ -531,6 +531,13 @@ impl AdtsStream {
+         self.is_dual_mono
+     }
+ 
++    /// Let go of a frame read part way, because the bytes that would have
++    /// finished it were lost, and find where the next one starts afresh.
++    pub fn discard_partial(&mut self) {
++        self.pending.clear();
++        self.synced = false;
++    }
++
+     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<AacFrame>> {
+         self.pending.extend_from_slice(chunk);
+         let mut output = Vec::new();
+diff --git a/crates/mpeg2toh264/src/container/mpegts.rs b/crates/mpeg2toh264/src/container/mpegts.rs
+index 6162f5f..6481f6d 100644
+--- a/crates/mpeg2toh264/src/container/mpegts.rs
++++ b/crates/mpeg2toh264/src/container/mpegts.rs
+@@ -226,6 +226,10 @@ pub struct ElementaryPacket {
+     /// Video and audio rarely start at the same timestamp in a broadcast
+     /// stream, so this is what puts the two tracks on a common timeline.
+     pub pts: Option<u64>,
++    /// Whether packets of this stream were lost since the one before it was
++    /// read: the continuity counter skipped, or the transport marked a packet
++    /// as errored. Whatever the reader had part way through ends there.
++    pub after_loss: bool,
+ }
+ 
+ struct TsPayload<'a> {
+@@ -715,6 +719,8 @@ fn is_pes_start(packet: &[u8], kind: ElementaryKind) -> bool {
+ struct PesState {
+     continuity_counter: Option<u8>,
+     parts: Vec<u8>,
++    /// Packets were lost since the last packet this put out.
++    lost: bool,
+ }
+ 
+ impl PesState {
+@@ -741,6 +747,7 @@ impl PesState {
+             pid,
+             data,
+             pts,
++            after_loss: std::mem::take(&mut self.lost),
+         });
+     }
+ 
+@@ -941,7 +948,7 @@ impl MpegTsAvDemuxer {
+                 self.scrambled += 1;
+                 continue;
+             }
+-            self.note_continuity(&packet);
++            let lost = self.note_continuity(&packet);
+             if self.program.wants(packet.pid) {
+                 let prev_video_pid = self.program.video_pid;
+                 let prev_audio_pid = self.program.audio_pid;
+@@ -994,6 +1001,7 @@ impl MpegTsAvDemuxer {
+             } else {
+                 continue;
+             };
++            state.lost |= lost;
+             if packet.payload_unit_start {
+                 match kind {
+                     ElementaryKind::Video => {
+@@ -1035,10 +1043,12 @@ impl MpegTsAvDemuxer {
+     pub fn dropped(&self) -> u64 {
+         self.dropped
+     }
+-    fn note_continuity(&mut self, packet: &TsPayload<'_>) {
++    /// Note the packet's continuity counter, and say whether packets of its PID
++    /// were lost just before it. A packet sent twice is not a loss.
++    fn note_continuity(&mut self, packet: &TsPayload<'_>) -> bool {
+         if packet.discontinuity {
+             self.continuity.remove(&packet.pid);
+-            return;
++            return false;
+         }
+         if let Some(previous) = self
+             .continuity
+@@ -1047,8 +1057,10 @@ impl MpegTsAvDemuxer {
+             let expected = (previous + 1) & 0x0f;
+             if packet.continuity_counter != expected {
+                 self.dropped += (packet.continuity_counter as u16 + 16 - expected as u16) as u64;
++                return packet.continuity_counter != previous;
+             }
+         }
++        false
+     }
+     pub fn errors(&self) -> u64 {
+         self.errors
+diff --git a/crates/mpeg2toh264/src/session.rs b/crates/mpeg2toh264/src/session.rs
+index dcea208..b23b7f2 100644
+--- a/crates/mpeg2toh264/src/session.rs
++++ b/crates/mpeg2toh264/src/session.rs
+@@ -694,6 +694,13 @@ impl Session {
+                         self.audio_realigning = true;
+                     }
+                     self.audio_pid = Some(packet.pid);
++                    // Packets lost before this one took the rest of whatever
++                    // frame was being read. Joined to these bytes it would be
++                    // one access unit belonging to neither, as above, so it is
++                    // let go and the hole is filled like any other.
++                    if packet.after_loss {
++                        self.adts.discard_partial();
++                    }
+                     let mut frames = self.adts.push(&packet.data)?;
+                     // The newest, not the first ever: it is what a fragment
+                     // with no frames of its own is described by, and what the
+diff --git a/crates/mpeg2toh264/tests/streaming.rs b/crates/mpeg2toh264/tests/streaming.rs
+index 6544d5e..2686d64 100644
+--- a/crates/mpeg2toh264/tests/streaming.rs
++++ b/crates/mpeg2toh264/tests/streaming.rs
+@@ -1909,6 +1909,124 @@ fn conceals_a_missing_aac_frame_instead_of_stalling_video() {
+     assert_eq!(media.len(), 4, "every video GOP is emitted");
+ }
+ 
++/// Packets lost from the middle of an audio PES take the whole PES with them,
++/// and with it the rest of the frame the PES before it had started. What came
++/// of that frame is not joined to the bytes after the hole: the result belongs
++/// to neither frame, and a browser's audio decoder refuses it rather than
++/// concealing it -- which ends playback. A stereo service is not one the
++/// element walker judges, so nothing later catches it either.
++#[test]
++fn a_frame_cut_off_by_lost_packets_is_not_joined_to_what_follows() {
++    const AAC: u64 = 1024 * 90_000 / 48_000;
++    const FRAMES: usize = 120;
++    // Every frame says which it is in its payload, so a joined one shows.
++    let frames: Vec<Vec<u8>> = (0..FRAMES)
++        .map(|index| {
++            let mut payload = vec![index as u8; 40];
++            payload[0] = 0x20; // a channel pair element
++            adts_frame_with_payload(3, 2, &payload)
++        })
++        .collect();
++    let elementary: Vec<u8> = frames.concat();
++    // PES packets that end part way through a frame, as a broadcast's do.
++    const PES: usize = 200;
++    let frame_len = frames[0].len();
++    let video = repeat_fixture("ibbp.m2v", 4);
++    let mut units = vec![PesUnit {
++        pid: VIDEO_PID,
++        stream_id: 0xe0,
++        payload: &video,
++        pts: Some(900_000),
++    }];
++    for start in (0..elementary.len()).step_by(PES) {
++        // The timestamp is the first frame to start in the packet's.
++        let first = start.div_ceil(frame_len) as u64;
++        units.push(PesUnit {
++            pid: AUDIO_PID,
++            stream_id: 0xc0,
++            payload: &elementary[start..(start + PES).min(elementary.len())],
++            pts: Some(900_000 + first * AAC),
++        });
++    }
++    let stream = mux_transport_stream(
++        &[
++            (VIDEO_PID, STREAM_TYPE_MPEG2_VIDEO),
++            (AUDIO_PID, STREAM_TYPE_AAC_ADTS),
++        ],
++        &units,
++        &mut HashMap::new(),
++    );
++    // The second packet of the eleventh audio PES goes missing.
++    let mut seen = 0;
++    let lost = stream
++        .chunks(188)
++        .position(|packet| {
++            let pid = (u16::from(packet[1] & 0x1f) << 8) | u16::from(packet[2]);
++            if pid != AUDIO_PID {
++                return false;
++            }
++            seen += usize::from(packet[1] & 0x40 != 0);
++            seen == 11 && packet[1] & 0x40 == 0
++        })
++        .expect("the PES spans two packets");
++
++    let fragments = run_session(&with_packets_dropped(&stream, lost, 1), 64 * 1024);
++
++    let genuine: Vec<&[u8]> = frames.iter().map(|frame| &frame[7..]).collect();
++    let config = AdtsStream::new().push(&frames[0]).expect("a frame")[0]
++        .config
++        .clone();
++    let silence = mpeg2toh264::container::adts::silent_frame(&config).expect("stereo");
++    let units = audio_access_units(&fragments);
++    assert!(
++        units.len() > FRAMES / 2,
++        "the sound went on: {}",
++        units.len()
++    );
++    for (index, unit) in units.iter().enumerate() {
++        assert!(
++            genuine.contains(&unit.as_slice()) || *unit == silence.data,
++            "access unit {index} is not a frame of the stream: {unit:02x?}"
++        );
++    }
++}
++
++/// The audio access units of the media segments, in order, as they are handed
++/// to the browser.
++fn audio_access_units(fragments: &[Fragment]) -> Vec<Vec<u8>> {
++    let mut out = Vec::new();
++    for fragment in fragments {
++        let Fragment::Media { data, .. } = fragment else {
++            continue;
++        };
++        let moof = find_box(data, b"moof").expect("a segment opens with its moof");
++        let mut at = 0;
++        while at + 8 <= moof.len() {
++            let size = u32::from_be_bytes(moof[at..at + 4].try_into().unwrap()) as usize;
++            if &moof[at + 4..at + 8] == b"traf" {
++                let traf = &moof[at + 8..at + size];
++                let tfhd = find_box(traf, b"tfhd").expect("a traf names its track");
++                if u32::from_be_bytes(tfhd[4..8].try_into().unwrap()) == 2 {
++                    let trun = find_box(traf, b"trun").expect("and lists its samples");
++                    let count = u32::from_be_bytes(trun[4..8].try_into().unwrap()) as usize;
++                    // Offsets count from the start of the moof, which the
++                    // segment opens with.
++                    let mut offset = u32::from_be_bytes(trun[8..12].try_into().unwrap()) as usize;
++                    for entry in 0..count {
++                        let at = 12 + entry * 8 + 4;
++                        let size =
++                            u32::from_be_bytes(trun[at..at + 4].try_into().unwrap()) as usize;
++                        out.push(data[offset..offset + size].to_vec());
++                        offset += size;
++                    }
++                }
++            }
++            at += size;
++        }
++    }
++    out
++}
++
+ /// The audio of a recording can run out before its video does, and a `trun`
+ /// describing no samples is not something to hand a parser: the track with
+ /// nothing in a fragment takes no `traf` in it.

@@ -102,8 +102,8 @@ class E {
     if (!t) throw new Error("this browser has no Media Source Extensions");
     this.#t = t, this.mediaSource = new t(), this.managed = t === h, this.managed && (this.mediaSource.addEventListener(
       "startstreaming",
-      this.#H
-    ), this.mediaSource.addEventListener("endstreaming", this.#B)), this.#s = new Promise((i) => {
+      this.#B
+    ), this.mediaSource.addEventListener("endstreaming", this.#H)), this.#s = new Promise((i) => {
       this.mediaSource.addEventListener(
         "sourceopen",
         () => {
@@ -167,10 +167,10 @@ class E {
   close() {
     this.#d || (this.#d = !0, this.managed && (this.mediaSource.removeEventListener(
       "startstreaming",
-      this.#H
+      this.#B
     ), this.mediaSource.removeEventListener(
       "endstreaming",
-      this.#B
+      this.#H
     )), this.#e?.removeEventListener("updateend", this.#_), this.#e?.removeEventListener("error", this.#O), this.#e = null, this.#o = [], this.#g = 0, this.#c = [], this.#T.abandon(), this.#U(!0));
   }
   /** Tell the sink where playback has got to, so it can evict what is behind. */
@@ -227,7 +227,7 @@ class E {
    * The managed source asking for data again, which is the only thing that
    * reopens the door `endstreaming` closed.
    */
-  #H = () => {
+  #B = () => {
     this.#v = !0, this.#m(), this.#M();
   };
   /**
@@ -238,7 +238,7 @@ class E {
    * is taken until it asks. This is the whole point of the managed source: it
    * knows what the radio and the battery are doing and the page does not.
    */
-  #B = () => {
+  #H = () => {
     this.#v = !1, this.#m(), this.#M();
   };
   #O = () => {
@@ -556,7 +556,7 @@ class _ extends EventTarget {
     this.stop();
     const t = this.#e;
     this.#E = null, this.#_(), this.#T(), this.#S = a(), this.#c = this.#S;
-    const i = this.#H(), s = new Promise((r, f) => {
+    const i = this.#B(), s = new Promise((r, f) => {
       this.#v = { resolve: r, reject: f };
     });
     return this.#y("loading"), i.postMessage({
@@ -599,20 +599,20 @@ class _ extends EventTarget {
   removeEventListener(e, t, i) {
     super.removeEventListener(e, t, i);
   }
-  #H() {
+  #B() {
     if (!this.#s) {
       const e = new Worker(new URL(
         /* @vite-ignore */
-        "" + new URL("assets/worker-GCIAyz6X.js", import.meta.url).href,
+        "" + new URL("assets/worker-BsMr1wxJ.js", import.meta.url).href,
         import.meta.url
       ), {
         type: "module"
       });
-      e.onmessage = this.#B, e.onerror = (t) => this.#R(new Error(t.message || "the worker failed")), this.#s = e;
+      e.onmessage = this.#H, e.onerror = (t) => this.#R(new Error(t.message || "the worker failed")), this.#s = e;
     }
     return this.#s;
   }
-  #B = (e) => {
+  #H = (e) => {
     const t = e.data;
     if (t.id === this.#e)
       switch (t.type) {
