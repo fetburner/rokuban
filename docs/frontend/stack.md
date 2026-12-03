@@ -55,11 +55,19 @@
 
 orval で型付きフックまで生成物にできる。例えば録画一覧の取得フックである。CI に組み込み、契約の破壊的変更は生成物の差分として検知する（参照: [api.md](../api.md) の REST API）。
 
-本番コードが使う Zod 検証スキーマは、OpenAPI の `operationId` ごとに生成先を分ける。生成時に使う query / body だけを出力し、未使用の response schema を初期化しない。制約は `openapi.yaml` から生成し、手書きで複製しない。全操作の `src/api/zod.ts` は E2E の fixture 契約検査用に残す。
-
 <details><summary>根拠</summary>
 
 - 生成されるフックの例: `useListRecordings()`
+
+</details>
+
+本番コードが使う Zod 検証スキーマは、OpenAPI の `operationId` ごとに生成先を分ける。全操作をまとめた生成物を import すると、使わない response schema の初期化まで初期 JS に入るためである。生成するのは本番コードが使う query / body だけにする。制約は `openapi.yaml` から生成し、手書きで複製しない。全操作の `src/api/zod.ts` は E2E の fixture 契約検査用に残す。
+
+<details><summary>根拠</summary>
+
+- 操作ごとの生成設定: `web/orval.config.ts` の `operationZod`
+- 完全版を本番コードから import しない検査: `web/tests/zod-runtime-import-boundary.test.ts`
+- 静的 entry 内の Zod 生成物の renderedLength: 分割前 108,308 B、分割後 6,042 B（orval 8.49.0。ルートを遅延 import にしたビルドのモジュールメタデータ）
 
 </details>
 
