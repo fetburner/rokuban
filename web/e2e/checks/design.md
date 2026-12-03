@@ -99,6 +99,29 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs font-scale
 ```
 
+### 和文フォントの配信（`font-delivery.mjs`）
+
+任意の字種が欠けないことと、フォントの表示方式が swap のまま定義されていることを、実ブラウザで確かめる。
+
+- 任意字種の欠字: 拡張漢字・丸数字・全角英数・半角カナ・記号を /search のフォントスタックで描き、私用文字 U+10FFFD を描いた画素（tofu）と一致しないことを見る。同時に、その字を含む Noto の面があり、読み込めることも見る。面が無いときと、面の取得に失敗したときは、別の NG にする。`Ⅻ` のようにアプリが配らない字は判定せず、ログに出すだけ。
+- `font-display`: Geist と Noto の全 `@font-face` の display が `swap` と定義されていることを見る（`document.fonts` の `FontFace.display`）。この判定が見ているのは定義であり、フォントの取得に失敗したときに本文が実際に描けるかは見ていない。
+- 2 書体と tabular-nums は `design-appearance.mjs` の判定に任せる。CLS の数値は判定しない。
+
+`swap` を `block` にする変異（全面・Geist のみ）と、Noto を `optional` にする変異のどれでも、`font-display` の判定が落ちることを確認した。
+
+欠字の判定が落ちることは、次の変異で確かめた。
+
+- `※` を含む面の `@font-face` を消す → `※` と、同じ面が含む `１` が「面が定義されていない」で NG
+- `𠮷` を含む woff2 を消す → 例外で止まらず、「面を読み込めない」で NG
+- 判定する字に私用文字 U+E000 を足す → tofu として NG
+
+tofu の判定そのもの（U+10FFFD との画素比較）が欠字を捕まえることは、macOS でしか確かめていない（Linux は未検証）。
+
+```sh
+pnpm build && pnpm preview --port 4173 --strictPort &
+E2E_URL=http://localhost:4173 node e2e/run.mjs font-delivery
+```
+
 ### 個人化の持続（`personalization.mjs`）
 
 個人設定の置き場所（[docs/frontend/design.md](../../../docs/frontend/design.md) §個人化）が実ブラウザで機能していることを見る。**jsdom では原理的に測れないものだけ**を対象にする --- Vitest の「再マウント」はリロードではないので、`localStorage` が本当にページの読み込みをまたいで有効かは測れない。

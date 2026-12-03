@@ -108,6 +108,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | デザイン（`design-*.mjs`） | [checks/design.md](checks/design.md) |
 | README のスクリーンショット（`readme-screenshots.mjs`） | [checks/design.md](checks/design.md) |
 | フォントスケール（`font-scale.mjs`） | [checks/design.md](checks/design.md) |
+| 和文フォントの任意字種の欠字・`font-display`（`font-delivery.mjs`） | [checks/design.md](checks/design.md) |
 | SSE 抜きでの定期再取得・接続断バナー（`sse-refresh.mjs`） | [checks/reservations-search.md](checks/reservations-search.md) |
 | 置き場別ブレーカーの再開（`circuit-breaker-store.mjs`） | [checks/circuit-breakers.md](checks/circuit-breakers.md) |
 | 番組リストの操作列（`reserve-visibility.mjs`） | [checks/reservations-search.md](checks/reservations-search.md) |
