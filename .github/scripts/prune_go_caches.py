@@ -16,14 +16,20 @@ from typing import Any
 CACHE_PREFIX = "rokuban-go-cache-"
 MAIN_REF = "refs/heads/main"
 LEGACY_PREFIXES = ("go-race-build-", "go-e2e-build-")
-# Repository cache storage is 10 GB. Keep a margin for caches saved by unrelated
-# workflows while reserving a measured upper estimate for one Go-cache generation.
-# The Actions API is a snapshot, not a lock: unrelated workflows may change usage
-# after this decision, so save failures remain optional and cache-only.
-CACHE_QUOTA_BYTES = 10_000_000_000
+# Use the documented 10 GiB Actions cache budget as this workflow's admission
+# budget, with room for unrelated workflows. This is a snapshot, not a lock.
+ADMISSION_BUDGET_BYTES = 10 * 1024**3
 SAFETY_MARGIN_BYTES = 256 * 1024**2
-EXPECTED_GENERATION_BYTES = 7 * 1024**3 // 4
 NAMESPACE_SIZE_LIMIT_BYTES = 2 * 1024**3
+MODULE_GENERATION_RESERVE_BYTES = 256 * 1024**2
+COLD_GENERATION_RESERVE_BYTES = 2 * 1024**3
+BUILD_GENERATION_MARGIN_PERCENT = 10
+PROFILE_RESERVES = {
+    "race": 384 * 1024**2,
+    "e2e": 128 * 1024**2,
+    "mysql": 64 * 1024**2,
+    "browser": 70 * 1024**2,
+}
 RETENTION_LIMITS = {
     "race": 8,
     "e2e": 8,
@@ -56,8 +62,12 @@ def is_managed_main_cache(cache: dict[str, Any]) -> bool:
     return str(cache.get("key", "")).startswith(CACHE_PREFIX) and cache.get("ref") == MAIN_REF
 
 
-def stale_cache_ids(caches: list[dict[str, Any]]) -> list[int]:
-    """Return old main-branch IDs beyond the per-lane or namespace size limits."""
+def stale_cache_ids(
+    caches: list[dict[str, Any]],
+    size_limit_bytes: int = NAMESPACE_SIZE_LIMIT_BYTES,
+    dependency_hash: str = "",
+) -> list[int]:
+    """Keep current dependencies and the latest run per stable cache profile."""
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for cache in caches:
         key = str(cache.get("key", ""))
@@ -68,22 +78,139 @@ def stale_cache_ids(caches: list[dict[str, Any]]) -> list[int]:
     stale: set[int] = set()
     retained: list[dict[str, Any]] = []
     for group, entries in groups.items():
+        if dependency_hash:
+            obsolete = [
+                cache
+                for cache in entries
+                if f"-{dependency_hash}" not in str(cache.get("key", ""))
+            ]
+            stale.update(int(cache["id"]) for cache in obsolete)
+            entries = [cache for cache in entries if cache not in obsolete]
+
+        # A build key's final component is github.run_number. Restore prefixes
+        # never cross its dependency/toolchain/profile identity, so older run
+        # numbers for this same identity cannot help a later job.
+        if not group.startswith("module-"):
+            newest_by_profile: dict[str, dict[str, Any]] = {}
+            for cache in entries:
+                key = str(cache.get("key", ""))
+                profile = key.rsplit("-", maxsplit=1)[0]
+                current = newest_by_profile.get(profile)
+                if current is None or _rank(cache) > _rank(current):
+                    if current is not None:
+                        stale.add(int(current["id"]))
+                    newest_by_profile[profile] = cache
+                else:
+                    stale.add(int(cache["id"]))
+            entries = list(newest_by_profile.values())
+
         entries.sort(key=_rank, reverse=True)
         keep = RETENTION_LIMITS.get(group, 2)
         retained.extend(entries[:keep])
         stale.update(int(cache["id"]) for cache in entries[keep:])
 
-    # Run-number ranking remains effective when earlier runs finish saving later.
-    # A byte limit bounds archives even if keys change across dependencies/toolchains.
-    retained.sort(key=_rank, reverse=True)
+    # Protect exact dependency caches; they are portable and avoid redownloading
+    # modules. Build archives are then retained newest-first across profiles.
+    retained.sort(
+        key=lambda cache: (
+            str(cache.get("key", "")).startswith(f"{CACHE_PREFIX}module-"),
+            _rank(cache),
+        ),
+        reverse=True,
+    )
     kept_bytes = 0
     for cache in retained:
         size = int(cache.get("size_in_bytes", 0))
-        if kept_bytes + size <= NAMESPACE_SIZE_LIMIT_BYTES:
+        if kept_bytes + size <= size_limit_bytes:
             kept_bytes += size
         else:
             stale.add(int(cache["id"]))
     return sorted(stale)
+
+
+def _profile_build_size(
+    caches: list[dict[str, Any]], dependency_hash: str, group: str, slot: str
+) -> int:
+    candidates: list[dict[str, Any]] = []
+    for cache in caches:
+        if not is_managed_main_cache(cache) or cache_group(str(cache.get("key", ""))) != group:
+            continue
+        key = str(cache.get("key", ""))
+        suffix = key.rsplit("-", maxsplit=1)[-1]
+        if not suffix.isdecimal() or f"-{dependency_hash}-" not in key:
+            continue
+        prefix, _, after_dependency = key.rpartition(f"-{dependency_hash}-")
+        if group == "race":
+            slot_matches = prefix.endswith(f"-{slot}")
+        elif group == "e2e":
+            slot_matches = after_dependency.rsplit("-", maxsplit=1)[0] == slot
+        else:
+            slot_matches = slot == "all"
+        if slot_matches:
+            candidates.append(cache)
+    if not candidates:
+        return 0
+    return int(max(candidates, key=_rank).get("size_in_bytes", 0))
+
+
+def _module_slot_present(
+    caches: list[dict[str, Any]], dependency_hash: str, group: str, slot: str
+) -> bool:
+    for cache in caches:
+        if not is_managed_main_cache(cache) or cache_group(str(cache.get("key", ""))) != f"module-{group}":
+            continue
+        key = str(cache.get("key", ""))
+        if not key.endswith(f"-{dependency_hash}"):
+            continue
+        if group in ("race", "e2e"):
+            if key[: -len(f"-{dependency_hash}")].endswith(f"-{slot}"):
+                return True
+        elif slot == "all":
+            return True
+    return False
+
+
+def expected_generation_bytes(
+    caches: list[dict[str, Any]],
+    dependency_hash: str,
+    required_profiles: dict[str, set[str]] | None = None,
+) -> int:
+    """Estimate every planned writer, filling missing slots with cold-size reserves."""
+    if required_profiles is None:
+        return COLD_GENERATION_RESERVE_BYTES
+
+    build_bytes = 0
+    module_miss = False
+    for group, slots in required_profiles.items():
+        for slot in slots:
+            build_bytes += _profile_build_size(caches, dependency_hash, group, slot) or PROFILE_RESERVES[group]
+            module_miss |= not _module_slot_present(caches, dependency_hash, group, slot)
+    if not build_bytes:
+        return 0
+    expected = build_bytes * (100 + BUILD_GENERATION_MARGIN_PERCENT) // 100
+    if module_miss:
+        expected += MODULE_GENERATION_RESERVE_BYTES
+    return expected
+
+
+def required_profiles_from_env() -> dict[str, set[str]] | None:
+    """Read main-run matrix outputs so missing writer profiles get cold reserves."""
+    try:
+        test_matrix = json.loads(os.environ["GO_TEST_MATRIX"])
+        e2e_matrix = json.loads(os.environ["GO_E2E_MATRIX"])
+        profiles = {
+            "race": {str(item["id"]) for item in test_matrix["include"]},
+            "e2e": {
+                str(item["shard"])
+                for item in e2e_matrix["include"]
+                if item.get("needs_go") is True
+            },
+            "mysql": {"all"} if os.environ.get("GO_RUN_MYSQL_CONTRACT") == "true" else set(),
+            "browser": {"all"} if os.environ.get("GO_RUN_BROWSER_S3_302") == "true" else set(),
+        }
+        return profiles
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _api_json(url: str, token: str) -> tuple[dict[str, Any], dict[str, str]]:
@@ -145,8 +272,12 @@ def _write_output(allowed: bool) -> None:
 
 
 def _preflight(
-    api_root: str, repository: str, token: str
-) -> tuple[bool, int, int, int]:
+    api_root: str,
+    repository: str,
+    token: str,
+    dependency_hash: str = "",
+    required_profiles: dict[str, set[str]] | None = None,
+) -> tuple[bool, int, int, int, int]:
     caches = list_caches(api_root, repository, token)
     legacy = [
         cache
@@ -160,8 +291,9 @@ def _preflight(
     # Re-read after legacy retirement; this also accounts for other active cache
     # writers before admitting any new immutable generation.
     caches = list_caches(api_root, repository, token)
+    expected = expected_generation_bytes(caches, dependency_hash, required_profiles)
     managed = [cache for cache in caches if is_managed_main_cache(cache)]
-    stale = stale_cache_ids(caches)
+    stale = stale_cache_ids(caches, dependency_hash=dependency_hash)
     for cache_id in stale:
         delete_cache(api_root, repository, token, cache_id)
     if stale:
@@ -176,28 +308,29 @@ def _preflight(
         if not is_managed_main_cache(cache) and int(cache.get("id", 0)) not in set(stale)
     )
     managed_size = sum(int(cache.get("size_in_bytes", 0)) for cache in managed)
-    available_for_namespace = min(
-        NAMESPACE_SIZE_LIMIT_BYTES,
-        CACHE_QUOTA_BYTES - SAFETY_MARGIN_BYTES - other_size,
-    )
+    available_for_namespace = ADMISSION_BUDGET_BYTES - SAFETY_MARGIN_BYTES - other_size
     allowed = (
-        available_for_namespace >= EXPECTED_GENERATION_BYTES
-        and managed_size + EXPECTED_GENERATION_BYTES <= available_for_namespace
+        available_for_namespace >= expected
+        and managed_size + expected <= available_for_namespace
     )
-    return allowed, len(legacy), len(stale), other_size
+    return allowed, len(legacy), len(stale), other_size, expected
 
 
 def main() -> int:
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN", "")
     api_root = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    dependency_hash = os.environ.get("GO_DEPENDENCY_HASH", "")
+    required_profiles = required_profiles_from_env()
     if not repository or not token:
         print("Go cache admission denied: GITHUB_REPOSITORY and GH_TOKEN are required", file=sys.stderr)
         _write_output(False)
         return 0
 
     try:
-        allowed, retired, pruned, other_size = _preflight(api_root, repository, token)
+        allowed, retired, pruned, other_size, expected = _preflight(
+            api_root, repository, token, dependency_hash, required_profiles
+        )
     except Exception as error:  # Cache maintenance is optional; tests must still run.
         print(f"Go cache admission denied after cleanup error: {error}", file=sys.stderr)
         _write_output(False)
@@ -207,7 +340,7 @@ def main() -> int:
     status = "admitted" if allowed else "denied to preserve cache quota headroom"
     print(
         f"Go cache saves {status}; retired {retired} legacy entries, pruned {pruned} old entries, "
-        f"other refs/namespaces use {other_size} bytes"
+        f"other refs/namespaces use {other_size} bytes, reserving {expected} bytes for this generation"
     )
     return 0
 

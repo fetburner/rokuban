@@ -5,9 +5,9 @@ from unittest import mock
 from urllib.error import HTTPError
 
 from prune_go_caches import (
-    EXPECTED_GENERATION_BYTES,
     _preflight,
     delete_cache,
+    expected_generation_bytes,
     list_caches,
     stale_cache_ids,
 )
@@ -84,13 +84,13 @@ class PruneGoCachesTest(unittest.TestCase):
         caches = [
             cache(
                 cache_id,
-                f"rokuban-go-cache-race-linux-X64-go1.26.0-shard-{cache_id}-dep-{cache_id}-{generation}",
+                f"rokuban-go-cache-race-linux-X64-go1.26.0-shard-0-dep-abc-{generation}",
                 f"2026-01-{10 - cache_id:02d}T00:00:00Z",
             )
             for cache_id, generation in enumerate(range(1, 10), start=1)
         ]
-        # The oldest source generation was saved last; run generation, not created_at, wins.
-        self.assertEqual(stale_cache_ids(caches), [1])
+        # The oldest source generation was saved last; numeric run generation wins.
+        self.assertEqual(stale_cache_ids(caches), list(range(1, 9)))
 
     def test_e2e_restore_prefix_matches_same_and_different_shards(self):
         _, jobs = workflow_jobs()
@@ -100,7 +100,7 @@ class PruneGoCachesTest(unittest.TestCase):
         prefixes = restore_prefixes(restore)
         self.assertIsNotNone(key)
         self.assertEqual(len(prefixes), 2)
-        current_generation_prefix = key.removesuffix("-${{ github.run_number }}")
+        current_generation_prefix = key.removesuffix("-${{ github.run_number }}") + "-"
         self.assertEqual(prefixes[0], current_generation_prefix)
         other_shard_key = key.replace("${{ matrix.shard }}", "another-shard")
         self.assertNotEqual(other_shard_key, key)
@@ -216,7 +216,7 @@ class PruneGoCachesTest(unittest.TestCase):
             mock.patch("prune_go_caches.list_caches", side_effect=[initial, after_retirement]),
             mock.patch("prune_go_caches.delete_cache") as delete,
         ):
-            allowed, retired, pruned, other_size = _preflight(
+            allowed, retired, pruned, other_size, _ = _preflight(
                 "https://api.github.com", "fetburner/rokuban", "token"
             )
         self.assertEqual([call.args[-1] for call in delete.call_args_list], [1, 2])
@@ -227,13 +227,13 @@ class PruneGoCachesTest(unittest.TestCase):
     def test_preflight_denies_saves_without_headroom_and_preserves_current_cache(self):
         caches = [
             cache(1, "rokuban-go-cache-race-linux-X64-go1.26.0-shard-0-dep-abc-20", "2026-01-03T00:00:00Z", size=100),
-            cache(2, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=8 * 1024**3),
+            cache(2, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=98 * 1024**3 // 10),
         ]
         with (
             mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]),
             mock.patch("prune_go_caches.delete_cache") as delete,
         ):
-            allowed, retired, pruned, _ = _preflight(
+            allowed, retired, pruned, _, _ = _preflight(
                 "https://api.github.com", "fetburner/rokuban", "token"
             )
         self.assertFalse(allowed)
@@ -246,16 +246,103 @@ class PruneGoCachesTest(unittest.TestCase):
             cache(2, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=6 * 1024**3),
         ]
         with mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]):
-            allowed, _, pruned, _ = _preflight("https://api.github.com", "fetburner/rokuban", "token")
+            allowed, _, pruned, _, _ = _preflight("https://api.github.com", "fetburner/rokuban", "token")
         self.assertTrue(allowed)
         self.assertEqual(pruned, 0)
+
+    def test_preflight_refreshes_after_compacting_a_realistic_two_generation_namespace(self):
+        dependency_hash = "a" * 40
+        build_profiles = (
+            ("race-linux-X64-linux-amd64-go1.26.0-shard-0", 800 * 1024**2),
+            ("e2e-linux-X64-linux-amd64-go1.26.0-shard-1", 300 * 1024**2),
+            ("mysql-linux-X64-linux-amd64-go1.26.0-race", 50 * 1024**2),
+            ("browser-linux-X64-linux-amd64-go1.26.0-s3fixture", 78 * 1024**2),
+        )
+        caches = []
+        next_id = 1
+        for generation in (20, 21):
+            for profile, size in build_profiles:
+                caches.append(
+                    cache(
+                        next_id,
+                        f"rokuban-go-cache-{profile}-{dependency_hash}-{generation}",
+                        f"2026-01-{generation:02d}T00:00:00Z",
+                        size=size,
+                    )
+                )
+                next_id += 1
+        for module_lane in ("race-shard-0", "e2e-shard-1", "mysql", "browser"):
+            caches.append(
+                cache(
+                    next_id,
+                    f"rokuban-go-cache-module-{module_lane}-{dependency_hash}",
+                    "2026-01-01T00:00:00Z",
+                    size=75 * 1024**2,
+                )
+            )
+            next_id += 1
+        caches.append(
+            cache(99, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=69 * 1024**3 // 10)
+        )
+
+        required_profiles = {
+            "race": {"0"},
+            "e2e": {"1"},
+            "mysql": {"all"},
+            "browser": {"all"},
+        }
+        with (
+            mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]),
+            mock.patch("prune_go_caches.delete_cache") as delete,
+        ):
+            allowed, _, pruned, other_size, expected = _preflight(
+                "https://api.github.com",
+                "fetburner/rokuban",
+                "token",
+                dependency_hash,
+                required_profiles,
+            )
+
+        old_generation_ids = list(range(1, 5))
+        self.assertTrue(allowed)
+        self.assertGreaterEqual(pruned, len(old_generation_ids))
+        self.assertLess(expected, 1.5 * 1024**3)
+        self.assertEqual(other_size, 69 * 1024**3 // 10)
+        deleted_ids = [call.args[-1] for call in delete.call_args_list]
+        self.assertTrue(set(old_generation_ids).issubset(deleted_ids))
+        self.assertTrue(set(range(5, 9)).isdisjoint(deleted_ids))
+
+    def test_partial_existing_profile_set_reserves_missing_main_writers(self):
+        dependency_hash = "b" * 40
+        caches = [
+            cache(
+                1,
+                f"rokuban-go-cache-mysql-linux-X64-linux-amd64-go1.26.0-race-{dependency_hash}-20",
+                "2026-01-01T00:00:00Z",
+                size=60 * 1024**2,
+            ),
+            cache(
+                2,
+                f"rokuban-go-cache-module-mysql-{dependency_hash}",
+                "2026-01-01T00:00:00Z",
+                size=25 * 1024**2,
+            ),
+        ]
+        required_profiles = {
+            "race": {"0", "1", "2"},
+            "e2e": {"1", "4", "5"},
+            "mysql": {"all"},
+            "browser": {"all"},
+        }
+        estimate = expected_generation_bytes(caches, dependency_hash, required_profiles)
+        self.assertGreater(estimate, 1800 * 1024**2)
 
     def test_first_generation_is_admitted_after_legacy_capacity_is_freed(self):
         caches = [cache(1, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=6 * 1024**3)]
         with mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]):
-            allowed, _, _, _ = _preflight("https://api.github.com", "fetburner/rokuban", "token")
+            allowed, _, _, _, expected = _preflight("https://api.github.com", "fetburner/rokuban", "token")
         self.assertTrue(allowed)
-        self.assertEqual(EXPECTED_GENERATION_BYTES, 7 * 1024**3 // 4)
+        self.assertEqual(expected, 2 * 1024**3)
 
     def test_list_caches_paginates_all_refs(self):
         first_page = {"actions_caches": [{"id": item} for item in range(100)]}

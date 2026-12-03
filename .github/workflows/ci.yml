@@ -237,7 +237,7 @@ jobs:
   browser-e2e-shard:
     name: browser-e2e-shard (${{ matrix.shard }}/${{ matrix.count }})
     needs: [plan, test-timings]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.browser_e2e_planned_skip != 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.browser_e2e_planned_skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -329,7 +329,7 @@ jobs:
   # 実 Safari の測定は macOS のローカルで行い、CI には載せない。
   browser-s3-302:
     needs: [plan, test-timings]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.run_browser_s3_302 == 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_browser_s3_302 == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -437,7 +437,7 @@ jobs:
   test-shard:
     name: test (${{ matrix.description }})
     needs: [plan, test-timings]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.test_planned_skip != 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.test_planned_skip != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -561,7 +561,7 @@ jobs:
   mysql-contract-test:
     name: mysql contract test (${{ matrix.mysql }})
     needs: [plan, test-timings]
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.run_mysql_contract == 'true' }}
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_mysql_contract == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -649,6 +649,11 @@ jobs:
         name: Retire legacy caches and admit Go cache saves
         env:
           GH_TOKEN: ${{ github.token }}
+          GO_DEPENDENCY_HASH: ${{ hashFiles('go.mod', 'go.sum') }}
+          GO_TEST_MATRIX: ${{ needs.plan.outputs.test_matrix }}
+          GO_E2E_MATRIX: ${{ needs.plan.outputs.browser_e2e_matrix }}
+          GO_RUN_MYSQL_CONTRACT: ${{ needs.plan.outputs.run_mysql_contract }}
+          GO_RUN_BROWSER_S3_302: ${{ needs.plan.outputs.run_browser_s3_302 }}
         run: python3 .github/scripts/prune_go_caches.py
   # 必須チェック名 test を保つ集約ジョブ。判定は alls-green（冒頭の役割分担に従う）。
   test:
