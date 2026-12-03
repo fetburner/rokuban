@@ -37,6 +37,7 @@ jobs:
           tags: |
             type=raw,value=${{ github.sha }}
             type=raw,value=latest,enable={{is_default_branch}}
+      # 実験: exp/mpeg2toh264-direct-ts も本番クラスタで試すため full を作る（main に入れない変更）。
       # ffmpeg 入りイメージはメンテナの自宅クラスタ用の private パッケージ
       # （docs/overview.md §イメージ戦略と配布物）。公開配布物ではないので main だけ push し、
       # ブランチごとの SHA で private の容量を食わない。push できるのは、パッケージの
@@ -47,9 +48,10 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/rokuban-full
           bake-target: docker-metadata-full
+          # 実験ブランチでも full を作るので、latest は main だけに付ける。
           tags: |
             type=raw,value=${{ github.sha }}
-            type=raw,value=latest
+            type=raw,value=latest,enable={{is_default_branch}}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository_owner }}/homelab-infra
       # main 以外の push では gha への書き出しを止める（読み取りは変えない）。ブランチ scope のキャッシュは
@@ -61,7 +63,7 @@ jobs:
             ./docker-bake.hcl
             ${{ steps.meta.outputs.bake-file }}
             ${{ steps.meta-full.outputs.bake-file }}
-          targets: ${{ github.ref_name == github.event.repository.default_branch && 'image,full' || 'image' }}
+          targets: ${{ (github.ref_name == github.event.repository.default_branch || github.ref_name == 'exp/mpeg2toh264-direct-ts') && 'image,full' || 'image' }}
           push: true
           vars: VERSION=${{ github.sha }}
         env:
