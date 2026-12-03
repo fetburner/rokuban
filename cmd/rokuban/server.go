@@ -623,6 +623,14 @@ func liveProfileSummaries(profiles []config.LiveProfile) []api.LiveProfileSummar
 	return out
 }
 
+// validateLiveFFmpeg is shared by live streaming and recording HLS startup.
+func validateLiveFFmpeg(ctx context.Context, live config.LiveConfig) error {
+	if err := live.ValidateTools(); err != nil {
+		return err
+	}
+	return streamer.ValidateFFmpegDecoders(ctx, live.FFmpeg, live.Captions)
+}
+
 // buildHTTPServer は HTTP ルーターとサーバーを構築する。
 //
 // HTTP リスナーはロールに関わらず 1 本立てる。ヘルスチェックと /metrics は
@@ -751,10 +759,7 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			// live.enabled が true のときだけ ffmpeg の検査（LookPath と、MPEG-2 /
 			// 字幕のデコーダ検査）を行う --- 公式イメージ（ffmpeg 無し）で streamer を
 			// 起動する構成（録画配信 / サムネイルのみ）を壊さない（不変条件 4）。
-			if err := cfg.Live.ValidateTools(); err != nil {
-				return nil, err
-			}
-			if err := streamer.ValidateFFmpegDecoders(egCtx, cfg.Live.FFmpeg, cfg.Live.Captions); err != nil {
+			if err := validateLiveFFmpeg(egCtx, cfg.Live); err != nil {
 				return nil, err
 			}
 			liveConfig := convertLiveConfig(cfg.Live)
@@ -771,10 +776,7 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			hlsStore := sortedKeys(roots)[0]
 			// live.enabled=false でも live.profiles を利用するため、ffmpeg の存在確認と
 			// MPEG-2 decoder 検査をこの経路でも行う。
-			if err := cfg.Live.ValidateTools(); err != nil {
-				return nil, err
-			}
-			if err := streamer.ValidateFFmpegDecoders(egCtx, cfg.Live.FFmpeg, cfg.Live.Captions); err != nil {
+			if err := validateLiveFFmpeg(egCtx, cfg.Live); err != nil {
 				return nil, err
 			}
 			recordingHLS, err = streamer.NewRecordingHLS(pool.MediaInStoreWithoutPolicy(hlsStore), streamer.RecordingHLSConfig{
@@ -801,10 +803,7 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		// streamer がマウントした置き場すべてにルートを載せる。
 		tsMounts := make(map[string]streamer.RecordingTSMount, len(roots))
 		for name, root := range roots {
-			tsMounts[name] = streamer.RecordingTSMount{
-				Media: pool.MediaInStoreWithoutPolicy(name),
-				Root:  root,
-			}
+			tsMounts[name] = streamer.RecordingTSMount{Media: pool.MediaInStoreWithoutPolicy(name), Root: root}
 		}
 		mounters = append(mounters, streamer.NewRecordingTS(tsMounts))
 	}
