@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 /**
- * Rokuban 自身のコード（Go と `web/src`）が放送 TS や ARIB の構造を読まない（不変条件 6）境界を、依存の粒度で固定する。
+ * `web/src` が放送 TS や ARIB の構造を読まない（不変条件 6）境界を、依存の粒度で固定する。
  *
  * `docs/recording/delegation.md`「ブラウザにも同じ境界を適用する」に従い、公開 API
  * の中で解釈を閉じるライブラリだけを許可リストに置く。ブラウザが受け取ったバイト列を
