@@ -305,6 +305,21 @@ notice は `npm run third-party-notices` で生成する。生成器は追加の
 
 この判断を支える規律として、ffmpeg / ffprobe の exec は worker と streamer ロールに閉じ込める。api ロールが ffmpeg を要求したとたんに、公式イメージだけで動く構成（サーバーレス api を含む）が成り立たなくなる。どのロールが ffmpeg を要求するかが、そのまま配布物の境界になっている。
 
+### Go のビルド層の入力
+
+Go のビルド層には本番バイナリのビルド入力だけを取り込む。docs やテストだけの変更で Go のビルドをやり直さないためである。
+
+Dockerfile の backend ステージは、リポジトリ全体ではなく本番コードのディレクトリと Web の埋め込みを宣言するファイルだけをコピーする。その中にあるテスト・テスト専用パッケージ・コード生成の入力は `.dockerignore` で外す。go:embed のパターンは一部のファイルが欠けてもコンパイルが通るので、外し過ぎると SQL マイグレーションの欠けたイメージができる。そこで、取り込むファイルの集合が本番バイナリのビルド入力と一致することを、テストで検査する。
+
+<details><summary>根拠</summary>
+
+- コピーの範囲: `Dockerfile` の backend ステージ
+- 外す対象: `.dockerignore`
+- 一致の検査: `scripts/dockercontext` の `TestBackendContextMatchesBuildInputs`
+- ビルド入力の数え方: linux/amd64 と linux/arm64 の `go list -deps ./cmd/rokuban`
+
+</details>
+
 ## サーバーレスデプロイとハイブリッド構成
 
 api は mirakc に問い合わせず、ファイルシステムにも依存しない。API ロールの scale-to-zero は、アプリケーション DB と選択したジョブキューに接続でき、別の worker が予約同期と定期 reconcile を続ける場合に検討できる配置である。これは設計上の可能性で、動作保証ではない。
