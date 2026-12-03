@@ -94,6 +94,39 @@ jobs:
         with:
           path: .verify-modules-s3
           key: rokuban-2406-verification-modules-s3-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Verify changed source is recompiled
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import time
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+          probes = [
+              ("mysql", pathlib.Path("internal/mysqldb"), "", temp / "mysql-bins/mysqldb.test",
+               ["go", "test", "-race", "-count=1", "-c", "-o", str(temp / "mysql-bins") + "/", "./internal/mysqldb", "./internal/mysqltest", "./internal/store/mysqlstore", "./internal/notifier/mysqlsource"]),
+              ("s3", pathlib.Path("internal/streamer/conformance"), "//go:build s3conformance\n\n", temp / "s3-fixture",
+               ["go", "build", "-tags", "s3conformance", "-o", str(temp / "s3-fixture"), "./internal/streamer/conformance"]),
+          ]
+          for lane, package_dir, build_tag, binary, command in probes:
+              existing = next(p for p in package_dir.glob("*.go") if not p.name.endswith("_test.go"))
+              package_name = re.search(r"^package (\w+)", existing.read_text(), re.M).group(1)
+              marker = "rebuilt-source-" + lane + "-" + os.environ["GITHUB_RUN_NUMBER"]
+              source = package_dir / "cache_generation_probe.go"
+              source.write_text(build_tag + "package " + package_name + '\nfunc init() { panic("' + marker + '") }\n')
+              try:
+                  started = time.monotonic()
+                  env = dict(os.environ, GOCACHE=str(temp / ("verify-" + lane + "-gocache")), GOMODCACHE=str(workspace / (".verify-modules-" + lane)))
+                  subprocess.run(command, env=env, check=True)
+                  print(lane.upper() + "_CHANGED_SOURCE_COMPILE_SECONDS=" + str(round(time.monotonic() - started, 3)), flush=True)
+                  result = subprocess.run([str(binary)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                  assert result.returncode != 0 and marker in result.stdout, result.stdout
+                  print("SOURCE_INVALIDATION_PASSED=" + lane, flush=True)
+              finally:
+                  source.unlink()
+          PY
       - name: Save fresh MySQL build cache
         uses: actions/cache/save@v6
         with:
@@ -131,7 +164,7 @@ jobs:
           deleted = 0
           for entry in entries:
               key = entry["key"]
-              if entry["ref"] != ref or not key.startswith("rokuban-2406-verification-") or key.startswith(keep_prefixes):
+              if entry["ref"] != ref or not key.startswith("rokuban-2406-verification-") or (key.startswith(keep_prefixes[:2]) or (key.startswith(keep_prefixes[2:]) and key.endswith("-" + os.environ["GITHUB_RUN_NUMBER"]))):
                   continue
               with urllib.request.urlopen(urllib.request.Request(api + "/" + str(entry["id"]), headers=headers, method="DELETE"), timeout=30):
                   deleted += 1
