@@ -11,7 +11,7 @@
 // MPEG2TOH264_HEADLESS opt into a headless/explicit Chrome for Linux CI.
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve, sep } from "node:path";
@@ -56,6 +56,18 @@ function log(message) {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+async function withTimeout(promise, ms, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(label + " timed out after " + ms + " ms")), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function makeClip() {
   const dir = mkdtempSync(join(tmpdir(), "exp-a-follow-"));
   const out = join(dir, "out.ts");
@@ -72,7 +84,7 @@ async function makeClip() {
     "-v", "error", "-show_entries", "format=duration",
     "-of", "csv=p=0", out,
   ]);
-  return { path: out, bytes: readFileSync(out), seconds: Number(stdout) };
+  return { dir, path: out, bytes: readFileSync(out), seconds: Number(stdout) };
 }
 
 // One server per scenario, so that the growth clock starts when that scenario does.
@@ -159,33 +171,30 @@ function startServer(clip) {
 
 async function openPlayer(browser, server, follow) {
   const context = await browser.newContext();
-  const page = await context.newPage();
-  page.on("pageerror", (error) => log(`  page error: ${error.message}`));
-  await page.goto(`${server.origin}/index.html?follow=${follow ? 1 : 0}`);
-  const loaded = await page.evaluate(() => window.loaded);
-  if (loaded !== "opened") throw new Error(`load failed: ${loaded}`);
-  await page.evaluate(async () => {
-    window.video.muted = true;
-    await window.video.play();
-  });
-  return {
-    page,
-    close: () => context.close(),
-    snapshot: () =>
-      page.evaluate(() => ({
-        t: window.video.currentTime,
-        seekables: [...window.seekables],
-        ended: window.ended,
-        errors: [...window.errors],
-      })),
-  };
+  try {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => log("  page error: " + error.message));
+    await page.goto(server.origin + "/index.html?follow=" + (follow ? 1 : 0), { timeout: 15_000 });
+    const loaded = await withTimeout(page.evaluate(() => window.loaded), 15_000, "player.load");
+    if (loaded !== "opened") throw new Error("load failed: " + loaded);
+    await withTimeout(page.evaluate(async () => { window.video.muted = true; await window.video.play(); }), 15_000, "video.play");
+    return {
+      page,
+      close: () => context.close(),
+      snapshot: () => page.evaluate(() => ({ t: window.video.currentTime, seekables: [...window.seekables], ended: window.ended, errors: [...window.errors] })),
+    };
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
 }
 
 async function runControl(browser, clip, total) {
   log("control: follow=false, expect an end near the first visible length");
   const server = await startServer(clip);
+  let player;
   try {
-    const player = await openPlayer(browser, server, false);
+    player = await openPlayer(browser, server, false);
     const deadline = Date.now() + 40_000;
     let snap;
     while (Date.now() < deadline) {
@@ -193,12 +202,12 @@ async function runControl(browser, clip, total) {
       if (snap.ended || snap.errors.length) break;
       await sleep(250);
     }
-    await player.close();
     if (!snap?.ended) return `control: no ended event within 40 s (playhead ${snap?.t})`;
     if (!(snap.t < 0.6 * total)) return `control: ended at ${snap.t.toFixed(2)} s, not under 60% of ${total.toFixed(2)} s`;
     log(`  PASS control: ended at ${snap.t.toFixed(2)} s (total ${total.toFixed(2)} s)`);
     return null;
   } finally {
+    if (player) await player.close();
     server.close();
   }
 }
@@ -206,8 +215,9 @@ async function runControl(browser, clip, total) {
 async function runFollow(browser, clip) {
   log("follow: follow=true across a growing input");
   const server = await startServer(clip);
-  const player = await openPlayer(browser, server, true);
+  let player;
   try {
+    player = await openPlayer(browser, server, true);
     // 1. Playback passes the first visible length.
     const passDeadline = Date.now() + 30_000;
     let snap = await player.snapshot();
@@ -229,10 +239,14 @@ async function runFollow(browser, clip) {
     const grownDeadline = Date.now() + 60_000;
     while (Date.now() < grownDeadline) {
       snap = await player.snapshot();
+      if (snap.errors.length) return `follow: player error: ${snap.errors[0]}`;
       const fullyVisible = Date.now() - server.startedAt >= GROW_SECONDS * 1000 + 1000;
       if (fullyVisible && snap.t >= CLIP_SECONDS * 0.7) break;
       await sleep(250);
     }
+    const fullyVisible = Date.now() - server.startedAt >= GROW_SECONDS * 1000 + 1000;
+    if (!fullyVisible) return "follow: input did not become fully visible before the deadline";
+    if (!(snap.t >= CLIP_SECONDS * 0.7)) return `follow: playhead stalled at ${snap.t.toFixed(2)} s before 70% of the clip`;
     const longer = snap.seekables.slice(1).filter((duration) => duration > first);
     if (longer.length === 0) return `follow: seekable durations ${JSON.stringify(snap.seekables)} never grew past ${first.toFixed(2)} s`;
     log(`  PASS 2: seekable durations ${JSON.stringify(snap.seekables.map((d) => +d.toFixed(2)))}`);
@@ -252,7 +266,7 @@ async function runFollow(browser, clip) {
     log(`  PASS 3: ended ${((Date.now() - offAt) / 1000).toFixed(1)} s after follow=false (playhead ${snap.t.toFixed(2)} s)`);
     return null;
   } finally {
-    await player.close();
+    if (player) await player.close();
     server.close();
   }
 }
@@ -275,6 +289,7 @@ async function main() {
     if (follow) failures.push(follow);
   } finally {
     await browser.close();
+    rmSync(clip.dir, { recursive: true, force: true });
   }
   if (failures.length) {
     for (const failure of failures) log(`FAIL ${failure}`);

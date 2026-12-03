@@ -13,31 +13,70 @@ if [ ! -d "$src/.git" ]; then
   git clone "$repo" "$src"
 fi
 git -C "$src" remote set-url origin "$repo"
-git -C "$src" fetch -q origin
+if ! git -C "$src" cat-file -e "$commit^{commit}" 2>/dev/null; then
+  git -C "$src" fetch -q origin "$commit"
+fi
 git -C "$src" checkout -q -f "$commit"
 git -C "$src" clean -fdxq -e target -e node_modules
 
 (
   cd "$src"
   cargo test --locked --quiet -p mpeg2toh264
-  ./tools/build-wasm.sh
+  cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+  flags=( "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$src=/mpeg2toh264" )
+  encoded="${CARGO_ENCODED_RUSTFLAGS:-}"
+  for flag in "${flags[@]}"; do
+    if [ -n "$encoded" ]; then encoded+=$'\x1f'; fi
+    encoded+="$flag"
+  done
+  CARGO_ENCODED_RUSTFLAGS="$encoded" ./tools/build-wasm.sh
   npm ci --no-audit --no-fund
   npm run test:range-eof
   npm run build --workspace @mpeg2toh264/player
 )
+if ! git -C "$src" diff --quiet -- Cargo.lock; then
+  echo "the build modified Cargo.lock; restore the pinned source checkout and retry" >&2
+  exit 1
+fi
 
-# Construct the complete replacement away from the checked-in output. A failed build,
-# inventory generation, or copy leaves the prior dist and license data untouched.
+# Construct the complete replacement away from checked-in output. Build, tests,
+# and inventory generation all finish before any existing artifact is moved.
 stage="$(mktemp -d "$here/player/.generated.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+backup=""
+swapping=0
+backed_up=()
+installed=()
+rollback() {
+  if [ "$swapping" -eq 1 ]; then
+    for path in "${installed[@]}"; do
+      rm -rf "$here/player/$path"
+    done
+    for path in "${backed_up[@]}"; do
+      if [ -e "$backup/$path" ]; then mv "$backup/$path" "$here/player/$path"; fi
+    done
+  fi
+  rm -rf "$stage"
+  if [ -n "$backup" ]; then rm -rf "$backup"; fi
+}
+trap rollback EXIT
 mkdir -p "$stage/dist"
-rsync -a --exclude '*.map' "$src/packages/player/dist/" "$stage/dist/"
+cp -a "$src/packages/player/dist/." "$stage/dist/"
+find "$stage/dist" -type f -name '*.map' -delete
 cp "$src/LICENSE" "$stage/LICENSE"
 node "$here/write-rust-licenses.mjs" "$src" "$stage/rust-crates.json"
 
-# Replace all generated output only after every build and inventory step succeeded.
-rm -rf "$here/player/dist"
-mv "$stage/dist" "$here/player/dist"
-mv "$stage/LICENSE" "$here/player/LICENSE"
-mv "$stage/rust-crates.json" "$here/player/rust-crates.json"
+# Swap all generated artifacts together; restore the previous set on any move failure.
+backup="$(mktemp -d "$here/player/.previous.XXXXXX")"
+swapping=1
+for path in dist LICENSE rust-crates.json; do
+  if [ -e "$here/player/$path" ]; then
+    mv "$here/player/$path" "$backup/$path"
+    backed_up+=("$path")
+  fi
+done
+for path in dist LICENSE rust-crates.json; do
+  mv "$stage/$path" "$here/player/$path"
+  installed+=("$path")
+done
+swapping=0
 echo "vendored $commit into $here/player"

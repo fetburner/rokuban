@@ -16,6 +16,7 @@
   },
   "ignorePatterns": [
     "src/api/zod.ts",
-    "src/api/zod/**/*.ts"
+    "src/api/zod/**/*.ts",
+    "vendor/**"
   ]
 }

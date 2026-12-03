@@ -8,7 +8,7 @@ Rokuban fork の `rokuban` ブランチは [tsukumijima/mpeg2toh264](https://git
 
 ## 再ビルドと上流更新
 
-`build.sh` は固定した fork の commit を `.cache/mpeg2toh264-src` に checkout し、Rust テスト、WASM ビルド、Node の入力読み込みテスト、player ビルドの順に実行する。どれかが失敗したら、コミット済みの player と notice を更新しない。Rust の wasm ターゲット、`wasm-bindgen` CLI 0.2.126、Node.js、npm が必要。検証した rustc は 1.99.0 で、rustc 自体は固定していない。別の版では出力のバイト列が変わる可能性がある。
+`build.sh` は固定した fork の commit を `.cache/mpeg2toh264-src` に checkout し、Rust テスト、WASM ビルド、Node の入力読み込みテスト、player ビルドの順に実行する。どれかが失敗したら、コミット済みの player と notice を更新しない。Rust の wasm ターゲット、`wasm-bindgen` CLI 0.2.126、Node.js、npm が必要。検証した rustc は 1.99.0 で、rustc 自体は固定していない。Cargo home と source checkout のパスは WASM ビルドで `/cargo` と `/mpeg2toh264` に remap する。別の版では出力のバイト列が変わる可能性がある。
 
 上流を更新するときは、fork の `rokuban` ブランチを tsukumijima の新しい `main` へ追随させ、Rokuban の追従変更を載せた commit を作る。その完全な commit SHA を `build.sh` の pin とともに更新し、再ビルドしてテスト・notice を確認する。WASM に入る Rust crate の一覧とライセンス全文も、同じソース checkout と Cargo.lock から `build.sh` が再生成する。
 
