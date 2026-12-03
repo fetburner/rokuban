@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,13 +7,15 @@ import {
   createShardMatrix,
   createCIPlan,
   discoverScripts,
-  partitionScriptsBySourceBytes,
+  estimateSeconds,
+  readTimings,
   resolveViteCLI,
   selectCIScripts,
   selectScriptsByName,
   summaryHeading,
   validateGoDepsDeclarations,
   waitForPreview,
+  writeTimings,
 } from '../run.mjs'
 
 describe('e2e/run.mjs の CI 対象選別', () => {
@@ -135,33 +137,6 @@ describe('e2e/run.mjs の CI 対象選別', () => {
       rmSync(directory, { recursive: true, force: true })
     }
   })
-
-  it('byte 数で作った shard は決定的で、対象全体を重複なく覆う', () => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-shards-'))
-    try {
-      for (const [name, bytes] of [
-        ['short.mjs', 20],
-        ['medium.mjs', 80],
-        ['large.mjs', 180],
-        ['other.mjs', 55],
-        ['last.mjs', 120],
-        ['also-short.mjs', 35],
-      ]) {
-        writeFileSync(path.join(directory, name), `// ${'x'.repeat(bytes)}\n`)
-      }
-      const targets = selectCIScripts(directory)
-      const shards = partitionScriptsBySourceBytes(targets, 3, directory)
-      const repeated = partitionScriptsBySourceBytes(targets, 3, directory)
-      const names = shards.flat().map(({ name }) => name)
-
-      expect(shards).toEqual(repeated)
-      expect(shards.every((shard) => shard.length > 0)).toBe(true)
-      expect(new Set(names).size).toBe(names.length)
-      expect([...names].sort()).toEqual(targets.map(({ name }) => name).sort())
-    } finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
 })
 
 describe('e2e/run.mjs の CLI', () => {
@@ -170,6 +145,42 @@ describe('e2e/run.mjs の CLI', () => {
     const result = spawnSync(process.execPath, [runner, '--matrix', '5'], { encoding: 'utf8' })
     expect(result.status).toBe(2)
     expect(result.stderr).toContain('使い方:')
+  })
+
+  it('--shard は --scripts と一緒でなければ受け付けない', () => {
+    const runner = path.resolve(process.cwd(), 'e2e/run.mjs')
+    const result = spawnSync(process.execPath, [runner, '--shard', '1/5'], {
+      encoding: 'utf8',
+      timeout: 20_000,
+      env: { ...process.env, E2E_URL: 'http://127.0.0.1:9' },
+    })
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain('使い方:')
+  })
+
+  it('--ci-plan は E2E_CI_TIMINGS_DIR の実測で配分する', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-ci-plan-cli-'))
+    try {
+      const runner = path.resolve(process.cwd(), 'e2e/run.mjs')
+      const timings: Record<string, number> = Object.fromEntries(selectCIScripts().map(({ name }) => [name, 1]))
+      timings['cls.mjs'] = 10000
+      writeFileSync(path.join(directory, 'timings.json'), JSON.stringify(timings))
+      const outputFile = path.join(directory, 'output')
+      const result = spawnSync(process.execPath, [runner, '--ci-plan'], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          E2E_CI_FULL: 'true',
+          GITHUB_OUTPUT: outputFile,
+          E2E_CI_TIMINGS_DIR: directory,
+        },
+      })
+      expect(result.status).toBe(0)
+      const matrixJSON = readFileSync(outputFile, 'utf8').match(/^matrix=(.*)$/m)?.[1] ?? '{"include":[]}'
+      expect(JSON.parse(matrixJSON).include[0]).toEqual({ shard: '1', count: '5', needs_go: false, scripts: 'cls' })
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 })
 
@@ -207,17 +218,131 @@ describe('e2e/run.mjs の CI shard matrix', () => {
       writeSizedScript('go-small.mjs', 100, './internal/streamer')
 
       const scripts = selectCIScripts(directory)
-      expect(createShardMatrix(scripts, 5, directory)).toEqual([
-        { shard: '1', count: '5', needs_go: true },
-        { shard: '2', count: '5', needs_go: false },
-        { shard: '3', count: '5', needs_go: true },
+      expect(createShardMatrix(scripts, 5, estimateSeconds(scripts, new Map(), directory))).toEqual([
+        { shard: '1', count: '5', needs_go: true, scripts: 'go-large' },
+        { shard: '2', count: '5', needs_go: false, scripts: 'plain-medium' },
+        { shard: '3', count: '5', needs_go: true, scripts: 'go-small' },
       ])
 
       const selected = selectScriptsByName(scripts, ['plain-medium', 'go-small.mjs'])
-      expect(createShardMatrix(selected, 4, directory)).toEqual([
-        { shard: '1', count: '4', needs_go: false },
-        { shard: '2', count: '4', needs_go: true },
+      expect(createShardMatrix(selected, 4, estimateSeconds(selected, new Map(), directory))).toEqual([
+        { shard: '1', count: '4', needs_go: false, scripts: 'plain-medium' },
+        { shard: '2', count: '4', needs_go: true, scripts: 'go-small' },
       ])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('e2e/run.mjs の実測の読み込み', () => {
+  it('無いディレクトリ・読めないファイル・不正な値を除き、重複は大きい方を使う', () => {
+    const parent = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-timings-read-'))
+    try {
+      const warnings: string[] = []
+      const warn = (message: string) => warnings.push(message)
+      const missing = path.join(parent, 'missing')
+      expect([...readTimings(missing, warn)]).toEqual([])
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain('実測が無い')
+
+      const directory = path.join(parent, 'timings')
+      mkdirSync(directory)
+      writeFileSync(path.join(directory, 'a.json'), '{"one.mjs": 10, "two.mjs": 5}')
+      writeFileSync(path.join(directory, 'b.json'), '{"two.mjs": 7, "bad.mjs": -1, "text.mjs": "3", "three.mjs": 0}')
+      writeFileSync(path.join(directory, 'c.json'), 'not json')
+      writeFileSync(path.join(directory, 'd.json'), '[1, 2]')
+      writeFileSync(path.join(directory, 'e.txt'), '{"one.mjs": 99}')
+
+      const readWarnings: string[] = []
+      const timings = readTimings(directory, (message: string) => readWarnings.push(message))
+      expect([...timings]).toEqual([
+        ['one.mjs', 10],
+        ['two.mjs', 7],
+        ['three.mjs', 0],
+      ])
+      expect(readWarnings).toHaveLength(4)
+      expect(readWarnings[0]).toContain('bad.mjs')
+      expect(readWarnings[1]).toContain('text.mjs')
+      expect(readWarnings[2]).toContain('c.json')
+      expect(readWarnings[3]).toContain('d.json')
+    } finally {
+      rmSync(parent, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('e2e/run.mjs の見積もりと配分', () => {
+  it('実測があれば byte 数より実測で配分する', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-estimate-measured-'))
+    try {
+      writeFileSync(path.join(directory, 'heavy.mjs'), 'x'.repeat(10))
+      writeFileSync(path.join(directory, 'mid.mjs'), 'x'.repeat(200))
+      writeFileSync(path.join(directory, 'light.mjs'), 'x'.repeat(300))
+      const scripts = [
+        { name: 'heavy.mjs', needs: [], goDeps: [] },
+        { name: 'mid.mjs', needs: [], goDeps: [] },
+        { name: 'light.mjs', needs: [], goDeps: [] },
+      ]
+      const timings = new Map([['heavy.mjs', 100], ['mid.mjs', 60], ['light.mjs', 40]])
+      expect(createShardMatrix(scripts, 2, estimateSeconds(scripts, timings, directory))).toEqual([
+        { shard: '1', count: '2', needs_go: false, scripts: 'heavy' },
+        { shard: '2', count: '2', needs_go: false, scripts: 'light,mid' },
+      ])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('実測が無ければ byte 数だけの配分と同じになる', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-estimate-bytes-'))
+    try {
+      writeFileSync(path.join(directory, 'heavy.mjs'), 'x'.repeat(10))
+      writeFileSync(path.join(directory, 'mid.mjs'), 'x'.repeat(200))
+      writeFileSync(path.join(directory, 'light.mjs'), 'x'.repeat(300))
+      writeFileSync(path.join(directory, 'tie.mjs'), 'x'.repeat(10))
+      const scripts = ['heavy.mjs', 'mid.mjs', 'light.mjs', 'tie.mjs'].map((name) => ({ name, needs: [], goDeps: [] }))
+      expect(createShardMatrix(scripts, 2, estimateSeconds(scripts, new Map(), directory))).toEqual([
+        { shard: '1', count: '2', needs_go: false, scripts: 'light' },
+        { shard: '2', count: '2', needs_go: false, scripts: 'heavy,mid,tie' },
+      ])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('実測の無い判定は byte 数に実測のある判定の秒 / byte を掛けて見積もる', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-estimate-ratio-'))
+    try {
+      writeFileSync(path.join(directory, 'a.mjs'), 'x'.repeat(100))
+      writeFileSync(path.join(directory, 'b.mjs'), 'x'.repeat(100))
+      writeFileSync(path.join(directory, 'c.mjs'), 'x'.repeat(400))
+      const scripts = ['a.mjs', 'b.mjs', 'c.mjs'].map((name) => ({ name, needs: [], goDeps: [] }))
+      const timings = new Map([['a.mjs', 50], ['b.mjs', 50]])
+      const estimates = estimateSeconds(scripts, timings, directory)
+      expect(estimates).toEqual(new Map([['a.mjs', 50], ['b.mjs', 50], ['c.mjs', 200]]))
+      expect(createShardMatrix(scripts, 2, estimates)).toEqual([
+        { shard: '1', count: '2', needs_go: false, scripts: 'c' },
+        { shard: '2', count: '2', needs_go: false, scripts: 'a,b' },
+      ])
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('e2e/run.mjs の実測の書き出し', () => {
+  it('成功した判定の秒だけを書く', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-timings-write-'))
+    try {
+      const file = path.join(directory, 'timings.json')
+      writeTimings(file, [
+        { name: 'a.mjs', code: 0, seconds: 12.34 },
+        { name: 'b.mjs', code: 1, seconds: 3 },
+        { name: 'c.mjs', code: 0, seconds: 7.21 },
+      ])
+      expect(readFileSync(file, 'utf8')).toBe('{\n  "a.mjs": 12.3,\n  "c.mjs": 7.2\n}\n')
+      expect([...readTimings(directory, () => {})]).toEqual([['a.mjs', 12.3], ['c.mjs', 7.2]])
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -244,14 +369,12 @@ describe('e2e/run.mjs の CI 計画', () => {
       })
 
       expect(plan.matrix).toEqual({ include: [
-        { shard: '1', count: '5', needs_go: true },
-        { shard: '2', count: '5', needs_go: false },
+        { shard: '1', count: '5', needs_go: true, scripts: 'b' },
+        { shard: '2', count: '5', needs_go: false, scripts: 'a' },
       ] })
-      expect(plan.scripts).toBe('a,b')
       expect(plan.planned_skip).toBe(false)
       expect(readFileSync(outputFile, 'utf8')).toBe([
-        'matrix={"include":[{"shard":"1","count":"5","needs_go":true},{"shard":"2","count":"5","needs_go":false}]}',
-        'scripts=a,b',
+        'matrix={"include":[{"shard":"1","count":"5","needs_go":true,"scripts":"b"},{"shard":"2","count":"5","needs_go":false,"scripts":"a"}]}',
         'planned_skip=false',
         '',
       ].join('\n'))
@@ -287,8 +410,7 @@ describe('e2e/run.mjs の CI 計画', () => {
         { command: 'git', args: ['diff', '--name-only', '-z', '--no-renames', 'base-sha', 'HEAD'], input: undefined },
         { command: 'go', args: ['run', './scripts/citest', '-body-only', '-base', 'base-sha', './internal/worker', './internal/streamer'], input: 'internal/worker/file.go ' },
       ])
-      expect(plan.scripts).toBe('worker')
-      expect(plan.matrix).toEqual({ include: [{ shard: '1', count: '5', needs_go: true }] })
+      expect(plan.matrix).toEqual({ include: [{ shard: '1', count: '5', needs_go: true, scripts: 'worker' }] })
       expect(plan.planned_skip).toBe(false)
       expect(readFileSync(path.join(distDirectory, '.keep'), 'utf8')).toBe('')
     } finally {
@@ -313,9 +435,8 @@ describe('e2e/run.mjs の CI 計画', () => {
       })
 
       expect(plan.matrix).toEqual({ include: [] })
-      expect(plan.scripts).toBe('')
       expect(plan.planned_skip).toBe(true)
-      expect(readFileSync(outputFile, 'utf8')).toBe('matrix={"include":[]}\nscripts=\nplanned_skip=true\n')
+      expect(readFileSync(outputFile, 'utf8')).toBe('matrix={"include":[]}\nplanned_skip=true\n')
       expect(readFileSync(path.join(distDirectory, '.keep'), 'utf8')).toBe('')
     } finally {
       rmSync(directory, { recursive: true, force: true })
@@ -338,8 +459,99 @@ describe('e2e/run.mjs の CI 計画', () => {
       })
 
       expect(plan.matrix).toEqual({ include: [] })
-      expect(plan.scripts).toBe('')
       expect(plan.planned_skip).toBe(true)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('全件・部分実行・未知の判定・実測なし・壊れた実測で、対象の判定が shard に 1 度ずつ入る', () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-plan-once-'))
+    try {
+      const scripts = Array.from({ length: 9 }, (_, index) => {
+        const name = `job-${index + 1}.mjs`
+        writeFileSync(path.join(directory, name), 'x'.repeat((index + 1) * 10))
+        const goDeps = index === 1 || index === 4 ? ['./internal/worker'] : index === 6 ? ['./internal/streamer'] : []
+        return { name, needs: [], goDeps }
+      })
+      const goDepsByName = new Map(scripts.map(({ name, goDeps }) => [name.replace(/\.mjs$/, ''), goDeps]))
+      const measured = {
+        'job-1.mjs': 3,
+        'job-2.mjs': 8,
+        'job-3.mjs': 1,
+        'job-4.mjs': 9,
+        'job-5.mjs': 4,
+        'job-6.mjs': 6,
+        'job-7.mjs': 2,
+        'job-8.mjs': 5,
+        'job-9.mjs': 7,
+      }
+      const timingsDir = (name: string, files: Record<string, string>) => {
+        const dir = path.join(directory, name)
+        mkdirSync(dir)
+        for (const [file, text] of Object.entries(files)) writeFileSync(path.join(dir, file), text)
+        return dir
+      }
+      const allNames = ['job-1', 'job-2', 'job-3', 'job-4', 'job-5', 'job-6', 'job-7', 'job-8', 'job-9']
+      const cases = [
+        { label: 'full', full: true, timingsDirectory: timingsDir('all', { 'timings.json': JSON.stringify(measured) }), targets: allNames },
+        { label: 'partial', full: false, timingsDirectory: timingsDir('partial', { 'timings.json': JSON.stringify(measured) }), targets: ['job-2', 'job-5'] },
+        {
+          label: 'two unmeasured',
+          full: true,
+          timingsDirectory: timingsDir('two-missing', {
+            'timings.json': JSON.stringify({
+              'job-1.mjs': 3,
+              'job-2.mjs': 8,
+              'job-3.mjs': 1,
+              'job-4.mjs': 9,
+              'job-5.mjs': 4,
+              'job-6.mjs': 6,
+              'job-7.mjs': 2,
+            }),
+          }),
+          targets: allNames,
+        },
+        { label: 'missing directory', full: true, timingsDirectory: path.join(directory, 'missing'), targets: allNames },
+        {
+          label: 'broken files',
+          full: true,
+          timingsDirectory: timingsDir('broken', {
+            'c.json': 'not json',
+            'd.json': '{"job-1.mjs": -3, "job-3.mjs": 2}',
+          }),
+          targets: allNames,
+        },
+      ]
+
+      for (const testCase of cases) {
+        const planMatrix = () => createCIPlan({
+          full: testCase.full,
+          baseSha: 'base-sha',
+          directory,
+          distDirectory: path.join(directory, 'dist'),
+          shardCount: 5,
+          scripts,
+          timingsDirectory: testCase.timingsDirectory,
+          warn: () => {},
+          runCommand: (command) => command === 'git'
+            ? 'internal/worker/x.go\0'
+            : 'github.com/fetburner/rokuban/internal/worker\n',
+        }).matrix
+        const matrix = planMatrix()
+        const include = matrix.include
+        const assigned = include.flatMap(({ scripts: list }) => list.split(','))
+
+        expect([...assigned].sort(), testCase.label).toEqual(testCase.targets)
+        expect(new Set(assigned).size, testCase.label).toBe(assigned.length)
+        for (const entry of include) {
+          expect(entry.scripts, testCase.label).not.toBe('')
+          const names = entry.scripts.split(',')
+          expect(entry.needs_go, testCase.label).toBe(names.some((name) => (goDepsByName.get(name) ?? []).length > 0))
+        }
+        expect(new Set(include.map(({ shard }) => shard)).size, testCase.label).toBe(include.length)
+        expect(planMatrix(), testCase.label).toEqual(matrix)
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
