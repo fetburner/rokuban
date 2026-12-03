@@ -253,8 +253,8 @@ class PruneGoCachesTest(unittest.TestCase):
     def test_preflight_refreshes_after_compacting_a_realistic_two_generation_namespace(self):
         dependency_hash = "a" * 40
         build_profiles = (
-            ("race-linux-X64-linux-amd64-go1.26.0-shard-0", 800 * 1024**2),
-            ("e2e-linux-X64-linux-amd64-go1.26.0-shard-1", 300 * 1024**2),
+            ("race-linux-X64-linux-amd64-go1.26.0-0", 800 * 1024**2),
+            ("e2e-linux-X64-linux-amd64-go1.26.0", 300 * 1024**2),
             ("mysql-linux-X64-linux-amd64-go1.26.0-race", 50 * 1024**2),
             ("browser-linux-X64-linux-amd64-go1.26.0-s3fixture", 78 * 1024**2),
         )
@@ -262,16 +262,17 @@ class PruneGoCachesTest(unittest.TestCase):
         next_id = 1
         for generation in (20, 21):
             for profile, size in build_profiles:
+                shard = "-1" if profile.startswith("e2e-") else ""
                 caches.append(
                     cache(
                         next_id,
-                        f"rokuban-go-cache-{profile}-{dependency_hash}-{generation}",
+                        f"rokuban-go-cache-{profile}-{dependency_hash}{shard}-{generation}",
                         f"2026-01-{generation:02d}T00:00:00Z",
                         size=size,
                     )
                 )
                 next_id += 1
-        for module_lane in ("race-shard-0", "e2e-shard-1", "mysql", "browser"):
+        for module_lane in ("race-0", "e2e-1", "mysql", "browser"):
             caches.append(
                 cache(
                     next_id,
@@ -306,7 +307,7 @@ class PruneGoCachesTest(unittest.TestCase):
         old_generation_ids = list(range(1, 5))
         self.assertTrue(allowed)
         self.assertGreaterEqual(pruned, len(old_generation_ids))
-        self.assertLess(expected, 1.5 * 1024**3)
+        self.assertEqual(expected, 1228 * 1024**2 * 110 // 100)
         self.assertEqual(other_size, 69 * 1024**3 // 10)
         deleted_ids = [call.args[-1] for call in delete.call_args_list]
         self.assertTrue(set(old_generation_ids).issubset(deleted_ids))
