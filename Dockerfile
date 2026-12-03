@@ -6,6 +6,8 @@ FROM --platform=$BUILDPLATFORM node:24.20.0 AS frontend
 RUN corepack enable
 WORKDIR /build/web
 COPY web/package.json web/pnpm-lock.yaml ./
+# @mpeg2toh264/player は file: 依存なので、install の前に置く。
+COPY web/vendor/ ./vendor/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 COPY web/ ./
