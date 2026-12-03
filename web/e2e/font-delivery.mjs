@@ -1,10 +1,12 @@
 // 和文フォントの配信の判定（Noto Sans JP の @font-face をメイン CSS に同居させる現行構成）。
 //
-//   ① 任意字種が欠字しない。拡張漢字・丸数字・全角英数・半角カナ・記号を、フォントスタックで
-//      描いたときに「どのフォントにも無い字（tofu）」と画素が同じにならない。Noto が担う字は
-//      Noto の面が実際に読み込まれていることまで見る（システムフォールバックで偶然描けるのを除く）
-//   ② 読み込み中・失敗時にフォールバックで本文を出す仕組みが残っている。Geist と Noto の
-//      全 @font-face の display が 'swap' であること（`document.fonts` の FontFace.display）
+//   ① 判定する字は欠字しない。拡張漢字・丸数字・全角英数・半角カナ・記号を、フォントスタックで
+//      描いたときに「どのフォントにも無い字（tofu）」と画素が同じにならず、かつその字を含む
+//      Noto の面があり、読み込める（面が無いときと、取得に失敗したときは別の NG）。
+//      アプリが配らない字はログに出すだけ
+//   ② Geist と Noto の全 @font-face の display が 'swap' と定義されている（docs/frontend/stack.md の
+//      判断の維持）。読み込み中・失敗時に本文が実際に描けるかは見ていない
+//      （`document.fonts` の FontFace.display を見ている）
 //
 // 2 書体の使い分けと tabular-nums は checks/design.md の `design-appearance.mjs` が判定する。
 // CLS の数値はここでは判定しない（docs/frontend/stack.md「サイズへの影響」を見る）。
@@ -27,11 +29,10 @@ const URL_BASE = process.env.E2E_URL ?? 'http://localhost:4173'
 const ng = []
 
 /**
- * ARBITRARY_CHARS は番組名に現れうる字種の見本。共通 UI の文字だけに絞った
- * サブセットでは欠ける字を入れている（docs/frontend/stack.md の罠）。
- *
- * NOTO_CHARS は Noto Sans JP が持つ字（拡張漢字・丸数字・全角英数・半角カナ）。
- * ここに入る字は、スタックの中で Noto の面が実際に読み込まれていなければならない。
+ * ARBITRARY_CHARS は判定する字種の見本。番組名に現れうる字で、共通 UI の文字だけに絞った
+ * サブセットでは欠ける字を入れている（docs/frontend/stack.md の罠）。ここに入る字は
+ * すべて Noto Sans JP が担う字で、「tofu でない」と「その字を含む Noto の面があり、読み込める」の
+ * 両方を課す。
  */
 const ARBITRARY_CHARS = [
   '𠮷', // 拡張漢字 B（U+20BB7）
@@ -43,20 +44,25 @@ const ARBITRARY_CHARS = [
   'Ａ', 'Ｚ', '１', '９', // 全角英数
   'ｱ', 'ﾝ', // 半角カナ
   '♪', '★', // 記号
-  'Ⅻ', // ローマ数字
 ]
-const NOTO_CHARS = ['𠮷', '㐂', '﨑', '①', '⑳', 'Ａ', 'Ｚ', '１', '９', 'ｱ', 'ﾝ']
 
 /**
- * probeFonts は各字を実際のフォントスタックで描き、tofu（どのフォントにも無い字の
- * 描き方）と画素が一致するかで欠字を判定する。tofu の基準は私用領域の非文字
- * U+10FFFD（どの面にも無い字）を同じスタックで描いたもの。幅では判定できない:
- * 全角の字と tofu は同じ 1em 幅になる（実測: 幅 16px で両方が出る）。
- * Noto が担う字は、その字を含む Noto の面が読み込まれていることも見る。
+ * LOG_ONLY_CHARS は描いた結果をログに出すだけで、合否に使わない字。
+ * Ⅻ は Noto Sans JP のどの面にも無く、描けるかどうかがホストのシステムフォントで決まる。
+ * アプリの配信物の性質を測っていないので判定しない。
  */
-async function probeFonts(page) {
+const LOG_ONLY_CHARS = ['Ⅻ']
+
+/**
+ * probeFonts は各字を実際のフォントスタックで描き、tofu（どのフォントにも無い字の描き方）と
+ * 画素が一致するかで欠字を判定する。tofu の基準は私用文字 U+10FFFD（どのフォントにも
+ * 無いと見なす字）を同じスタックで描いたもの。幅では判定できない: 全角の字と tofu は同じ
+ * 1em 幅になる（実測: 幅 16px で両方が出る）。各字について、その字を含む Noto の面を
+ * 読み込ませ、読み込めた面の数と、読み込みが失敗したときの例外の文字列を返す。
+ */
+async function probeFonts(page, chars) {
   return page.evaluate(
-    async ({ chars, notoChars }) => {
+    async ({ chars }) => {
       const stack = getComputedStyle(document.body).fontFamily
       const font = `16px ${stack}`
       const canvas = document.createElement('canvas')
@@ -74,18 +80,20 @@ async function probeFonts(page) {
       const tofu = pixels('\u{10FFFD}')
       const results = []
       for (const ch of chars) {
-        // Noto の面を、その字を含むものだけ読み込ませてから描く
-        const notoFaces = await document.fonts.load(`16px 'Noto Sans JP Variable'`, ch)
-        results.push({
-          ch,
-          tofu: pixels(ch) === tofu,
-          notoLoaded: notoFaces.filter((f) => f.status === 'loaded').length,
-          notoExpected: notoChars.includes(ch),
-        })
+        // Noto の面を、その字を含むものだけ読み込ませてから描く。取得に失敗すると reject する
+        let notoLoaded = 0
+        let loadError = null
+        try {
+          const notoFaces = await document.fonts.load(`16px 'Noto Sans JP Variable'`, ch)
+          notoLoaded = notoFaces.filter((f) => f.status === 'loaded').length
+        } catch (e) {
+          loadError = String(e)
+        }
+        results.push({ ch, tofu: pixels(ch) === tofu, notoLoaded, loadError })
       }
       return { stack, results }
     },
-    { chars: ARBITRARY_CHARS, notoChars: NOTO_CHARS },
+    { chars },
   )
 }
 
@@ -107,12 +115,16 @@ await page.getByRole('button', { name: '詳細条件を表示', exact: true }).w
 await page.waitForFunction(() => document.fonts.status === 'loaded')
 
 log('\n=== ① 任意字種の欠字 ===')
-const probe = await probeFonts(page)
+const probe = await probeFonts(page, [...ARBITRARY_CHARS, ...LOG_ONLY_CHARS])
 log(`  stack: ${probe.stack}`)
 for (const r of probe.results) {
-  log(`  ${r.ch} tofu=${r.tofu} Noto面loaded=${r.notoLoaded} 期待Noto=${r.notoExpected}`)
+  const logOnly = LOG_ONLY_CHARS.includes(r.ch)
+  const err = r.loadError ? ` loadError=${r.loadError}` : ''
+  log(`  ${r.ch}${logOnly ? '（判定しない）' : ''} tofu=${r.tofu} Noto面loaded=${r.notoLoaded}${err}`)
+  if (logOnly) continue
   if (r.tofu) ng.push(`① 「${r.ch}」が欠字（tofu と同じ描き方）`)
-  if (r.notoExpected && r.notoLoaded === 0) ng.push(`① 「${r.ch}」は Noto が担う字なのに Noto の面が読めていない`)
+  if (r.loadError) ng.push(`① 「${r.ch}」を含む Noto の面を読み込めない（${r.loadError}）`)
+  else if (r.notoLoaded === 0) ng.push(`① 「${r.ch}」を含む Noto の面が定義されていない（unicode-range に含む @font-face が無い）`)
 }
 
 log('\n=== ② @font-face の display が swap か ===')
@@ -129,7 +141,7 @@ const notSwap = ours.filter((f) => f.display !== 'swap')
 log(`  display が swap でない面: ${notSwap.length}`)
 if (notSwap.length > 0) {
   const names = [...new Set(notSwap.map((f) => `${f.family}=${f.display}`))].join(', ')
-  ng.push(`② display が swap でない @font-face がある（${names}）。読み込み中・失敗時の本文の表示を保証できない`)
+  ng.push(`② display が swap でない @font-face がある（${names}）。docs/frontend/stack.md の判断（swap）から外れている`)
 }
 await context.close()
 
