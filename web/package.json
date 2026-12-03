@@ -20,6 +20,7 @@
     "@base-ui/react": "^1.9.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/noto-sans-jp": "^5.3.1",
+    "@mpeg2toh264/player": "file:vendor/mpeg2toh264/player",
     "@tanstack/react-query": "^5.108.4",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-virtual": "^3.14.28",

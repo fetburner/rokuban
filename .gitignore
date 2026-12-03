@@ -30,3 +30,5 @@
 # ディレクトリ全体は無視しない。
 /.claude/settings.local.json
 /.claude/worktrees/
+
+/.cache/

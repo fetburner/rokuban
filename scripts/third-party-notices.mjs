@@ -198,6 +198,50 @@ function resolvePackageJSON(name, fromDirectory) {
   throw new Error(`npm パッケージを解決できません: ${name} (from ${relative(rootDir, fromDirectory)})`)
 }
 
+function collectRustComponents() {
+  // The source build writes this manifest. CI only reads committed bytes here;
+  // checking notices never needs Rust, Cargo, or network access.
+  const manifestPath = join(webDir, 'vendor', 'mpeg2toh264', 'player', 'rust-crates.json')
+  const manifest = readJSON(manifestPath)
+  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.packages) || !Array.isArray(manifest.licenses)) {
+    throw new Error(`不正な Rust crate inventory: ${relative(rootDir, manifestPath)}`)
+  }
+  const requiredNames = [
+    'cfg-if', 'futures-core', 'futures-task', 'futures-util', 'js-sys', 'once_cell',
+    'pin-project-lite', 'slab', 'unicode-ident', 'wasm-bindgen', 'wasm-bindgen-shared',
+  ]
+  const actualNames = manifest.packages.map((pkg) => pkg.name).sort()
+  if (JSON.stringify(actualNames) !== JSON.stringify(requiredNames.slice().sort())) {
+    throw new Error(`WASM Rust crate 一覧が想定外です: ${actualNames.join(', ')}`)
+  }
+  const licenses = new Map(manifest.licenses.map((item) => [item.id, item.text]))
+  const allowedLicenses = new Set(['MIT', 'Apache-2.0', 'Unicode-3.0'])
+  for (const pkg of manifest.packages) {
+    if (!pkg.name || !pkg.version || !pkg.license || !Array.isArray(pkg.licenseIds) || !pkg.licenseIds.length) {
+      throw new Error(`Rust crate metadata が不足しています: ${JSON.stringify(pkg)}`)
+    }
+    for (const id of pkg.licenseIds) {
+      if (!allowedLicenses.has(id) || typeof licenses.get(id) !== 'string' || !licenses.get(id).trim()) {
+        throw new Error(`Rust crate のライセンス全文が不足しています: ${pkg.name} (${id})`)
+      }
+    }
+  }
+  return manifest.packages
+    .map((pkg) => ({
+      kind: 'rust',
+      name: pkg.name,
+      version: pkg.version,
+      role: 'Rust crate linked into the @mpeg2toh264/player WASM bundle',
+      source: `https://crates.io/crates/${pkg.name}/${pkg.version}`,
+      licenseMetadata: pkg.license,
+      files: pkg.licenseIds.map((id) => ({
+        name: `LICENSE-${id}`,
+        text: licenses.get(id),
+      })),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
 function collectWebComponents() {
   const packageJSONPath = join(webDir, 'package.json')
   const rootPackage = readJSON(packageJSONPath)
@@ -300,6 +344,9 @@ function detectLicenseIdentifier(text) {
 }
 
 function licenseFiles(component) {
+  if (component.kind === 'rust') {
+    return component.files.map((file) => ({ name: file.name, text: normalizeText(file.text) }))
+  }
   return component.files.map((path) => ({
     name: path.split('/').pop(),
     text: normalizeText(readFileSync(path, 'utf8')),
@@ -307,7 +354,7 @@ function licenseFiles(component) {
 }
 
 function licenseIdentifier(component, files) {
-  if (component.kind === 'npm') {
+  if (component.kind === 'npm' || component.kind === 'rust') {
     const metadata = component.licenseMetadata
     if (typeof metadata === 'string' && metadata.trim()) return metadata.trim()
     if (metadata && typeof metadata.type === 'string') return metadata.type
@@ -396,7 +443,7 @@ function buildNotice() {
     '',
   ].join('\n')
 
-  const components = [...collectGoComponents(), ...collectWebComponents()]
+  const components = [...collectGoComponents(), ...collectWebComponents(), ...collectRustComponents()]
   return `${header}${components.map(renderComponent).join('\n')}`.replace(/\n+$/, '\n')
 }
 
