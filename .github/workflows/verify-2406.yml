@@ -10,8 +10,43 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - name: Verify final cache helper on maintenance runner
-        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py' -v
+      - name: Verify final cache helper and valid-code mutations
+        run: |
+          python3 -B - <<'PY'
+          import os
+          import pathlib
+          import subprocess
+          import tempfile
+
+          paths = [".github/scripts/prune_go_caches.py", ".github/scripts/test_prune_go_caches.py", ".github/workflows/ci.yml"]
+          original = {path: pathlib.Path(path).read_text() for path in paths}
+          cases = [
+              ("control", None, None, None, 1),
+              ("numeric-generation", paths[0], "generation = int(suffix) if suffix.isdecimal() else 0", "generation = 0", 1),
+              ("main-ref-guard", paths[0], ' or cache.get("ref") != MAIN_REF', "", 1),
+              ("save-main-guard", paths[2], "github.ref == 'refs/heads/main' && ", "", 1),
+              ("source-generation-key", paths[2], "$" + "{{ github.run_number }}", "frozen", 1),
+              ("toolchain-key", paths[2], "$" + "{{ steps.go-e2e-dirs.outputs.goversion }}", "frozen-toolchain", -1),
+              ("rotation", paths[0], "offset = run_number % len(tickets)", "offset = 0", 1),
+          ]
+          for name, path, before, after, count in cases:
+              with tempfile.TemporaryDirectory(prefix="go-cache-review-") as tmp:
+                  root = pathlib.Path(tmp)
+                  for filename, body in original.items():
+                      target = root / filename
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      if filename == path:
+                          assert before in body, name
+                          body = body.replace(before, after, count)
+                      target.write_text(body)
+                  result = subprocess.run(["python3", "-B", "-m", "unittest", "discover", "-s", ".github/scripts", "-p", "test_*.py", "-v"], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+                  if path is None:
+                      print(result.stdout, flush=True)
+                      assert result.returncode == 0, result.stdout
+                  else:
+                      assert result.returncode != 0 and "AssertionError" in result.stdout and "SyntaxError" not in result.stdout, result.stdout
+                  print("MUTATION_CHECK=" + name + ":PASS", flush=True)
+          PY
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -23,3 +58,49 @@ jobs:
           cache: false
       - name: Verify final workflow syntax and shell
         run: go tool actionlint
+  cleanup:
+    needs: [helper-on-slim, actionlint]
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Remove only this task's temporary verification caches
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          api = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/caches"
+          ref = "refs/heads/codex/2406-go-cache-verification"
+          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+          entries = []
+          page = 1
+          while True:
+              query = urllib.parse.urlencode({"ref": ref, "per_page": 100, "page": page})
+              with urllib.request.urlopen(urllib.request.Request(api + "?" + query, headers=headers), timeout=30) as response:
+                  batch = json.load(response)["actions_caches"]
+              entries.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+          count = 0
+          for entry in entries:
+              if entry["ref"] != ref or not entry["key"].startswith("rokuban-2406-verification-"):
+                  continue
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(api + "/" + str(entry["id"]), headers=headers, method="DELETE"), timeout=30):
+                      count += 1
+              except urllib.error.HTTPError as error:
+                  if error.code != 404:
+                      raise
+          print("REMOVED_TASK_VERIFICATION_CACHES=" + str(count), flush=True)
+          PY
