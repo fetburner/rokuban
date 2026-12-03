@@ -172,7 +172,11 @@ async function checkPage(browser, width, theme, multipleSites, saveShot) {
   const { context, page } = await openPage(browser, width, theme, multipleSites)
   const label = `${width}px/${theme}/${multipleSites ? 'multi' : 'single'}`
   const toggle = page.getByRole('group', { name: '予約のまとめ方' })
-  if (await toggle.count() === 0) {
+  const toggleVisible = await toggle
+    .waitFor({ state: 'visible', timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false)
+  if (!toggleVisible || (await toggle.count()) === 0) {
     ng.push(`${label}: 予約のシリーズ/時間順トグルが無い`)
     await context.close()
     return

@@ -1,8 +1,9 @@
 import { useRouterState } from '@tanstack/react-router'
+import { lazy } from 'react'
 
-import { PageHeader } from '@/components/page'
+import { LazyModuleBoundary } from '@/components/lazy-module-boundary'
+import { ListSkeleton, PageHeader } from '@/components/page'
 import { HomeModeToggle } from '@/components/home-mode-toggle'
-import { HomeOpsView } from '@/components/home-ops'
 import { HomeWatchView, WatchBreakerBand } from '@/components/home-watch'
 import { nextHourBoundary } from '@/lib/day-offset'
 import {
@@ -11,6 +12,10 @@ import {
 } from '@/lib/home-mode'
 import { useNow } from '@/lib/use-now'
 import { useHomeData } from '@/pages/home-data'
+
+const LazyHomeOpsView = lazy(() =>
+  import('@/components/home-ops').then((m) => ({ default: m.HomeOpsView })),
+)
 
 /**
  * HomePage はホームのモードと共有時計を持つ。
@@ -40,7 +45,16 @@ export function HomePage() {
       {mode === 'watch' ? (
         <HomeWatchView data={homeData.watch} />
       ) : (
-        <HomeOpsView data={homeData.ops} />
+        <LazyModuleBoundary
+          loading={
+            <div role="status" aria-label="管理画面を読み込み中">
+              <ListSkeleton rows={4} />
+            </div>
+          }
+          failureMessage="管理画面を表示できませんでした"
+        >
+          <LazyHomeOpsView data={homeData.ops} />
+        </LazyModuleBoundary>
       )}
     </>
   )

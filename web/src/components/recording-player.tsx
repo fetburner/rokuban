@@ -11,13 +11,13 @@ import {
 } from 'react'
 
 import type { ChapterSpan, EncodedAsset, KeepRange, RecordingChapterReview, RecordingChaptersSource, RecordingMedia } from '@/api/generated'
-import {
-  RecordingChapterEditor,
-  type ChapterBoundaryNavigation,
-  type ChapterDetectionRetry,
-  type ChapterEditorCommands,
-  type ChapterEditorStatus,
+import type {
+  ChapterBoundaryNavigation,
+  ChapterDetectionRetry,
+  ChapterEditorCommands,
+  ChapterEditorStatus,
 } from '@/components/recording-chapter-editor'
+import { LazyChapterEditor } from '@/components/lazy-chapter-editor'
 import { RecordingPlaybackControls } from '@/components/recording-playback-controls'
 import { Button } from '@/components/ui/button'
 import {
@@ -765,7 +765,7 @@ export function RecordingPlayer({
           {playbackControls}
         </div>
         {editorOpen && (
-          <RecordingChapterEditor
+          <LazyChapterEditor
             key={recordingId}
             spans={chapters ?? []}
             version={chapterVersion}
