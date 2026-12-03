@@ -254,11 +254,11 @@ export const expectedVisibleLabelTexts = ['BS-1', 'GR-1', 'CS-3', 'GR-2']
  * 「NHK高校講座」は分類ルール（下）が勝つ棚＝「手動」の札が付く側。
  */
 const seriesShelves = [
-  { value: 'NHK高校講座', title: 'NHK高校講座　日本史　第1回', count: 120, playableCount: 100, unwatchedCount: 20, latestStartAt: '2026-08-10T10:00:00Z', representativeId: 11, thumbnailUrl: '/api/media/recordings/11/thumbnail' },
-  { value: 'ドラマ', title: 'ドラマ　夜のさざなみ　第3話', count: 40, playableCount: 38, unwatchedCount: 5, latestStartAt: '2026-08-11T13:00:00Z', representativeId: 12, thumbnailUrl: '/api/media/recordings/12/thumbnail' },
-  { value: '作品X', title: 'アニメ　作品X　第2話', count: 12, playableCount: 0, unwatchedCount: 0, latestStartAt: '2026-08-12T12:30:00Z', representativeId: 13, thumbnailUrl: '/api/media/recordings/13/thumbnail' },
-  { value: '単発', title: '単発の特番', count: 1, playableCount: 1, unwatchedCount: 1, latestStartAt: '2026-08-09T09:00:00Z', representativeId: 14, thumbnailUrl: '/api/media/recordings/14/thumbnail' },
-  { title: '【特集】', count: 2, playableCount: 0, unwatchedCount: 2, latestStartAt: '2026-08-12T13:00:00Z', representativeId: 15, thumbnailUrl: '/api/media/recordings/15/thumbnail' },
+  { value: 'NHK高校講座', title: 'NHK高校講座　日本史　第1回', count: 120, playableCount: 100, unwatchedCount: 20, latestStartAt: '2026-08-10T10:00:00Z', representativeId: 11, thumbnailUrl: '/api/media/recordings/11/thumbnail', thumbnailSmallUrl: '/api/media/recordings/11/thumbnail?size=small' },
+  { value: 'ドラマ', title: 'ドラマ　夜のさざなみ　第3話', count: 40, playableCount: 38, unwatchedCount: 5, latestStartAt: '2026-08-11T13:00:00Z', representativeId: 12, thumbnailUrl: '/api/media/recordings/12/thumbnail', thumbnailSmallUrl: '/api/media/recordings/12/thumbnail?size=small' },
+  { value: '作品X', title: 'アニメ　作品X　第2話', count: 12, playableCount: 0, unwatchedCount: 0, latestStartAt: '2026-08-12T12:30:00Z', representativeId: 13, thumbnailUrl: '/api/media/recordings/13/thumbnail', thumbnailSmallUrl: '/api/media/recordings/13/thumbnail?size=small' },
+  { value: '単発', title: '単発の特番', count: 1, playableCount: 1, unwatchedCount: 1, latestStartAt: '2026-08-09T09:00:00Z', representativeId: 14, thumbnailUrl: '/api/media/recordings/14/thumbnail', thumbnailSmallUrl: '/api/media/recordings/14/thumbnail?size=small' },
+  { title: '【特集】', count: 2, playableCount: 0, unwatchedCount: 2, latestStartAt: '2026-08-12T13:00:00Z', representativeId: 15, thumbnailUrl: '/api/media/recordings/15/thumbnail', thumbnailSmallUrl: '/api/media/recordings/15/thumbnail?size=small' },
 ]
 const seriesLabelRules = [
   { id: 1, key: 'series', keyword: '日本史', value: 'NHK高校講座 日本史', priority: 5, valueKey: 'NHK高校講座', createdAt: '2026-08-01T00:00:00Z', updatedAt: '2026-08-01T00:00:00Z' },

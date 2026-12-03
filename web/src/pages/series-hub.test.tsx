@@ -180,7 +180,7 @@ describe('SeriesHubPage', () => {
     ).toBeInTheDocument()
   })
 
-  it('見出しのサムネイルは録画の media.thumbnailUrl をそのまま使う', async () => {
+  it('見出しのサムネイルは録画の media.thumbnailSmallUrl をそのまま使う', async () => {
     const origin = recording({ id: 5, title: 'アニメ　作品X　第1話', sizeBytes: 100 })
     stubApi(origin, [], [origin])
     renderInRouter(<SeriesHubPage />, {
@@ -189,7 +189,7 @@ describe('SeriesHubPage', () => {
     })
 
     const info = await screen.findByRole('region', { name: 'シリーズ情報' })
-    expect(info.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/5/thumbnail?fixture=1')
+    expect(info.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/5/thumbnail?size=small&fixture=1')
   })
 
   it('シリーズの録画を共有 RecordingRow で並べ、行から詳細へ辿れる', async () => {

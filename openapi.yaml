@@ -3039,7 +3039,7 @@ components:
         原本・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、
         派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL
         （`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。
-      required: [thumbnailUrl, seekTilesUrl, encoded]
+      required: [thumbnailUrl, thumbnailSmallUrl, seekTilesUrl, encoded]
       properties:
         originalUrl:
           type: string
@@ -3050,6 +3050,11 @@ components:
             コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。
         thumbnailUrl:
           type: string
+        thumbnailSmallUrl:
+          type: string
+          description: |
+            一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。
+            小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。
         seekTilesUrl:
           type: string
         encoded:
@@ -3918,7 +3923,7 @@ components:
 
     RecordingShelf:
       type: object
-      required: [title, count, playableCount, unwatchedCount, latestStartAt, representativeId, thumbnailUrl]
+      required: [title, count, playableCount, unwatchedCount, latestStartAt, representativeId, thumbnailUrl, thumbnailSmallUrl]
       properties:
         value:
           type: string
@@ -3951,6 +3956,9 @@ components:
         thumbnailUrl:
           type: string
           description: 代表の録画のサムネイルの URL（`Recording.media.thumbnailUrl` と同じ形）。クライアントは組み立てない。
+        thumbnailSmallUrl:
+          type: string
+          description: 代表の録画の小さいサムネイルの URL（`Recording.media.thumbnailSmallUrl` と同じ形）。クライアントは組み立てない。
 
     RuleInput:
       type: object

@@ -20,6 +20,7 @@ var mediaContractEventSeq atomic.Int32
 func TestMediaPublishContract(t *testing.T) {
 	t.Parallel()
 	contracttest.RunMediaPublish(t, newMediaContractFixture)
+	contracttest.RunSmallThumbnail(t, newMediaContractFixture)
 }
 
 func TestMediaStoreContract(t *testing.T) {
@@ -178,6 +179,12 @@ VALUES (?, 'tokyo', ?, 0, ?, CASE WHEN ? = 'deleted' THEN CURRENT_TIMESTAMP(6) E
 			t.Fatalf("reading copy of asset %d: %v", assetID, err)
 		}
 		return id
+	}
+	f.ReconcileInStores = func(policy store.StoragePolicy) store.MediaReconcile {
+		return NewMediaInStore(db, "tokyo", policy)
+	}
+	f.PublisherInStores = func(policy store.StoragePolicy) store.MediaPublish {
+		return NewMediaInStore(db, "tokyo", policy)
 	}
 	f.AddCopy = func(t *testing.T, assetID int64, storeName, relPath string) int64 {
 		t.Helper()

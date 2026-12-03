@@ -497,7 +497,7 @@ describe('RecordingDetailPage', () => {
     await waitFor(() => expect(shelf.querySelector('a[href="/recordings/4"]')).not.toBeNull())
     const nextLink = shelf.querySelector<HTMLAnchorElement>('a[href="/recordings/4"]')
     expect(nextLink).not.toBeNull()
-    expect(nextLink!.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/4/thumbnail?fixture=1')
+    expect(nextLink!.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/4/thumbnail?size=small&fixture=1')
     await user.click(nextLink!)
     expect(await screen.findByRole('heading', { name: '作品X 第2話' })).toBeInTheDocument()
   })

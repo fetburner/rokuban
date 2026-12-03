@@ -71,6 +71,104 @@ func (q *Queries) ListMissingSeekTilesRecordings(ctx context.Context, arg ListMi
 	return items, nil
 }
 
+const listMissingSmallThumbnailRecordings = `-- name: ListMissingSmallThumbnailRecordings :many
+SELECT t.recording_id, body.rel_path, t.derived_generation AS source_generation,
+       body.store AS input_store,
+       CASE WHEN body.store = ANY($1::text[]) THEN body.store ELSE orig.store END::text AS store
+FROM media_assets t
+JOIN recordings r ON r.id = t.recording_id
+JOIN LATERAL (
+    SELECT copy.store, copy.rel_path
+    FROM active_media_asset_copies(t.id, NULL) copy
+    WHERE copy.store = $2::text OR copy.store = ANY($3::text[])
+    ORDER BY (copy.store = ANY($1::text[])) DESC, copy.store
+    LIMIT 1
+) body ON true
+LEFT JOIN LATERAL (
+    SELECT copy.store
+    FROM media_assets o
+    JOIN LATERAL active_media_asset_copies(o.id, NULL) copy ON true
+    WHERE o.recording_id = t.recording_id
+      AND o.kind = 'original'
+      AND copy.store = ANY($1::text[])
+    ORDER BY copy.store
+    LIMIT 1
+) orig ON true
+WHERE t.recording_id > $4::bigint
+  AND ($5::bigint IS NULL OR t.recording_id = $5::bigint)
+  AND t.kind = 'thumbnail'
+  AND r.deleted_at IS NULL
+  AND (body.store = ANY($1::text[]) OR orig.store IS NOT NULL)
+  AND NOT EXISTS (
+    SELECT 1 FROM media_assets s
+    JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
+    WHERE s.recording_id = t.recording_id
+      AND s.kind = 'thumb_sm'
+      AND src.source_generation = t.derived_generation
+      AND EXISTS (
+          SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
+          WHERE copy.store = $2::text OR copy.store = ANY($3::text[])
+      )
+  )
+ORDER BY t.recording_id
+LIMIT $6
+`
+
+type ListMissingSmallThumbnailRecordingsParams struct {
+	FsStores         []string
+	DerivedStore     string
+	StagingStores    []string
+	AfterRecordingID int64
+	RecordingID      *int64
+	RowLimit         int32
+}
+
+type ListMissingSmallThumbnailRecordingsRow struct {
+	RecordingID      int64
+	RelPath          string
+	SourceGeneration int64
+	InputStore       string
+	Store            string
+}
+
+// thumb_sm が無い（または本体の現行の世代と同じコマでない）録画を返す。候補は読める本体サムネイルを持つ録画。
+// 本体のコピーは FS の置き場を優先して 1 件選び、入力の置き場（input_store）と rel_path にする。
+// 投入先（store）は、本体のコピーが FS ならその置き場、そうでなければ原本のコピーがある FS の置き場である。
+// どちらも無い録画は候補にしない（FS の置き場が無い構成では小さいサムネイルを作らない）。
+// source_generation は本体の現行の世代。
+func (q *Queries) ListMissingSmallThumbnailRecordings(ctx context.Context, arg ListMissingSmallThumbnailRecordingsParams) ([]ListMissingSmallThumbnailRecordingsRow, error) {
+	rows, err := q.db.Query(ctx, listMissingSmallThumbnailRecordings,
+		arg.FsStores,
+		arg.DerivedStore,
+		arg.StagingStores,
+		arg.AfterRecordingID,
+		arg.RecordingID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMissingSmallThumbnailRecordingsRow
+	for rows.Next() {
+		var i ListMissingSmallThumbnailRecordingsRow
+		if err := rows.Scan(
+			&i.RecordingID,
+			&i.RelPath,
+			&i.SourceGeneration,
+			&i.InputStore,
+			&i.Store,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMissingThumbnailRecordings = `-- name: ListMissingThumbnailRecordings :many
 SELECT o.recording_id
 FROM media_assets o

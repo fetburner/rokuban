@@ -35,6 +35,11 @@ type MediaFixture struct {
 	OpenStore             func(name string) MediaStoreScope
 	NewIngestStoreChooser func(policy store.StoragePolicy) store.IngestStoreChooser
 	AddCopy               func(t *testing.T, assetID int64, storeName, relPath string) int64
+	// ReconcileInStores は、tokyo の置き場に束縛し、与えた方針で動く reconcile の読み手を返す。
+	// 置き場の方針（FS の置き場と派生の置き場）で候補の選び方が変わる検査に使う。
+	ReconcileInStores func(policy store.StoragePolicy) store.MediaReconcile
+	// PublisherInStores は、tokyo の置き場に束縛し、与えた方針で動く公開の書き手を返す。
+	PublisherInStores func(policy store.StoragePolicy) store.MediaPublish
 	// ServingIn は storeName の置き場に束縛した配信の読み手を返す。storeName が "" なら置き場で絞らない読み手。
 	ServingIn func(storeName string) store.MediaServing
 	// NewInterleavedReconcile は Reconcile と同じ契約の読み手を返す。その読み手の読み取りは、

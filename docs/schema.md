@@ -11,7 +11,7 @@ PostgreSQL のテーブル構成と、スキーマ設計の判断をまとめる
 | §5 | 永続資産（衛星表）: `recording_processing_policy` / `recording_ingest_progress` / `recording_ingest_checkpoints` / `recording_encode_attempts` | [schema/recordings/satellites.md](schema/recordings/satellites.md) |
 | §5 | 永続資産（衛星表）: `recording_cm_detections` / `recording_cm_attempts` / `cm_logos` / `cm_logo_areas` | [schema/recordings/satellites.md](schema/recordings/satellites.md) |
 | §5 | 永続資産（衛星表）: `recording_chapter_ownership` / `recording_chapter_spans` / `recording_playback_positions` / `recording_watched` | [schema/recordings/satellites.md](schema/recordings/satellites.md) |
-| §6 | 永続資産: `media_assets` / `media_asset_cuts` / `media_asset_thumbnail_seeks` | [schema/recordings/media-assets.md](schema/recordings/media-assets.md) |
+| §6 | 永続資産: `media_assets` / `media_asset_cuts` / `media_asset_thumbnail_seeks` / `media_asset_thumb_sm_sources` | [schema/recordings/media-assets.md](schema/recordings/media-assets.md) |
 | §7 | observed: `record_sync` / `drop_stats` / `drop_positions` | [schema/record-sync.md](schema/record-sync.md) |
 | §8 | jsonb ドキュメント形式（base / overrides / quality_events の形） | [schema/jsonb.md](schema/jsonb.md) |
 | §9 §9.5 §9.6 | 使い捨てキャッシュ: `epg_services` / `epg_programs` / `tuner_sync` / `transfer_backlog_snapshots` | [schema/projections.md](schema/projections.md) |

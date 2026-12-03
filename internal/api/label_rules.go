@@ -138,14 +138,15 @@ func (h *Server) ListRecordingShelves(ctx context.Context, req ListRecordingShel
 	out := make([]RecordingShelf, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, RecordingShelf{
-			Value:            row.Value,
-			Title:            row.Title,
-			Count:            int(row.Count),
-			PlayableCount:    int(row.PlayableCount),
-			UnwatchedCount:   int(row.UnwatchedCount),
-			LatestStartAt:    row.LatestStartAt.UTC(),
-			RepresentativeId: row.RepresentativeID,
-			ThumbnailUrl:     fmt.Sprintf("/api/media/recordings/%d/thumbnail", row.RepresentativeID),
+			Value:             row.Value,
+			Title:             row.Title,
+			Count:             int(row.Count),
+			PlayableCount:     int(row.PlayableCount),
+			UnwatchedCount:    int(row.UnwatchedCount),
+			LatestStartAt:     row.LatestStartAt.UTC(),
+			RepresentativeId:  row.RepresentativeID,
+			ThumbnailUrl:      fmt.Sprintf("/api/media/recordings/%d/thumbnail", row.RepresentativeID),
+			ThumbnailSmallUrl: thumbnailSmallURL(row.RepresentativeID),
 		})
 	}
 	return ListRecordingShelves200JSONResponse(out), nil

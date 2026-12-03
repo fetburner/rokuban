@@ -647,13 +647,14 @@ export function RecordingsPage() {
                 : undefined
             }
           >
-            {recordings.map((r) => (
+            {recordings.map((r, index) => (
               <li key={r.id} data-testid={view === 'card' ? 'recording-card' : undefined}>
                 <RecordingRow
                   recording={r}
                   trash={trash}
                   showSite={showSite}
                   view={view}
+                  eagerThumbnail={index < 6}
                   selecting={selecting}
                   selected={selected.has(r.id)}
                   active={activeRecordingId === r.id}

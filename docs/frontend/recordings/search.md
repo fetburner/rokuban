@@ -323,3 +323,17 @@ orval が生成するのは単発の `useQuery` ラッパーなので、録画�
 - 空状態の部品: `components/page.tsx`、`EmptyState`
 
 </details>
+
+### 一覧の画像は小さい版を読み、先頭 6 行だけ先読みする
+
+録画一覧・カードのサムネイルは小さい版を使い、先頭 6 行だけ eager にして、それ以降は lazy にする。一覧には fetchpriority を付けない。
+
+一覧の LCP は先頭の画像になるが、先頭 6 枚に high を付けた計測では改善しなかった（モバイルの中央値 3,176ms、付けない場合 3,156ms。デスクトップは 612ms 対 632ms で、いずれも実行ごとの差の内）。1 枚だけに付けた形は測っていない。6 行は決め打ちの件数で、画面の高さとの対応は未測定である。小さい版の URL は [録画 API](../../api/media/recording.md) が返す。
+
+<details><summary>根拠</summary>
+
+- 先頭の件数: `pages/recordings.tsx`（index < 6 で eager）
+- 行の部品: `components/recording-row.tsx`、`eagerThumbnail` prop
+- 次に見る 1 本の high: [ホームの節](../home.md)
+
+</details>

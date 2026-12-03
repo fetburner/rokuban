@@ -176,6 +176,20 @@ type SeekTilesPublishInput struct {
 	PendingCopy bool
 }
 
+// SmallThumbnailPublishInput は小さいサムネイルを公開する判断材料を表す。
+// SourceGeneration は縮小元にした本体サムネイルの世代（derived_generation）で、公開の tx が
+// active な本体の世代と一致するかを確かめる。本体は作り直すと新しい世代を予約する。
+type SmallThumbnailPublishInput struct {
+	RecordingID       int64
+	RelPath           string
+	SizeBytes         int64
+	DerivedGeneration int64
+	// SHA256 は小さいサムネイル自身の SHA-256。
+	SHA256           []byte
+	SourceGeneration int64
+	PendingCopy      bool
+}
+
 // PendingMediaAssetCopy は、派生物の Store.Put 前に commit する pending のコピー行を表す。
 // 公開の tx が同じ行を active にするまで、読み手には現行のコピーとして見えない。
 type PendingMediaAssetCopy struct {
@@ -190,12 +204,12 @@ type PendingMediaAssetCopy struct {
 	ReserveNewGeneration bool
 }
 
-// Validate は Kind が encoded、thumbnail、seek_tiles のいずれかであることを検証する。
+// Validate は Kind が encoded、thumbnail、seek_tiles、thumb_sm のいずれかであることを検証する。
 // RecordingID > 0、SizeBytes >= 0、DerivedGeneration >= 0 であることも検証する。
 // encoded では空でない Profile を求め、他の kind では Profile が nil または空文字であることを求める。
 // 複数が不正な場合は、Kind、RecordingID・SizeBytes・DerivedGeneration、Profile の順で最初の検査エラーを返す。
 func (in PendingMediaAssetCopy) Validate() error {
-	if in.Kind != AssetKindEncoded && in.Kind != AssetKindThumbnail && in.Kind != AssetKindSeekTiles {
+	if in.Kind != AssetKindEncoded && in.Kind != AssetKindThumbnail && in.Kind != AssetKindSeekTiles && in.Kind != AssetKindThumbSmall {
 		return fmt.Errorf("pending copy kind %q is not a derived media asset", in.Kind)
 	}
 	if in.RecordingID <= 0 || in.SizeBytes < 0 || in.DerivedGeneration < 0 {
@@ -233,6 +247,8 @@ type DerivedMediaPublisher interface {
 	PublishThumbnail(ctx context.Context, input ThumbnailPublishInput, publish func() error) (published bool, err error)
 	// PublishSeekTiles はシークタイルの資格を再確認し、Put 済み PendingCopy を active にする。
 	PublishSeekTiles(ctx context.Context, input SeekTilesPublishInput, publish func() error) (published bool, err error)
+	// PublishSmallThumbnail は本体サムネイルの世代を再確認し、Put 済み PendingCopy を active にする。
+	PublishSmallThumbnail(ctx context.Context, input SmallThumbnailPublishInput, publish func() error) (published bool, err error)
 }
 
 // InPlaceRecording は既存ファイル群を登録する録画メタデータを表す。
@@ -339,6 +355,10 @@ type MediaPublish interface {
 	// 検査: contracttest.RunMediaPublish の「thumbnail and seek tiles skip trashed recordings and existing assets」。
 	// 直列化は契約テストでは未検証。
 	PublishSeekTiles(ctx context.Context, input SeekTilesPublishInput, publish func() error) (published bool, err error)
+	// PublishSmallThumbnail は録画と本体サムネイルの状態を再確認し、小さいサムネイルを公開する。
+	// 本体が無い・ごみ箱・削除済み・本体の SHA-256 が入力と違うときは公開しない（published=false, err=nil）。
+	// 同じ本体から作った小さいサムネイルが active なら公開しない。
+	PublishSmallThumbnail(ctx context.Context, input SmallThumbnailPublishInput, publish func() error) (published bool, err error)
 	// RegisterInPlace は既存ファイルを指す録画とアセットの行を一つの tx で登録する。
 	// 同じ rel_path の行が既にあれば、その録画を再利用して冪等に登録し、active な行があればその行の録画とアセットを返す。
 	// 既存の行の検査は PlanInPlaceRegistration が行う。拒否するときは ErrConflict を返し、墓石のパスでは ErrInPlacePathTombstoned も併せて返す。

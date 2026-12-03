@@ -436,6 +436,8 @@ describe('ホーム: 見る / 管理モード（issue #1020）', () => {
     expect(video).toHaveAttribute('preload', 'metadata')
     expect(video).toHaveProperty('controls', false)
     expect(screen.getByTestId('home-hero-thumbnail-image')).toBeInTheDocument()
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('fetchpriority', 'high')
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('loading', 'eager')
 
     let seekTarget = 0
     Object.defineProperty(video, 'duration', { configurable: true, value: 3600 })

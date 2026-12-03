@@ -25,6 +25,7 @@ var mediaContractEventID atomic.Int32
 func TestMediaStoreContract(t *testing.T) {
 	contracttest.RunMedia(t, newMediaStoreContractFixture)
 	contracttest.RunMediaPublish(t, newMediaStoreContractFixture)
+	contracttest.RunSmallThumbnail(t, newMediaStoreContractFixture)
 }
 
 func TestRecordingHLSTargetPreservesCommittedGeneration(t *testing.T) {
@@ -241,6 +242,12 @@ WHERE media_asset_id = $2`, state, id); err != nil {
 	fixture.NewInterleavedReconcile = func(t *testing.T, interleave func()) store.MediaReconcile {
 		t.Helper()
 		return testMedia(newFirstSelectPool(t, pool, interleave), "tokyo", "")
+	}
+	fixture.ReconcileInStores = func(policy store.StoragePolicy) store.MediaReconcile {
+		return NewMediaInStore(pool, "tokyo", policy)
+	}
+	fixture.PublisherInStores = func(policy store.StoragePolicy) store.MediaPublish {
+		return NewMediaInStore(pool, "tokyo", policy)
 	}
 	return fixture
 }
