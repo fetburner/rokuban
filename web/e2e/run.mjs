@@ -2,20 +2,16 @@
 // e2e-needs がない判定を既定で回す。CI の対象は各ファイルの要件宣言から導出する。
 // `finish(` の有無では判別しない。呼ばない実行判定があり、実行判定ではない fixture builder などの
 // 部品もあるため、他の .mjs から相対 import されているファイルを部品として除く。run.mjs 自身も除く。
-// 2026-11-14 の CI 相当実測は 5 shard で 236 / 147 / 113 / 180 / 112 秒。
-// 最長 shard は分割前の design.mjs 単独だった。準備は約 110 秒で、最長 shard と合わせた経路は約 346 秒。
-// main の旧 browser-e2e は 375 秒。Go test は matrix 27 秒 + 最長 shard 280 秒だった。
-// この実測では各 shard の判定時間は 280 秒を下回り、n=5 で旧 browser-e2e より短かった。
-// 分割前は design.mjs 1 本の所要時間が最長 shard の下限だった。この下限を縮めるために分割した。
-// 2026-11-22 のローカル実測（macOS、pnpm preview）は分割前の design.mjs が 236.9 秒。
-// 分割後は design-screenshots 36.0 / design-home 34.8 / design-layout 60.2 /
-// design-appearance 45.6 / design-interactions 60.8 秒で、すべて PASS。
-// 分割後の CI 所要時間は未計測。
-// 2026-11-13 の測定では、ソース byte 数と実行時間の順位相関は Spearman 0.58 で、50 秒超の判定は
-// byte 数上位 5 本にすべて含まれた。固定の所要時間表を増やさずに重い判定を分散するため、
-// .mjs の byte 数を降順に並べ、現在の合計 byte 数が最小の shard へ貪欲に割り当てる。
-// Go test のように直前の main の実測を cache から読む方式は timing artifact の保存・復元運用も要るため、
-// ここでは毎回同じ割当てになる byte 数を代理指標にする。
+// CI の shard への配分の判断は README §CI 判定の要件宣言にあり、ここにはその根拠の測定値を置く。
+// 2026-12-03 に、main への push の直近 10 回（最古 run 46834861451、最新 run 47052167143）のログから
+// 判定ごとの所要秒を集めた。5 回以上記録のある判定 58 本の中央値の合計は 824.8 秒で、
+// 5 shard に割った最長の下限は 165.0 秒。
+// 中央値を各判定の所要秒と仮定した試算では、最長 shard は byte 数の配分で 265.9 秒、中央値の配分で 165.3 秒になる。
+// 各回の実測 1 回分だけで配分した場合は 168.7〜179.0 秒だった。
+// 30 秒を超える判定の最大値は、どれも中央値の 1.31 倍以内である。
+// 実測の無い判定の見積もり誤差を、判定を 1 本ずつ外して比べた。
+// 平均は、byte 数に秒 / byte を掛ける方法で 8.5 秒、全判定の中央値で代える方法で 12.0 秒だった。
+// Go を用意する shard は準備が長い（同じ期間の 2 回で、setup-go と cache の復元に 8〜11 秒）が、配分には入れていない。
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -156,35 +152,93 @@ export function selectScriptsByName(scripts, names) {
   return selected
 }
 
-/** partitionScriptsBySourceBytes は対象をソース byte 数の LPT 順で決定的に shard へ割る。 */
-export function partitionScriptsBySourceBytes(scripts, shardCount, directory = E2E_DIR) {
+/**
+ * readTimings は directory 直下の *.json を読み、判定のファイル名から実測秒への Map を返す。
+ * ディレクトリが無ければ、warn で知らせて空の Map を返す。読めないファイルと 0 以上の数でない値も warn で知らせて除く。
+ * 同じ判定が複数のファイルにあれば大きい方を使う。
+ */
+export function readTimings(directory, warn = console.warn) {
+  const timings = new Map()
+  let files
+  try {
+    files = readdirSync(directory).filter((name) => name.endsWith('.json')).sort()
+  } catch {
+    warn(`browser E2E の実測が無い（${directory}）。全判定を byte 数で見積もる`)
+    return timings
+  }
+  for (const file of files) {
+    const filename = path.join(directory, file)
+    let records
+    try {
+      records = JSON.parse(readFileSync(filename, 'utf8'))
+    } catch (error) {
+      warn(`${filename}: 実測を読めない（${error.message}）。このファイルを使わない`)
+      continue
+    }
+    if (records === null || typeof records !== 'object' || Array.isArray(records)) {
+      warn(`${filename}: 実測が判定名から秒への対応になっていない。このファイルを使わない`)
+      continue
+    }
+    for (const [name, seconds] of Object.entries(records)) {
+      if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
+        warn(`${filename}: ${name} の実測 ${JSON.stringify(seconds)} は 0 以上の数でない。この判定を実測なしとして扱う`)
+        continue
+      }
+      timings.set(name, Math.max(timings.get(name) ?? 0, seconds))
+    }
+  }
+  return timings
+}
+
+/**
+ * estimateSeconds は scripts の各判定の見積もり秒を返す。実測があればそれを使い、無ければソース byte 数に、
+ * scripts のうち実測のある判定の秒 / byte を掛ける。実測が 1 本も無ければ byte 数をそのまま使う。
+ */
+export function estimateSeconds(scripts, timings, directory = E2E_DIR) {
+  const bytes = new Map(scripts.map(({ name }) => [name, statSync(path.join(directory, name)).size]))
+  const measured = scripts.filter(({ name }) => timings.has(name))
+  const measuredBytes = measured.reduce((sum, { name }) => sum + bytes.get(name), 0)
+  const measuredSeconds = measured.reduce((sum, { name }) => sum + timings.get(name), 0)
+  const secondsPerByte = measuredBytes > 0 ? measuredSeconds / measuredBytes : 1
+  return new Map(scripts.map(({ name }) => [
+    name,
+    timings.has(name) ? timings.get(name) : bytes.get(name) * secondsPerByte,
+  ]))
+}
+
+/**
+ * partitionScripts は見積もり秒の大きい順に、合計の最も小さい shard へ判定を入れる（LPT）。
+ * 見積もりが同じなら名前順に入れ、合計が同じ shard なら番号の小さい方を選ぶので、同じ入力からは同じ割当になる。
+ * 各 shard の判定は名前順に並べる。
+ */
+function partitionScripts(scripts, shardCount, estimates) {
   if (!Number.isSafeInteger(shardCount) || shardCount < 1) {
     throw new RangeError(`shard 数が不正: ${shardCount}`)
   }
-  const shards = Array.from({ length: shardCount }, () => ({ bytes: 0, scripts: [] }))
-  const sized = scripts
-    .map((script) => ({ ...script, bytes: statSync(path.join(directory, script.name)).size }))
-    .sort((left, right) => right.bytes - left.bytes || compareNames(left.name, right.name))
-
-  for (const script of sized) {
+  const missing = scripts.filter(({ name }) => !estimates.has(name))
+  if (missing.length > 0) throw new Error(`見積もりの無い判定: ${missing.map(({ name }) => name).join(', ')}`)
+  const shards = Array.from({ length: shardCount }, () => ({ seconds: 0, scripts: [] }))
+  const ordered = [...scripts].sort((left, right) =>
+    estimates.get(right.name) - estimates.get(left.name) || compareNames(left.name, right.name))
+  for (const script of ordered) {
     let smallest = 0
     for (let index = 1; index < shards.length; index++) {
-      if (shards[index].bytes < shards[smallest].bytes) smallest = index
+      if (shards[index].seconds < shards[smallest].seconds) smallest = index
     }
     shards[smallest].scripts.push({ name: script.name, needs: script.needs, goDeps: script.goDeps })
-    shards[smallest].bytes += script.bytes
+    shards[smallest].seconds += estimates.get(script.name)
   }
   return shards.map(({ scripts: shard }) => shard.sort((left, right) => compareNames(left.name, right.name)))
 }
 
-/** createShardMatrix は対象を byte 数で shard に割り、空 shard を除いて CI matrix を作る。 */
-export function createShardMatrix(scripts, shardCount, directory = E2E_DIR) {
-  const shards = partitionScriptsBySourceBytes(scripts, shardCount, directory)
-  return shards.flatMap((shard, index) => shard.length > 0
+/** createShardMatrix は判定を shard に割り、shard ごとの判定一覧と Go の要否を載せた CI matrix を作る。空の shard は除く。 */
+export function createShardMatrix(scripts, shardCount, estimates) {
+  return partitionScripts(scripts, shardCount, estimates).flatMap((shard, index) => shard.length > 0
     ? [{
       shard: String(index + 1),
       count: String(shardCount),
       needs_go: shard.some(({ goDeps }) => goDeps.length > 0),
+      scripts: shard.map(({ name }) => name.replace(/\.mjs$/, '')).join(','),
     }]
     : [])
 }
@@ -196,8 +250,8 @@ function defaultCommand(command, args, input) {
   return result.stdout
 }
 
-/** createCIPlan は CI の変更ファイルから対象判定と shard matrix を作り、GitHub output に書く。 */
-export function createCIPlan({ full, baseSha, outputFile, runCommand = defaultCommand, scripts = selectCIScripts(), shardCount = 5, directory = E2E_DIR, distDirectory = path.join(WEB_DIR, 'dist') }) {
+/** createCIPlan は CI の変更ファイルから対象判定を選び、実測の見積もりで shard matrix を作って GitHub output に書く。 */
+export function createCIPlan({ full, baseSha, outputFile, runCommand = defaultCommand, scripts = selectCIScripts(), shardCount = 5, directory = E2E_DIR, distDirectory = path.join(WEB_DIR, 'dist'), timingsDirectory, warn = console.warn }) {
   let targets = scripts
   if (!full) {
     if (!baseSha) throw new Error('部分選定には PR base SHA が必要です')
@@ -219,15 +273,14 @@ export function createCIPlan({ full, baseSha, outputFile, runCommand = defaultCo
     }))
   }
 
-  const names = targets.map(({ name }) => name.replace(/\.mjs$/, '')).join(',')
-  const matrix = { include: createShardMatrix(targets, shardCount, directory) }
+  const timings = timingsDirectory === undefined ? new Map() : readTimings(timingsDirectory, warn)
+  const matrix = { include: createShardMatrix(targets, shardCount, estimateSeconds(scripts, timings, directory)) }
   const output = [
     `matrix=${JSON.stringify(matrix)}`,
-    `scripts=${names}`,
     `planned_skip=${targets.length === 0}`,
   ].join('\n') + '\n'
   if (outputFile) appendFileSync(outputFile, output)
-  return { matrix, scripts: names, planned_skip: targets.length === 0, output }
+  return { matrix, planned_skip: targets.length === 0, output }
 }
 
 /** summaryHeading は step summary で shard の判定表を識別できる見出しを返す。 */
@@ -238,9 +291,8 @@ export function summaryHeading(shard) {
 }
 
 function usage() {
-  console.error('使い方: node e2e/run.mjs [スクリプト名 | --needs 語彙 | --shard i/n | --scripts 名前,... | --ci-plan]')
+  console.error('使い方: node e2e/run.mjs [スクリプト名 | --needs 語彙 | --scripts 名前,... [--shard i/n] | --ci-plan]')
   console.error('例: node e2e/run.mjs chapters')
-  console.error('例: node e2e/run.mjs --shard 1/5')
   console.error('例: node e2e/run.mjs --scripts recording-segmented-vod --shard 1/5')
 }
 
@@ -276,6 +328,14 @@ function run(script) {
   })
 }
 
+/** writeTimings は成功した判定の所要秒を JSON で file に書く。失敗した判定の秒は、途中で止まるまでの時間なので書かない。 */
+export function writeTimings(file, results) {
+  const timings = Object.fromEntries(results
+    .filter(({ code }) => code === 0)
+    .map(({ name, seconds }) => [name, Number(seconds.toFixed(1))]))
+  writeFileSync(file, `${JSON.stringify(timings, null, 2)}\n`)
+}
+
 function markdown(results) {
   const rows = results.map(({ name, code, signal, seconds }) =>
     `| ${name} | ${code === 0 ? 'PASS' : `FAIL (${code ?? signal})`} | ${seconds.toFixed(1)} s |`,
@@ -291,6 +351,7 @@ async function main() {
         full: process.env.E2E_CI_FULL === 'true',
         baseSha: process.env.E2E_CI_BASE_SHA,
         outputFile: process.env.GITHUB_OUTPUT,
+        timingsDirectory: process.env.E2E_CI_TIMINGS_DIR,
       })
     } catch (error) {
       console.error(error.message)
@@ -301,6 +362,7 @@ async function main() {
 
   let scriptsOption
   let shardOption
+  let timingsOut
   let preview = false
   const positional = []
   for (let index = 0; index < args.length; index++) {
@@ -308,6 +370,8 @@ async function main() {
       scriptsOption = args[++index]
     } else if (args[index] === '--shard' && index + 1 < args.length && shardOption === undefined) {
       shardOption = args[++index]
+    } else if (args[index] === '--timings-out' && index + 1 < args.length && timingsOut === undefined) {
+      timingsOut = args[++index]
     } else if (args[index] === '--preview' && !preview) {
       preview = true
     } else {
@@ -319,7 +383,9 @@ async function main() {
     (positional[0] === '--needs' && positional.length !== 2) ||
     (positional.length > 1 && positional[0] !== '--needs') ||
     (scriptsOption !== undefined && (scriptsOption.length === 0 || positional.length > 0)) ||
-    (shardOption !== undefined && positional.length > 0)
+    (shardOption !== undefined && positional.length > 0) ||
+    (shardOption !== undefined && scriptsOption === undefined) ||
+    (timingsOut !== undefined && timingsOut.length === 0)
   ) {
     usage()
     process.exitCode = 2
@@ -359,10 +425,7 @@ async function main() {
       process.exitCode = 2
       return
     }
-    const targets = scriptsOption === undefined
-      ? selectCIScripts()
-      : selectScriptsByName(selectCIScripts(), scriptsOption.split(',').filter(Boolean))
-    scripts = partitionScriptsBySourceBytes(targets, shard.count)[shard.number - 1]
+    scripts = selectScriptsByName(selectCIScripts(), scriptsOption.split(',').filter(Boolean))
     summaryShard = shard
   } else if (scriptsOption !== undefined) {
     scripts = selectScriptsByName(discoverScripts(), scriptsOption.split(',').filter(Boolean))
@@ -412,6 +475,7 @@ async function main() {
       results.push(await run(script))
     }
 
+    if (timingsOut !== undefined) writeTimings(path.resolve(timingsOut), results)
     const table = markdown(results)
     console.log(`\n${table}`)
     if (process.env.GITHUB_STEP_SUMMARY) {
