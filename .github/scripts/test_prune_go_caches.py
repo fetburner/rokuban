@@ -72,7 +72,7 @@ class PruneGoCachesTest(unittest.TestCase):
             job,
         )
         restore_match = re.search(
-            r"(?m)^          restore-keys:\n((?:^            rokuban-go-cache-e2e-[^\n]*\n)+)",
+            r"(?m)^          restore-keys:\s*\|?\n((?:^            rokuban-go-cache-e2e-[^\n]*\n)+)",
             job,
         )
         self.assertIsNotNone(key_match)
