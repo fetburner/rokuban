@@ -1,6 +1,12 @@
 import { type AudioTracks, type PlayerState, type PrivateStream, type Progress, type Scan, type VideoState, type Services, type SinkKind, type Stats, type Timing } from "./protocol.js";
 /** A replaceable deinterlacer controlled by the source picture timeline. */
 export interface PlayerDeinterlacer {
+    /** Optional compressed video input for filtering before browser presentation can drop frames. */
+    readonly encodedVideo?: {
+        append(data: ArrayBuffer): void;
+        reset(): void;
+        finish(): void;
+    } | null;
     readonly running: boolean;
     /** Field information selected for the picture most recently presented. */
     readonly scan: Scan | null;
@@ -12,6 +18,8 @@ export type PlayerDeinterlacerFactory = (video: HTMLVideoElement) => PlayerDeint
 export interface Mpeg2TsPlayerOptions {
     /** Where the `.wasm` is. Defaults to the copy sitting beside the worker. */
     wasmUrl?: string | URL;
+    /** Where the module Worker is. Defaults to the copy emitted beside this package. */
+    workerUrl?: string | URL;
     /**
      * Which side runs MediaSource. `'auto'` takes the worker wherever the
      * browser has MSE in Workers, and the page otherwise.
@@ -47,6 +55,24 @@ export interface Mpeg2TsPlayerOptions {
      * same either way.
      */
     splitFieldSamples?: boolean;
+    /**
+     * Raise the sound, in steps of 2^(1/4) -- about 1.5 dB -- so that 4 doubles
+     * it. A broadcast leaves more headroom than playback wants, and a player
+     * that re-encodes the sound can turn it up on the way; this does the same
+     * without re-encoding, by adding to each channel's AAC `global_gain`. Mono
+     * and dual mono count as stereo, since that is how they are played.
+     *
+     * Nothing limits what is raised past full scale: it clips where the sound
+     * is output, as it would after any plain gain. 0 by default.
+     */
+    audioGainSteps?: number;
+    /**
+     * The same for sound of more than two channels, which a stereo listener
+     * hears downmixed -- the centre and surrounds are added into the front pair,
+     * so the same step takes it further towards clipping. Takes
+     * `audioGainSteps` by default.
+     */
+    surroundAudioGainSteps?: number;
     /**
      * Carry the MPEG-2 video into the MP4 as it stands instead of converting it,
      * for a browser whose decoder takes MPEG-2 -- Safari on Apple platforms is
