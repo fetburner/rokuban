@@ -105,7 +105,7 @@ Node とツールの版は、リポジトリで固定したものを使う。
 
 ### ドキュメントの検査
 
-docs を触ったら `npm run docs:lint` を回す。CI の `docs-lint` ジョブと同じで、対象は `package.json` の `docs:lint` が権威である。
+docs を触ったら `npm run docs:lint` を回す。対象は `package.json` の `docs:lint` が権威である。CI の `docs-lint` ジョブは同じ対象を `scripts/docs-lint.mjs` で分けて並列に回す。`scripts/docs-lint*.mjs` を触ったら `npm run test:docs:lint` も回す。
 
 - 文の長さと読点の数は、違反 0 件で gate する
 - 段落長・表のセル・節の冒頭・節の大きさ・節の太字・根拠の置き場は `scripts/textlint-rules/` のローカルルールが、ファイルごとの許容件数と実測の一致で gate する

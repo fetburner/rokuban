@@ -1,25 +1,55 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
   assertExactPartition,
+  discoverDeclaredFiles,
   discoverLintFiles,
   lintGlobsFromPackage,
   literalTextlintPath,
+  main,
   parseArgs,
   partitionBySize,
   prepareTextlintPaths,
   runGroups,
+  textlintArgsFromPackage,
   validateExplicitFiles,
   workerFailed,
 } from './docs-lint.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const WRAPPER = path.join(ROOT, 'scripts/docs-lint.mjs')
 const packageJSON = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+
+// makeRoot creates a temporary repository root with a package.json shaped like the real one and an
+// optional .textlintignore. The launcher functions take root, so these tests never touch the real docs/.
+function makeRoot(t, { globs = ['docs/**/*.md'], textlintignore } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), 'docs-lint-root-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const script = `npm run docs:lint:files -- ${globs.map((glob) => `'${glob}'`).join(' ')}`
+  writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({ scripts: { 'docs:lint': script, 'docs:lint:files': 'textlint --rulesdir scripts/textlint-rules' } }),
+  )
+  if (textlintignore !== undefined) writeFileSync(path.join(root, '.textlintignore'), textlintignore)
+  mkdirSync(path.join(root, 'docs'))
+  return root
+}
+
+// captureStdout collects what the launcher writes to stdout during one test.
+function captureStdout(t) {
+  let out = ''
+  t.mock.method(process.stdout, 'write', (chunk) => {
+    out += chunk
+    return true
+  })
+  return () => out
+}
 
 test('full target set comes from package.json and is partitioned once by byte size', () => {
   const globs = lintGlobsFromPackage(packageJSON)
@@ -46,6 +76,25 @@ test('glob contract parser rejects shell-concatenated quoted globs', () => {
   )
 })
 
+test('textlint options come from docs:lint:files and reject anything the launcher cannot pass without a shell', () => {
+  const script = (value) => ({ scripts: { 'docs:lint:files': value } })
+  assert.deepEqual(textlintArgsFromPackage(packageJSON), ['--rulesdir', 'scripts/textlint-rules'])
+  assert.deepEqual(textlintArgsFromPackage(script('textlint --rulesdir scripts/textlint-rules')), [
+    '--rulesdir',
+    'scripts/textlint-rules',
+  ])
+  for (const bad of [
+    "textlint --rulesdir 'scripts/x'",
+    'textlint --rulesdir "scripts/x"',
+    'textlint --rulesdir scripts/x;rm',
+    'textlint --rulesdir scripts/*',
+    'textlint  --rulesdir scripts/x',
+    'npx textlint --rulesdir scripts/x',
+  ]) {
+    assert.throws(() => textlintArgsFromPackage(script(bad)), /docs:lint:files/, bad)
+  }
+})
+
 test('partition validation rejects omissions and duplicates', () => {
   assert.throws(
     () => assertExactPartition(['a.md', 'b.md'], [{ files: ['a.md', 'b.md', 'b.md'] }]),
@@ -54,46 +103,103 @@ test('partition validation rejects omissions and duplicates', () => {
   assert.throws(() => assertExactPartition(['a.md', 'b.md'], [{ files: ['a.md'] }]), /does not match/)
 })
 
-test('changed paths are scoped and escaped; unsupported brace expansion fails closed', (t) => {
-  const fixtureRoot = mkdtempSync(path.join(ROOT, 'docs', '.docs-lint-input-'))
+test('explicit changed paths are validated and escaped; brace syntax fails closed', (t) => {
+  const root = makeRoot(t)
+  const safeFile = 'docs/note [brackets] *star* ?question? !(group).md'
+  const braceFile = 'docs/note {comma,brace}.md'
+  writeFileSync(path.join(root, safeFile), '')
+  writeFileSync(path.join(root, braceFile), '')
+
+  const declared = discoverDeclaredFiles({ root })
+  assert.ok(declared.includes(safeFile))
+  assert.ok(declared.includes(braceFile))
+  assert.deepEqual(validateExplicitFiles([safeFile, braceFile], declared, { root }), [safeFile, braceFile])
+  assert.deepEqual(prepareTextlintPaths([safeFile], { root }), [safeFile])
+  assert.throws(() => prepareTextlintPaths([braceFile], { root }), /refusing paths with literal braces/)
+
+  assert.throws(() => validateExplicitFiles([], declared, { root }), /at least one/)
+  assert.throws(() => validateExplicitFiles([safeFile, safeFile], declared, { root }), /duplicate paths/)
+  assert.throws(() => validateExplicitFiles(['scripts/docs-lint.mjs'], declared, { root }), /outside .* targets/)
+})
+
+// The CLI always lints ROOT, so these fixtures sit in the real docs/ tree and are removed in t.after.
+test('special file names are linted through the CLI and their violations are not dropped', (t) => {
+  const fixtureRoot = mkdtempSync(path.join(ROOT, 'docs', '.docs-lint-bracket-'))
   t.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
-  const relativeDir = path.relative(ROOT, fixtureRoot).split(path.sep).join('/')
-  const safeFilename = 'note [brackets] *star* ?question? !(group).md'
-  const braceFilename = 'note {comma,brace}.md'
-  const safeFile = `${relativeDir}/${safeFilename}`
-  const braceFile = `${relativeDir}/${braceFilename}`
-  writeFileSync(path.join(fixtureRoot, safeFilename), '')
-  writeFileSync(path.join(fixtureRoot, braceFilename), '')
+  const relative = (name) => `${path.relative(ROOT, fixtureRoot).split(path.sep).join('/')}/${name}`
+  const clean = relative('clean.md')
+  writeFileSync(path.join(ROOT, clean), '\n')
 
-  const fullSet = discoverLintFiles()
-  assert.ok(fullSet.includes(safeFile))
-  assert.ok(fullSet.includes(braceFile))
-  assert.deepEqual(validateExplicitFiles([safeFile, braceFile], fullSet), [safeFile, braceFile])
-  assert.deepEqual(prepareTextlintPaths([safeFile]), [safeFile])
-  assert.throws(() => prepareTextlintPaths([braceFile]), /refusing paths with literal braces/)
+  for (const name of ['x[1].md', 'note [brackets] *star* ?question? !(group).md']) {
+    const violating = relative(name)
+    writeFileSync(path.join(ROOT, violating), `${'a'.repeat(401)}\n`)
+    const result = spawnSync(process.execPath, [WRAPPER, '--workers', '1', '--files', violating, clean], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      timeout: 30_000,
+    })
+    assert.equal(result.status, 1, `${name}: ${result.stderr || result.stdout}`)
+    assert.match(result.stdout, /docs-lint worker 1\/1: exit 1 \(2 files/, name)
+    rmSync(path.join(ROOT, violating))
+  }
+})
 
-  const cli = path.join(ROOT, 'node_modules', 'textlint', 'bin', 'textlint.js')
-  const result = spawnSync(
-    process.execPath,
-    [cli, '--rulesdir', 'scripts/textlint-rules', '--no-color', '--format', 'json', literalTextlintPath(safeFile)],
-    { cwd: ROOT, encoding: 'utf8' },
-  )
-  assert.equal(result.status, 0, result.stderr || result.stdout)
-  const lintResults = JSON.parse(result.stdout)
-  assert.equal(lintResults.length, 1)
-  assert.ok(lintResults[0].filePath.endsWith(safeFile))
+test('a brace path reaches the CLI and exits 2 with the refusal message', (t) => {
+  const fixtureRoot = mkdtempSync(path.join(ROOT, 'docs', '.docs-lint-brace-'))
+  t.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
+  const braceFile = `${path.relative(ROOT, fixtureRoot).split(path.sep).join('/')}/note {comma,brace}.md`
+  writeFileSync(path.join(ROOT, braceFile), '')
 
-  const unsupportedPath = spawnSync(
-    process.execPath,
-    [path.join(ROOT, 'scripts/docs-lint.mjs'), '--workers', '1', '--files', braceFile],
-    { cwd: ROOT, encoding: 'utf8', timeout: 30_000 },
-  )
-  assert.equal(unsupportedPath.status, 2, unsupportedPath.error?.message || unsupportedPath.stderr || unsupportedPath.stdout)
-  assert.match(unsupportedPath.stderr, /refusing paths with literal braces/)
+  const result = spawnSync(process.execPath, [WRAPPER, '--workers', '1', '--files', braceFile], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
+  assert.equal(result.status, 2, result.stderr || result.stdout)
+  assert.match(result.stderr, /refusing paths with literal braces/)
+})
 
-  assert.throws(() => validateExplicitFiles([], fullSet), /at least one/)
-  assert.throws(() => validateExplicitFiles([safeFile, safeFile], fullSet), /duplicate paths/)
-  assert.throws(() => validateExplicitFiles(['scripts/docs-lint.mjs'], fullSet), /outside .* targets/)
+test('explicit paths that .textlintignore excludes are skipped with a log, not rejected', async (t) => {
+  const root = makeRoot(t, { textlintignore: 'docs/ignored.md\n' })
+  writeFileSync(path.join(root, 'docs/kept.md'), '')
+  writeFileSync(path.join(root, 'docs/ignored.md'), '')
+
+  assert.deepEqual(discoverLintFiles({ root }), ['docs/kept.md'])
+  assert.deepEqual(discoverDeclaredFiles({ root }), ['docs/ignored.md', 'docs/kept.md'])
+
+  const out = captureStdout(t)
+  const code = await main(['--plan', '--workers', '1', '--files', 'docs/kept.md', 'docs/ignored.md'], { root })
+  assert.equal(code, 0)
+  assert.match(out(), /docs-lint skipped \(\.textlintignore\): docs\/ignored\.md\n/)
+  assert.match(out(), /"docs\/kept\.md"/)
+  assert.doesNotMatch(out(), /"docs\/ignored\.md"/)
+})
+
+test('when .textlintignore excludes every requested path, the run succeeds without starting textlint', async (t) => {
+  const root = makeRoot(t, { textlintignore: 'docs/ignored.md\n' })
+  writeFileSync(path.join(root, 'docs/ignored.md'), '')
+
+  const out = captureStdout(t)
+  assert.equal(await main(['--workers', '1', '--files', 'docs/ignored.md'], { root }), 0)
+  assert.match(out(), /every target is excluded by \.textlintignore; nothing to lint/)
+  assert.equal(await main(['--workers', '1'], { root }), 0)
+})
+
+test('dotfile and file-symlink targets keep textlint glob behavior', (t) => {
+  const root = makeRoot(t)
+  const nested = path.join(root, 'docs', '.nested')
+  mkdirSync(nested)
+  const hiddenFile = path.join(nested, '.hidden.md')
+  const linkFile = path.join(root, 'docs', 'linked.md')
+  writeFileSync(hiddenFile, '')
+  symlinkSync(hiddenFile, linkFile)
+  const hiddenPath = 'docs/.nested/.hidden.md'
+  const linkPath = 'docs/linked.md'
+
+  const files = discoverLintFiles({ root })
+  assert.ok(files.includes(hiddenPath))
+  assert.ok(files.includes(linkPath))
+  assert.deepEqual(prepareTextlintPaths([hiddenPath, linkPath], { root }), [hiddenPath, linkPath])
 })
 
 test('the CLI fails when any balanced worker finds a real textlint violation', (t) => {
@@ -102,7 +208,6 @@ test('the CLI fails when any balanced worker finds a real textlint violation', (
   const relative = (name) => `${path.relative(ROOT, fixtureRoot).split(path.sep).join('/')}/${name}`
   const files = ['worker-a.md', 'worker-b.md', 'worker-c.md'].map(relative)
   const names = files.map((file) => path.basename(file))
-  const wrapper = path.join(ROOT, 'scripts/docs-lint.mjs')
   const paddedBlank = '\n'.repeat(2048)
   const paddedViolation = `${'a'.repeat(401)}${'\n'.repeat(2048 - 401)}`
 
@@ -112,7 +217,7 @@ test('the CLI fails when any balanced worker finds a real textlint violation', (
     }
     const result = spawnSync(
       process.execPath,
-      [wrapper, '--workers', '3', '--files', ...files],
+      [WRAPPER, '--workers', '3', '--files', ...files],
       { cwd: ROOT, encoding: 'utf8', timeout: 30_000 },
     )
     assert.equal(result.status, 1, result.error?.message || result.stderr || result.stdout)
@@ -122,23 +227,19 @@ test('the CLI fails when any balanced worker finds a real textlint violation', (
   }
 })
 
-test('target discovery keeps textlint dotfile and file-symlink behavior', (t) => {
-  const fixtureRoot = mkdtempSync(path.join(ROOT, 'docs', '.docs-lint-glob-'))
-  t.after(() => rmSync(fixtureRoot, { recursive: true, force: true }))
-  const nested = path.join(fixtureRoot, '.nested')
-  mkdirSync(nested)
-  const hiddenFile = path.join(nested, '.hidden.md')
-  const linkFile = path.join(fixtureRoot, 'linked.md')
-  writeFileSync(hiddenFile, '')
-  symlinkSync(hiddenFile, linkFile)
-  const relative = (file) => path.relative(ROOT, file).split(path.sep).join('/')
-  const hiddenPath = relative(hiddenFile)
-  const linkPath = relative(linkFile)
+test('the launcher still runs when invoked through a symlinked path', (t) => {
+  const linkDir = mkdtempSync(path.join(tmpdir(), 'docs-lint-link-'))
+  t.after(() => rmSync(linkDir, { recursive: true, force: true }))
+  const link = path.join(linkDir, 'repo')
+  symlinkSync(ROOT, link)
 
-  const files = discoverLintFiles()
-  assert.ok(files.includes(hiddenPath))
-  assert.ok(files.includes(linkPath))
-  assert.deepEqual(prepareTextlintPaths([hiddenPath, linkPath]), [hiddenPath, linkPath])
+  const result = spawnSync(
+    process.execPath,
+    [path.join(link, 'scripts', 'docs-lint.mjs'), '--plan', '--workers', '1', '--files', 'README.md'],
+    { cwd: ROOT, encoding: 'utf8', timeout: 30_000 },
+  )
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  assert.match(result.stdout, /"files": \[\s*"README\.md"\s*\]/, result.stdout || result.stderr)
 })
 
 test('worker CLI rejects empty file mode and accepts benchmark process counts', () => {

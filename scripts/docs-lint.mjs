@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { escape as escapeGlob, globSync } from 'glob'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_IGNORES = ['**/.git/**', '**/node_modules/**']
 const MAX_WORKERS = 16
+const requireFromLauncher = createRequire(import.meta.url)
+// A textlint argument that needs no quoting, shell syntax, or glob expansion. Anything else fails closed.
+const PLAIN_ARGUMENT = /^[A-Za-z0-9_./=:,+@-]+$/
 
-function globOptions(root) {
+function globOptions(root, { honorTextlintIgnore = true } = {}) {
   const ignorePath = path.join(root, '.textlintignore')
   const ignore = [...DEFAULT_IGNORES]
-  if (existsSync(ignorePath)) {
+  if (honorTextlintIgnore && existsSync(ignorePath)) {
     ignore.push(
       ...readFileSync(ignorePath, 'utf8')
         .split(/\r?\n/)
@@ -56,13 +60,49 @@ export function lintGlobsFromPackage(packageJSON) {
   return patterns
 }
 
-export function discoverLintFiles({ root = ROOT, packagePath = path.join(root, 'package.json') } = {}) {
-  const packageJSON = JSON.parse(readFileSync(packagePath, 'utf8'))
-  const patterns = lintGlobsFromPackage(packageJSON)
-  const files = globSync(patterns, globOptions(root)).map((file) => file.split(path.sep).join('/')).sort()
+// textlintArgsFromPackage reads the options of package.json scripts.docs:lint:files. The launcher runs
+// textlint without a shell, so it takes the arguments from this one place. Only plain tokens are accepted.
+export function textlintArgsFromPackage(packageJSON) {
+  const script = packageJSON.scripts?.['docs:lint:files']
+  const tokens = typeof script === 'string' ? script.split(' ') : []
+  if (tokens[0] !== 'textlint') {
+    throw new Error(`package.json scripts.docs:lint:files must be "textlint" followed by plain arguments: ${script}`)
+  }
+  const args = tokens.slice(1)
+  for (const token of args) {
+    if (!PLAIN_ARGUMENT.test(token)) {
+      throw new Error(
+        `docs:lint:files argument must be a plain token (no quotes, shell syntax, or glob characters): ${JSON.stringify(token)}`,
+      )
+    }
+  }
+  return args
+}
+
+function readLintGlobs(packagePath) {
+  return lintGlobsFromPackage(JSON.parse(readFileSync(packagePath, 'utf8')))
+}
+
+function expandTargets(root, patterns, options) {
+  return globSync(patterns, globOptions(root, options)).map((file) => file.split(path.sep).join('/')).sort()
+}
+
+// discoverDeclaredFiles lists what package.json's docs:lint declares, ignoring .textlintignore. Explicit
+// --files paths are checked against this set, so a file that only .textlintignore excludes is still known.
+export function discoverDeclaredFiles({ root = ROOT, packagePath = path.join(root, 'package.json') } = {}) {
+  const patterns = readLintGlobs(packagePath)
+  const files = expandTargets(root, patterns, { honorTextlintIgnore: false })
   if (files.length === 0) {
     throw new Error(`package.json scripts.docs:lint matched no files: ${patterns.join(', ')}`)
   }
+  assertUnique(files, 'docs:lint glob expansion')
+  return files
+}
+
+// discoverLintFiles lists the files textlint actually checks. It may be empty when .textlintignore
+// excludes every declared file.
+export function discoverLintFiles({ root = ROOT, packagePath = path.join(root, 'package.json') } = {}) {
+  const files = expandTargets(root, readLintGlobs(packagePath), { honorTextlintIgnore: true })
   assertUnique(files, 'docs:lint glob expansion')
   return files
 }
@@ -77,12 +117,12 @@ function assertUnique(files, label) {
   if (duplicates.length > 0) throw new Error(`${label} contains duplicate paths: ${duplicates.join(', ')}`)
 }
 
-export function validateExplicitFiles(files, lintFiles, { root = ROOT } = {}) {
+export function validateExplicitFiles(files, declaredFiles, { root = ROOT } = {}) {
   if (!Array.isArray(files) || files.length === 0) {
     throw new Error('--files requires at least one Markdown path; refusing an empty successful run')
   }
   assertUnique(files, '--files input')
-  const allowed = new Set(lintFiles)
+  const allowed = new Set(declaredFiles)
   for (const file of files) {
     if (typeof file !== 'string' || file.length === 0 || file.includes('\0') || file.includes('\\')) {
       throw new Error(`invalid --files path: ${JSON.stringify(file)}`)
@@ -104,8 +144,8 @@ export function validateExplicitFiles(files, lintFiles, { root = ROOT } = {}) {
   return [...files].sort()
 }
 
-// Textlint treats each CLI path as a glob. Escape metacharacters with character classes so explicit
-// changed paths (including names containing brackets or extglob characters) resolve literally.
+// Textlint treats each CLI path as a glob. The launcher passes paths to textlint without a shell, so
+// these character classes reach textlint intact and resolve each explicit path literally.
 export function literalTextlintPath(file) {
   return escapeGlob(file, { windowsPathsNoEscape: true })
 }
@@ -215,13 +255,16 @@ export function workerFailed({ code, signal, error }) {
   return code !== 0 || signal !== null || Boolean(error)
 }
 
-function runTextlintCommand(args) {
+// runTextlintCommand runs textlint directly with node, not through npm or a shell, so the paths reach
+// textlint exactly as built. The shell would expand brackets in file names.
+function runTextlintCommand(args, root) {
   return new Promise((resolve) => {
     let spawnError
     let child
     try {
-      child = spawn('npm', ['run', '--silent', 'docs:lint:files', '--', ...args], {
-        cwd: ROOT,
+      const textlintBin = requireFromLauncher.resolve('textlint/bin/textlint.js')
+      child = spawn(process.execPath, [textlintBin, ...args], {
+        cwd: root,
         stdio: 'inherit',
       })
     } catch (error) {
@@ -235,18 +278,39 @@ function runTextlintCommand(args) {
   })
 }
 
-function runTextlint(group) {
-  prepareTextlintPaths(group.files)
-  return runTextlintCommand(group.files.map(literalTextlintPath))
+function runTextlint(group, { root, textlintArgs }) {
+  prepareTextlintPaths(group.files, { root })
+  return runTextlintCommand([...textlintArgs, ...group.files.map(literalTextlintPath)], root)
 }
 
-async function main(argv) {
+// main runs the launcher. root defaults to this repository; tests pass a temporary root.
+export async function main(argv, { root = ROOT } = {}) {
   try {
     const options = parseArgs(argv)
-    const fullSet = discoverLintFiles()
-    const files = options.files === null ? fullSet : validateExplicitFiles(options.files, fullSet)
-    prepareTextlintPaths(files)
-    const groups = partitionBySize(files, options.workers)
+    const packageJSON = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
+    const textlintArgs = textlintArgsFromPackage(packageJSON)
+    const declared = discoverDeclaredFiles({ root })
+    let files
+    if (options.files === null) {
+      files = discoverLintFiles({ root })
+    } else {
+      const requested = validateExplicitFiles(options.files, declared, { root })
+      const lintable = new Set(discoverLintFiles({ root }))
+      files = []
+      for (const file of requested) {
+        if (lintable.has(file)) {
+          files.push(file)
+        } else {
+          process.stdout.write(`docs-lint skipped (.textlintignore): ${file}\n`)
+        }
+      }
+    }
+    if (files.length === 0) {
+      process.stdout.write('docs-lint: every target is excluded by .textlintignore; nothing to lint\n')
+      return 0
+    }
+    prepareTextlintPaths(files, { root })
+    const groups = partitionBySize(files, options.workers, (file) => statSync(path.join(root, file)).size)
 
     if (options.plan) {
       process.stdout.write(`${JSON.stringify(groups.map(({ index, bytes, files: groupFiles }) => ({
@@ -257,7 +321,7 @@ async function main(argv) {
       return 0
     }
 
-    const results = await runGroups(groups, (group) => runTextlint(group))
+    const results = await runGroups(groups, (group) => runTextlint(group, { root, textlintArgs }))
     const failures = results.filter(workerFailed)
     for (const result of results) {
       const group = groups[result.index]
@@ -282,6 +346,6 @@ async function main(argv) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (import.meta.main) {
   process.exitCode = await main(process.argv.slice(2))
 }

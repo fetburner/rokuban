@@ -1,9 +1,13 @@
 // ci-extra-files: .github/workflows/ci.yml package.json
 
-// Package docslintpaths はテストだけを持つ。ci.yml の docs-lint の paths-filter の `md` と `md_lint`
-// （変更された Markdown の検査に使う、added|modified だけの一覧）が、package.json の `docs:lint` の対象
-// （シングルクォートで囲んだ glob の全部）と順序を除いて一致することを検査する。一覧が複数あって片方だけ直すと、
-// 対象の Markdown を変えた PR で lint が回らなくなる。この検査は test ジョブが回す `go list ./...` の対象なので、専用の job は要らない。
+// Package docslintpaths はテストだけを持つ。次の 2 つを検査する。
+//   - ci.yml の docs-lint の paths-filter の `md` と `md_lint`（変更された Markdown の検査に使う、added|modified だけの一覧）が、
+//     package.json の `docs:lint` の対象（シングルクォートで囲んだ glob の全部）と順序を除いて一致すること。
+//     一覧が複数あって片方だけ直すと、対象の Markdown を変えた PR で lint が回らなくなる。
+//   - docs-lint job の step の経路（どの step が、どの条件で、どのコマンドで走るか）。並列数などの速度だけの設定は検査しない。
+//     外れても遅くなるだけの設定で CI を落とすと、速度の調整が検査の修正になるため。
+//
+// この検査は test ジョブが回す `go list ./...` の対象なので、専用の job は要らない。
 package docslintpaths
 
 import (
@@ -34,9 +38,8 @@ type docsLintFilters struct {
 }
 
 type docsLintJob struct {
-	RunsOn string `yaml:"runs-on"`
-	If     string `yaml:"if"`
-	Steps  []struct {
+	If    string `yaml:"if"`
+	Steps []struct {
 		Name string         `yaml:"name"`
 		Uses string         `yaml:"uses"`
 		Run  string         `yaml:"run"`
@@ -44,6 +47,9 @@ type docsLintJob struct {
 		With map[string]any `yaml:"with"`
 	} `yaml:"steps"`
 }
+
+// changedRunPattern は changed step が変更 Markdown だけを --files で渡すことを見る。--workers の数値は見ない。
+var changedRunPattern = regexp.MustCompile(`node scripts/docs-lint\.mjs( --workers \d+)? --files `)
 
 func TestDocsLintFilterMatchesDocsLintScript(t *testing.T) {
 	t.Parallel()
@@ -79,10 +85,6 @@ func TestDocsLintJobPreservesRunRoutes(t *testing.T) {
 	if job.If != "" {
 		t.Fatalf("docs-lint job 自体には if を付けない（必須チェックを毎回作り、予定 skip を fail-closed にする）: %q", job.If)
 	}
-	if job.RunsOn != "ubuntu-latest" {
-		t.Errorf("docs-lint は通常 runner で測る: runs-on=%q", job.RunsOn)
-	}
-
 	const (
 		lintNeeded = "${{ github.event_name == 'push' || steps.changes.outputs.md == 'true' || steps.changes.outputs.config == 'true' }}"
 		fullIf     = "${{ github.event_name == 'push' || steps.changes.outputs.config == 'true' }}"
@@ -102,12 +104,11 @@ func TestDocsLintJobPreservesRunRoutes(t *testing.T) {
 		}
 		switch step.Name {
 		case "Lint changed Markdown only":
-			changedRun = step.If == changedIf &&
-				strings.Contains(step.Run, "node scripts/docs-lint.mjs --workers 4 --files")
+			changedRun = step.If == changedIf && changedRunPattern.MatchString(step.Run)
 		case "Check allow counts":
 			allowRun = step.If == allowIf
 		default:
-			if strings.TrimSpace(step.Run) == "npm run docs:lint:parallel -- --workers 4" {
+			if strings.HasPrefix(strings.TrimSpace(step.Run), "npm run docs:lint:parallel") {
 				fullRun = step.If == fullIf
 			}
 		}
@@ -186,15 +187,20 @@ func readDocsLintFilters(t *testing.T) docsLintFilters {
 
 func readDocsLintJob(t *testing.T) docsLintJob {
 	t.Helper()
+	// 他の job の形には依存しない。docs-lint の job だけを decode する。
 	var wf struct {
-		Jobs map[string]docsLintJob `yaml:"jobs"`
+		Jobs map[string]yaml.RawMessage `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(readFile(t, ciPath)), &wf); err != nil {
 		t.Fatalf("ci.yml を解析できない: %v", err)
 	}
-	job, ok := wf.Jobs[jobName]
+	raw, ok := wf.Jobs[jobName]
 	if !ok {
 		t.Fatalf("ci.yml に job %s が無い", jobName)
+	}
+	var job docsLintJob
+	if err := yaml.Unmarshal(raw, &job); err != nil {
+		t.Fatalf("job %s を解析できない: %v", jobName, err)
 	}
 	return job
 }
