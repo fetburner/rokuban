@@ -6,7 +6,6 @@ import { ListSkeleton, PageHeader } from '@/components/page'
 import { HomeModeToggle } from '@/components/home-mode-toggle'
 import { HomeWatchView, WatchBreakerBand } from '@/components/home-watch'
 import { nextHourBoundary } from '@/lib/day-offset'
-import { importLazyModule } from '@/lib/lazy-module'
 import {
   readHomeModePreference,
   resolveHomeMode,
@@ -14,10 +13,9 @@ import {
 import { useNow } from '@/lib/use-now'
 import { useHomeData } from '@/pages/home-data'
 
-const LazyHomeOpsView = lazy(async () => {
-  const module = await importLazyModule(() => import('@/components/home-ops'))()
-  return { default: module.HomeOpsView }
-})
+const LazyHomeOpsView = lazy(() =>
+  import('@/components/home-ops').then((m) => ({ default: m.HomeOpsView })),
+)
 
 /**
  * HomePage はホームのモードと共有時計を持つ。
@@ -53,7 +51,7 @@ export function HomePage() {
               <ListSkeleton rows={4} />
             </div>
           }
-          failureMessage="管理画面を読み込めませんでした"
+          failureMessage="管理画面を表示できませんでした"
         >
           <LazyHomeOpsView data={homeData.ops} />
         </LazyModuleBoundary>

@@ -10,7 +10,8 @@ type Props = {
 
 type State = { error: Error | null }
 
-class ImportErrorBoundary extends Component<Props, State> {
+// ModuleErrorBoundary は子の描画中に投げられた例外（import の失敗を含む）を受ける。
+class ModuleErrorBoundary extends Component<Pick<Props, 'children' | 'failureMessage'>, State> {
   state: State = { error: null }
 
   static getDerivedStateFromError(error: Error): State {
@@ -33,8 +34,8 @@ class ImportErrorBoundary extends Component<Props, State> {
 
 export function LazyModuleBoundary({ children, loading, failureMessage }: Props) {
   return (
-    <ImportErrorBoundary failureMessage={failureMessage} loading={loading}>
+    <ModuleErrorBoundary failureMessage={failureMessage}>
       <Suspense fallback={loading}>{children}</Suspense>
-    </ImportErrorBoundary>
+    </ModuleErrorBoundary>
   )
 }

@@ -1,6 +1,5 @@
 import {
   useEffect,
-  lazy,
   useRef,
   useState,
   type MutableRefObject,
@@ -9,7 +8,7 @@ import {
 
 import type { ChapterSpan, RecordingChapterReview, RecordingChaptersSource } from '@/api/generated'
 import { Button } from '@/components/ui/button'
-import { LazyModuleBoundary } from '@/components/lazy-module-boundary'
+import { LazyChapterEditor } from '@/components/lazy-chapter-editor'
 import type {
   ChapterBoundaryNavigation,
   ChapterDetectionRetry,
@@ -62,12 +61,6 @@ import { useHlsSession } from '@/lib/use-hls-session'
 import { usePlaybackPosition } from '@/lib/use-playback-position'
 import { usePlaybackRecovery } from '@/lib/use-playback-recovery'
 import { LiveErrorMessage } from '@/components/live-error-message'
-import { importLazyModule } from '@/lib/lazy-module'
-
-const LazyRecordingChapterEditor = lazy(async () => {
-  const module = await importLazyModule(() => import('@/components/recording-chapter-editor'))()
-  return { default: module.RecordingChapterEditor }
-})
 
 const hlsSubtitleTracks = (video: HTMLVideoElement) =>
   Array.from(video.textTracks).filter((track) => track.kind === 'subtitles')
@@ -963,36 +956,31 @@ export function LivePlayer(props: LivePlayerProps) {
           {playbackControls}
         </div>
         {isRecordingHLS && editorOpen && (
-          <LazyModuleBoundary
-            loading={<div role="status" aria-label="チャプター編集を読み込み中" className="min-w-0 md:col-start-2 md:row-span-2" />}
-            failureMessage="チャプター編集を読み込めませんでした"
-          >
-            <LazyRecordingChapterEditor
-              key={recordingId}
-              spans={chapters ?? []}
-              version={chapterVersion}
-              chapterReview={chapterReview}
-              chapterRetry={chapterRetry}
-              detectionPending={false}
-              source={chapterSource}
-              seekTilesUrl={recordingSeekTilesUrl ?? ''}
-              currentSeconds={currentAxisSeconds}
-              getCurrentSeconds={() => videoRef.current ? axisHeadSeconds + videoRef.current.currentTime : currentAxisSeconds}
-              getDisplayedFrameSeconds={getDisplayedFrameSeconds}
-              isPlaying={frame.mediaPlaying}
-              durationSeconds={recordingDuration}
-              tilesAvailable={recordingTilesAvailable}
-              jumpTo={seekRecording}
-              onBoundaryAction={chapterPlayback.selectBoundary}
-              onSelectedBoundaryChange={setEditorSelected}
-              onBoundaryNavigationChange={setEditorBoundaryNavigation}
-              onSave={onSaveChapters}
-              onReset={async () => await onResetChapters()}
-              pending={chapterSavePending}
-              commandsRef={resolvedChapterEditorCommandsRef}
-              onStatusChange={chapterEditorStatusChange}
-            />
-          </LazyModuleBoundary>
+          <LazyChapterEditor
+            key={recordingId}
+            spans={chapters ?? []}
+            version={chapterVersion}
+            chapterReview={chapterReview}
+            chapterRetry={chapterRetry}
+            detectionPending={false}
+            source={chapterSource}
+            seekTilesUrl={recordingSeekTilesUrl ?? ''}
+            currentSeconds={currentAxisSeconds}
+            getCurrentSeconds={() => videoRef.current ? axisHeadSeconds + videoRef.current.currentTime : currentAxisSeconds}
+            getDisplayedFrameSeconds={getDisplayedFrameSeconds}
+            isPlaying={frame.mediaPlaying}
+            durationSeconds={recordingDuration}
+            tilesAvailable={recordingTilesAvailable}
+            jumpTo={seekRecording}
+            onBoundaryAction={chapterPlayback.selectBoundary}
+            onSelectedBoundaryChange={setEditorSelected}
+            onBoundaryNavigationChange={setEditorBoundaryNavigation}
+            onSave={onSaveChapters}
+            onReset={async () => await onResetChapters()}
+            pending={chapterSavePending}
+            commandsRef={resolvedChapterEditorCommandsRef}
+            onStatusChange={chapterEditorStatusChange}
+          />
         )}
       </div>
     </section>

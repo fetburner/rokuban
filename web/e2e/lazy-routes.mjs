@@ -159,8 +159,7 @@ async function main() {
     ['nextWindowRecording', ListRecordingsResponseItem, nextWindowRecording],
   ], ng)
 
-  // Build inspection deliberately follows fixture-only validation so `pnpm e2e:fixtures`
-  // can run without a production dist directory.
+  // 本番 dist の検査は fixture だけの検証の後に置く。`pnpm e2e:fixtures` は dist が無くても動かす。
   const assetsDir = path.join(process.cwd(), 'dist', 'assets')
   const assetFiles = readdirSync(assetsDir).filter((name) => name.endsWith('.js'))
   const assetsByExport = new Map()
@@ -168,7 +167,6 @@ async function main() {
     const source = readFileSync(path.join(assetsDir, filename), 'utf8')
     for (const name of exportedNames(source)) assetsByExport.set(name, filename)
   }
-  const missingExports = routeExports.filter(([, exportName]) => !assetsByExport.has(exportName))
   const homeOpsAsset = assetsByExport.get('HomeOpsView')
   const editorAsset = assetsByExport.get('RecordingChapterEditor')
   for (const [label, found] of [
@@ -176,10 +174,7 @@ async function main() {
     ['home-ops (HomeOpsView)', homeOpsAsset],
     ['chapter editor (RecordingChapterEditor)', editorAsset],
   ]) {
-    check(found !== undefined, `production output has a dedicated exported module for ${label}`)
-  }
-  if (missingExports.length > 0 || !homeOpsAsset || !editorAsset) {
-    await finish(ng)
+    check(found !== undefined, `本番出力に ${label} の専用モジュールがある`)
   }
   await failFast()
 
@@ -188,7 +183,7 @@ async function main() {
     .map(([, exportName]) => assetsByExport.get(exportName))
     .filter(Boolean)
   const uniqueUnvisitedRouteAssets = [...new Set(unvisitedRouteAssets)]
-  check(uniqueUnvisitedRouteAssets.length > 0, 'unvisited page asset inventory is non-empty')
+  check(uniqueUnvisitedRouteAssets.length > 0, '未訪問の画面アセット一覧が空でない')
   await failFast()
 
   log('\n=== 配信 bundle と dist の一致 ===')
@@ -212,15 +207,15 @@ async function main() {
     )
     check(
       requestCount(scripts, assetsByExport.get('HomePage')) > 0,
-      'home implementation loads for the initial route',
+      '初期ルートでホームの実装が読み込まれる',
     )
     check(
       loadedUnvisited.length === 0,
-      `home initial request loaded no unvisited route chunks${loadedUnvisited.length ? `: ${loadedUnvisited.join(', ')}` : ''}`,
+      `ホームの初期要求で未訪問のルート chunk を読み込まない${loadedUnvisited.length ? `: ${loadedUnvisited.join(', ')}` : ''}`,
     )
-    check(requestCount(scripts, homeOpsAsset) === 0, 'home operations module is absent before opening 管理')
-    check(requestCount(scripts, editorAsset) === 0, 'chapter editor module is absent before entering edit mode')
-    check(await page.getByRole('link', { name: 'ライブ' }).count() === 0, 'disabled live feature has no navigation item')
+    check(requestCount(scripts, homeOpsAsset) === 0, '管理を開く前はホームの管理本文が読み込まれていない')
+    check(requestCount(scripts, editorAsset) === 0, '編集モードに入る前はチャプター編集の chunk が読み込まれていない')
+    check(await page.getByRole('link', { name: 'ライブ' }).count() === 0, '無効なライブ機能はナビゲーションに出ない')
     log(`  初期 JavaScript requests: ${scripts.requested.length}; 未訪問の route module: ${uniqueUnvisitedRouteAssets.length}`)
     await failFast(browser)
 
@@ -228,14 +223,14 @@ async function main() {
     await page.getByTestId('home-mode-toggle').getByRole('link', { name: '管理' }).click()
     await page.getByText('表示できる項目がありません').waitFor({ timeout: 10_000 })
     await waitForScriptsSettled(scripts)
-    check(requestCount(scripts, homeOpsAsset) === 1, 'management module loads on the first mode switch')
+    check(requestCount(scripts, homeOpsAsset) === 1, '管理への最初の切替で管理本文が読み込まれる')
     await page.getByTestId('home-mode-toggle').getByRole('link', { name: '見る' }).click()
     await page.getByTestId('home-mode-toggle').getByRole('link', { name: '管理' }).click()
     await page.getByText('表示できる項目がありません').waitFor()
-    check(requestCount(scripts, homeOpsAsset) === 1, 'revisiting management reuses its loaded module')
+    check(requestCount(scripts, homeOpsAsset) === 1, '管理に戻っても読み込み済みの本文を再利用する')
     await page.goto(`${URL_BASE}/live`, { waitUntil: 'domcontentloaded' })
     await page.getByText('この環境ではライブ視聴が無効です').waitFor()
-    check(new URL(page.url()).pathname === '/live', 'direct disabled live URL remains a handled route')
+    check(new URL(page.url()).pathname === '/live', '無効なライブの URL を直接開いても処理済みのルートのまま')
 
     await page.getByRole('link', { name: 'ホーム' }).first().click()
     await page.getByTestId('home-mode-toggle').waitFor()
@@ -243,15 +238,15 @@ async function main() {
     await page.getByRole('heading', { name: '録画' }).waitFor()
     await waitForScriptsSettled(scripts)
     const recordingsAsset = assetsByExport.get('RecordingsPage')
-    check(requestCount(scripts, recordingsAsset) === 1, 'SPA navigation loads the recordings module')
+    check(requestCount(scripts, recordingsAsset) === 1, 'SPA の遷移で録画一覧の本文が読み込まれる')
     await page.goBack()
     await page.getByTestId('home-mode-toggle').waitFor()
     await page.goForward()
     await page.getByRole('heading', { name: '録画' }).waitFor()
-    check(requestCount(scripts, recordingsAsset) === 1, 'back and forward reuse the loaded recordings module')
+    check(requestCount(scripts, recordingsAsset) === 1, '戻る・進むで読み込み済みの録画一覧を再利用する')
     await page.goto(`${URL_BASE}/recordings?tab=trash`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('heading', { name: '録画' }).waitFor()
-    check(new URL(page.url()).searchParams.get('tab') === 'trash', 'direct URL preserves its validated query')
+    check(new URL(page.url()).searchParams.get('tab') === 'trash', 'URL を直接開いても検証済みのクエリを保つ')
     await context.close()
     await failFast(browser)
 
@@ -264,8 +259,8 @@ async function main() {
     await page.getByRole('heading', { name: '録画の詳細' }).waitFor()
     await page.getByText('クラシック音楽館').first().waitFor()
     await waitForScriptsSettled(scripts)
-    check(requestCount(scripts, assetsByExport.get('RecordingDetailPage')) === 1, 'direct detail URL loads the detail module')
-    check(requestCount(scripts, editorAsset) === 0, 'detail view does not request editor code')
+    check(requestCount(scripts, assetsByExport.get('RecordingDetailPage')) === 1, '詳細の URL を直接開くと詳細の本文が読み込まれる')
+    check(requestCount(scripts, editorAsset) === 0, '詳細画面はチャプター編集のコードを要求しない')
 
     let releaseEditor
     let editorRequestCount = 0
@@ -280,38 +275,62 @@ async function main() {
     await waitUntil(() => editorRequestCount === 1, 'editor chunk request to start')
     const confirmWhileLoading = page.getByRole('button', { name: 'このまま確認' })
     await confirmWhileLoading.waitFor()
-    check(await confirmWhileLoading.isDisabled(), 'confirm action stays disabled while the editor module is pending')
-    check(await page.getByTestId('chapter-span-list').count() === 0, 'editor body is absent while its chunk is held')
+    check(await confirmWhileLoading.isDisabled(), '編集の chunk の読み込み中は確認ボタンが無効のまま')
+    check(await page.getByTestId('chapter-span-list').count() === 0, 'chunk を保留している間は編集本体が出ない')
     releaseEditor()
     await page.getByTestId('chapter-span-list').waitFor({ timeout: 10_000 })
     await waitForScriptsSettled(scripts)
-    check(await confirmWhileLoading.isEnabled(), 'confirm action enables after editor commands and status register')
-    check(requestCount(scripts, editorAsset) === 1, 'editor chunk loads once when edit mode opens')
+    check(await confirmWhileLoading.isEnabled(), '編集の command と status が登録されると確認ボタンが有効になる')
+    check(requestCount(scripts, editorAsset) === 1, '編集モードを開いたとき chunk は 1 回だけ読み込まれる')
     await context.close()
     await failFast(browser)
 
-    log('\n=== ルート chunk の失敗は明示的な再読み込みで回復する ===')
+    log('\n=== 消えたルート chunk は 1 回だけ自動で再読み込みして回復する ===')
     context = await browser.newContext()
     page = await context.newPage()
     scripts = trackScripts(page)
     await installFixtures(page)
-    let routeRequestCount = 0
+    let autoRetryRequests = 0
     const detailAsset = assetsByExport.get('RecordingDetailPage')
     await page.route(`**/${detailAsset}`, async (route) => {
-      routeRequestCount += 1
-      if (routeRequestCount === 1) {
+      autoRetryRequests += 1
+      if (autoRetryRequests === 1) {
+        // spa.go は存在しない /assets/... に index.html を 200 で返す。
+        await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html></html>' })
+      } else {
+        await route.continue()
+      }
+    })
+    await page.goto(`${URL_BASE}/recordings/12`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('heading', { name: '録画の詳細' }).waitFor({ timeout: 15_000 })
+    await page.getByText('クラシック音楽館').first().waitFor()
+    check(autoRetryRequests === 2, `消えた chunk の要求は自動再読み込みで 2 回になる (${autoRetryRequests})`)
+    check(await page.getByText('画面の表示に失敗しました').count() === 0, '自動再読み込みで回復し、エラー画面は出ない')
+    await context.close()
+    await failFast(browser)
+
+    log('\n=== 自動再読み込みの後も失敗したら再読み込みボタンで回復する ===')
+    context = await browser.newContext()
+    page = await context.newPage()
+    scripts = trackScripts(page)
+    await installFixtures(page)
+    let manualRetryRequests = 0
+    await page.route(`**/${detailAsset}`, async (route) => {
+      manualRetryRequests += 1
+      if (manualRetryRequests <= 2) {
         await route.fulfill({ status: 503, contentType: 'text/javascript', body: '/* test failure */' })
       } else {
         await route.continue()
       }
     })
     await page.goto(`${URL_BASE}/recordings/12`, { waitUntil: 'domcontentloaded' })
-    await page.getByText('画面の読み込みに失敗しました').waitFor({ timeout: 10_000 })
-    check(await page.getByRole('navigation', { name: '主ナビゲーション' }).count() > 0, 'route error leaves the application shell available')
+    await page.getByText('画面の表示に失敗しました').waitFor({ timeout: 15_000 })
+    check(await page.getByRole('navigation', { name: '主ナビゲーション' }).count() > 0, 'エラー画面の間もアプリのシェルが残る')
+    check(manualRetryRequests === 2, `自動再読み込み後の失敗まで要求は 2 回 (${manualRetryRequests})`)
     await page.getByRole('button', { name: '再読み込み' }).click()
     await page.getByRole('heading', { name: '録画の詳細' }).waitFor({ timeout: 15_000 })
     await page.getByText('クラシック音楽館').first().waitFor()
-    check(routeRequestCount === 2, `route retry made a second chunk request (${routeRequestCount})`)
+    check(manualRetryRequests === 3, `再読み込みボタンで 3 回目の要求が成功する (${manualRetryRequests})`)
     await context.close()
     await failFast(browser)
 
@@ -332,14 +351,14 @@ async function main() {
     await page.goto(URL_BASE, { waitUntil: 'domcontentloaded' })
     await page.getByTestId('home-mode-toggle').waitFor()
     await page.getByTestId('home-mode-toggle').getByRole('link', { name: '管理' }).click()
-    await page.getByText('管理画面を読み込めませんでした').waitFor({ timeout: 10_000 })
-    check(await page.getByTestId('home-mode-toggle').count() > 0, 'nested module error leaves the mode toggle available')
+    await page.getByText('管理画面を表示できませんでした').waitFor({ timeout: 10_000 })
+    check(await page.getByTestId('home-mode-toggle').count() > 0, '本文のエラーの間も表示切替は使える')
     await page.getByRole('button', { name: '再読み込み' }).click()
     await page.getByText('表示できる項目がありません').waitFor({ timeout: 15_000 })
-    check(opsRequestCount === 2, `nested retry made a second chunk request (${opsRequestCount})`)
+    check(opsRequestCount === 2, `本文の再試行で chunk への 2 回目の要求が出る (${opsRequestCount})`)
     check(
       await page.getByTestId('home-mode-toggle').getByRole('link', { name: '管理' }).getAttribute('aria-current') === 'page',
-      'mode remains on 管理 after the recovery reload',
+      '回復の再読み込み後も管理モードのまま',
     )
     await context.close()
     await failFast(browser)
@@ -354,11 +373,11 @@ async function main() {
     await enabledFeatureFixtures.capabilitiesSettled
     const liveAsset = assetsByExport.get('LivePage')
     await page.getByRole('link', { name: 'ライブ' }).first().waitFor({ state: 'visible', timeout: 10_000 })
-    check(await page.getByRole('link', { name: 'ライブ' }).count() > 0, 'enabled live feature has a navigation item')
-    check(requestCount(scripts, liveAsset) === 0, 'enabled live page code is absent on home')
+    check(await page.getByRole('link', { name: 'ライブ' }).count() > 0, '有効なライブ機能はナビゲーションに出る')
+    check(requestCount(scripts, liveAsset) === 0, 'ホームではライブ画面のコードが読み込まれていない')
     await page.getByRole('link', { name: 'ライブ' }).first().click()
     await page.getByRole('heading', { name: 'ライブ' }).waitFor()
-    check(requestCount(scripts, liveAsset) === 1, 'live module loads when its route is visited')
+    check(requestCount(scripts, liveAsset) === 1, 'ルートを訪れたときにライブ画面の本文が読み込まれる')
     await context.close()
     await failFast(browser)
 
@@ -386,17 +405,17 @@ async function main() {
     await waitUntil(() => timelineState.pending === 2, 'both new timeline requests to be held')
     check(
       await page.locator('[data-testid="home-timeline-block"][title="前の時間窓の録画"]').count() > 0,
-      'previous timeline item remains visible while the new date window is pending',
+      '新しい日付の窓の取得中も前の時間軸の項目が残る',
     )
     check(
       await page.getByRole('status', { name: '時間軸を読み込み中' }).count() === 0,
-      'date-window transition does not replace the retained timeline with a loading skeleton',
+      '日付の窓の切替で保持中の時間軸を読み込みスケルトンに置き換えない',
     )
     for (const resolve of timelineState.waiters.splice(0)) resolve()
     await page.locator('[data-testid="home-timeline-block"][title="新しい窓の録画"]').waitFor({ timeout: 10_000 })
     check(
       await page.locator('[data-testid="home-timeline-block"][title="新しい窓の録画"]').count() > 0,
-      'released response renders an item inside the new date window',
+      '解放された応答は新しい日付の窓の項目を描く',
     )
     await context.close()
     await failFast(browser)

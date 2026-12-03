@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 
+import { RouteError } from './components/route-error'
 import { ToastProvider } from './components/toaster'
 import { useServerEvents } from './lib/events'
 import { routeTree } from './routes'
@@ -20,7 +21,7 @@ const queryClient = new QueryClient({
   },
 })
 
-const router = createRouter({ routeTree })
+const router = createRouter({ routeTree, defaultErrorComponent: RouteError })
 
 declare module '@tanstack/react-router' {
   interface Register {

@@ -76,7 +76,7 @@ URL の有効な `mode` を読み、無い / 未知の値なら `localStorage` �
 <details><summary>根拠</summary>
 
 - 購読を残す形: `useHomeData`、`enabled`、`keepPreviousData`（TanStack Query）
-- 未訪問画面からの除外と管理本文の遅延読み込み: `web/e2e/lazy-routes.mjs`「初期要求から未訪問画面を除く」「管理本文は切替時に読み込む」
+- 初期読み込みから未訪問画面を除くことと、管理本文の遅延読み込み: `web/e2e/lazy-routes.mjs`「初期要求から未訪問画面を除く」「管理本文は切替時に読み込む」
 - 日付をまたいだ管理モード復帰: `web/e2e/lazy-routes.mjs`「日付をまたいだ管理モード復帰は旧時間軸を保って新窓へ進む」
 - 見るモードで管理の取得を要求しないこと: `pages/home.test.tsx`「ホーム見るモード: 管理だけの取得はしない」
 - 管理モードで見るモード用の取得をしないこと: 同ファイル「録画中の無条件一覧と続きからを取らない（見るモードでは取る）」

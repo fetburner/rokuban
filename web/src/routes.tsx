@@ -9,9 +9,7 @@ import {
 
 import type { ProgramSearchRequest } from './api/generated'
 import { AppShell } from './components/app-shell'
-import { LazyPageError } from './components/lazy-page-error'
 import { pageTitle } from './lib/document-title'
-import { importLazyModule } from './lib/lazy-module'
 import { parseHomeMode, type HomeMode } from './lib/home-mode'
 import { type LiveAudioChoice, validLiveAudio } from './lib/live'
 import { parseCanonicalSearchConditions } from './lib/program-search'
@@ -28,13 +26,6 @@ import {
   type RecordingsPageSearch,
 } from './lib/recording-search'
 import { asInteger, validValue } from './lib/url-search'
-
-function lazyPage<TModule extends object, TExport extends keyof TModule & string>(
-  importer: () => Promise<TModule>,
-  exportName: TExport,
-) {
-  return lazyRouteComponent(importLazyModule(importer), exportName)
-}
 
 const rootRoute = createRootRoute({
   // 子ルートの画面名が無い場合に使う製品名の既定値。
@@ -68,8 +59,7 @@ const homeRoute = createRoute({
   // ナビ（`components/app-shell.tsx` の `navItems`）・`PageHeader` と同じ
   // 「ホーム」を使う。
   head: () => ({ meta: [{ title: pageTitle('ホーム') }] }),
-  component: lazyPage(() => import('./pages/home'), 'HomePage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/home'), 'HomePage'),
 })
 
 export type HomePageSearch = { mode?: HomeMode }
@@ -87,8 +77,7 @@ const programsRoute = createRoute({
   }),
   // `pages/programs.tsx` の `<PageHeader title="番組">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('番組') }] }),
-  component: lazyPage(() => import('./pages/programs'), 'ProgramsPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/programs'), 'ProgramsPage'),
 })
 
 /** SearchPageSearch は `/search` のクエリパラメータ。 */
@@ -149,8 +138,7 @@ const searchRoute = createRoute({
   },
   // `pages/search.tsx` の `<PageHeader title="検索">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('検索') }] }),
-  component: lazyPage(() => import('./pages/search'), 'SearchPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/search'), 'SearchPage'),
 })
 
 const rulesRoute = createRoute({
@@ -158,8 +146,7 @@ const rulesRoute = createRoute({
   path: '/rules',
   // `pages/rules.tsx` の `<PageHeader title="ルール">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('ルール') }] }),
-  component: lazyPage(() => import('./pages/rules'), 'RulesPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/rules'), 'RulesPage'),
 })
 
 /**
@@ -212,8 +199,7 @@ const seriesRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): RecordingsPageSearch =>
     parseSeriesSearch(search),
   head: () => ({ meta: [{ title: pageTitle('シリーズ') }] }),
-  component: lazyPage(() => import('./pages/series'), 'SeriesPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/series'), 'SeriesPage'),
 })
 
 /** `/shelves` は既存ブックマークをシリーズ一覧へ送る互換入口。 */
@@ -232,8 +218,7 @@ const cmLogosRoute = createRoute({
   // 「CM ロゴ」だと番組表の局ロゴと読める。この画面が扱うのは CM 検出器が映像から
   // 探すロゴである（`pages/cm-logos.tsx` の `<PageHeader>` と同じ表記）。
   head: () => ({ meta: [{ title: pageTitle('CM 検出のロゴ') }] }),
-  component: lazyPage(() => import('./pages/cm-logos'), 'CMLogosPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/cm-logos'), 'CMLogosPage'),
 })
 
 const cmLogoStationRoute = createRoute({
@@ -242,8 +227,7 @@ const cmLogoStationRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): CMLogoStationPageSearch =>
     parseCMLogoStationSearch(search),
   head: () => ({ meta: [{ title: pageTitle('CM 検出のロゴ') }] }),
-  component: lazyPage(() => import('./pages/cm-logos'), 'CMLogoStationPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/cm-logos'), 'CMLogoStationPage'),
 })
 
 const reservationsRoute = createRoute({
@@ -253,8 +237,7 @@ const reservationsRoute = createRoute({
     parseReservationsSearch(search),
   // `pages/reservations.tsx` の `<PageHeader title="予約">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('予約') }] }),
-  component: lazyPage(() => import('./pages/reservations'), 'ReservationsPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/reservations'), 'ReservationsPage'),
 })
 
 /**
@@ -270,8 +253,7 @@ const reservationDetailRoute = createRoute({
   // このルートには loader がなく、番組名はコンポーネント側の react-query が
   // 取得するため `head` から読めない。タイトルは安定した画面名にし、番組名は本文に出す。
   head: () => ({ meta: [{ title: pageTitle('予約の詳細') }] }),
-  component: lazyPage(() => import('./pages/reservation-detail'), 'ReservationDetailPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/reservation-detail'), 'ReservationDetailPage'),
 })
 
 /**
@@ -287,8 +269,7 @@ const recordingsRoute = createRoute({
     parseRecordingsSearch(search),
   // `pages/recordings.tsx` の `<PageHeader title="録画">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('録画') }] }),
-  component: lazyPage(() => import('./pages/recordings'), 'RecordingsPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/recordings'), 'RecordingsPage'),
 })
 
 /** RecordingDetailSearch は `/recordings/$id` のクエリパラメータ。 */
@@ -340,8 +321,7 @@ const recordingDetailRoute = createRoute({
   // （`reservationDetailRoute` と同じ理由。詳細はそちらのコメント）。`pages/
   // recording-detail.tsx` の `<h1>` と同じ「録画の詳細」に留める。
   head: () => ({ meta: [{ title: pageTitle('録画の詳細') }] }),
-  component: lazyPage(() => import('./pages/recording-detail'), 'RecordingDetailPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/recording-detail'), 'RecordingDetailPage'),
 })
 
 /**
@@ -357,8 +337,7 @@ const seriesHubRoute = createRoute({
   path: '/recordings/$id/series',
   // `pages/series-hub.tsx` の `<PageHeader title="シリーズ">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('シリーズ') }] }),
-  component: lazyPage(() => import('./pages/series-hub'), 'SeriesHubPage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/series-hub'), 'SeriesHubPage'),
 })
 
 /** LivePageSearch は `/live` のクエリパラメータ。 */
@@ -425,8 +404,7 @@ const liveRoute = createRoute({
   // 見つけた title を使うため、ここを省くと rootRoute の製品名だけになる
   // （ルールから `/live` への遷移で実測）。
   head: () => ({ meta: [{ title: pageTitle('ライブ') }] }),
-  component: lazyPage(() => import('./pages/live'), 'LivePage'),
-  errorComponent: LazyPageError,
+  component: lazyRouteComponent(() => import('./pages/live'), 'LivePage'),
 })
 
 export const routeTree = rootRoute.addChildren([
