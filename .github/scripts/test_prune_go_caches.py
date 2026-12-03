@@ -440,7 +440,44 @@ class PruneGoCachesTest(unittest.TestCase):
                 "abc", {"race": {"0"}}, 0
             )
         self.assertEqual(allowed, {"race:0"})
-        self.assertEqual(expected, (384 * 110 // 100 + 64) * 1024**2)
+        self.assertEqual(expected, 510_027_366)
+
+    def test_preflight_preserves_pruned_build_sizes_for_admission_estimate(self):
+        dependency_hash = "e" * 40
+        caches = []
+        for slot, day in enumerate((1, 2, 3)):
+            caches.append(
+                cache(
+                    slot + 1,
+                    f"rokuban-go-cache-race-linux-X64-linux-amd64-go1.26.0-{slot}-{dependency_hash}-20",
+                    f"2026-01-{day:02d}T00:00:00Z",
+                    size=800 * 1024**2,
+                )
+            )
+            caches.append(
+                cache(
+                    slot + 4,
+                    f"rokuban-go-cache-module-race-{slot}-{dependency_hash}",
+                    f"2026-01-{day:02d}T00:00:00Z",
+                )
+            )
+
+        with (
+            mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]),
+            mock.patch("prune_go_caches.delete_cache") as delete,
+        ):
+            _, _, pruned, _, expected = _preflight(
+                "https://api.github.com",
+                "fetburner/rokuban",
+                "token",
+                dependency_hash,
+                {"race": {"0", "1", "2"}},
+                20,
+            )
+
+        self.assertEqual(pruned, 1)
+        self.assertIn(1, [call.args[-1] for call in delete.call_args_list])
+        self.assertEqual(expected, 3 * 800 * 1024**2 * 110 // 100)
 
     def test_list_caches_paginates_all_refs(self):
         first_page = {"actions_caches": [{"id": item} for item in range(100)]}
