@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the main branch's Rokuban Go build cache bounded."""
+"""Best-effort admission for bounded main-branch Go build-cache saves."""
 
 from __future__ import annotations
 
@@ -15,10 +15,16 @@ from typing import Any
 
 CACHE_PREFIX = "rokuban-go-cache-"
 MAIN_REF = "refs/heads/main"
-TOTAL_SIZE_LIMIT_BYTES = 5 * 1024**3
+LEGACY_PREFIXES = ("go-race-build-", "go-e2e-build-")
+# Repository cache storage is 10 GB. Keep a margin for caches saved by unrelated
+# workflows while reserving a measured upper estimate for one Go-cache generation.
+# The Actions API is a snapshot, not a lock: unrelated workflows may change usage
+# after this decision, so save failures remain optional and cache-only.
+CACHE_QUOTA_BYTES = 10_000_000_000
+SAFETY_MARGIN_BYTES = 256 * 1024**2
+EXPECTED_GENERATION_BYTES = 7 * 1024**3 // 4
+NAMESPACE_SIZE_LIMIT_BYTES = 2 * 1024**3
 RETENTION_LIMITS = {
-    # Build and module caches stay separate. These caps retain about two generations
-    # for current shard counts and remain bounded across dependency/toolchain changes.
     "race": 8,
     "e2e": 8,
     "mysql": 2,
@@ -46,8 +52,12 @@ def _rank(cache: dict[str, Any]) -> tuple[int, str, int]:
     return generation, str(cache.get("created_at", "")), int(cache.get("id", 0))
 
 
+def is_managed_main_cache(cache: dict[str, Any]) -> bool:
+    return str(cache.get("key", "")).startswith(CACHE_PREFIX) and cache.get("ref") == MAIN_REF
+
+
 def stale_cache_ids(caches: list[dict[str, Any]]) -> list[int]:
-    """Return old main-branch IDs, limited by lane count and total archive size."""
+    """Return old main-branch IDs beyond the per-lane or namespace size limits."""
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for cache in caches:
         key = str(cache.get("key", ""))
@@ -63,20 +73,16 @@ def stale_cache_ids(caches: list[dict[str, Any]]) -> list[int]:
         retained.extend(entries[:keep])
         stale.update(int(cache["id"]) for cache in entries[keep:])
 
-    # Count limits bound generations even when dependencies, toolchains, or shards
-    # change. The size limit leaves room for BuildKit, timings, and other workflows.
-    total_size = sum(int(cache.get("size_in_bytes", 0)) for cache in retained)
-    if total_size > TOTAL_SIZE_LIMIT_BYTES:
-        retained.sort(key=_rank, reverse=True)
-        kept_bytes = 0
-        for cache in retained:
-            cache_id = int(cache["id"])
-            size = int(cache.get("size_in_bytes", 0))
-            if kept_bytes + size <= TOTAL_SIZE_LIMIT_BYTES:
-                kept_bytes += size
-            else:
-                stale.add(cache_id)
-
+    # Run-number ranking remains effective when earlier runs finish saving later.
+    # A byte limit bounds archives even if keys change across dependencies/toolchains.
+    retained.sort(key=_rank, reverse=True)
+    kept_bytes = 0
+    for cache in retained:
+        size = int(cache.get("size_in_bytes", 0))
+        if kept_bytes + size <= NAMESPACE_SIZE_LIMIT_BYTES:
+            kept_bytes += size
+        else:
+            stale.add(int(cache["id"]))
     return sorted(stale)
 
 
@@ -95,14 +101,12 @@ def _api_json(url: str, token: str) -> tuple[dict[str, Any], dict[str, str]]:
     return data, headers
 
 
-def list_main_caches(api_root: str, repository: str, token: str) -> list[dict[str, Any]]:
-    """List main branch caches with the Actions cache API's pagination."""
+def list_caches(api_root: str, repository: str, token: str) -> list[dict[str, Any]]:
+    """List every repository cache because the quota is shared across refs."""
     caches: list[dict[str, Any]] = []
     page = 1
     while True:
-        query = urllib.parse.urlencode(
-            {"ref": MAIN_REF, "per_page": 100, "page": page}
-        )
+        query = urllib.parse.urlencode({"per_page": 100, "page": page})
         url = f"{api_root.rstrip('/')}/repos/{repository}/actions/caches?{query}"
         result, _ = _api_json(url, token)
         page_caches = result.get("actions_caches", [])
@@ -128,10 +132,59 @@ def delete_cache(api_root: str, repository: str, token: str, cache_id: int) -> N
         with urllib.request.urlopen(request, timeout=30):
             pass
     except urllib.error.HTTPError as error:
-        # Concurrent main runs may prune the same stale cache. A cache already
-        # removed by the other run is the desired final state.
+        # Concurrent cleanup or expiration may already have removed the entry.
         if error.code != 404:
             raise
+
+
+def _write_output(allowed: bool) -> None:
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path:
+        with open(output_path, "a", encoding="utf-8") as output:
+            output.write(f"go_cache_saves_allowed={'true' if allowed else 'false'}\n")
+
+
+def _preflight(
+    api_root: str, repository: str, token: str
+) -> tuple[bool, int, int, int]:
+    caches = list_caches(api_root, repository, token)
+    legacy = [
+        cache
+        for cache in caches
+        if cache.get("ref") == MAIN_REF
+        and str(cache.get("key", "")).startswith(LEGACY_PREFIXES)
+    ]
+    for cache in legacy:
+        delete_cache(api_root, repository, token, int(cache["id"]))
+
+    # Re-read after legacy retirement; this also accounts for other active cache
+    # writers before admitting any new immutable generation.
+    caches = list_caches(api_root, repository, token)
+    managed = [cache for cache in caches if is_managed_main_cache(cache)]
+    stale = stale_cache_ids(caches)
+    for cache_id in stale:
+        delete_cache(api_root, repository, token, cache_id)
+    if stale:
+        stale_set = set(stale)
+        managed = [cache for cache in managed if int(cache["id"]) not in stale_set]
+
+    # Main-branch caches outside our namespace, plus all caches on other refs,
+    # consume the shared repository quota and are deliberately never deleted.
+    other_size = sum(
+        int(cache.get("size_in_bytes", 0))
+        for cache in caches
+        if not is_managed_main_cache(cache) and int(cache.get("id", 0)) not in set(stale)
+    )
+    managed_size = sum(int(cache.get("size_in_bytes", 0)) for cache in managed)
+    available_for_namespace = min(
+        NAMESPACE_SIZE_LIMIT_BYTES,
+        CACHE_QUOTA_BYTES - SAFETY_MARGIN_BYTES - other_size,
+    )
+    allowed = (
+        available_for_namespace >= EXPECTED_GENERATION_BYTES
+        and managed_size + EXPECTED_GENERATION_BYTES <= available_for_namespace
+    )
+    return allowed, len(legacy), len(stale), other_size
 
 
 def main() -> int:
@@ -139,14 +192,23 @@ def main() -> int:
     token = os.environ.get("GH_TOKEN", "")
     api_root = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     if not repository or not token:
-        print("GITHUB_REPOSITORY and GH_TOKEN are required", file=sys.stderr)
-        return 2
+        print("Go cache admission denied: GITHUB_REPOSITORY and GH_TOKEN are required", file=sys.stderr)
+        _write_output(False)
+        return 0
 
-    caches = list_main_caches(api_root, repository, token)
-    stale_ids = stale_cache_ids(caches)
-    for cache_id in stale_ids:
-        delete_cache(api_root, repository, token, cache_id)
-    print(f"Pruned {len(stale_ids)} old Rokuban Go cache entries")
+    try:
+        allowed, retired, pruned, other_size = _preflight(api_root, repository, token)
+    except Exception as error:  # Cache maintenance is optional; tests must still run.
+        print(f"Go cache admission denied after cleanup error: {error}", file=sys.stderr)
+        _write_output(False)
+        return 0
+
+    _write_output(allowed)
+    status = "admitted" if allowed else "denied to preserve cache quota headroom"
+    print(
+        f"Go cache saves {status}; retired {retired} legacy entries, pruned {pruned} old entries, "
+        f"other refs/namespaces use {other_size} bytes"
+    )
     return 0
 
 
