@@ -24,7 +24,7 @@ on:
   # publish-sha.yml の publish ジョブだけを起動する（同じ commit の検証を二重にしない）。
   push:
     branches:
-      - main
+      - codex/2406-go-cache-verification
   pull_request:
 
 jobs:
@@ -905,9 +905,10 @@ jobs:
   # 必須チェック名 docs-lint を担うので、ジョブは毎回走らせ、入力が変わらない PR では step だけ飛ばす。
   # PR で Markdown だけが変わったときは、変わったファイルだけを検査する。ルールはファイルごとに完結し
   # （scripts/textlint-allow.js の冒頭）、ファイルをまたぐ検査は check-allow-total.mjs が担う。main への push は全件を回す。
-  # filter は docs:lint の一覧を写す形にし（job 内で組むより単純）、ずれは scripts/docslintpaths/ のテストが落とす。
+  # 通常 runner の 1 job 内で入力サイズごとに分配し、全子プロセスの終了状態を集約する。
+  # filter は docs:lint の一覧を写す形にし、ずれは scripts/docslintpaths/ のテストが落とす。
   docs-lint:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
@@ -935,8 +936,10 @@ jobs:
               - 'scripts/textlint-*.js'
               - 'scripts/*.allow.json'
               - 'scripts/check-allow-total.mjs'
+              - 'scripts/docs-lint*.mjs'
               - 'package.json'
               - 'package-lock.json'
+              - '.textlintignore'
               - '.node-version'
               - '.github/**'
       - uses: actions/setup-node@v7
@@ -946,7 +949,9 @@ jobs:
           cache: npm
       - run: npm ci
         if: *docs_lint_needed
-      - run: npm run docs:lint
+      - run: npm run test:docs:lint
+        if: *docs_lint_needed
+      - run: npm run docs:lint:parallel -- --workers 4
         if: ${{ github.event_name == 'push' || steps.changes.outputs.config == 'true' }}
       # 変わった Markdown だけを検査する。一覧は added|modified のフィルタが作るので、削除・改名で消えたファイルは入らない。
       # 一覧が空のとき（削除だけの PR）は step ごと飛ばす。ファイル名は env で渡す（run: に埋め込むと、ファイル名によるスクリプト注入になる）。
@@ -955,10 +960,10 @@ jobs:
         env:
           MD_FILES: ${{ steps.changes.outputs.md_lint_files }}
         run: |
-          # プロセス置換の中の jq の失敗は -e で止まらない。textlint はファイルを渡さないと help を出して exit 0 になる（手元で実測）ので、代入で受けて step に伝える。
-          list=$(jq -r '.[]' <<< "$MD_FILES")
+          # 空の一覧はこの step の前提が崩れているので、jq で失敗させて通さない。
+          list=$(jq -er 'if type == "array" and length > 0 then .[] else error("empty Markdown input") end' <<< "$MD_FILES")
           mapfile -t files <<< "$list"
-          npm run docs:lint:files -- "${files[@]}"
+          node scripts/docs-lint.mjs --workers 4 --files "${files[@]}"
       # 許容が base より増えていないこと（scripts/check-allow-total.mjs）。PR だけ見る。
       - name: Check allow counts
         if: ${{ github.event_name == 'pull_request' && (steps.changes.outputs.md == 'true' || steps.changes.outputs.config == 'true') }}

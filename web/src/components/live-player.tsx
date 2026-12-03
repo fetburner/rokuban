@@ -8,12 +8,12 @@ import {
 
 import type { ChapterSpan, RecordingChapterReview, RecordingChaptersSource } from '@/api/generated'
 import { Button } from '@/components/ui/button'
-import {
-  RecordingChapterEditor,
-  type ChapterBoundaryNavigation,
-  type ChapterDetectionRetry,
-  type ChapterEditorCommands,
-  type ChapterEditorStatus,
+import { LazyChapterEditor } from '@/components/lazy-chapter-editor'
+import type {
+  ChapterBoundaryNavigation,
+  ChapterDetectionRetry,
+  ChapterEditorCommands,
+  ChapterEditorStatus,
 } from '@/components/recording-chapter-editor'
 import {
   RecordingPlaybackControls,
@@ -956,7 +956,7 @@ export function LivePlayer(props: LivePlayerProps) {
           {playbackControls}
         </div>
         {isRecordingHLS && editorOpen && (
-          <RecordingChapterEditor
+          <LazyChapterEditor
             key={recordingId}
             spans={chapters ?? []}
             version={chapterVersion}

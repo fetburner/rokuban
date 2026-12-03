@@ -156,6 +156,34 @@ func (q *Queries) GetActiveSeekTilesMediaAssetID(ctx context.Context, arg GetAct
 	return id, err
 }
 
+const getActiveThumbnailGeneration = `-- name: GetActiveThumbnailGeneration :one
+SELECT a.derived_generation
+FROM media_assets a
+WHERE a.recording_id = $1
+  AND a.kind = 'thumbnail'
+  AND EXISTS (
+      SELECT 1 FROM active_media_asset_copies(a.id, NULL) copy
+      WHERE $2::text IS NULL
+         OR copy.store = $2::text
+         OR copy.store = ANY($3::text[])
+  )
+`
+
+type GetActiveThumbnailGenerationParams struct {
+	RecordingID   int64
+	StoreName     *string
+	StagingStores []string
+}
+
+// thumb_sm（一覧・カード用の小さいサムネイル）の公開前に、本体サムネイルの世代を読む。
+// 本体が active なコピーを持たなければ ErrNoRows（別のコマとして扱い、公開しない）。
+func (q *Queries) GetActiveThumbnailGeneration(ctx context.Context, arg GetActiveThumbnailGenerationParams) (int64, error) {
+	row := q.db.QueryRow(ctx, getActiveThumbnailGeneration, arg.RecordingID, arg.StoreName, arg.StagingStores)
+	var derived_generation int64
+	err := row.Scan(&derived_generation)
+	return derived_generation, err
+}
+
 const getActiveThumbnailMediaAssetID = `-- name: GetActiveThumbnailMediaAssetID :one
 SELECT media_assets.id FROM media_assets
 WHERE recording_id = $1
@@ -540,6 +568,52 @@ func (q *Queries) GetSeekTilesMediaAssetForServing(ctx context.Context, arg GetS
 	return i, err
 }
 
+const getSmallThumbnailMediaAssetForServing = `-- name: GetSmallThumbnailMediaAssetForServing :one
+SELECT s.id, c.rel_path, s.size_bytes, s.updated_at, r.title, c.store
+FROM media_assets s
+JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
+JOIN media_assets b ON b.recording_id = s.recording_id AND b.kind = 'thumbnail'
+JOIN recordings r ON r.id = s.recording_id
+JOIN LATERAL preferred_readable_media_asset_copy(s.id, $2::text, $3::text[]) c ON true
+WHERE s.recording_id = $1
+  AND s.kind = 'thumb_sm'
+  AND src.source_generation = b.derived_generation
+  AND r.deleted_at IS NULL
+`
+
+type GetSmallThumbnailMediaAssetForServingParams struct {
+	RecordingID    int64
+	PreferredStore *string
+	ReadableStores []string
+}
+
+type GetSmallThumbnailMediaAssetForServingRow struct {
+	ID        int64
+	RelPath   string
+	SizeBytes int64
+	UpdatedAt time.Time
+	Title     string
+	Store     string
+}
+
+// 配信する thumb_sm を一つの判定で引く。次のどれかなら ErrNoRows を返し、呼び出し側は本体へ戻す:
+//   - 行が無い、または録画が削除済み
+//   - 元の本体の世代が現行の本体（derived_generation）と違う（古いコマ）
+//   - 読めるコピーが無い（pending や active でないコピーだけ）
+func (q *Queries) GetSmallThumbnailMediaAssetForServing(ctx context.Context, arg GetSmallThumbnailMediaAssetForServingParams) (GetSmallThumbnailMediaAssetForServingRow, error) {
+	row := q.db.QueryRow(ctx, getSmallThumbnailMediaAssetForServing, arg.RecordingID, arg.PreferredStore, arg.ReadableStores)
+	var i GetSmallThumbnailMediaAssetForServingRow
+	err := row.Scan(
+		&i.ID,
+		&i.RelPath,
+		&i.SizeBytes,
+		&i.UpdatedAt,
+		&i.Title,
+		&i.Store,
+	)
+	return i, err
+}
+
 const getThumbnailMediaAssetForServing = `-- name: GetThumbnailMediaAssetForServing :one
 SELECT asset.id AS asset_id, copy.rel_path,
        asset.size_bytes, asset.updated_at, recording.title, copy.store
@@ -584,6 +658,40 @@ func (q *Queries) GetThumbnailMediaAssetForServing(ctx context.Context, arg GetT
 		&i.Store,
 	)
 	return i, err
+}
+
+const hasActiveSmallThumbnailForSource = `-- name: HasActiveSmallThumbnailForSource :one
+SELECT EXISTS (
+    SELECT 1 FROM media_assets s
+    JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
+    WHERE s.recording_id = $1
+      AND s.kind = 'thumb_sm'
+      AND src.source_generation = $2
+      AND EXISTS (
+          SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
+          WHERE copy.store = $3::text OR copy.store = ANY($4::text[])
+      )
+)
+`
+
+type HasActiveSmallThumbnailForSourceParams struct {
+	RecordingID      int64
+	SourceGeneration int64
+	DerivedStore     string
+	StagingStores    []string
+}
+
+// 同じ本体の世代（source_generation）から作った thumb_sm が active にあれば true。
+func (q *Queries) HasActiveSmallThumbnailForSource(ctx context.Context, arg HasActiveSmallThumbnailForSourceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActiveSmallThumbnailForSource,
+		arg.RecordingID,
+		arg.SourceGeneration,
+		arg.DerivedStore,
+		arg.StagingStores,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertMediaAssetCuts = `-- name: InsertMediaAssetCuts :exec
@@ -757,5 +865,56 @@ type UpsertMediaAssetThumbnailSeekParams struct {
 // サムネイル作成時に抽出した原本時間軸の位置を、media_assets の公開と同じ tx で記録。
 func (q *Queries) UpsertMediaAssetThumbnailSeek(ctx context.Context, arg UpsertMediaAssetThumbnailSeekParams) error {
 	_, err := q.db.Exec(ctx, upsertMediaAssetThumbnailSeek, arg.MediaAssetID, arg.SeekMs)
+	return err
+}
+
+const upsertSmallThumbnailMediaAsset = `-- name: UpsertSmallThumbnailMediaAsset :one
+INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation, sha256)
+VALUES ($1, 'thumb_sm', NULL, $2, $3,
+        $4)
+ON CONFLICT (recording_id, kind, profile) DO UPDATE SET
+    size_bytes = EXCLUDED.size_bytes,
+    derived_generation = EXCLUDED.derived_generation,
+    sha256     = EXCLUDED.sha256,
+    updated_at = now()
+WHERE EXCLUDED.derived_generation >= media_assets.derived_generation
+RETURNING id
+`
+
+type UpsertSmallThumbnailMediaAssetParams struct {
+	RecordingID       int64
+	SizeBytes         int64
+	DerivedGeneration int64
+	Sha256            []byte
+}
+
+// thumb_sm の論理行を公開する。同じ録画の thumb_sm は 1 行で、世代が新しいときだけ差し替える。
+// 元の本体の世代は UpsertSmallThumbnailSource が同じ tx で書く。
+func (q *Queries) UpsertSmallThumbnailMediaAsset(ctx context.Context, arg UpsertSmallThumbnailMediaAssetParams) (int64, error) {
+	row := q.db.QueryRow(ctx, upsertSmallThumbnailMediaAsset,
+		arg.RecordingID,
+		arg.SizeBytes,
+		arg.DerivedGeneration,
+		arg.Sha256,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const upsertSmallThumbnailSource = `-- name: UpsertSmallThumbnailSource :exec
+INSERT INTO media_asset_thumb_sm_sources (media_asset_id, source_generation)
+VALUES ($1, $2)
+ON CONFLICT (media_asset_id) DO UPDATE SET source_generation = EXCLUDED.source_generation
+`
+
+type UpsertSmallThumbnailSourceParams struct {
+	MediaAssetID     int64
+	SourceGeneration int64
+}
+
+// thumb_sm が作られた元の本体の世代を書く。論理行の id は同じままなので、上書きは世代だけ差し替える。
+func (q *Queries) UpsertSmallThumbnailSource(ctx context.Context, arg UpsertSmallThumbnailSourceParams) error {
+	_, err := q.db.Exec(ctx, upsertSmallThumbnailSource, arg.MediaAssetID, arg.SourceGeneration)
 	return err
 }

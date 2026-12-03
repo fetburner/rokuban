@@ -104,3 +104,19 @@ jobs:
                       raise
           print("REMOVED_TASK_VERIFICATION_CACHES=" + str(count), flush=True)
           PY
+  rebase-poc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Remeasure compilation and archive costs after main rebase
+        run: python3 .github/scripts/verify_go_cache_poc.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rebase-go-cache-measurements
+          path: go-cache-poc-results.json
+          retention-days: 7

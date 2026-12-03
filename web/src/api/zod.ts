@@ -1235,6 +1235,7 @@ export const ListRecordingsResponseItem = zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
   "thumbnailUrl": zod.string(),
+  "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({
   "profile": zod.string(),
@@ -1390,7 +1391,8 @@ export const ListRecordingShelvesResponseItem = zod.object({
   "unwatchedCount": zod.int().describe('未視聴の放送イベント数。生きている再生可能な録画を (networkId, serviceId, startAt) で束ね、同じイベントは一つに数える。\nごみ箱・supersede 済み・purge 済みの tombstone を含む録画に視聴済み印があれば除外する。\n'),
   "latestStartAt": zod.iso.datetime({"offset":true}).describe('シリーズ内で最も新しい録画の番組開始時刻。常に UTC。'),
   "representativeId": zod.int().describe('代表の録画の id。棚から録画一覧・番組ハブへ渡す起点。'),
-  "thumbnailUrl": zod.string().describe('代表の録画のサムネイルの URL（`Recording.media.thumbnailUrl` と同じ形）。クライアントは組み立てない。')
+  "thumbnailUrl": zod.string().describe('代表の録画のサムネイルの URL（`Recording.media.thumbnailUrl` と同じ形）。クライアントは組み立てない。'),
+  "thumbnailSmallUrl": zod.string().describe('代表の録画の小さいサムネイルの URL（`Recording.media.thumbnailSmallUrl` と同じ形）。クライアントは組み立てない。')
 })
 export const ListRecordingShelvesResponse = zod.array(ListRecordingShelvesResponseItem)
 
@@ -1408,6 +1410,7 @@ export const ListContinueWatchingResponseItem = zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
   "thumbnailUrl": zod.string(),
+  "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({
   "profile": zod.string(),
@@ -1517,6 +1520,7 @@ export const GetRecordingResponse = zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
   "thumbnailUrl": zod.string(),
+  "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({
   "profile": zod.string(),

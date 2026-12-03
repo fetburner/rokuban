@@ -793,7 +793,7 @@ CREATE TABLE public.media_assets (
     CONSTRAINT media_assets_derived_generation_check CHECK ((((kind <> 'original'::text) OR (derived_generation = 0)) AND (derived_generation >= 0))),
     CONSTRAINT media_assets_ingest_generation_kind_check CHECK (((kind = 'original'::text) OR (ingest_generation IS NULL))),
     CONSTRAINT media_assets_ingest_generation_positive_check CHECK (((ingest_generation IS NULL) OR (ingest_generation > 0))),
-    CONSTRAINT media_assets_kind_check CHECK ((kind = ANY (ARRAY['original'::text, 'encoded'::text, 'thumbnail'::text, 'seek_tiles'::text]))),
+    CONSTRAINT media_assets_kind_check CHECK ((kind = ANY (ARRAY['original'::text, 'encoded'::text, 'thumbnail'::text, 'seek_tiles'::text, 'thumb_sm'::text]))),
     CONSTRAINT media_assets_sha256_length_check CHECK (((sha256 IS NULL) OR (octet_length(sha256) = 32)))
 );
 
@@ -1229,6 +1229,16 @@ CREATE TABLE public.media_asset_cuts (
     media_asset_id bigint NOT NULL,
     keep_ranges int8multirange NOT NULL,
     CONSTRAINT media_asset_cuts_keep_ranges_check CHECK ((NOT isempty(keep_ranges)))
+);
+
+--
+-- Name: media_asset_thumb_sm_sources; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.media_asset_thumb_sm_sources (
+    media_asset_id bigint NOT NULL,
+    source_generation bigint NOT NULL,
+    CONSTRAINT media_asset_thumb_sm_sources_source_generation_check CHECK ((source_generation >= 0))
 );
 
 --
@@ -2029,6 +2039,13 @@ ALTER TABLE ONLY public.media_asset_cuts
     ADD CONSTRAINT media_asset_cuts_pkey PRIMARY KEY (media_asset_id);
 
 --
+-- Name: media_asset_thumb_sm_sources media_asset_thumb_sm_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.media_asset_thumb_sm_sources
+    ADD CONSTRAINT media_asset_thumb_sm_sources_pkey PRIMARY KEY (media_asset_id);
+
+--
 -- Name: media_asset_thumbnail_seeks media_asset_thumbnail_seeks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2651,6 +2668,13 @@ ALTER TABLE ONLY public.media_asset_copy_transfer_progress
 
 ALTER TABLE ONLY public.media_asset_cuts
     ADD CONSTRAINT media_asset_cuts_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id);
+
+--
+-- Name: media_asset_thumb_sm_sources media_asset_thumb_sm_sources_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.media_asset_thumb_sm_sources
+    ADD CONSTRAINT media_asset_thumb_sm_sources_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id);
 
 --
 -- Name: media_asset_thumbnail_seeks media_asset_thumbnail_seeks_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

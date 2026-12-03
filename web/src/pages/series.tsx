@@ -339,7 +339,7 @@ function SeriesThumbnail({ row, view }: { row: ShelfRow; view: RecordingView }) 
         <span aria-hidden className="block size-full bg-muted" />
       ) : (
         <img
-          src={row.thumbnailUrl}
+          src={row.thumbnailSmallUrl}
           alt=""
           loading="lazy"
           className="size-full object-cover"

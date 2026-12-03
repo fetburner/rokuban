@@ -85,7 +85,7 @@ function fixtures(multipleSites) {
       playableCount: 10,
       unwatchedCount: 4,
       latestStartAt: iso(1, 20),
-      representativeId: 701, thumbnailUrl: '/api/media/recordings/701/thumbnail',
+      representativeId: 701, thumbnailUrl: '/api/media/recordings/701/thumbnail', thumbnailSmallUrl: '/api/media/recordings/701/thumbnail?size=small',
     },
     {
       value: '視聴済みシリーズ',
@@ -94,7 +94,7 @@ function fixtures(multipleSites) {
       playableCount: 2,
       unwatchedCount: 0,
       latestStartAt: iso(1, 21),
-      representativeId: 702, thumbnailUrl: '/api/media/recordings/702/thumbnail',
+      representativeId: 702, thumbnailUrl: '/api/media/recordings/702/thumbnail', thumbnailSmallUrl: '/api/media/recordings/702/thumbnail?size=small',
     },
     // null の棚は null series の予約と照合してはいけない。
     {
@@ -104,7 +104,7 @@ function fixtures(multipleSites) {
       playableCount: 99,
       unwatchedCount: 99,
       latestStartAt: iso(1, 22),
-      representativeId: 799, thumbnailUrl: '/api/media/recordings/799/thumbnail',
+      representativeId: 799, thumbnailUrl: '/api/media/recordings/799/thumbnail', thumbnailSmallUrl: '/api/media/recordings/799/thumbnail?size=small',
     },
   ]
   const rules = [{
@@ -172,7 +172,11 @@ async function checkPage(browser, width, theme, multipleSites, saveShot) {
   const { context, page } = await openPage(browser, width, theme, multipleSites)
   const label = `${width}px/${theme}/${multipleSites ? 'multi' : 'single'}`
   const toggle = page.getByRole('group', { name: '予約のまとめ方' })
-  if (await toggle.count() === 0) {
+  const toggleVisible = await toggle
+    .waitFor({ state: 'visible', timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false)
+  if (!toggleVisible || (await toggle.count()) === 0) {
     ng.push(`${label}: 予約のシリーズ/時間順トグルが無い`)
     await context.close()
     return

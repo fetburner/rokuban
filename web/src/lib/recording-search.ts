@@ -26,7 +26,7 @@ import {
   type Rule,
 } from '@/api/generated'
 import { parsePositiveIntId } from '@/lib/positive-id'
-import { ListRecordingsQueryParams } from '@/api/zod'
+import { ListRecordingsQueryParams } from '@/api/zod/list-recordings'
 import { genreCodeLabel } from '@/lib/program-search'
 import { periodLabel } from '@/lib/recording-period'
 import { ruleDisambiguator } from '@/lib/rule-label'

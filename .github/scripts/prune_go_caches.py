@@ -331,12 +331,22 @@ def _preflight(
     caches = list_caches(api_root, repository, token)
     managed = [cache for cache in caches if is_managed_main_cache(cache)]
     stale = stale_cache_ids(caches, dependency_hash=dependency_hash)
+    # Build archive sizes forecast the next source generation even when the
+    # namespace cap prunes one of those archives. Pruned module archives are
+    # excluded because they must be downloaded and saved again on this run.
+    estimate_caches = list(caches)
     for cache_id in stale:
         delete_cache(api_root, repository, token, cache_id)
     if stale:
         stale_set = set(stale)
         managed = [cache for cache in managed if int(cache["id"]) not in stale_set]
         caches = [cache for cache in caches if int(cache.get("id", 0)) not in stale_set]
+        estimate_caches = [
+            cache
+            for cache in estimate_caches
+            if int(cache.get("id", 0)) not in stale_set
+            or not str(cache.get("key", "")).startswith(f"{CACHE_PREFIX}module-")
+        ]
 
     # Caches outside our main-branch namespace use the same repository budget
     # but are never deleted here.
@@ -348,9 +358,9 @@ def _preflight(
     managed_size = sum(int(cache.get("size_in_bytes", 0)) for cache in managed)
     available_for_writes = ADMISSION_BUDGET_BYTES - SAFETY_MARGIN_BYTES - other_size - managed_size
     allowed_profiles = admit_cache_profiles(
-        caches, dependency_hash, required_profiles, available_for_writes, run_number
+        estimate_caches, dependency_hash, required_profiles, available_for_writes, run_number
     )
-    expected = expected_generation_bytes(caches, dependency_hash, required_profiles)
+    expected = expected_generation_bytes(estimate_caches, dependency_hash, required_profiles)
     return allowed_profiles, len(legacy), len(stale), other_size, expected
 
 

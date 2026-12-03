@@ -186,7 +186,7 @@ function DesktopShelfBox({ series, shelf }: { series: string; shelf?: RecordingS
     <ShelfLink series={series} shelf={shelf} className="hidden lg:flex">
       <RecordingThumbnail
         key={shelf.representativeId}
-        src={shelf.thumbnailUrl}
+        src={shelf.thumbnailSmallUrl}
         className="w-20"
       />
       <span className="min-w-0">

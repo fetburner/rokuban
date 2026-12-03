@@ -123,16 +123,24 @@ async function renderPage(path: string, build: () => Recording[]) {
     routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
   })
-  render(
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <RouterProvider router={router as never} />
-      </ToastProvider>
-    </QueryClientProvider>,
-  )
+  await router.load()
+  await act(async () => {
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <RouterProvider router={router as never} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    await vi.dynamicImportSettled()
+  })
   // サイトレジストリ → ページ本体 → 初回取得までを流し切る
   await advance(0)
   await advance(0)
+  const initialCount = path === '/recordings' ? counts.list : counts.detail
+  if (initialCount !== 1) {
+    throw new Error(`初回取得が終わっていない（${path}: ${initialCount} request）`)
+  }
   return { counts, queryClient }
 }
 

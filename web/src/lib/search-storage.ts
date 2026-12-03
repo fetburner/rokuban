@@ -9,7 +9,7 @@
  */
 
 import type { ProgramSearchRequest } from '@/api/generated'
-import { SearchProgramsBody } from '@/api/zod'
+import { SearchProgramsBody } from '@/api/zod/search-programs'
 import { validValue } from '@/lib/url-search'
 
 const KEY = 'rokuban:search:last'
@@ -19,7 +19,7 @@ const KEY = 'rokuban:search:last'
  *
  * **読むたびに検証する。** 保存したあとに openapi の条件が変わることもあれば、
  * 手で書き換えられることもある。検証は URL と同じ openapi 由来のスキーマ
- * （`api/zod.ts`）に委ね、制約をここに書き写さない（`lib/url-search.ts`）。
+ * （`api/zod/search-programs.ts`）に委ね、制約をここに書き写さない（`lib/url-search.ts`）。
  */
 export function loadLastSearchConditions(): ProgramSearchRequest | undefined {
   try {

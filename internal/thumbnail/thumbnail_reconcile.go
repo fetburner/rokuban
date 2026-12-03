@@ -157,6 +157,11 @@ func (w *ThumbnailReconcileWorker) Work(ctx context.Context, args jobs.Thumbnail
 	)
 	failed += seekTilesFailed
 
+	smallFailed, smallAfter, smallWindowFull, smallDone, smallListed := w.enqueueMissingSmallThumbnails(
+		ctx, rowLimit, args.AfterSmallThumbRecordingID, args.SmallThumbDone, targetID,
+	)
+	failed += smallFailed
+
 	if recordingID == 0 {
 		metrics.ThumbnailReconcileCandidates.Set(float64(len(rows) + len(reselectRows)))
 
@@ -175,14 +180,16 @@ func (w *ThumbnailReconcileWorker) Work(ctx context.Context, args jobs.Thumbnail
 		}
 
 		continuation := jobs.ThumbnailReconcileArgs{
-			AfterRecordingID:          nextAfter,
-			AfterReselectRecordingID:  nextReselectAfter,
-			AfterSeekTilesRecordingID: seekTilesAfter,
-			MissingDone:               missingDone,
-			ReselectDone:              reselectDone,
-			SeekTilesDone:             seekTilesDone,
+			AfterRecordingID:           nextAfter,
+			AfterReselectRecordingID:   nextReselectAfter,
+			AfterSeekTilesRecordingID:  seekTilesAfter,
+			AfterSmallThumbRecordingID: smallAfter,
+			MissingDone:                missingDone,
+			ReselectDone:               reselectDone,
+			SeekTilesDone:              seekTilesDone,
+			SmallThumbDone:             smallDone,
 		}
-		if missingWindowFull || reselectWindowFull || seekTilesWindowFull {
+		if missingWindowFull || reselectWindowFull || seekTilesWindowFull || smallWindowFull {
 			jobs.EnqueueContinuation(ctx, w.Enqueuer, continuation,
 				"candidate windows are full; continuation enqueued",
 				[]any{"after_recording_id", nextAfter,
@@ -191,7 +198,8 @@ func (w *ThumbnailReconcileWorker) Work(ctx context.Context, args jobs.Thumbnail
 				[]any{"row_limit", rowLimit,
 					"missing_window_full", missingWindowFull,
 					"reselection_window_full", reselectWindowFull,
-					"seek_tiles_window_full", seekTilesWindowFull})
+					"seek_tiles_window_full", seekTilesWindowFull,
+					"small_thumb_window_full", smallWindowFull})
 		}
 
 		if len(rows) > 0 || len(reselectRows) > 0 || failed > 0 {
@@ -204,7 +212,7 @@ func (w *ThumbnailReconcileWorker) Work(ctx context.Context, args jobs.Thumbnail
 		}
 		// シークタイルの一覧を取れなかったパスは、完走として記録しない。取れていれば、
 		// 個々の投入が失敗しても記録する（候補ごとの失敗でパスを止めない）。
-		if !seekTilesListed {
+		if !seekTilesListed || !smallListed {
 			return nil
 		}
 		return store.MarkReconcilePass(ctx, w.Markers, store.ReconcilePassThumbnail)
@@ -276,6 +284,60 @@ func (w *ThumbnailReconcileWorker) enqueueMissingSeekTiles(
 	} else if len(rows) > 0 || failed > 0 {
 		slog.Info("thumbnail_reconcile: targeted seek tiles pass complete",
 			"recording_id", *targetID, "candidates", len(rows), "failed", failed)
+	}
+	return failed, nextAfter, windowFull, nextDone, true
+}
+
+// enqueueMissingSmallThumbnails は、本体と同じ世代の小さいサムネイルの desired−observed ギャップを埋める。
+// 窓の形と戻り値は enqueueMissingSeekTiles と同じ。投入先（Store）は FS の置き場で、本体のコピーが FS ならそれ、
+// そうでなければ原本のコピーがある FS の置き場である。入力（InputStore）は本体のコピーの置き場で、S3 でもよい。
+// 選び方は ListMissingSmallThumbnailRecordings が決める。
+func (w *ThumbnailReconcileWorker) enqueueMissingSmallThumbnails(
+	ctx context.Context,
+	rowLimit int32,
+	after int64,
+	done bool,
+	targetID *int64,
+) (failed int, nextAfter int64, windowFull bool, nextDone bool, listed bool) {
+	if done {
+		return 0, 0, false, true, true
+	}
+	cands, err := w.Media.ListMissingSmallThumbnailRecordings(ctx, store.MediaReconcilePage{
+		AfterRecordingID: after,
+		RecordingID:      targetID,
+		RowLimit:         rowLimit,
+	})
+	if err != nil {
+		slog.Error("thumbnail_reconcile: listing missing small thumbnails failed", "err", err)
+		return 1, after, false, false, false
+	}
+
+	for _, c := range cands {
+		_, err := w.Enqueuer.Enqueue(ctx, jobs.SmallThumbnailJobArgs{
+			RecordingID: c.RecordingID, Store: c.Store, InputStore: c.InputStore, RelPath: c.RelPath,
+			SourceGeneration: c.SourceGeneration,
+		})
+		if err != nil {
+			failed++
+			slog.Error("thumbnail_reconcile: failed to enqueue missing small thumbnail",
+				"recording_id", c.RecordingID, "err", err)
+		}
+	}
+
+	if targetID == nil {
+		if int32(len(cands)) >= rowLimit {
+			nextAfter = cands[len(cands)-1].RecordingID
+			windowFull = true
+		} else {
+			nextDone = true
+		}
+		if len(cands) > 0 || failed > 0 {
+			slog.Info("thumbnail_reconcile: small thumbnail pass complete",
+				"candidates", len(cands), "failed", failed, "row_limit", rowLimit, "after_recording_id", nextAfter)
+		}
+	} else if len(cands) > 0 || failed > 0 {
+		slog.Info("thumbnail_reconcile: targeted small thumbnail pass complete",
+			"recording_id", *targetID, "candidates", len(cands), "failed", failed)
 	}
 	return failed, nextAfter, windowFull, nextDone, true
 }

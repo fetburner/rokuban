@@ -41,6 +41,7 @@ export function RecordingRow({
   trash,
   showSite,
   view,
+  eagerThumbnail = false,
   selecting = false,
   selected = false,
   active = false,
@@ -59,6 +60,8 @@ export function RecordingRow({
    * ときに「見えていたはずのもの」が黙って消える。
    */
   view: RecordingRowView
+  /** 画面内の先頭の行だけ true にし、その画像を eager で読む。それ以外は lazy。 */
+  eagerThumbnail?: boolean
   selecting?: boolean
   selected?: boolean
   /** 編集モードで Tab 位置を担う option かどうか。 */
@@ -148,7 +151,7 @@ export function RecordingRow({
         />
       )}
       {/*
-        サムネイルは OpenAPI 外の streamer 経路。URL は API が返す `recording.media.thumbnailUrl`。
+        サムネイルは OpenAPI 外の streamer 経路。一覧・カードは API が返す `recording.media.thumbnailSmallUrl`（672×378）。
         未生成時は 404 → onError でプレースホルダ。hasThumbnail 列は持たない（M3-4）。
         ごみ箱の録画は配信側が deleted_at IS NOT NULL を 404 にする契約（docs/api.md
         §メディア配信）なので、そもそもリクエストを出さずプレースホルダ固定にする
@@ -162,10 +165,10 @@ export function RecordingRow({
       >
         {!trash && !thumbFailed ? (
           <img
-            src={recording.media.thumbnailUrl}
+            src={recording.media.thumbnailSmallUrl}
             alt=""
             className="size-full object-cover"
-            loading="lazy"
+            loading={eagerThumbnail ? 'eager' : 'lazy'}
             onError={() => setThumbFailed(true)}
           />
         ) : (

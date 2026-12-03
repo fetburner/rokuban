@@ -120,17 +120,19 @@ export function EmptyState({ children }: { children: React.ReactNode }) {
 export function ErrorState({
   children,
   onRetry,
+  retryLabel = '再試行',
 }: {
   children: React.ReactNode
   /** 渡すと再試行ボタンを添える。省略すると文言だけを出す。 */
   onRetry?: () => void
+  retryLabel?: string
 }) {
   return (
     <div role="alert" className="flex flex-col items-center gap-3 px-4 py-12 text-center text-sm text-destructive">
       <p>{children}</p>
       {onRetry && (
         <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-          再試行
+          {retryLabel}
         </Button>
       )}
     </div>

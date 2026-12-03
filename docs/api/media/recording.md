@@ -30,7 +30,8 @@ GET  /api/media/recordings/{id}/file?profile=h264 →  video/mp4 等（encoded�
 GET  /api/media/recordings/{id}/file?profile=h264&track=subtitles → text/vtt（字幕サイドカー）
 HEAD /api/media/recordings/{id}/file?profile=h264 →  ヘッダーのみ
 GET  /api/media/recordings/{id}/thumbnail         →  image/jpeg
-HEAD /api/media/recordings/{id}/thumbnail         →  ヘッダーのみ
+GET  /api/media/recordings/{id}/thumbnail?size=small  →  image/jpeg（一覧・カード用の小さい版）
+HEAD /api/media/recordings/{id}/thumbnail         →  ヘッダーのみ（size=small も同じ）
 GET  /api/media/recordings/{id}/seek-tiles        →  image/jpeg（シークプレビュー用の格子画像）
 HEAD /api/media/recordings/{id}/seek-tiles        →  ヘッダーのみ
 ```
@@ -103,6 +104,13 @@ URL には site ではなく置き場の名前を入れる。規則しだいで 
 プロファイルの指定が無ければ原本を、あれば指定したプロファイルのエンコード済みファイルを返す。種別ごとに独立に解決するので、原本が消えた後も派生物だけで再生できる。ブラウザ UI は encoded を優先して再生し、原本の TS は VLC 等向けのダウンロードリンクに残す。
 
 `/file` は `profile` クエリが無いときは原本、あるときはそのプロファイル名の encoded を返す。`/thumbnail` はサムネイルを返す。アセットの解決は種別ごとに独立しているので、原本が `until_encoded` で消えた後も派生物だけで再生できる。
+
+`?size=small` は一覧・カード用の小さい版（`thumb_sm`）を返す。選び方は次のとおり。
+- 小さい版の行があり、本体の現行の世代から作られ、読めるコピーがあれば小さい版を返す。どれかが欠ければ本体を返す（既存の録画の表示を壊さないため）。この判定は DB だけで決め、ファイルの有無は見ない。
+- 配信の対象なのにファイルが無いときは 404 にし、本体へは落とさない。
+- ごみ箱・削除済みは 404（本体と同じ）。
+- `size` の未知の値は 400。`size` を省略すると本体を返す。
+URL は API が返す `thumbnailSmallUrl` をそのまま使い、クライアントは組み立てない。
 
 streamer は、読める置き場にある active コピーから派生物を 1 つ選ぶ。`storage.derived` の置き場にコピーがあればそれを優先し、無ければ読める置き場のうち名前の昇順で先頭のコピーを選ぶ。派生物の置き場を切り替えた後は、転送が終わって新しい置き場のコピーが active になるまで古い置き場のコピーを選ぶ。読めるコピーが 1 つも無ければ 404 にする。置き場をマウントしていない streamer が原本に 404 を返すのとそろえる。
 

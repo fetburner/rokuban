@@ -650,6 +650,10 @@ func roundTripCatalogDocument() *catalogdoc.Document {
 		}, {
 			ID: 42, RecordingID: 30, Kind: "encoded", Profile: &deletedProfile, RelPath: "sites/default/deleted.mp4",
 			SizeBytes: 70, State: "deleted", DeletedAt: &deletedAt, CreatedAt: at, UpdatedAt: at, DerivedGeneration: &zeroGeneration, Generation: &zeroGeneration, Store: "test-store",
+		}, {
+			// thumb_sm の世代は衛星表にあり、catalog の文書は衛星表を運ばない。復元した行は配信されず、次の reconcile が作り直す。
+			ID: 43, RecordingID: 30, Kind: "thumb_sm", RelPath: "thumbnails/30_small.jpg",
+			SizeBytes: 50, State: "active", CreatedAt: at, UpdatedAt: at, DerivedGeneration: &zeroGeneration, Generation: &zeroGeneration, Store: "test-store",
 		}},
 		DropStats:                  []catalogdoc.DropStat{{MediaAssetID: 40, Pid: 256, Packets: 100, Drops: 2, Errors: 1, Scrambled: 0, PidType: &pidType}},
 		DropPositions:              []catalogdoc.DropPosition{{MediaAssetID: 40, ByteOffset: 188, Pid: 256, ElapsedMs: &elapsed}},

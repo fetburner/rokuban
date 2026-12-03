@@ -28,6 +28,9 @@ type MediaAssetParams struct {
 	Profile   *string
 	RelPath   string
 	SizeBytes int64
+	// SmallSourceGeneration は thumb_sm の縮小元の本体の世代を、衛星表 media_asset_thumb_sm_sources に書く。
+	// nil なら書かない（そのとき thumb_sm は配信されない）。
+	SmallSourceGeneration *int64
 }
 
 // StoreName はテストの media_asset_copies が使う置き場の名前。コピー行は実在の置き場名が要る。
@@ -140,6 +143,13 @@ func MediaAssetWithError(ctx context.Context, db sqlcgen.DBTX, recordingID int64
 	})
 	if err != nil {
 		return 0, fmt.Errorf("create test media asset: %w", err)
+	}
+	if params.SmallSourceGeneration != nil {
+		if err := sqlcgen.New(db).UpsertSmallThumbnailSource(ctx, sqlcgen.UpsertSmallThumbnailSourceParams{
+			MediaAssetID: id, SourceGeneration: *params.SmallSourceGeneration,
+		}); err != nil {
+			return 0, fmt.Errorf("create test small thumbnail source: %w", err)
+		}
 	}
 	if _, err := sqlcgen.New(db).UpsertMediaAssetCopy(ctx, sqlcgen.UpsertMediaAssetCopyParams{
 		MediaAssetID: id, Store: StoreName, RelPath: params.RelPath, Generation: 0, State: "active",

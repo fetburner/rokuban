@@ -238,6 +238,11 @@ type MediaAssetCut struct {
 	KeepRanges   pgtype.Multirange[pgtype.Range[pgtype.Int8]]
 }
 
+type MediaAssetThumbSmSource struct {
+	MediaAssetID     int64
+	SourceGeneration int64
+}
+
 type MediaAssetThumbnailSeek struct {
 	MediaAssetID int64
 	SeekMs       int64

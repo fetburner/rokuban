@@ -4,7 +4,7 @@ import {
   putRecordingWatched,
   type KeepRange,
 } from '@/api/generated'
-import { putRecordingPlaybackPositionBodyPositionMsMin } from '@/api/zod'
+import { putRecordingPlaybackPositionBodyPositionMsMin } from '@/api/zod/put-recording-playback-position'
 
 /**
  * 再生速度は端末ごとの好みとして localStorage に残す。

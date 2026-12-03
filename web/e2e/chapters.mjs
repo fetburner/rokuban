@@ -58,6 +58,15 @@ import {
 const URL_BASE = process.env.E2E_URL ?? 'http://localhost:40773'
 const ng = []
 
+async function waitForChapterEditorContent(page) {
+  await page.waitForSelector('[data-testid="chapter-span-list"]', { timeout: 10_000 })
+  await page.waitForFunction(() => {
+    const track = document.querySelector('[data-testid="chapter-filmstrip-track"]')
+    const bounds = track?.getBoundingClientRect()
+    return bounds !== undefined && bounds.width > 0 && bounds.height > 0
+  }, undefined, { timeout: 10_000 })
+}
+
 // 判定対象の区間。**実装から import しない**（実装がどう変わっても同じ値で比較する
 // 循環になり、何も主張しなくなる）。
 //   [30, 40) 切る CM、[60, 70) 切らない OP（目盛りには出るが飛ばさない）
@@ -2675,6 +2684,7 @@ await page.getByRole('button', { name: '再生設定' }).click()
 await page.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click()
 await page.waitForSelector('[data-testid="seek-tiles-image"]', { timeout: 5000 })
 await missingTileResponse
+await waitForChapterEditorContent(page)
 if ((await page.locator('[data-testid="chapter-filmstrip-boundary"]').count()) === 0) {
   ng.push('#1019: seek-tileが404だと境界が表示されない')
 }
@@ -2761,6 +2771,7 @@ if (!hlsReady) {
   await hlsPage.getByRole('button', { name: '再生設定' }).click()
   await hlsPage.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click()
   await hlsPage.waitForSelector('[data-testid="chapter-edit-layout"]', { timeout: 5000 })
+  await waitForChapterEditorContent(hlsPage)
   const hlsBoundary = hlsPage.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="30000"]')
   if ((await hlsBoundary.count()) !== 1) {
     ng.push('⑪ LivePlayer の録画 HLS に 30 秒境界が無い --- 判定の前提が崩れている')

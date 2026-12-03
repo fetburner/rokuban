@@ -37,6 +37,11 @@ func storeMediaURL(storeName *string, recordingID int64, name string) *string {
 
 // recordingMediaURLs は録画のバイナリ配信の URL を組み立てる。URL の形はサーバーだけが持ち、
 // クライアントは組み立てない。encodedProfiles は再生できる encoded のプロファイル。
+// thumbnailSmallURL は一覧・カード用の小さいサムネイルの URL を返す。小さい版が無ければ streamer が本体を返す。
+func thumbnailSmallURL(recordingID int64) string {
+	return fmt.Sprintf("/api/media/recordings/%d/thumbnail?size=small", recordingID)
+}
+
 func recordingMediaURLs(r store.RecordingQueryRow, encodedProfiles []string) RecordingMedia {
 	encoded := make([]RecordingEncodedMedia, 0, len(encodedProfiles))
 	for _, profile := range encodedProfiles {
@@ -44,10 +49,11 @@ func recordingMediaURLs(r store.RecordingQueryRow, encodedProfiles []string) Rec
 		encoded = append(encoded, RecordingEncodedMedia{Profile: profile, Url: base, SubtitlesUrl: base + "&track=subtitles"})
 	}
 	return RecordingMedia{
-		OriginalUrl:  storeMediaURL(r.OriginalStore, r.ID, "file"),
-		FrameUrl:     storeMediaURL(r.OriginalStore, r.ID, "frame"),
-		ThumbnailUrl: fmt.Sprintf("/api/media/recordings/%d/thumbnail", r.ID),
-		SeekTilesUrl: fmt.Sprintf("/api/media/recordings/%d/seek-tiles", r.ID),
-		Encoded:      encoded,
+		OriginalUrl:       storeMediaURL(r.OriginalStore, r.ID, "file"),
+		FrameUrl:          storeMediaURL(r.OriginalStore, r.ID, "frame"),
+		ThumbnailUrl:      fmt.Sprintf("/api/media/recordings/%d/thumbnail", r.ID),
+		ThumbnailSmallUrl: thumbnailSmallURL(r.ID),
+		SeekTilesUrl:      fmt.Sprintf("/api/media/recordings/%d/seek-tiles", r.ID),
+		Encoded:           encoded,
 	}
 }

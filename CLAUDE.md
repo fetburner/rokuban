@@ -71,7 +71,7 @@ pnpm install
 pnpm test      # Vitest
 pnpm lint      # oxlint。既存件数を --max-warnings で固定してある（下記）
 pnpm build     # tsc -b && vite build。型エラーはここで出る
-pnpm exec orval  # openapi.yaml → web/src/api/generated.ts
+pnpm exec orval  # openapi.yaml → web/src/api/ の型付きクライアントと Zod スキーマ
 ```
 
 ### Node とフロントエンド
@@ -105,7 +105,7 @@ Node とツールの版は、リポジトリで固定したものを使う。
 
 ### ドキュメントの検査
 
-docs を触ったら `npm run docs:lint` を回す。CI の `docs-lint` ジョブと同じで、対象は `package.json` の `docs:lint` が権威である。
+docs を触ったら `npm run docs:lint` を回す。対象は `package.json` の `docs:lint` が権威である。CI の `docs-lint` ジョブは同じ対象を `scripts/docs-lint.mjs` で分けて並列に回す。`scripts/docs-lint*.mjs` を触ったら `npm run test:docs:lint` も回す。
 
 - 文の長さと読点の数は、違反 0 件で gate する
 - 段落長・表のセル・節の冒頭・節の大きさ・節の太字・根拠の置き場は `scripts/textlint-rules/` のローカルルールが、ファイルごとの許容件数と実測の一致で gate する
@@ -120,7 +120,7 @@ docs を触ったら `npm run docs:lint` を回す。CI の `docs-lint` ジョ�
 
 - sqlc: 式を SELECT に置くときは `::timestamptz` のような明示キャストを付ける。sqlc は式の型を推論しきれず、付けないと `int32` として生成されて `Scan` で必ず落ちる
 - sqlc / oapi-codegen: 版は go.mod の tool ディレクティブが固定し、手元と CI は `go tool` で同じ版を使う。生成物のヘッダに版が入るので、版を上げたら生成物を再生成してコミットする
-- orval: 出力はバージョンで変わるので、上げる PR では `web/src/api/` の 2 生成物を再生成してコミットする。8.27.0 でヘッダからバージョンを落としたので、ヘッダ由来の偽陽性は出ない
+- orval: 出力はバージョンで変わるので、上げる PR では `web/orval.config.ts` が指定する生成物をすべて再生成してコミットする。8.27.0 でヘッダからバージョンを落としたので、ヘッダ由来の偽陽性は出ない
 
 ## タグ付きテスト
 

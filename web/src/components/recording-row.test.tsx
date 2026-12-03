@@ -141,9 +141,24 @@ describe('RecordingRow', () => {
 
     await screen.findByText('共有する録画')
     const img = container.querySelector('img')
-    expect(img).toHaveAttribute('src', '/api/media/recordings/42/thumbnail?fixture=1')
+    expect(img).toHaveAttribute('src', '/api/media/recordings/42/thumbnail?size=small&fixture=1')
     fireEvent.error(img!)
     expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('eagerThumbnail を立てた行だけ画像を eager で読み、既定は lazy', async () => {
+    const eager = renderInRouter(<RecordingRow recording={recording} {...base} eagerThumbnail />, {
+      path: '/recordings',
+    })
+    await screen.findByText('共有する録画')
+    expect(eager.container.querySelector('img')).toHaveAttribute('loading', 'eager')
+    eager.unmount()
+
+    const lazy = renderInRouter(<RecordingRow recording={recording} {...base} />, {
+      path: '/recordings',
+    })
+    await screen.findByText('共有する録画')
+    expect(lazy.container.querySelector('img')).toHaveAttribute('loading', 'lazy')
   })
 
   it('ごみ箱ではサムネイルを要求せずプレースホルダ固定', async () => {

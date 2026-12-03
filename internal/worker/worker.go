@@ -368,6 +368,16 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 			FFprobe:       deps.Encode.FFprobe,
 		}
 	}))
+	jobq.Register[jobs.SmallThumbnailJobArgs](workers, newStoreRoute("thumb_small", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.SmallThumbnailJobArgs] {
+		return &thumbnail.SmallThumbnailWorker{
+			Media:         s.MediaReconcile,
+			DerivedTarget: s.DerivedPublish,
+			InputObjects:  deps.StorageObjects,
+			Mount:         s.Mount,
+			ScratchDir:    deps.ScratchDir,
+			FFmpeg:        deps.Encode.FFmpeg,
+		}
+	}))
 	jobq.Register[jobs.CMDetectJobArgs](workers, newStoreRoute("cm_detect", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[jobs.CMDetectJobArgs] {
 		return &cmdetect.CMDetectWorker{
 			Enqueuer:       deps.Enqueuer,

@@ -327,9 +327,10 @@ function HomeThumbnail({
       {!failed ? (
         <img
           data-testid={hero ? 'home-hero-thumbnail-image' : undefined}
-          src={recording.media.thumbnailUrl}
+          src={hero ? recording.media.thumbnailUrl : recording.media.thumbnailSmallUrl}
           alt=""
           loading={hero ? 'eager' : 'lazy'}
+          fetchPriority={hero ? 'high' : undefined}
           className="size-full object-cover"
           onError={() => setFailed(true)}
         />

@@ -8,7 +8,7 @@
 CREATE TABLE media_assets (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     recording_id bigint NOT NULL REFERENCES recordings (id),
-    kind         text   NOT NULL CHECK (kind IN ('original', 'encoded', 'thumbnail', 'seek_tiles')),
+    kind         text   NOT NULL CHECK (kind IN ('original', 'encoded', 'thumbnail', 'seek_tiles', 'thumb_sm')),
     profile      text,                -- kind = 'encoded' のみ: エンコードプロファイル名
     CHECK ((kind = 'encoded') = (profile IS NOT NULL)),
     size_bytes   bigint NOT NULL,
@@ -24,7 +24,7 @@ CREATE TABLE media_assets (
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now(),
 
-    -- 1 録画につき original / thumbnail / seek_tiles は 1 つ、encoded はプロファイルごとに 1 つ
+    -- 1 録画につき original / thumbnail / seek_tiles / thumb_sm は 1 つ、encoded はプロファイルごとに 1 つ
     -- recording_id で引く読み手はこの索引の先頭列で引ける。単列の索引は重複になるので張らない
     UNIQUE NULLS NOT DISTINCT (recording_id, kind, profile)
 );
@@ -217,5 +217,27 @@ CREATE TABLE media_asset_thumbnail_seeks (
 
 - 抽出位置の列: `seek_ms`
 - 同じ時間軸の列: `recording_chapter_spans` / `media_asset_cuts.keep_ranges`
+
+</details>
+
+### media_asset_thumb_sm_sources — 小さいサムネイルの元の本体の世代
+
+**小さいサムネイル（thumb_sm）が、どの世代の本体サムネイルから作られたかは、そのファイルを作った時点の事実である**（不変条件 9）。本体の現行の世代と一致するかで「同じコマか」を判定する。
+
+```sql
+CREATE TABLE media_asset_thumb_sm_sources (
+    media_asset_id    bigint PRIMARY KEY REFERENCES media_assets (id),
+    source_generation bigint NOT NULL CHECK (source_generation >= 0)
+);
+```
+
+書き手は小さいサムネイルの worker だけで、thumb_sm の論理行と同じ公開の tx で書く（不変条件 13）。`media_assets` には kind 依存の列を足さない。足すと、その列を書かない catalog の復元が CHECK に反して失敗する。catalog はこの表を運ばないので、復元した thumb_sm には行が無い。行が無い小さい版は配信せずに本体を返し、次の reconcile が作り直す。
+
+本体は作り直すたびに新しい世代を予約するので、`source_generation` が本体の現行の世代と一致する小さい版は、現行の本体と同じコマである。sha256 は判定に使わない。既存の録画の本体には、sha256 が無いものがあるためである。
+
+<details><summary>根拠</summary>
+
+- 元の本体を示す列: `source_generation`
+- 本体の現行の世代: `media_assets.derived_generation`
 
 </details>

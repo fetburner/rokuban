@@ -1,9 +1,15 @@
+import json
+import os
 import re
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
 
+import prune_go_caches
 from prune_go_caches import (
     _preflight,
     admit_cache_profiles,
@@ -440,7 +446,95 @@ class PruneGoCachesTest(unittest.TestCase):
                 "abc", {"race": {"0"}}, 0
             )
         self.assertEqual(allowed, {"race:0"})
-        self.assertEqual(expected, (384 * 110 // 100 + 64) * 1024**2)
+        self.assertEqual(expected, 510_027_366)
+
+    def test_preflight_preserves_pruned_build_sizes_for_admission_estimate(self):
+        dependency_hash = "e" * 40
+        caches = []
+        for slot, day in enumerate((1, 2, 3)):
+            caches.append(
+                cache(
+                    slot + 1,
+                    f"rokuban-go-cache-race-linux-X64-linux-amd64-go1.26.0-{slot}-{dependency_hash}-20",
+                    f"2026-01-{day:02d}T00:00:00Z",
+                    size=800 * 1024**2,
+                )
+            )
+            caches.append(
+                cache(
+                    slot + 4,
+                    f"rokuban-go-cache-module-race-{slot}-{dependency_hash}",
+                    f"2026-01-{day:02d}T00:00:00Z",
+                )
+            )
+
+        caches.append(
+            cache(
+                90,
+                "unrelated-workflow-cache",
+                "2026-01-01T00:00:00Z",
+                size=7784 * 1024**2,
+            )
+        )
+
+        with (
+            mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]),
+            mock.patch("prune_go_caches.delete_cache") as delete,
+        ):
+            allowed, _, pruned, _, expected = _preflight(
+                "https://api.github.com",
+                "fetburner/rokuban",
+                "token",
+                dependency_hash,
+                {"race": {"0", "1", "2"}},
+                20,
+            )
+
+        self.assertEqual(pruned, 1)
+        self.assertIn(1, [call.args[-1] for call in delete.call_args_list])
+        self.assertEqual(expected, 3 * 800 * 1024**2 * 110 // 100)
+        self.assertEqual(allowed, set())
+
+    def test_main_parses_writer_matrices_and_fails_closed_on_api_error(self):
+        environment = {
+            "GITHUB_REPOSITORY": "fetburner/rokuban",
+            "GH_TOKEN": "test-token",
+            "GITHUB_API_URL": "https://api.github.com",
+            "GO_DEPENDENCY_HASH": "f" * 40,
+            "GITHUB_RUN_NUMBER": "20",
+            "GO_TEST_MATRIX": json.dumps({"include": [{"id": 0}, {"id": 1}]}),
+            "GO_E2E_MATRIX": json.dumps(
+                {"include": [{"shard": 1, "needs_go": True}, {"shard": 2, "needs_go": False}]}
+            ),
+            "GO_RUN_MYSQL_CONTRACT": "true",
+            "GO_RUN_BROWSER_S3_302": "false",
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "github-output"
+            with (
+                mock.patch.dict(os.environ, {**environment, "GITHUB_OUTPUT": str(output_path)}, clear=True),
+                mock.patch("prune_go_caches.list_caches", return_value=[]),
+                mock.patch("prune_go_caches.delete_cache"),
+                redirect_stdout(StringIO()),
+            ):
+                self.assertEqual(prune_go_caches.main(), 0)
+            self.assertEqual(
+                output_path.read_text(encoding="utf-8"),
+                'go_cache_profiles=["e2e:1", "mysql:all", "race:0", "race:1"]\n',
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "github-output"
+            with (
+                mock.patch.dict(os.environ, {**environment, "GITHUB_OUTPUT": str(output_path)}, clear=True),
+                mock.patch("prune_go_caches.list_caches", side_effect=RuntimeError("API unavailable")),
+                mock.patch("prune_go_caches.delete_cache"),
+                redirect_stdout(StringIO()),
+                redirect_stderr(StringIO()),
+            ):
+                self.assertEqual(prune_go_caches.main(), 0)
+            self.assertEqual(output_path.read_text(encoding="utf-8"), "go_cache_profiles=[]\n")
 
     def test_list_caches_paginates_all_refs(self):
         first_page = {"actions_caches": [{"id": item} for item in range(100)]}

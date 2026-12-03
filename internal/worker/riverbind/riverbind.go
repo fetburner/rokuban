@@ -38,6 +38,7 @@ var bindings = []func(*jobq.Registry) error{
 	riveradapter.Bind[jobs.CatalogExportArgs],
 	riveradapter.Bind[jobs.ThumbnailJobArgs],
 	riveradapter.Bind[jobs.SeekTilesJobArgs],
+	riveradapter.Bind[jobs.SmallThumbnailJobArgs],
 	riveradapter.Bind[jobs.CMDetectJobArgs],
 	riveradapter.Bind[jobs.CMLogoCandidateJobArgs],
 	riveradapter.Bind[jobs.DeleteReconcileArgs],

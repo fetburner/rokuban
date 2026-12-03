@@ -2171,7 +2171,11 @@ type RecordingMedia struct {
 	// OriginalUrl 原本のファイル URL。active な原本のコピーが無ければ省略する。
 	OriginalUrl  *string `json:"originalUrl,omitempty"`
 	SeekTilesUrl string  `json:"seekTilesUrl"`
-	ThumbnailUrl string  `json:"thumbnailUrl"`
+
+	// ThumbnailSmallUrl 一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。
+	// 小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。
+	ThumbnailSmallUrl string `json:"thumbnailSmallUrl"`
+	ThumbnailUrl      string `json:"thumbnailUrl"`
 }
 
 // RecordingShelf defines model for RecordingShelf.
@@ -2187,6 +2191,9 @@ type RecordingShelf struct {
 
 	// RepresentativeId 代表の録画の id。棚から録画一覧・番組ハブへ渡す起点。
 	RepresentativeId int64 `json:"representativeId"`
+
+	// ThumbnailSmallUrl 代表の録画の小さいサムネイルの URL（`Recording.media.thumbnailSmallUrl` と同じ形）。クライアントは組み立てない。
+	ThumbnailSmallUrl string `json:"thumbnailSmallUrl"`
 
 	// ThumbnailUrl 代表の録画のサムネイルの URL（`Recording.media.thumbnailUrl` と同じ形）。クライアントは組み立てない。
 	ThumbnailUrl string `json:"thumbnailUrl"`

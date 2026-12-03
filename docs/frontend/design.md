@@ -690,7 +690,7 @@ URL に載せる値は openapi 由来のスキーマでまるごと検証し、�
 
 - 条件を載せる URL: `/search?cond=<JSON>`、`/recordings`
 - 優先順序: `?ruleId=`、`?cond=`
-- 検証するスキーマ: `api/zod.ts`
+- 検証するスキーマ: `api/zod/search-programs.ts`、`api/zod/list-recordings.ts`
 
 </details>
 
