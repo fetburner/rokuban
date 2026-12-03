@@ -117,7 +117,16 @@ for (const theme of themes) {
     } else {
       const results = searchContext.page.getByRole('region', { name: '検索結果' })
       const createRule = searchContext.page.getByText('この条件でルールを作成').first()
-      if ((await results.count()) === 0 || (await createRule.count()) === 0) {
+      const [resultsVisible, createRuleVisible] = await Promise.all([
+        results.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false),
+        createRule.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false),
+      ])
+      if (
+        !resultsVisible ||
+        !createRuleVisible ||
+        (await results.count()) === 0 ||
+        (await createRule.count()) === 0
+      ) {
         ng.push(`[${theme}/${hubViewport.name}] 検索結果またはルール作成節が表示されない`)
       }
     }
