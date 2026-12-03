@@ -46,14 +46,16 @@ backup=""
 swapping=0
 backed_up=()
 installed=()
+backed_up_count=0
+installed_count=0
 rollback() {
   if [ "$swapping" -eq 1 ]; then
-    if [ "${#installed[@]}" -gt 0 ]; then
+    if [ "$installed_count" -gt 0 ]; then
       for path in "${installed[@]}"; do
         rm -rf "$here/player/$path"
       done
     fi
-    if [ "${#backed_up[@]}" -gt 0 ]; then
+    if [ "$backed_up_count" -gt 0 ]; then
       for path in "${backed_up[@]}"; do
         if [ -e "$backup/$path" ]; then mv "$backup/$path" "$here/player/$path"; fi
       done
@@ -76,11 +78,13 @@ for path in dist LICENSE rust-crates.json; do
   if [ -e "$here/player/$path" ]; then
     mv "$here/player/$path" "$backup/$path"
     backed_up+=("$path")
+    backed_up_count=$((backed_up_count + 1))
   fi
 done
 for path in dist LICENSE rust-crates.json; do
   mv "$stage/$path" "$here/player/$path"
   installed+=("$path")
+  installed_count=$((installed_count + 1))
 done
 swapping=0
 echo "vendored $commit into $here/player"
