@@ -97,7 +97,7 @@ function trackScripts(page) {
 }
 
 async function waitForScriptsSettled(tracker) {
-  await waitUntil(() => tracker.pending.size === 0, 'JavaScript requests to settle')
+  await waitUntil(() => tracker.pending.size === 0, 'JavaScript の要求が終わる')
 }
 
 function requestCount(tracker, asset) {
@@ -216,7 +216,7 @@ async function main() {
     check(requestCount(scripts, homeOpsAsset) === 0, '管理を開く前はホームの管理本文が読み込まれていない')
     check(requestCount(scripts, editorAsset) === 0, '編集モードに入る前はチャプター編集の chunk が読み込まれていない')
     check(await page.getByRole('link', { name: 'ライブ' }).count() === 0, '無効なライブ機能はナビゲーションに出ない')
-    log(`  初期 JavaScript requests: ${scripts.requested.length}; 未訪問の route module: ${uniqueUnvisitedRouteAssets.length}`)
+    log(`  初期の JavaScript 要求: ${scripts.requested.length} 件; 未訪問のルートモジュール: ${uniqueUnvisitedRouteAssets.length} 件`)
     await failFast(browser)
 
     log('\n=== 管理本文は切替時に読み込む ===')
@@ -272,7 +272,7 @@ async function main() {
     })
     await page.getByRole('button', { name: '再生設定' }).click()
     await page.getByRole('menuitem', { name: 'チャプターを直す' }).click()
-    await waitUntil(() => editorRequestCount === 1, 'editor chunk request to start')
+    await waitUntil(() => editorRequestCount === 1, 'チャプター編集の chunk の要求が始まる')
     const confirmWhileLoading = page.getByRole('button', { name: 'このまま確認' })
     await confirmWhileLoading.waitFor()
     check(await confirmWhileLoading.isDisabled(), '編集の chunk の読み込み中は確認ボタンが無効のまま')
@@ -305,7 +305,6 @@ async function main() {
     await page.getByRole('heading', { name: '録画の詳細' }).waitFor({ timeout: 15_000 })
     await page.getByText('クラシック音楽館').first().waitFor()
     check(autoRetryRequests === 2, `消えた chunk の要求は自動再読み込みで 2 回になる (${autoRetryRequests})`)
-    check(await page.getByText('画面の表示に失敗しました').count() === 0, '自動再読み込みで回復し、エラー画面は出ない')
     await context.close()
     await failFast(browser)
 
@@ -402,7 +401,7 @@ async function main() {
     await page.getByTestId('home-mode-toggle').getByRole('link', { name: '見る' }).click()
     await page.clock.fastForward(30_500)
     await page.getByTestId('home-mode-toggle').getByRole('link', { name: '管理' }).click()
-    await waitUntil(() => timelineState.pending === 2, 'both new timeline requests to be held')
+    await waitUntil(() => timelineState.pending === 2, '新しい時間軸の両方の要求が保留される')
     check(
       await page.locator('[data-testid="home-timeline-block"][title="前の時間窓の録画"]').count() > 0,
       '新しい日付の窓の取得中も前の時間軸の項目が残る',

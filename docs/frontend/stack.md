@@ -30,7 +30,8 @@
 <details><summary>根拠</summary>
 
 - ルートの遅延読み込みと実ブラウザの配信確認: `web/src/routes.tsx`、`web/e2e/lazy-routes.mjs`「初期要求から未訪問画面を除く」
-- チャンク失敗後の自動再読み込みと再読み込みボタン: `web/e2e/lazy-routes.mjs`「消えたルート chunk は 1 回だけ自動で再読み込みして回復する」「自動再読み込みの後も失敗したら再読み込みボタンで回復する」
+- 消えたチャンクの自動再読み込み: `web/e2e/lazy-routes.mjs`「消えたルート chunk は 1 回だけ自動で再読み込みして回復する」
+- 自動再読み込みの後も失敗したときの再読み込みボタン: `web/e2e/lazy-routes.mjs`「自動再読み込みの後も失敗したら再読み込みボタンで回復する」
 
 </details>
 

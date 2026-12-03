@@ -1,7 +1,8 @@
 import { lazy, type ComponentProps } from 'react'
 
 import { LazyModuleBoundary } from '@/components/lazy-module-boundary'
-// 型だけを import する。値として静的 import すると編集の chunk が初期 bundle に戻る。
+// 型だけを import する。値として import すると、編集のコードが詳細・ライブ画面の chunk に入り、
+// 編集を開く前から読み込まれる（e2e/lazy-routes.mjs「詳細画面はチャプター編集のコードを要求しない」）。
 import type { RecordingChapterEditor } from '@/components/recording-chapter-editor'
 
 const LazyRecordingChapterEditor = lazy(() =>
