@@ -55,5 +55,16 @@ func recordingMediaURLs(r store.RecordingQueryRow, encodedProfiles []string) Rec
 		ThumbnailSmallUrl: thumbnailSmallURL(r.ID),
 		SeekTilesUrl:      fmt.Sprintf("/api/media/recordings/%d/seek-tiles", r.ID),
 		Encoded:           encoded,
+		PlaybackUrl:       recordingTSPlaybackURL(r.HLSStore, r.HLSGeneration, r.ID),
 	}
+}
+
+// recordingTSPlaybackURL は DB 行が選んだ原本か ingest temp の世代付き URL を返す。
+// recording_hls.enabled は ffmpeg 変換だけを制御するため、この URL の有無には使わない。
+func recordingTSPlaybackURL(storeName *string, generation *int64, recordingID int64) *string {
+	if storeName == nil || generation == nil {
+		return nil
+	}
+	u := fmt.Sprintf("/api/media/stores/%s/recordings/%d/ts/v%d", *storeName, recordingID, *generation)
+	return &u
 }

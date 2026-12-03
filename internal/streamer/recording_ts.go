@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,7 +130,83 @@ func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
 	}
 	// SectionReader keeps a growing ingest temp at the size observed immediately after open.
-	http.ServeContent(w, r, "", time.Time{}, io.NewSectionReader(file, 0, size))
+	serveContent := recordingTSResponseWriter{ResponseWriter: w, cacheControl: w.Header().Get("Cache-Control")}
+	if target.Kind == store.RecordingHLSInputTemp && size == 0 && recordingTSValidByteRange(r.Header.Get("Range")) {
+		// ServeContent deliberately ignores Range for a zero-length file. For an empty ingest temp,
+		// a syntactically valid byte range still means the reader is already at the growing EOF.
+		w.Header().Set("Accept-Ranges", "bytes")
+		w.Header().Set("Content-Range", "bytes */0")
+		if r.Method == http.MethodHead {
+			serveContent.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		} else {
+			http.Error(serveContent, "range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
+		}
+		return
+	}
+	http.ServeContent(serveContent, r, "", time.Time{}, io.NewSectionReader(file, 0, size))
+}
+
+// recordingTSValidByteRange reports whether the header contains a syntactically valid byte range.
+// It mirrors the syntax check needed for empty temps, where ServeContent treats valid unsatisfiable
+// ranges as a successful empty response.
+func recordingTSValidByteRange(value string) bool {
+	if !strings.HasPrefix(value, "bytes=") {
+		return false
+	}
+	haveRange := false
+	for _, part := range strings.Split(value[len("bytes="):], ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		start, end, found := strings.Cut(part, "-")
+		if !found {
+			return false
+		}
+		start, end = strings.TrimSpace(start), strings.TrimSpace(end)
+		if start == "" {
+			if end == "" || strings.HasPrefix(end, "-") {
+				return false
+			}
+			if suffix, err := strconv.ParseInt(end, 10, 64); err != nil || suffix < 0 {
+				return false
+			}
+			haveRange = true
+			continue
+		}
+		first, err := strconv.ParseInt(start, 10, 64)
+		if err != nil || first < 0 {
+			return false
+		}
+		if end != "" {
+			last, err := strconv.ParseInt(end, 10, 64)
+			if err != nil || first > last {
+				return false
+			}
+		}
+		haveRange = true
+	}
+	return haveRange
+}
+
+// recordingTSResponseWriter restores the cache policy on ServeContent's 416 error response.
+// ServeContent clears Cache-Control before it writes errors because the header may only apply to
+// a successful representation. A 416 for a growing temp is itself a retry signal, so it must not
+// be cached.
+type recordingTSResponseWriter struct {
+	http.ResponseWriter
+	cacheControl string
+}
+
+func (w recordingTSResponseWriter) WriteHeader(statusCode int) {
+	if statusCode == http.StatusRequestedRangeNotSatisfiable && w.cacheControl != "" {
+		w.Header().Set("Cache-Control", w.cacheControl)
+	}
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w recordingTSResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func writeRecordingTSUnavailable(w http.ResponseWriter) {
@@ -163,6 +240,7 @@ func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName stri
 	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			slog.Warn("streamer: recording TS target file is missing", "recording_id", recordingID, "rel_path", target.RelPath)
 			return nil, 0, store.ErrNotFound
 		}
 		return nil, 0, fmt.Errorf("opening recording TS: %w", err)

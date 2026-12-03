@@ -56,7 +56,7 @@ SSE は OpenAPI に載せず、ルーターへ直接登録して仕様をここ�
 
 行トリガー（`reservations` / `recordings` / `media_assets` / `recording_ingest_progress`）は、書き手が通知を忘れる種類のバグを構造的に消せる。
 
-`recording_ingest_progress` は転送中に進捗を数秒ごとに UPSERT するので、トリガーを行の出入りと `temp_generation` の変化に絞る。再生 URL（`hlsPlayback`）が替わるのはこの 2 つのときだけである。
+`recording_ingest_progress` は転送中に進捗を数秒ごとに UPSERT するので、トリガーを行の出入りと `temp_generation` の変化に絞る。再生 URL（`hlsPlayback` と `media.playbackUrl`）は、この 2 つの変化でのみ替わる。
 
 明示的な `pg_notify`（EPG の番組表）は、全量 upsert で 1 パス数千行になるためトリガーでは細かすぎる。同期ジョブがパス完了時に 1 回だけ送る。EPG が実際に更新されたときだけ通知できる利点もある。
 

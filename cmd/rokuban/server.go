@@ -797,6 +797,16 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			}
 			mounters = append(mounters, recordingHLS)
 		}
+		// 原本の放送 TS は置き場ごとに変換せず Range で返す。録画 HLS の設定と独立して、
+		// streamer がマウントした置き場すべてにルートを載せる。
+		tsMounts := make(map[string]streamer.RecordingTSMount, len(roots))
+		for name, root := range roots {
+			tsMounts[name] = streamer.RecordingTSMount{
+				Media: pool.MediaInStoreWithoutPolicy(name),
+				Root:  root,
+			}
+		}
+		mounters = append(mounters, streamer.NewRecordingTS(tsMounts))
 	}
 	if liveStreamers != nil {
 		// idle GC ループ。egCtx が終わったら全セッションを止めて mirakc の
