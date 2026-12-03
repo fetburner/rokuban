@@ -71,7 +71,7 @@ pnpm install
 pnpm test      # Vitest
 pnpm lint      # oxlint。既存件数を --max-warnings で固定してある（下記）
 pnpm build     # tsc -b && vite build。型エラーはここで出る
-pnpm exec orval  # openapi.yaml → web/src/api/generated.ts
+pnpm exec orval  # openapi.yaml → web/src/api/ の型付きクライアントと Zod スキーマ
 ```
 
 ### Node とフロントエンド
@@ -120,7 +120,7 @@ docs を触ったら `npm run docs:lint` を回す。対象は `package.json` �
 
 - sqlc: 式を SELECT に置くときは `::timestamptz` のような明示キャストを付ける。sqlc は式の型を推論しきれず、付けないと `int32` として生成されて `Scan` で必ず落ちる
 - sqlc / oapi-codegen: 版は go.mod の tool ディレクティブが固定し、手元と CI は `go tool` で同じ版を使う。生成物のヘッダに版が入るので、版を上げたら生成物を再生成してコミットする
-- orval: 出力はバージョンで変わるので、上げる PR では `web/src/api/` の 2 生成物を再生成してコミットする。8.27.0 でヘッダからバージョンを落としたので、ヘッダ由来の偽陽性は出ない
+- orval: 出力はバージョンで変わるので、上げる PR では `web/orval.config.ts` が指定する生成物をすべて再生成してコミットする。8.27.0 でヘッダからバージョンを落としたので、ヘッダ由来の偽陽性は出ない
 
 ## タグ付きテスト
 

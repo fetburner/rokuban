@@ -20,7 +20,8 @@ const specPath = "../../openapi.yaml"
 //
 // **同じ数字が 3 箇所にある。** `openapi.yaml` の `maximum`（宣言）、
 // `internal/programid.MaxServiceID`（サーバの検査）、そして openapi.yaml から
-// 生成される `web/src/api/zod.ts`（フロントの検査）。生成物は spec に自動で
+// 生成される `web/src/api/zod/list-programs.ts` と `web/src/api/zod/list-recordings.ts`
+// （フロントの検査。どちらも `...QueryServiceItemMax` を持つ）。生成物は spec に自動で
 // 追随するが、**Go の定数は追随しない** --- spec の `maximum` を書き換えると
 // フロントだけが新しい値になり、サーバは古い値のまま黙って食い違う。
 // その状態では「フロントが弾いた値をサーバが受ける」「その逆」が起きる。

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { requireValue } from '@/test/require-value'
 
 import { ListRecordingsEncodeState, type Rule } from '@/api/generated'
-import { ListRecordingsQueryParams } from '@/api/zod'
+import { ListRecordingsQueryParams } from '@/api/zod/list-recordings'
 import {
   buildListRecordingShelvesParams,
   buildListRecordingsParams,

@@ -129,7 +129,7 @@ const searchRoute = createRoute({
   // `parseRuleId` は `/recordings` の `ruleId`（`lib/recording-search.ts`）と
   // 同じ `rules.id` を扱うキーなので、パースの流儀をそちらと共有する。
   //
-  // `cond` は openapi 由来のスキーマ（`api/zod.ts` の `SearchProgramsBody`）で
+  // `cond` は openapi 由来のスキーマ（`api/zod/search-programs.ts` の `SearchProgramsBody`）で
   // まるごと検証する。壊れた条件（古い共有リンク・手で書き換えた URL）は
   // `undefined` に落として、条件なしの検索フォームとして開く。
   validateSearch: (search: Record<string, unknown>): SearchPageSearch => {
