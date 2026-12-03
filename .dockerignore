@@ -1,3 +1,25 @@
 web/node_modules
 web/dist
 .git
+
+# Go のビルド入力ではないもの。backend ステージのコピーから外す（docs/overview.md §Go のビルド層の入力）。
+# 本番バイナリが import しないテスト専用パッケージは、ディレクトリごと外す。
+**/*_test.go
+**/testdata
+internal/api/oapi-codegen.yaml
+internal/db/queries
+internal/db/schema.sql
+internal/db/dbtest
+internal/db/schemadump
+internal/jobq/contracttest
+internal/jobq/jobqfake
+internal/jobq/riveradapter/testutil
+internal/mirakc/conformance
+internal/mirakc/mirakctest
+internal/mysqltest
+internal/objstore/contracttest
+internal/store/contracttest
+internal/store/pgstore/pgstoretest
+internal/streamer/conformance
+internal/testexec
+internal/testutil

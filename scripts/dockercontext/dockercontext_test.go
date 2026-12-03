@@ -1,0 +1,334 @@
+// ci-extra-deps: ./cmd/rokuban
+// ci-extra-files: Dockerfile .dockerignore cmd internal
+
+// Package dockercontext はテストだけを持つ。Dockerfile の backend ステージが取り込むファイルの集合と、
+// 本番バイナリ（cmd/rokuban）のビルド入力が一致することを `go test ./...` で検査する。
+//
+// 取り込む集合は、backend ステージがビルドコンテキストからコピーするパスと `.dockerignore` から求める。
+// ビルド入力は、Dockerfile が組む linux/amd64 と linux/arm64 について、CGO_ENABLED=0 の `go list -deps` で数える。
+// 見るのは `git ls-files` の追跡ファイルだけである。CI のビルドコンテキストは checkout した作業ツリーなので、
+// 追跡していないファイルは入らない。DB は使わない。
+package dockercontext
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/moby/patternmatcher"
+	"github.com/moby/patternmatcher/ignorefile"
+)
+
+// TestBackendContextMatchesBuildInputs は、backend ステージが取り込むファイルとビルド入力の差を両方向に報告する。
+// 足りない側はイメージの欠落に、余る側は docs やテストだけの変更による Go のビルドのやり直しにつながる。
+func TestBackendContextMatchesBuildInputs(t *testing.T) {
+	t.Parallel()
+	const root = "../.."
+
+	sources, fromDests := backendStage(t, readFile(t, root+"/Dockerfile"))
+	m := ignoreMatcher(t, root+"/.dockerignore")
+
+	copied := map[string]bool{}
+	for _, f := range trackedFiles(t, root) {
+		if !underAny(f, sources) {
+			continue
+		}
+		ignored, err := m.MatchesOrParentMatches(f)
+		if err != nil {
+			t.Fatalf(".dockerignore を %s に当てられない: %v", f, err)
+		}
+		if !ignored {
+			copied[f] = true
+		}
+	}
+
+	inputs := buildInputs(t, root, fromDests)
+
+	for _, want := range []string{"cmd/rokuban/main.go", "web/embed.go"} {
+		if !inputs[want] {
+			t.Fatalf("ビルド入力に %s が無い。go list の出力の読み方が壊れていないかを確かめる。", want)
+		}
+	}
+	for _, dir := range []string{"internal/db/migrations/", "internal/mysqldb/migrations/"} {
+		found := false
+		for k := range inputs {
+			if strings.HasPrefix(k, dir) && strings.HasSuffix(k, ".sql") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("ビルド入力に %s の SQL が 1 件も無い。go:embed のファイルを数えているかを確かめる。", dir)
+		}
+	}
+
+	missing := sortedDiff(inputs, copied)
+	extra := sortedDiff(copied, inputs)
+	if len(missing) > 0 {
+		t.Errorf("本番バイナリのビルド入力が backend ステージに入らない（%d 件）。"+
+			"backend ステージの COPY に足すか、.dockerignore から外す。"+
+			"外したままでも、go:embed のパターンが残りのファイルに一致すればコンパイルは通り、ファイルの欠けたイメージができる。\n%s",
+			len(missing), strings.Join(missing, "\n"))
+	}
+	if len(extra) > 0 {
+		t.Errorf("ビルド入力でないファイルが backend ステージに入る（%d 件）。"+
+			"このままでは docs やテストだけの変更で Go のビルド層が無効になる。"+
+			".dockerignore に足す。テスト専用パッケージなら、そのディレクトリを足す。\n%s",
+			len(extra), strings.Join(extra, "\n"))
+	}
+}
+
+// backendStage は Dockerfile の全文 src から backend ステージの COPY を読み、
+// ビルドコンテキストから取り込むパスと、他のステージからのコピー先を返す。
+// 読めない形（JSON 形式、グロブ、--from 以外のフラグ）と ADD、bind マウントがあれば失敗する。
+// 取り込む範囲を読み落としたまま通さないためである。
+func backendStage(t *testing.T, src string) (sources, fromDests []string) {
+	t.Helper()
+	unreadable := func(line string) {
+		t.Helper()
+		t.Fatalf("backend ステージの %q を読めない。"+
+			"この形を使うなら、取り込む範囲を読めるようにこのテストも直す。", line)
+	}
+	clean := func(p string) string {
+		return path.Clean(strings.TrimPrefix(p, "./"))
+	}
+
+	found := false
+	inBackend := false
+	for _, line := range logicalLines(src) {
+		fields := strings.Fields(line)
+		switch strings.ToUpper(fields[0]) {
+		case "FROM":
+			inBackend = false
+			for i := 0; i+1 < len(fields); i++ {
+				if strings.EqualFold(fields[i], "AS") {
+					inBackend = fields[i+1] == "backend"
+					break
+				}
+			}
+			if inBackend {
+				found = true
+			}
+		case "ADD":
+			if inBackend {
+				unreadable(line)
+			}
+		case "RUN":
+			if inBackend && strings.Contains(line, "type=bind") {
+				unreadable(line)
+			}
+		case "COPY":
+			if !inBackend {
+				continue
+			}
+			args := fields[1:]
+			fromStage := false
+			for len(args) > 0 && strings.HasPrefix(args[0], "--") {
+				if !strings.HasPrefix(args[0], "--from=") {
+					unreadable(line)
+				}
+				fromStage = true
+				args = args[1:]
+			}
+			if len(args) < 2 || strings.HasPrefix(args[0], "[") {
+				unreadable(line)
+			}
+			dst := args[len(args)-1]
+			srcs := args[:len(args)-1]
+			if fromStage {
+				if strings.HasPrefix(dst, "/") {
+					unreadable(line)
+				}
+				fromDests = append(fromDests, clean(dst))
+				continue
+			}
+			for _, s := range srcs {
+				if strings.ContainsAny(s, "*?[") {
+					unreadable(line)
+				}
+				sources = append(sources, clean(s))
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("Dockerfile に backend ステージが無い。")
+	}
+	return sources, fromDests
+}
+
+func logicalLines(src string) []string {
+	var out []string
+	var cur strings.Builder
+	for _, raw := range strings.Split(src, "\n") {
+		t := strings.TrimSpace(raw)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if strings.HasSuffix(t, `\`) {
+			cur.WriteString(strings.TrimSpace(strings.TrimSuffix(t, `\`)) + " ")
+			continue
+		}
+		cur.WriteString(t)
+		out = append(out, cur.String())
+		cur.Reset()
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// ignoreMatcher は .dockerignore のパターンを moby/patternmatcher で読む。
+func ignoreMatcher(t *testing.T, name string) *patternmatcher.PatternMatcher {
+	t.Helper()
+	f, err := os.Open(name)
+	if err != nil {
+		t.Fatalf("%s を読めない: %v", name, err)
+	}
+	defer func() { _ = f.Close() }()
+	patterns, err := ignorefile.ReadAll(f)
+	if err != nil {
+		t.Fatalf(".dockerignore を解釈できない: %v", err)
+	}
+	pm, err := patternmatcher.New(patterns)
+	if err != nil {
+		t.Fatalf(".dockerignore を解釈できない: %v", err)
+	}
+	return pm
+}
+
+// trackedFiles は root の追跡ファイルを、リポジトリのルートからの相対パスで返す。
+func trackedFiles(t *testing.T, root string) []string {
+	t.Helper()
+	cmd := exec.Command("git", "ls-files", "-z")
+	cmd.Dir = root
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git ls-files が失敗した: %v\n%s", err, stderr.String())
+	}
+	var files []string
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
+// buildInputs は Dockerfile が組む各 GOARCH について、本番バイナリのビルド入力を集める。
+// ビルド入力はこのモジュールのパッケージのソースと go:embed のファイルに、go.mod と go.sum を加えたものである。
+// 他のステージからのコピー先の下にあるファイルは、ビルドコンテキストから取り込まないので除く。
+func buildInputs(t *testing.T, root string, fromDests []string) map[string]bool {
+	t.Helper()
+	type listedPackage struct {
+		ImportPath string
+		Dir        string
+		Module     *struct {
+			Main bool
+			Dir  string
+		}
+		Error *struct {
+			Err string
+		}
+		GoFiles      []string
+		CgoFiles     []string
+		CFiles       []string
+		CXXFiles     []string
+		MFiles       []string
+		HFiles       []string
+		FFiles       []string
+		SFiles       []string
+		SwigFiles    []string
+		SwigCXXFiles []string
+		SysoFiles    []string
+		EmbedFiles   []string
+	}
+
+	inputs := map[string]bool{"go.mod": true, "go.sum": true}
+	for _, arch := range []string{"amd64", "arm64"} {
+		cmd := exec.Command("go", "list", "-deps", "-json", "./cmd/rokuban")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("GOARCH=%s の go list が失敗した: %v\n%s", arch, err, stderr.String())
+		}
+
+		dec := json.NewDecoder(bytes.NewReader(out))
+		for {
+			var p listedPackage
+			err := dec.Decode(&p)
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatalf("go list の出力を解釈できない: %v", err)
+			}
+			if p.Error != nil {
+				t.Fatalf("go list が %s のエラーを返した: %s", p.ImportPath, p.Error.Err)
+			}
+			if p.Module == nil || !p.Module.Main {
+				continue
+			}
+			for _, list := range [][]string{
+				p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.MFiles, p.HFiles,
+				p.FFiles, p.SFiles, p.SwigFiles, p.SwigCXXFiles, p.SysoFiles, p.EmbedFiles,
+			} {
+				for _, f := range list {
+					abs := filepath.Join(p.Dir, f)
+					rel, err := filepath.Rel(p.Module.Dir, abs)
+					if err != nil {
+						t.Fatalf("%s を相対パスにできない: %v", abs, err)
+					}
+					rel = filepath.ToSlash(rel)
+					if underAny(rel, fromDests) {
+						continue
+					}
+					inputs[rel] = true
+				}
+			}
+		}
+	}
+	return inputs
+}
+
+func readFile(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatalf("%s を読めない: %v", name, err)
+	}
+	return string(b)
+}
+
+func underAny(f string, dirs []string) bool {
+	for _, d := range dirs {
+		if d == "." || f == d || strings.HasPrefix(f, d+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedDiff(a, b map[string]bool) []string {
+	var out []string
+	for k := range a {
+		if !b[k] {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

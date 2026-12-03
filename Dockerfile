@@ -18,7 +18,10 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
-COPY . .
+# 取り込むのは本番バイナリのビルド入力だけ（docs/overview.md §Go のビルド層の入力）。
+COPY cmd/rokuban/ cmd/rokuban/
+COPY internal/ internal/
+COPY web/embed.go web/
 COPY --from=frontend /build/web/dist/ web/dist/
 ARG VERSION=dev
 ARG TARGETARCH
