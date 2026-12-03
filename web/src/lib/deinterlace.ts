@@ -43,6 +43,7 @@ type GLState = {
   textures: [WebGLTexture, WebGLTexture]
   keep: WebGLUniformLocation | null
   history: WebGLUniformLocation | null
+  out: WebGLUniformLocation | null
 }
 
 class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
@@ -156,7 +157,7 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
     this.#draw(state, scan?.topFieldFirst ?? true)
   }
 
-  #draw({ gl, program, textures, keep, history }: GLState, topFieldFirst: boolean): void {
+  #draw({ gl, program, textures, keep, history, out }: GLState, topFieldFirst: boolean): void {
     const video = this.#video
     const width = video.videoWidth
     const height = video.videoHeight
@@ -176,6 +177,7 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
     gl.useProgram(program)
     gl.uniform1i(keep, topFieldFirst ? 0 : 1)
     gl.uniform1i(history, this.#hasHistory ? 1 : 0)
+    gl.uniform2f(out, width, height)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     this.#hasHistory = true
     this.#canvas.style.visibility = 'visible'
@@ -220,5 +222,6 @@ function setUpGL(canvas: HTMLCanvasElement): GLState | null {
     textures: [texture(), texture()],
     keep: gl.getUniformLocation(program, 'uKeep'),
     history: gl.getUniformLocation(program, 'uHistory'),
+    out: gl.getUniformLocation(program, 'uOut'),
   }
 }

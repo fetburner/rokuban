@@ -1,15 +1,18 @@
 // 放送 TS のブラウザ再生でインターレースが解除されているかを実 Chrome で判定する。
 //
 // jsdom には WebGL2 も requestVideoFrameCallback も無く、解除の結果は画素でしか見えない。
-// fixture は ffmpeg で作る合成のインターレース MPEG-2 TS（縦縞が横に流れる。59.94p を
-// フィールドに織り込んで 29.97i にする）。動く縦縞の縁は、解除しなければ 1 行おきの縞になる。
+// fixture は ffmpeg で作る合成のインターレース MPEG-2 TS。地上波と同じく 1440×1080・SAR 4:3
+// （表示は 1920×1080）で、色の記述も BT.709 にする。上半分は縦縞が横に流れ（59.94p を
+// フィールドに織り込んで 29.97i にする）、動く縦縞の縁は解除しなければ 1 行おきの縞になる。
+// 下半分は止まった横の濃淡。
 //
-// 見るのは次の 3 点:
+// 見るのは次の 4 点:
 //   ① 解除の canvas が映像の上に、映像と同じ矩形で出る
 //   ② 素の映像（canvas を隠した画面）は縞が出ている（fixture が縞を作れていることの確認）
 //   ③ canvas が見えている画面の縞は、素の映像の 1/3 未満
+//   ④ 下半分の濃淡の列ごとの明るさが、素の映像と揃う（絵が横に縮んだりずれたりしない）
 //
-// 縞の量は、画面の中央を写した輝度の「上下の行の平均との差」の平均で測る。
+// 縞の量は、上半分の中央を写した輝度の「上下の行の平均との差」の平均で測る。
 // ffmpeg が無い環境ではこの判定だけを skip として終了する。
 //
 //   cd web && corepack pnpm build
@@ -39,6 +42,8 @@ const TS_URL = `/api/media/stores/takamatsu/recordings/${RECORDING_ID}/ts/v1`
 const MAX_COMB_RATIO = 1 / 3
 // ② の下限。これより小さいと fixture が縞を作れておらず、③ が空虚に通る。
 const MIN_RAW_COMB = 8
+// ④ の上限（0〜255）。列ごとの明るさの差の平均。横に 3/4 に縮むと 30 を超える。
+const MAX_PROFILE_DIFF = 4
 const ng = []
 
 const startedAt = new Date(Date.now() - 60_000).toISOString()
@@ -78,11 +83,12 @@ function makeFixture() {
     'ffmpeg',
     [
       '-y',
-      '-f', 'lavfi', '-i', 'color=c=black:s=720x480:r=60000/1001',
+      '-f', 'lavfi', '-i', 'color=c=black:s=1440x1080:r=60000/1001',
       '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
       '-t', '10',
-      '-vf', "format=yuv420p,geq=lum='if(gt(mod(X+T*600\\,40)\\,20)\\,235\\,16)':cb=128:cr=128,tinterlace=mode=interleave_top,setfield=tff",
-      '-c:v', 'mpeg2video', '-b:v', '8M', '-flags', '+ilme+ildct', '-g', '15',
+      '-vf', "format=yuv420p,geq=lum='if(lt(Y\\,H/2)\\,if(gt(mod(X+T*600\\,40)\\,20)\\,235\\,16)\\,16+219*X/W)':cb=128:cr=128,tinterlace=mode=interleave_top,setfield=tff,setsar=4/3",
+      '-c:v', 'mpeg2video', '-b:v', '15M', '-flags', '+ilme+ildct', '-g', '15',
+      '-bsf:v', 'mpeg2_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1:display_aspect_ratio=16/9',
       '-c:a', 'aac', '-b:a', '128k',
       '-f', 'mpegts', out,
     ],
@@ -107,7 +113,7 @@ function rangeResponse(route, bytes, contentType) {
   })
 }
 
-/** combOf は PNG の中央部の輝度について、上下の行の平均との差の平均を返す（0〜255）。 */
+/** combOf は PNG の輝度について、上下の行の平均との差の平均を返す（0〜255）。 */
 async function combOf(page, png) {
   return page.evaluate(async (base64) => {
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
@@ -129,6 +135,28 @@ async function combOf(page, png) {
       }
     }
     return sum / count
+  }, png.toString('base64'))
+}
+
+/** profileOf は PNG の輝度を列ごとに平均した配列を返す。 */
+async function profileOf(page, png) {
+  return page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(bitmap, 0, 0)
+    const { data, width, height } = ctx.getImageData(0, 0, bitmap.width, bitmap.height)
+    const columns = []
+    for (let x = 0; x < width; x++) {
+      let sum = 0
+      for (let y = 0; y < height; y++) {
+        const i = (y * width + x) * 4
+        sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+      }
+      columns.push(sum / height)
+    }
+    return columns
   }, png.toString('base64'))
 }
 
@@ -161,7 +189,8 @@ const tsBytes = readFileSync(fixture)
 
 // 放送 TS の再生は H.264 の MSE に頼るので、実 Chrome で測る。
 const browser = await launchBrowser('chromium', { channel: 'chrome', args: ['--autoplay-policy=no-user-gesture-required'] })
-const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
+// 1080 行を縮めて写すと縞がぼけるので、映像の行数より多い画素で写す。
+const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
 const page = await context.newPage()
 await installApiStubs(page, apiHandler)
 await page.goto(`${URL_BASE}/recordings/${RECORDING_ID}`, { waitUntil: 'domcontentloaded' })
@@ -192,15 +221,19 @@ if (rects.visibility !== 'visible' || rects.video.join() !== rects.canvas.join()
   ng.push(`① canvas が映像と重なっていない: ${JSON.stringify(rects)}`)
 }
 
-// 操作バーを避け、映像の中央の半分だけを写す。
+// 縞は上半分の中央、濃淡は下半分の操作バーより上を写す。
 const [left, top, width, height] = rects.video
-const clip = { x: left + width / 4, y: top + height / 4, width: width / 2, height: height / 2 }
-const shown = await combOf(page, await page.screenshot({ clip }))
+const combClip = { x: left + width / 4, y: top + height / 8, width: width / 2, height: height / 4 }
+const profileClip = { x: left, y: top + (height * 9) / 16, width, height: height / 8 }
+const shown = await combOf(page, await page.screenshot({ clip: combClip }))
+const shownProfile = await profileOf(page, await page.screenshot({ clip: profileClip }))
 await page.evaluate(() => {
   const canvas = document.querySelector('video')?.nextElementSibling
   if (canvas instanceof HTMLElement) canvas.style.visibility = 'hidden'
 })
-const raw = await combOf(page, await page.screenshot({ clip }))
+const raw = await combOf(page, await page.screenshot({ clip: combClip }))
+const rawProfile = await profileOf(page, await page.screenshot({ clip: profileClip }))
+const profileDiff = rawProfile.reduce((sum, v, i) => sum + Math.abs(v - shownProfile[i]), 0) / rawProfile.length
 log(`  縞の量: 素の映像 ${raw.toFixed(2)}、解除後 ${shown.toFixed(2)}`)
 
 log('② 素の映像は縞が出ている')
@@ -208,5 +241,8 @@ if (raw < MIN_RAW_COMB) ng.push(`② 素の映像の縞が ${raw.toFixed(2)} で
 
 log('③ 解除後の縞は素の映像の 1/3 未満')
 if (!(shown < raw * MAX_COMB_RATIO)) ng.push(`③ 解除後の縞 ${shown.toFixed(2)} が素の映像 ${raw.toFixed(2)} の 1/3 以上`)
+
+log(`④ 濃淡の列ごとの明るさが素の映像と揃う（差の平均 ${profileDiff.toFixed(2)}）`)
+if (!(profileDiff < MAX_PROFILE_DIFF)) ng.push(`④ 濃淡の列ごとの明るさの差 ${profileDiff.toFixed(2)} が ${MAX_PROFILE_DIFF} 以上（絵が横に縮むかずれている）`)
 
 await finish(ng, browser)
