@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 
+import { createDeinterlacer } from '@/lib/deinterlace'
 import { LivePlayer } from '@/components/live-player'
 import { liveStreamURL } from '@/lib/live'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
@@ -73,7 +74,12 @@ describe('LivePlayer / TS 再生', () => {
     render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
     await waitFor(() => expect(mockTs.instances[0]?.load).toHaveBeenCalledWith(liveStreamURL('default', 1, 2)))
     expect(mockTs.instances).toHaveLength(1)
-    expect(mockTs.instances[0]?.options).toEqual({ openGopRecovery: 'recovery-point', follow: true })
+    expect(mockTs.instances[0]?.options).toEqual({
+      openGopRecovery: 'recovery-point',
+      follow: true,
+      deinterlace: true,
+      deinterlacer: createDeinterlacer,
+    })
   })
 
   it('録画は media.playbackUrl を load し、follow は inputGrowing に従う', async () => {

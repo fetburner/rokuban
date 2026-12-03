@@ -224,7 +224,10 @@ function collectWebComponents() {
       name: packageInfo.name,
       version: packageInfo.version,
       role: 'Production Web dependency bundled in web/dist',
-      source: npmPackageSourceURL(packageInfo.name, packageInfo.version),
+      // file: 依存（web/vendor/）は registry に無いので、リポジトリ内の置き場を示す。
+      source: rootPackage.dependencies?.[packageInfo.name]?.startsWith('file:')
+        ? `web/${rootPackage.dependencies[packageInfo.name].slice('file:'.length)} in this repository`
+        : npmPackageSourceURL(packageInfo.name, packageInfo.version),
       upstream: repositoryURL(packageInfo.repository) || packageInfo.homepage,
       licenseMetadata: packageInfo.license || packageInfo.licenses,
       author: packageInfo.author,

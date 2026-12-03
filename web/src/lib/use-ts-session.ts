@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { AudioTracks, Mpeg2TsPlayer, Mpeg2TsPlayerOptions } from '@mpeg2toh264/player'
+import { createDeinterlacer } from '@/lib/deinterlace'
 import type { LiveAudioChoice, LiveDiagnostics, LiveLoadError, LiveLoadErrorClassifier, LiveLoadErrorInput } from '@/lib/live'
 import type { PlaybackMode } from '@/lib/playback-mode'
 import type { PlaybackPositionSession } from '@/lib/use-playback-position'
@@ -265,7 +266,13 @@ export function useTsSession(options: {
         teardown.push(() => video.removeEventListener('canplay', resume))
       }
 
-      const created = await createPlayerNow(video, { openGopRecovery: 'recovery-point', follow: followRef.current })
+      const created = await createPlayerNow(video, {
+        openGopRecovery: 'recovery-point',
+        follow: followRef.current,
+        // 放送の TS はインターレースのまま H.264 になるので、表示の前に解除する。
+        deinterlace: true,
+        deinterlacer: createDeinterlacer,
+      })
       if (!isCurrent()) {
         created.destroy()
         return

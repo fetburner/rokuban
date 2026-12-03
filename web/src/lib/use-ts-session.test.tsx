@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { createDeinterlacer } from '@/lib/deinterlace'
 import { classifyLiveLoadError } from '@/lib/live'
 import {
   applyTsAudio,
@@ -120,7 +121,12 @@ describe('useTsSession の player', () => {
   it('生成時に既定の GOP 回復と follow を渡し、URL で load する', async () => {
     const { players, createPlayer } = await setup({ follow: true, url: '/api/media/stores/s/recordings/7/ts/v2' })
     expect(createPlayer).toHaveBeenCalledTimes(1)
-    expect(createPlayer.mock.calls[0]?.[1]).toEqual({ openGopRecovery: 'recovery-point', follow: true })
+    expect(createPlayer.mock.calls[0]?.[1]).toEqual({
+      openGopRecovery: 'recovery-point',
+      follow: true,
+      deinterlace: true,
+      deinterlacer: createDeinterlacer,
+    })
     expect(players[0]?.load).toHaveBeenCalledWith('/api/media/stores/s/recordings/7/ts/v2')
   })
 
