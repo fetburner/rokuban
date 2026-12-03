@@ -13,7 +13,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"time"
 
@@ -120,14 +120,36 @@ func run(ctx context.Context) error {
 		ObjectStores:    map[string]objstore.Store{storeName: streamObjects},
 		SignedURLExpiry: 24 * time.Hour,
 	}).Mount(router)
-	var mediaRequests atomic.Int64
+	// mediaRanges はブラウザから受けた Range 付きメディア GET の Range ヘッダーを受けた順に持ち、
+	// activeMedia はそのうちハンドラがまだ返っていない応答の数。ブラウザが応答を手放したこと
+	// （activeMedia が 0 に戻る）と、再開で新しい Range GET が来たことを判定に渡す。
+	var (
+		statsMu     sync.Mutex
+		mediaRanges = []string{}
+		activeMedia int64
+	)
 	server := &http.Server{Addr: "127.0.0.1:4176", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/media/recordings/") && r.Method == http.MethodGet && r.Header.Get("Range") != "" {
-			mediaRequests.Add(1)
+			statsMu.Lock()
+			mediaRanges = append(mediaRanges, r.Header.Get("Range"))
+			activeMedia++
+			statsMu.Unlock()
+			defer func() {
+				statsMu.Lock()
+				activeMedia--
+				statsMu.Unlock()
+			}()
 		}
 		if r.URL.Path == "/__stats" {
+			statsMu.Lock()
+			stats := map[string]any{
+				"mediaRangeGetRequests": len(mediaRanges),
+				"mediaRanges":           append([]string(nil), mediaRanges...),
+				"activeMediaResponses":  activeMedia,
+			}
+			statsMu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]int64{"mediaRangeGetRequests": mediaRequests.Load()})
+			_ = json.NewEncoder(w).Encode(stats)
 			return
 		}
 		router.ServeHTTP(w, r)

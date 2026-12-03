@@ -5,7 +5,6 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import path from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 
 import { createPlaywrightAdapter } from './lib.mjs'
 import {
@@ -28,29 +27,11 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const STREAMER_PORT = 4176
 const S3_PROXY_PORT = 4175
 const PAGE_PORT = 4174
-// PAUSE_MS は一時停止から再開までの待ち（ms）。跨ぐ待ち時間は未特定。
-// 調べた範囲（出典に書かれていることだけを書く。書かれていないものは「記載なし・未検証」）:
-// - streamer の本番 HTTP サーバー（cmd/rokuban/server.go）: ReadHeaderTimeout 10s、IdleTimeout 120s、
-//   ReadTimeout・WriteTimeout は未設定。https://pkg.go.dev/net/http#Server は IdleTimeout を「次のリクエストを待つ時間」、
-//   0 のとき ReadTimeout を使うと書く。応答の書き込み中の期限は文書に記載なし。書き込み中は切られないことを、リポジトリのテスト TestNewHTTPServer_LongRunningHandlerNotCutByIdleTimeout（cmd/rokuban/http_server_test.go）が実測している。
-// - conformance フィクスチャ（internal/streamer/conformance/main.go）: ReadHeaderTimeout 5s のみ。IdleTimeout・ReadTimeout は未設定で、
-//   net/http の doc によると keep-alive の待ちに期限は無い。ReadHeaderTimeout が keep-alive の待ちに効くとの記載は無い。
-//   本番の IdleTimeout 120s はこのフィクスチャに無く、この判定は 120s を跨いでいない。
-// - streamer の S3 クライアント（aws-sdk-go-v2）: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/aws/transport/http の
-//   BuildableClient は既定 Transport を使う。DefaultHTTPTransportIdleConnTimeout は 90s（アイドルな接続の待ち）。
-//   ResponseHeaderTimeout は挙げていない。読み途中の応答本体の期限は記載なし。
-// - Node の throttle proxy（テスト専用。本番には無い）: https://nodejs.org/api/http.html の既定は server.timeout 0、
-//   keepAliveTimeout 5000 ms（応答を書き終えた後のアイドル）、requestTimeout 300000 ms（要求の受信）、headersTimeout は min(requestTimeout, 60000)。
-//   一時停止中の応答途中への効きは記載なし・未検証。
-// - RustFS: 公式文書の該当項目は見つからなかった。GitHub issue rustfs/rustfs#3076 の maintainer は、
-//   RUSTFS_HTTP1_HEADER_READ_TIMEOUT（5s から 75s に変更と記載）が「idle な keep-alive 接続」を閉じる時間に効くと述べる。
-//   一時停止中の応答途中に効くかは記載なし・未検証。
-// - Chrome: 検索（"Chromium media element paused stops fetching buffer discard idle socket timeout" ほか）では、
-//   取得の停止と idle ソケットの閉じ方を定めた現行の公開文書は見つからなかった。HTML Standard の media 節は、
-//   取得の停止とデータの破棄をユーザーエージェントが行ってよいと定め、時間の条件は書いていない。
-// 180000 は main 向けの従来値で、根拠は無い。PR では ci.yml が 0 を渡す（再開の経路だけを見る。待ちを跨ぐ失敗は見ない）。
-// 環境変数が無いときは 180000 なので、ローカル実行の既定は変わらない。
-const PAUSE_MS = parsePauseMs(process.env.E2E_S3_PROXY_PAUSE_MS)
+// 一時停止からの再開は 2 つの状態で見る。(a) すぐ再開し、開いたままの同じ応答を読み続ける。
+// (b) ブラウザが一時停止中の応答を手放した（streamer と proxy で観測する）後に再開し、新しい接続で途中位置から取り直す。
+// (b) を固定の時間待ちにしない理由・測定値・見ないものは web/e2e/checks/playback.md の「S3 の中継」にある。
+// RELEASE_TIMEOUT_MS までに手放されなければ (b) を作れていないので落とす。
+const RELEASE_TIMEOUT_MS = 60000
 const SEEK_TARGETS = [40, 80, 120]
 const VIDEO_SECONDS = 300
 // makeS3Video の目標 bitrate は映像 1,000 kbit/s + 音声 96 kbit/s。合計の 3 倍を上限にして、再生より速く先読みしすぎない範囲で Chrome の所要時間を抑える。
@@ -58,49 +39,91 @@ const VIDEO_BYTES_PER_SECOND = (1000 + 96) * 1000 / 8 * 3
 const BROWSER = process.env.E2E_BROWSER ?? 'chrome'
 let streamerOrigin = ''
 
-/** parsePauseMs は E2E_S3_PROXY_PAUSE_MS を解釈する。未設定は 180000、0 以上の整数以外は例外にする。 */
-function parsePauseMs(raw) {
-  if (raw === undefined) return 180000
-  if (!/^\d+$/.test(raw)) throw new Error('E2E_S3_PROXY_PAUSE_MS must be a non-negative integer of milliseconds: ' + JSON.stringify(raw))
-  return Number(raw)
-}
-
 async function waitFor(fn, label, timeout = 20000) {
   return waitForFixture(fn, label, timeout)
 }
 
-async function getMediaGetRequests() {
+/** getStreamerStats は conformance streamer の要求カウンタを返す。 */
+async function getStreamerStats() {
   const response = await fetch(streamerOrigin + '/__stats')
   if (!response.ok) throw new Error('streamer request counter returned ' + response.status)
-  return (await response.json()).mediaRangeGetRequests
+  return response.json()
 }
 
+async function getMediaGetRequests() {
+  return (await getStreamerStats()).mediaRangeGetRequests
+}
+
+/** rangeStart は `bytes=N-` の N を返す。それ以外の形は null。 */
+function rangeStart(range) {
+  const match = /^bytes=(\d+)-$/.exec(range ?? '')
+  return match ? Number(match[1]) : null
+}
+
+// video の大きさを固定する。ビューポートの大半を占める video では Chrome が応答を手放さず、(b) を作れない。
 function pageHTML() {
   return `<!doctype html><meta charset="utf-8"><title>S3 proxy playback</title>
-<button id="play">Play / Resume</button><video id="player" muted playsinline preload="metadata"></video>
+<button id="play">Play / Resume</button><video id="player" muted playsinline preload="metadata" style="width:640px;height:360px"></video>
 <script>
 (() => {
  const video = document.querySelector('#player');
- const state = window.__state = { metadata: false, playing: false, paused: false, seekedCount: 0, mediaError: null, currentTime: 0, restoreTarget: null };
+ const state = window.__state = { metadata: false, playing: false, paused: false, seekedCount: 0, mediaError: null, currentTime: 0, restoreTarget: null, pausedAt: null, minTimeSinceResume: null };
  video.addEventListener('loadedmetadata', () => {
    state.metadata = true; state.duration = video.duration;
    const saved = Number(localStorage.getItem('s3-proxy-resume'));
    if (Number.isFinite(saved) && saved > 0) { state.restoreTarget = saved; video.currentTime = saved; }
  });
- video.addEventListener('timeupdate', () => { state.currentTime = video.currentTime; });
+ video.addEventListener('timeupdate', () => {
+   state.currentTime = video.currentTime;
+   if (state.minTimeSinceResume !== null) state.minTimeSinceResume = Math.min(state.minTimeSinceResume, video.currentTime);
+ });
  video.addEventListener('playing', () => { state.playing = true; state.paused = false; });
- video.addEventListener('pause', () => { state.paused = true; state.playing = false; });
+ video.addEventListener('pause', () => { state.paused = true; state.playing = false; state.pausedAt = video.currentTime; });
  video.addEventListener('seeked', () => { state.seekedCount++; state.seekedAt = performance.now(); state.currentTime = video.currentTime; });
  video.addEventListener('error', () => { state.mediaError = { code: video.error && video.error.code, message: video.error && video.error.message }; });
  document.querySelector('#play').addEventListener('click', () => video.play().catch((error) => { state.playError = String(error); }));
  window.seekTo = (seconds) => { state.seekedCount = 0; state.seekStartedAt = performance.now(); video.currentTime = seconds; };
  window.isBuffered = (seconds) => Array.from({ length: video.buffered.length }, (_, index) => [video.buffered.start(index), video.buffered.end(index)])
    .some(([start, end]) => seconds >= start && seconds <= end);
+ window.bufferedEndAt = (seconds) => {
+   for (let index = 0; index < video.buffered.length; index++) {
+     if (seconds >= video.buffered.start(index) && seconds <= video.buffered.end(index)) return video.buffered.end(index);
+   }
+   return null;
+ };
  window.savePosition = () => { localStorage.setItem('s3-proxy-resume', String(video.currentTime)); return video.currentTime; };
- window.pausePlayback = () => video.pause();
+ window.pausePlayback = () => { state.pausedAt = null; video.pause(); };
+ window.markResume = () => { state.minTimeSinceResume = video.currentTime; };
  video.src = 'http://127.0.0.1:${STREAMER_PORT}/api/media/recordings/__RECORDING__/file?profile=s3conformance';
 })();
 </script>`
+}
+
+/**
+ * pauseAndResume は一時停止の成立と位置を確かめてから再開し、位置が進むことを確かめる。
+ * waitWhilePaused は一時停止中に (b) の状態を作って観測する。返す値は再開後の判定に渡す。
+ */
+async function pauseAndResume(browser, label, waitWhilePaused = async () => ({})) {
+  await browser.evaluate(() => window.pausePlayback())
+  await waitFor(async () => browser.evaluate(() => window.__state?.paused && window.__state.pausedAt !== null), label + ': pause')
+  const atPause = await browser.evaluate(() => ({ pausedAt: window.__state.pausedAt, currentTime: document.querySelector('#player').currentTime }))
+  const held = await waitWhilePaused()
+  const beforeResume = await browser.evaluate(() => ({ paused: document.querySelector('#player').paused, currentTime: document.querySelector('#player').currentTime }))
+  // 待ちの間に位置が動いたら、再開位置の判定が意味を失う。待ちの前後で読む。
+  if (!beforeResume.paused || Math.abs(beforeResume.currentTime - atPause.pausedAt) > 0.05) {
+    throw new Error(label + ': position moved while paused: ' + JSON.stringify({ atPause, beforeResume }))
+  }
+  const resumeFrom = atPause.pausedAt
+  const playUntil = Math.max(resumeFrom + 0.5, (held.bufferedEnd ?? 0) + 1)
+  await browser.evaluate(() => window.markResume())
+  await browser.click('#play')
+  await waitFor(async () => browser.evaluate((until) => window.__state?.mediaError || (window.__state?.playing && window.__state.currentTime > until), playUntil), label + ': playback after resume past ' + playUntil.toFixed(2) + 's', 30000)
+  const after = await browser.evaluate(() => ({ currentTime: document.querySelector('#player').currentTime, minTimeSinceResume: window.__state.minTimeSinceResume, mediaError: window.__state.mediaError, playError: window.__state.playError ?? null }))
+  if (after.mediaError || after.playError) throw new Error(label + ': media element error after resume: ' + JSON.stringify(after))
+  if (after.minTimeSinceResume < resumeFrom - 0.1) {
+    throw new Error(label + ': playback did not resume from the paused position: ' + JSON.stringify({ resumeFrom, ...after }))
+  }
+  return { resumeFrom, playUntil, held, after }
 }
 
 async function main() {
@@ -118,13 +141,33 @@ async function main() {
   let pageServer
   let pageOrigin = ''
   let recordingID = 0
+  // proxyRequests は streamer→proxy の要求を順に持つ。socket は要求が乗った接続の通し番号。
+  const proxyRequests = []
+  const socketIDs = new WeakMap()
+  let socketSeq = 0
+  const mediaPath = '/' + BUCKET + '/' + KEY
+  const openProxyConnections = () => new Promise((resolve, reject) => s3ProxyServer.getConnections((error, count) => error ? reject(error) : resolve(count)))
   try {
     await s3Request('PUT', '/' + BUCKET)
     await s3Request('PUT', '/' + BUCKET + '/' + KEY, video, { 'content-type': 'video/mp4' })
     s3ProxyServer = createS3ThrottleProxyServer({
       buckets: [BUCKET],
       bytesPerSecond: VIDEO_BYTES_PER_SECOND,
-      shouldThrottle: (url, request) => request.method === 'GET' && url.pathname === '/' + BUCKET + '/' + KEY,
+      shouldThrottle: (url, request) => request.method === 'GET' && url.pathname === mediaPath,
+      onRequest: ({ request, url }) => {
+        if (!socketIDs.has(request.socket)) socketIDs.set(request.socket, ++socketSeq)
+        const record = { method: request.method, media: url.pathname === mediaPath, range: request.headers.range ?? null, socket: socketIDs.get(request.socket), status: null, contentRange: null, closed: false, finished: false }
+        proxyRequests.push(record)
+        return record
+      },
+      onResponse: (record, upstream) => {
+        record.status = upstream.statusCode
+        record.contentRange = upstream.headers['content-range'] ?? null
+      },
+      onClose: (record, { finished }) => {
+        record.closed = true
+        record.finished = finished
+      },
     })
     const s3ProxyOrigin = await listen(s3ProxyServer, S3_PROXY_PORT)
     const started = await startStreamerFixture({
@@ -178,16 +221,55 @@ async function main() {
     await browser.click('#play')
     await waitFor(async () => browser.evaluate((position) => window.__state?.playing && window.__state.currentTime > position + 0.5, saved), 'playback from saved position', 20000)
 
-    await browser.evaluate(() => window.pausePlayback())
-    await waitFor(async () => browser.evaluate(() => window.__state?.paused), 'pause')
-    console.log('Paused for: ' + PAUSE_MS + ' ms')
-    await delay(PAUSE_MS)
-    const pausedAt = await browser.evaluate(() => document.querySelector('#player').currentTime)
-    await browser.click('#play')
-    await waitFor(async () => browser.evaluate((position) => window.__state?.playing && window.__state.currentTime > position + 0.5, pausedAt), 'playback after pause', 20000)
-    const final = await browser.evaluate(() => ({ currentTime: document.querySelector('#player').currentTime, mediaError: window.__state.mediaError }))
-    if (final.mediaError) throw new Error('media element error: ' + JSON.stringify(final.mediaError))
-    console.log('Playback resumed after pause: ' + JSON.stringify(final))
+    const quick = await pauseAndResume(browser, '(a) immediate resume')
+    console.log('(a) Playback resumed right after pause: ' + JSON.stringify({ resumeFrom: quick.resumeFrom, ...quick.after }))
+
+    // WebKit は一時停止中も応答を最後まで受け取り続け、手放さない（Playwright WebKit で、一時停止中の GET が本体を送り切って閉じた）。
+    // (b) の状態が起きないので、WebKit では回さない。CI は Chrome で回す。
+    if (BROWSER === 'chrome') {
+      const released = await pauseAndResume(browser, '(b) resume after the browser released the response', async () => {
+        // 一時停止の時点で開いている応答が、ブラウザの打ち切りで閉じることを待つ。開いた応答が無ければ (b) を作れない。
+        const statsAtPause = await getStreamerStats()
+        const openAtPause = proxyRequests.filter((record) => record.media && record.method === 'GET' && !record.closed)
+        if (statsAtPause.activeMediaResponses < 1 || openAtPause.length < 1) {
+          throw new Error('(b) no media response was in flight at pause, so its release cannot be observed: ' + JSON.stringify({ statsAtPause, openAtPause }))
+        }
+        const waitStartedAt = Date.now()
+        let last = {}
+        try {
+          await waitFor(async () => {
+            const stats = await getStreamerStats()
+            last = { activeMediaResponses: stats.activeMediaResponses, openProxyConnections: await openProxyConnections(), stillOpen: openAtPause.filter((record) => !record.closed) }
+            return last.activeMediaResponses === 0 && last.openProxyConnections === 0 && last.stillOpen.length === 0
+          }, '(b) release of the paused response', RELEASE_TIMEOUT_MS)
+        } catch (error) {
+          throw new Error(error.message + ': ' + JSON.stringify({ ...last, recentProxyRequests: proxyRequests.slice(-4) }))
+        }
+        const completed = openAtPause.filter((record) => record.finished)
+        if (completed.length > 0) throw new Error('(b) a paused response finished its body instead of being released: ' + JSON.stringify(completed))
+        const ackMs = Date.now() - waitStartedAt
+        const bufferedEnd = await browser.evaluate(() => window.bufferedEndAt(document.querySelector('#player').currentTime))
+        if (bufferedEnd === null) throw new Error('(b) the paused position is outside the buffered ranges after the release')
+        const statsAtAck = await getStreamerStats()
+        console.log('(b) Browser released the paused response after ' + ackMs + ' ms: ' + JSON.stringify({ released: openAtPause.map((record) => ({ range: record.range, socket: record.socket })), bufferedEnd }))
+        return { bufferedEnd, requestsAtAck: statsAtAck.mediaRangeGetRequests, proxyIndexAtAck: proxyRequests.length, socketSeqAtAck: socketSeq }
+      })
+      // 再開がキャッシュだけで済んでいないこと: 新しい接続で途中位置の Range GET が streamer と RustFS まで届き、206 が返る。
+      const statsAfter = await getStreamerStats()
+      const streamerRanges = statsAfter.mediaRanges.slice(released.held.requestsAtAck)
+      const newGets = proxyRequests.slice(released.held.proxyIndexAtAck).filter((record) => record.media && record.method === 'GET')
+      const servedGet = newGets.find((record) => {
+        const start = rangeStart(record.range)
+        return start > 0 && streamerRanges.some((range) => rangeStart(range) === start) && record.status === 206
+          && record.contentRange?.startsWith('bytes ' + start + '-') && record.socket > released.held.socketSeqAtAck
+      })
+      if (streamerRanges.length === 0 || !servedGet) {
+        throw new Error('(b) resume did not fetch a mid-file range through a new connection: ' + JSON.stringify({ requestsAtAck: released.held.requestsAtAck, statsAfter, newGets, socketSeqAtAck: released.held.socketSeqAtAck }))
+      }
+      console.log('(b) Playback resumed through a new Range GET: ' + JSON.stringify({ resumeFrom: released.resumeFrom, bufferedEnd: released.held.bufferedEnd, range: servedGet.range, contentRange: servedGet.contentRange, ...released.after }))
+    } else {
+      console.log('(b) skipped on ' + BROWSER + ': the browser keeps the paused response open to the end, so the release cannot be created')
+    }
     console.log('PASS: S3 proxy browser playback')
   } finally {
     if (browser) await browser.close().catch(() => {})
