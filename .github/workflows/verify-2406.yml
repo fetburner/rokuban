@@ -4,169 +4,22 @@ on:
     branches: [codex/2406-go-cache-verification]
 permissions:
   contents: read
-  actions: write
 jobs:
-  verify:
+  helper-on-slim:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify final cache helper on maintenance runner
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py' -v
+  actionlint:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
-        id: go
         with:
           go-version-file: go.mod
           cache: false
-      - name: Report current cache capacity
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PY'
-          import collections
-          import json
-          import os
-          import urllib.request
-
-          groups = collections.defaultdict(lambda: {"entries": 0, "bytes": 0})
-          total = 0
-          page = 1
-          while True:
-              url = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/caches?per_page=100&page=" + str(page)
-              request = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
-              with urllib.request.urlopen(request, timeout=30) as response:
-                  entries = json.load(response)["actions_caches"]
-              for entry in entries:
-                  if entry["ref"] != "refs/heads/main":
-                      continue
-                  key = entry["key"]
-                  group = next((prefix for prefix in ("go-race-build-", "go-e2e-build-", "setup-go-", "go-test-timings-", "mirakc-conformance-timings-", "rokuban-go-cache-") if key.startswith(prefix)), "other")
-                  groups[group]["entries"] += 1
-                  groups[group]["bytes"] += entry["size_in_bytes"]
-                  total += entry["size_in_bytes"]
-              if len(entries) < 100:
-                  break
-              page += 1
-          print("MAIN_CACHE_USAGE=" + json.dumps({"bytes": total, "groups": groups}), flush=True)
-          PY
-      - uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/verify-mysql-gocache
-          key: rokuban-2406-verification-mysql-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
-          restore-keys: rokuban-2406-verification-mysql-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-
-      - uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/verify-s3-gocache
-          key: rokuban-2406-verification-s3-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
-          restore-keys: rokuban-2406-verification-s3-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-
-      - uses: actions/cache/restore@v6
-        id: mysql-modules
-        with:
-          path: .verify-modules-mysql
-          key: rokuban-2406-verification-modules-mysql-${{ hashFiles('go.mod', 'go.sum') }}
-      - uses: actions/cache/restore@v6
-        id: s3-modules
-        with:
-          path: .verify-modules-s3
-          key: rokuban-2406-verification-modules-s3-${{ hashFiles('go.mod', 'go.sum') }}
-      - name: Measure MySQL used-module policy
-        env:
-          GOMODCACHE: ${{ github.workspace }}/.verify-modules-mysql
-          GOCACHE: ${{ runner.temp }}/verify-mysql-gocache
-        run: |
-          mkdir -p "$RUNNER_TEMP/mysql-bins"
-          /usr/bin/time -f 'MYSQL_COMPILE_SECONDS=%e' go test -race -count=1 -c -o "$RUNNER_TEMP/mysql-bins/" ./internal/mysqldb ./internal/mysqltest ./internal/store/mysqlstore ./internal/notifier/mysqlsource
-          du -sb .verify-modules-mysql
-      - name: Measure S3 used-module policy
-        env:
-          GOMODCACHE: ${{ github.workspace }}/.verify-modules-s3
-          GOCACHE: ${{ runner.temp }}/verify-s3-gocache
-        run: |
-          /usr/bin/time -f 'S3_COMPILE_SECONDS=%e' go build -tags s3conformance -o "$RUNNER_TEMP/s3-fixture" ./internal/streamer/conformance
-          du -sb .verify-modules-s3
-      - name: Save MySQL used modules
-        if: steps.mysql-modules.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: .verify-modules-mysql
-          key: rokuban-2406-verification-modules-mysql-${{ hashFiles('go.mod', 'go.sum') }}
-      - name: Save S3 used modules
-        if: steps.s3-modules.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: .verify-modules-s3
-          key: rokuban-2406-verification-modules-s3-${{ hashFiles('go.mod', 'go.sum') }}
-      - name: Verify changed source is recompiled
-        run: |
-          python3 - <<'PY'
-          import os
-          import pathlib
-          import re
-          import subprocess
-          import time
-          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
-          workspace = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
-          probes = [
-              ("mysql", pathlib.Path("internal/mysqldb"), "", temp / "mysql-bins/mysqldb.test",
-               ["go", "test", "-race", "-count=1", "-c", "-o", str(temp / "mysql-bins") + "/", "./internal/mysqldb", "./internal/mysqltest", "./internal/store/mysqlstore", "./internal/notifier/mysqlsource"]),
-              ("s3", pathlib.Path("internal/streamer/conformance"), "//go:build s3conformance\n\n", temp / "s3-fixture",
-               ["go", "build", "-tags", "s3conformance", "-o", str(temp / "s3-fixture"), "./internal/streamer/conformance"]),
-          ]
-          for lane, package_dir, build_tag, binary, command in probes:
-              existing = next(p for p in package_dir.glob("*.go") if not p.name.endswith("_test.go"))
-              package_name = re.search(r"^package (\w+)", existing.read_text(), re.M).group(1)
-              marker = "rebuilt-source-" + lane + "-" + os.environ["GITHUB_RUN_NUMBER"]
-              source = package_dir / "cache_generation_probe.go"
-              source.write_text(build_tag + "package " + package_name + '\nfunc init() { panic("' + marker + '") }\n')
-              try:
-                  started = time.monotonic()
-                  env = dict(os.environ, GOCACHE=str(temp / ("verify-" + lane + "-gocache")), GOMODCACHE=str(workspace / (".verify-modules-" + lane)))
-                  subprocess.run(command, env=env, check=True)
-                  print(lane.upper() + "_CHANGED_SOURCE_COMPILE_SECONDS=" + str(round(time.monotonic() - started, 3)), flush=True)
-                  result = subprocess.run([str(binary)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                  assert result.returncode != 0 and marker in result.stdout, result.stdout
-                  print("SOURCE_INVALIDATION_PASSED=" + lane, flush=True)
-              finally:
-                  source.unlink()
-          PY
-      - name: Save fresh MySQL build cache
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/verify-mysql-gocache
-          key: rokuban-2406-verification-mysql-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
-      - name: Save fresh S3 build cache
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ runner.temp }}/verify-s3-gocache
-          key: rokuban-2406-verification-s3-v2-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
-      - name: Retire obsolete verification caches only
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import urllib.parse
-          import urllib.request
-
-          api = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/caches"
-          ref = "refs/heads/codex/2406-go-cache-verification"
-          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-          entries = []
-          page = 1
-          while True:
-              query = urllib.parse.urlencode({"ref": ref, "per_page": 100, "page": page})
-              with urllib.request.urlopen(urllib.request.Request(api + "?" + query, headers=headers), timeout=30) as response:
-                  batch = json.load(response)["actions_caches"]
-              entries.extend(batch)
-              if len(batch) < 100:
-                  break
-              page += 1
-          keep_prefixes = ("rokuban-2406-verification-modules-mysql-", "rokuban-2406-verification-modules-s3-", "rokuban-2406-verification-mysql-v2-", "rokuban-2406-verification-s3-v2-")
-          deleted = 0
-          for entry in entries:
-              key = entry["key"]
-              if entry["ref"] != ref or not key.startswith("rokuban-2406-verification-") or (key.startswith(keep_prefixes[:2]) or (key.startswith(keep_prefixes[2:]) and key.endswith("-" + os.environ["GITHUB_RUN_NUMBER"]))):
-                  continue
-              with urllib.request.urlopen(urllib.request.Request(api + "/" + str(entry["id"]), headers=headers, method="DELETE"), timeout=30):
-                  deleted += 1
-          print("RETIRED_OBSOLETE_VERIFICATION_CACHES=" + str(deleted), flush=True)
-          PY
+      - name: Verify final workflow syntax and shell
+        run: go tool actionlint

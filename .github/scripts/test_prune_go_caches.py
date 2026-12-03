@@ -1,35 +1,193 @@
+import re
 import unittest
+from pathlib import Path
+from unittest import mock
+from urllib.error import HTTPError
 
-from prune_go_caches import CACHE_PREFIX, MAIN_REF, stale_cache_ids
+from prune_go_caches import (
+    _preflight,
+    delete_cache,
+    expected_generation_bytes,
+    list_caches,
+    stale_cache_ids,
+)
 
 
-def cache(cache_id, key, created_at, ref=MAIN_REF):
-    return {"id": cache_id, "key": key, "created_at": created_at, "ref": ref}
+GO_CACHE_PREFIX = "rokuban-go-cache-"
+WORKFLOW_PATH = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+
+
+def cache(cache_id, key, created_at, ref="refs/heads/main", size=0):
+    return {
+        "id": cache_id,
+        "key": key,
+        "created_at": created_at,
+        "ref": ref,
+        "size_in_bytes": size,
+    }
+
+
+def workflow_jobs():
+    workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
+    headers = list(re.finditer(r"^  ([A-Za-z0-9_-]+):\n", workflow, re.MULTILINE))
+    jobs = {}
+    for index, match in enumerate(headers):
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(workflow)
+        jobs[match.group(1)] = workflow[match.start() : end]
+    return workflow, jobs
+
+
+def workflow_steps(job):
+    return re.split(r"(?m)^      - ", job)[1:]
+
+
+def step_with(job, marker):
+    matches = [step for step in workflow_steps(job) if marker in step]
+    if len(matches) != 1:
+        raise AssertionError(f"expected one step containing {marker!r}, got {len(matches)}")
+    return matches[0]
+
+
+def input_value(step, name):
+    match = re.search(rf"(?m)^          {re.escape(name)}: (.*)$", step)
+    return match.group(1) if match else None
+
+
+def restore_prefixes(step):
+    match = re.search(
+        r"(?m)^          restore-keys: \|?\n((?:^            [^\n]*\n)+)", step
+    )
+    return [line.strip() for line in match.group(1).splitlines()] if match else []
 
 
 class PruneGoCachesTest(unittest.TestCase):
-    def test_keeps_two_module_dependency_generations(self):
+    def test_keeps_two_mysql_module_dependency_versions(self):
         caches = [
-            cache(1, f"{CACHE_PREFIX}module-old", "2026-01-01T00:00:00Z"),
-            cache(2, f"{CACHE_PREFIX}module-middle", "2026-01-02T00:00:00Z"),
-            cache(3, f"{CACHE_PREFIX}module-new", "2026-01-03T00:00:00Z"),
+            cache(1, "rokuban-go-cache-module-mysql-old", "2026-01-01T00:00:00Z"),
+            cache(2, "rokuban-go-cache-module-mysql-middle", "2026-01-02T00:00:00Z"),
+            cache(3, "rokuban-go-cache-module-mysql-new", "2026-01-03T00:00:00Z"),
         ]
         self.assertEqual(stale_cache_ids(caches), [1])
 
-    def test_build_cache_retention_is_bounded_across_toolchain_shard_and_dependency(self):
+    def test_module_cache_lanes_are_bounded_across_shards_and_dependency_changes(self):
         caches = [
             cache(
                 cache_id,
-                f"{CACHE_PREFIX}race-linux-X64-go1.26.0-shard-{cache_id}-dep-{cache_id}-{generation}",
+                f"rokuban-go-cache-module-e2e-shard-{cache_id}-dep-{cache_id}",
                 f"2026-01-{cache_id:02d}T00:00:00Z",
             )
-            for cache_id, generation in enumerate(range(1, 8), start=1)
+            for cache_id in range(1, 10)
         ]
         self.assertEqual(stale_cache_ids(caches), [1])
 
-    def test_only_deletes_main_branch_entries_in_the_new_namespace(self):
+    def test_build_cache_retention_uses_numeric_generation_for_late_saves(self):
         caches = [
-            cache(i, f"{CACHE_PREFIX}module-{i}", f"2026-01-{i:02d}T00:00:00Z")
+            cache(
+                cache_id,
+                f"rokuban-go-cache-race-linux-X64-go1.26.0-shard-0-dep-abc-{generation}",
+                f"2026-01-{10 - cache_id:02d}T00:00:00Z",
+            )
+            for cache_id, generation in enumerate(range(1, 10), start=1)
+        ]
+        # The oldest source generation was saved last; numeric run generation wins.
+        self.assertEqual(stale_cache_ids(caches), list(range(1, 9)))
+
+    def test_e2e_restore_prefix_matches_same_and_different_shards(self):
+        _, jobs = workflow_jobs()
+        job = jobs["browser-e2e-shard"]
+        restore = step_with(job, "id: go-e2e-cache")
+        key = input_value(restore, "key")
+        prefixes = restore_prefixes(restore)
+        self.assertIsNotNone(key)
+        self.assertEqual(len(prefixes), 2)
+        current_generation_prefix = key.removesuffix("-${{ github.run_number }}") + "-"
+        self.assertEqual(prefixes[0], current_generation_prefix)
+        other_shard_key = key.replace("${{ matrix.shard }}", "another-shard")
+        self.assertNotEqual(other_shard_key, key)
+        self.assertTrue(other_shard_key.startswith(prefixes[1]))
+        self.assertNotIn("matrix.shard", prefixes[1])
+        self.assertIn("hashFiles('go.mod', 'go.sum')", prefixes[0])
+        self.assertIn("steps.go-e2e-dirs.outputs.goversion", prefixes[1])
+
+    def test_build_restore_keys_and_saves_share_full_generation_identity(self):
+        _, jobs = workflow_jobs()
+        writers = {
+            "browser-e2e-shard": ("go-e2e-cache", "Save Go E2E fixture build cache"),
+            "test-shard": ("race-cache", "Save go race build cache"),
+            "mysql-contract-test": ("mysql-go-cache", "Save MySQL contract build cache"),
+            "browser-s3-302": ("browser-s3-go-cache", "Save S3 fixture build cache"),
+        }
+        for job_name, (restore_id, save_name) in writers.items():
+            with self.subTest(job=job_name):
+                restore = step_with(jobs[job_name], f"id: {restore_id}")
+                save = step_with(jobs[job_name], f"name: {save_name}")
+                restore_key = input_value(restore, "key")
+                save_key = input_value(save, "key")
+                self.assertEqual(restore_key, save_key)
+                self.assertTrue(restore_key.endswith("-${{ github.run_number }}"))
+                for identity in (
+                    "${{ runner.os }}",
+                    "${{ runner.arch }}",
+                    "outputs.goos",
+                    "outputs.goarch",
+                    "outputs.goversion",
+                    "hashFiles('go.mod', 'go.sum')",
+                ):
+                    self.assertIn(identity, restore_key)
+                prefixes = restore_prefixes(restore)
+                self.assertTrue(prefixes)
+                self.assertTrue(restore_key.startswith(prefixes[0]))
+                rendered_key = restore_key
+                rendered_prefix = prefixes[0]
+                for expression, value in (
+                    ("${{ runner.os }}", "Linux"),
+                    ("${{ runner.arch }}", "X64"),
+                    ("${{ steps.go-dirs.outputs.goos }}", "linux"),
+                    ("${{ steps.go-dirs.outputs.goarch }}", "amd64"),
+                    ("${{ steps.go-dirs.outputs.goversion }}", "go1.26.0"),
+                    ("${{ steps.mysql-go-dirs.outputs.goos }}", "linux"),
+                    ("${{ steps.mysql-go-dirs.outputs.goarch }}", "amd64"),
+                    ("${{ steps.mysql-go-dirs.outputs.goversion }}", "go1.26.0"),
+                    ("${{ steps.browser-s3-go-dirs.outputs.goos }}", "linux"),
+                    ("${{ steps.browser-s3-go-dirs.outputs.goarch }}", "amd64"),
+                    ("${{ steps.browser-s3-go-dirs.outputs.goversion }}", "go1.26.0"),
+                    ("${{ steps.go-e2e-dirs.outputs.goos }}", "linux"),
+                    ("${{ steps.go-e2e-dirs.outputs.goarch }}", "amd64"),
+                    ("${{ steps.go-e2e-dirs.outputs.goversion }}", "go1.26.0"),
+                    ("${{ matrix.id }}", "0"),
+                    ("${{ matrix.shard }}", "1"),
+                    ("${{ github.run_number }}", "100"),
+                    ("${{ runner.os }}", "Linux"),
+                    ("${{ runner.arch }}", "X64"),
+                ):
+                    rendered_key = rendered_key.replace(expression, value)
+                    rendered_prefix = rendered_prefix.replace(expression, value)
+                rendered_key = rendered_key.replace("hashFiles('go.mod', 'go.sum')", "deps-a")
+                rendered_prefix = rendered_prefix.replace("hashFiles('go.mod', 'go.sum')", "deps-a")
+                self.assertTrue(rendered_key.startswith(rendered_prefix))
+                # A dependency or Go toolchain change must no longer match the fallback prefix.
+                self.assertFalse(rendered_key.replace("go1.26.0", "go1.27.0").startswith(rendered_prefix))
+                self.assertFalse(rendered_key.replace("deps-a", "deps-b").startswith(rendered_prefix))
+
+    def test_module_cache_keys_are_exact_dependency_keys_without_fallback(self):
+        _, jobs = workflow_jobs()
+        for job_name, restore_id, save_name in (
+            ("browser-e2e-shard", "go-e2e-module-cache", "Save E2E module cache"),
+            ("test-shard", "race-module-cache", "Save race module cache"),
+            ("mysql-contract-test", "mysql-module-cache", "Save MySQL module cache"),
+            ("browser-s3-302", "browser-s3-module-cache", "Save browser S3 module cache"),
+        ):
+            with self.subTest(job=job_name):
+                restore = step_with(jobs[job_name], f"id: {restore_id}")
+                save = step_with(jobs[job_name], f"name: {save_name}")
+                key = input_value(restore, "key")
+                self.assertEqual(key, input_value(save, "key"))
+                self.assertIn("hashFiles('go.mod', 'go.sum')", key)
+                self.assertEqual(restore_prefixes(restore), [])
+
+    def test_only_deletes_main_branch_entries_in_managed_namespace(self):
+        caches = [
+            cache(i, f"rokuban-go-cache-module-mysql-dep-{i}", f"2026-01-{i:02d}T00:00:00Z")
             for i in range(1, 4)
         ]
         caches.extend(
@@ -37,7 +195,7 @@ class PruneGoCachesTest(unittest.TestCase):
                 cache(10, "setup-go-linux-go1.26.0-hash", "2026-01-01T00:00:00Z"),
                 cache(
                     11,
-                    f"{CACHE_PREFIX}module-pr-cache",
+                    "rokuban-go-cache-module-mysql-pr-cache",
                     "2026-01-01T00:00:00Z",
                     ref="refs/pull/42/merge",
                 ),
@@ -45,20 +203,225 @@ class PruneGoCachesTest(unittest.TestCase):
         )
         self.assertEqual(stale_cache_ids(caches), [1])
 
-    def test_run_generation_wins_over_late_save_of_an_older_run(self):
+    def test_legacy_retirement_is_main_only_and_scoped_to_old_go_namespaces(self):
+        initial = [
+            cache(1, "go-race-build-old", "2026-01-01T00:00:00Z", size=100),
+            cache(2, "go-e2e-build-old", "2026-01-01T00:00:00Z", size=100),
+            cache(3, "go-race-build-pr", "2026-01-01T00:00:00Z", ref="refs/pull/7/merge"),
+            cache(4, "setup-go-linux", "2026-01-01T00:00:00Z", size=100),
+            cache(5, "generated-diff-v1", "2026-01-01T00:00:00Z", size=100),
+        ]
+        after_retirement = initial[2:]
+        with (
+            mock.patch("prune_go_caches.list_caches", side_effect=[initial, after_retirement]),
+            mock.patch("prune_go_caches.delete_cache") as delete,
+        ):
+            allowed, retired, pruned, other_size, _ = _preflight(
+                "https://api.github.com", "fetburner/rokuban", "token"
+            )
+        self.assertEqual([call.args[-1] for call in delete.call_args_list], [1, 2])
+        self.assertEqual((retired, pruned), (2, 0))
+        self.assertTrue(allowed)
+        self.assertEqual(other_size, 200)
+
+    def test_preflight_denies_saves_without_headroom_and_preserves_current_cache(self):
+        caches = [
+            cache(1, "rokuban-go-cache-race-linux-X64-go1.26.0-shard-0-dep-abc-20", "2026-01-03T00:00:00Z", size=100),
+            cache(2, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=98 * 1024**3 // 10),
+        ]
+        with (
+            mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]),
+            mock.patch("prune_go_caches.delete_cache") as delete,
+        ):
+            allowed, retired, pruned, _, _ = _preflight(
+                "https://api.github.com", "fetburner/rokuban", "token"
+            )
+        self.assertFalse(allowed)
+        self.assertEqual((retired, pruned), (0, 0))
+        delete.assert_not_called()
+
+    def test_preflight_admits_next_generation_with_nonempty_cache_and_headroom(self):
+        caches = [
+            cache(1, "rokuban-go-cache-race-linux-X64-go1.26.0-shard-0-dep-abc-20", "2026-01-03T00:00:00Z", size=100 * 1024**2),
+            cache(2, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=6 * 1024**3),
+        ]
+        with mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]):
+            allowed, _, pruned, _, _ = _preflight("https://api.github.com", "fetburner/rokuban", "token")
+        self.assertTrue(allowed)
+        self.assertEqual(pruned, 0)
+
+    def test_preflight_refreshes_after_compacting_a_realistic_two_generation_namespace(self):
+        dependency_hash = "a" * 40
+        build_profiles = (
+            ("race-linux-X64-linux-amd64-go1.26.0-0", 800 * 1024**2),
+            ("e2e-linux-X64-linux-amd64-go1.26.0", 300 * 1024**2),
+            ("mysql-linux-X64-linux-amd64-go1.26.0-race", 50 * 1024**2),
+            ("browser-linux-X64-linux-amd64-go1.26.0-s3fixture", 78 * 1024**2),
+        )
+        caches = []
+        next_id = 1
+        for generation in (20, 21):
+            for profile, size in build_profiles:
+                shard = "-1" if profile.startswith("e2e-") else ""
+                caches.append(
+                    cache(
+                        next_id,
+                        f"rokuban-go-cache-{profile}-{dependency_hash}{shard}-{generation}",
+                        f"2026-01-{generation:02d}T00:00:00Z",
+                        size=size,
+                    )
+                )
+                next_id += 1
+        for module_lane in ("race-0", "e2e-1", "mysql", "browser"):
+            caches.append(
+                cache(
+                    next_id,
+                    f"rokuban-go-cache-module-{module_lane}-{dependency_hash}",
+                    "2026-01-01T00:00:00Z",
+                    size=75 * 1024**2,
+                )
+            )
+            next_id += 1
+        caches.append(
+            cache(99, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=69 * 1024**3 // 10)
+        )
+
+        required_profiles = {
+            "race": {"0"},
+            "e2e": {"1"},
+            "mysql": {"all"},
+            "browser": {"all"},
+        }
+        with (
+            mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]),
+            mock.patch("prune_go_caches.delete_cache") as delete,
+        ):
+            allowed, _, pruned, other_size, expected = _preflight(
+                "https://api.github.com",
+                "fetburner/rokuban",
+                "token",
+                dependency_hash,
+                required_profiles,
+            )
+
+        old_generation_ids = list(range(1, 5))
+        self.assertTrue(allowed)
+        self.assertGreaterEqual(pruned, len(old_generation_ids))
+        self.assertEqual(expected, 1228 * 1024**2 * 110 // 100)
+        self.assertEqual(other_size, 69 * 1024**3 // 10)
+        deleted_ids = [call.args[-1] for call in delete.call_args_list]
+        self.assertTrue(set(old_generation_ids).issubset(deleted_ids))
+        self.assertTrue(set(range(5, 9)).isdisjoint(deleted_ids))
+
+    def test_partial_existing_profile_set_reserves_missing_main_writers(self):
+        dependency_hash = "b" * 40
         caches = [
             cache(
                 1,
-                f"{CACHE_PREFIX}race-linux-X64-go1.26.0-shard-0-dep-abc-20",
-                "2026-01-03T00:00:00Z",
+                f"rokuban-go-cache-mysql-linux-X64-linux-amd64-go1.26.0-race-{dependency_hash}-20",
+                "2026-01-01T00:00:00Z",
+                size=60 * 1024**2,
             ),
             cache(
                 2,
-                f"{CACHE_PREFIX}race-linux-X64-go1.26.0-shard-0-dep-abc-19",
-                "2026-01-04T00:00:00Z",
+                f"rokuban-go-cache-module-mysql-{dependency_hash}",
+                "2026-01-01T00:00:00Z",
+                size=25 * 1024**2,
             ),
         ]
-        self.assertEqual(stale_cache_ids(caches), [])
+        required_profiles = {
+            "race": {"0", "1", "2"},
+            "e2e": {"1", "4", "5"},
+            "mysql": {"all"},
+            "browser": {"all"},
+        }
+        estimate = expected_generation_bytes(caches, dependency_hash, required_profiles)
+        self.assertGreater(estimate, 1800 * 1024**2)
+
+    def test_first_generation_is_admitted_after_legacy_capacity_is_freed(self):
+        caches = [cache(1, "buildkit-shared-cache", "2026-01-01T00:00:00Z", size=6 * 1024**3)]
+        with mock.patch("prune_go_caches.list_caches", side_effect=[caches, caches]):
+            allowed, _, _, _, expected = _preflight("https://api.github.com", "fetburner/rokuban", "token")
+        self.assertTrue(allowed)
+        self.assertEqual(expected, 2 * 1024**3)
+
+    def test_list_caches_paginates_all_refs(self):
+        first_page = {"actions_caches": [{"id": item} for item in range(100)]}
+        second_page = {"actions_caches": [{"id": 100}]}
+        with mock.patch(
+            "prune_go_caches._api_json",
+            side_effect=[(first_page, {}), (second_page, {})],
+        ) as api_json:
+            result = list_caches("https://api.github.com", "fetburner/rokuban", "token")
+        self.assertEqual(len(result), 101)
+        self.assertIn("page=1", api_json.call_args_list[0].args[0])
+        self.assertIn("page=2", api_json.call_args_list[1].args[0])
+        self.assertNotIn("ref=", api_json.call_args_list[0].args[0])
+
+    def test_api_listing_failure_fails_closed(self):
+        failure = HTTPError("https://api.github.com", 500, "server error", None, None)
+        with mock.patch("prune_go_caches._api_json", side_effect=failure):
+            with self.assertRaises(HTTPError):
+                list_caches("https://api.github.com", "fetburner/rokuban", "token")
+
+    def test_concurrent_delete_404_is_accepted_but_other_errors_surface(self):
+        missing = HTTPError("https://api.github.com", 404, "not found", None, None)
+        with mock.patch("prune_go_caches.urllib.request.urlopen", side_effect=missing):
+            delete_cache("https://api.github.com", "fetburner/rokuban", "token", 1)
+
+        failure = HTTPError("https://api.github.com", 500, "server error", None, None)
+        with mock.patch("prune_go_caches.urllib.request.urlopen", side_effect=failure):
+            with self.assertRaises(HTTPError):
+                delete_cache("https://api.github.com", "fetburner/rokuban", "token", 2)
+
+    def test_main_cache_saves_and_pruning_permission_are_main_only(self):
+        workflow, jobs = workflow_jobs()
+        writers = ("browser-e2e-shard", "test-shard", "mysql-contract-test", "browser-s3-302")
+        for name in writers:
+            self.assertIn("test-timings", jobs[name].split("needs:", 1)[1].splitlines()[0], name)
+            self.assertIn("always()", jobs[name], name)
+            steps = workflow_steps(jobs[name])
+            save_steps = [step for step in steps if "uses: actions/cache/save@v6" in step]
+            self.assertTrue(save_steps, name)
+            for step in save_steps:
+                condition = re.search(r"(?m)^        if: (.+)$", step)
+                self.assertIsNotNone(condition, name)
+                self.assertIn("github.event_name == 'push'", condition.group(1), name)
+                self.assertIn("github.ref == 'refs/heads/main'", condition.group(1), name)
+                self.assertIn("needs.test-timings.outputs.go_cache_saves_allowed == 'true'", condition.group(1), name)
+
+        admission = jobs["test-timings"]
+        self.assertIn("github.event_name == 'push'", admission)
+        self.assertIn("github.ref == 'refs/heads/main'", admission)
+        self.assertIn("actions: write", admission)
+        self.assertIn("python3 .github/scripts/prune_go_caches.py", admission)
+        self.assertEqual(
+            [name for name, block in jobs.items() if "actions: write" in block],
+            ["test-timings"],
+        )
+        self.assertNotIn("concurrency:", workflow)
+
+        aggregate = jobs["test"]
+        self.assertIn("actions/download-artifact@v8", aggregate)
+        self.assertIn("key: go-test-timings-${{ github.run_id }}", aggregate)
+        self.assertGreaterEqual(aggregate.count("continue-on-error: true"), 2)
+
+        generated = jobs["generated-diff"]
+        self.assertNotIn(GO_CACHE_PREFIX, generated)
+        self.assertIn("cache-dependency-path:", generated)
+        self.assertIn("sqlc.yaml", generated)
+
+    def test_tests_and_fail_closed_required_checks_are_preserved(self):
+        _, jobs = workflow_jobs()
+        self.assertIn("-race -p 8 -count=1", jobs["test-shard"])
+        self.assertIn("go test -race -count=1", jobs["mysql-contract-test"])
+        self.assertIn("go build -tags s3conformance", jobs["browser-s3-302"])
+        self.assertIn("-count=1", jobs["browser-e2e-shard"])
+        self.assertIn("allowed-skips:", jobs["browser-e2e"])
+        self.assertIn("allowed-skips:", jobs["test"])
+        self.assertIn("allowed-skips:", jobs["mirakc-conformance"])
+        for required_job in ("browser-e2e", "test", "mirakc-conformance"):
+            self.assertIn(required_job, jobs)
 
 
 if __name__ == "__main__":
