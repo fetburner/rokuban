@@ -11,6 +11,7 @@ jobs:
   # $BUILDPLATFORM で動く（Go と JLSE はクロスコンパイル）ので、QEMU で動くのは
   # 最終ステージの apt-get だけ。定義とキャッシュは docker-bake.hcl、タグは docker/metadata-action。
   publish:
+    if: github.ref != 'refs/heads/codex/2406-go-cache-verification'
     permissions:
       contents: read
       packages: write

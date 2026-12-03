@@ -28,8 +28,11 @@ jobs:
 
           limit_url = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/cache/storage-limit"
           limit_request = urllib.request.Request(limit_url, headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2026-03-10"})
-          with urllib.request.urlopen(limit_request, timeout=30) as response:
-              print("CACHE_STORAGE_LIMIT=" + json.dumps(json.load(response)), flush=True)
+          try:
+              with urllib.request.urlopen(limit_request, timeout=30) as response:
+                  print("CACHE_STORAGE_LIMIT=" + json.dumps(json.load(response)), flush=True)
+          except urllib.error.HTTPError as error:
+              print("CACHE_STORAGE_LIMIT_UNAVAILABLE=" + str(error.code), flush=True)
           groups = collections.defaultdict(lambda: {"entries": 0, "bytes": 0})
           total = 0
           page = 1
