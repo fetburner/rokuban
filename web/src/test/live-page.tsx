@@ -142,7 +142,6 @@ export function stubFetch(options: {
    */
   liveProfiles?: LiveProfileSummary[]
   recording?: Recording | (() => Recording)
-  recordingHlsResponse?: (path: string) => Response
   /** `GET /api/sites/{site}/tuners`。site ごとに指定しない限り空配列（issue #474）。 */
   tunersBySite?: Record<string, Tuner[]>
   tunerStatusBySite?: Record<string, number>
@@ -172,7 +171,6 @@ export function stubFetch(options: {
     sites = ['default'],
     liveProfiles = [],
     recording: recordingResponse,
-    recordingHlsResponse,
     tunersBySite = {},
     tunerStatusBySite = {},
     pendingTunerSites = [],
@@ -200,10 +198,6 @@ export function stubFetch(options: {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }))
-    }
-
-    if (url.pathname.includes('/api/media/stores/media/recordings/') && recordingHlsResponse) {
-      return Promise.resolve(recordingHlsResponse(url.pathname))
     }
 
     if (url.pathname === '/api/reservations') {

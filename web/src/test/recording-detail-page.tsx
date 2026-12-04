@@ -3,9 +3,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, vi, type Mock } from 'vitest'
+import { afterEach, vi } from 'vitest'
 import { requireValue } from '@/test/require-value'
-import { Events, type ErrorData, type HlsListeners } from 'hls.js'
 import { recordingMedia } from '@/test/recording-media'
 import { resetTsPlayerMock } from '@/test/ts-player'
 import type {
@@ -18,72 +17,8 @@ import type {
   Rule,
 } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
-import type { HlsLike } from '@/lib/hls-player'
 import { createLoadedAppRouter } from '@/test/app-router'
 import { assertNoDuplicateAlertText } from '@/test/duplicate-alerts'
-
-type RecordingHlsInstance = HlsLike & {
-  media?: HTMLMediaElement
-  emitFatalError(): void
-  on: Mock<HlsLike['on']>
-}
-
-const recordingHlsMockState = vi.hoisted(() => ({ instances: [] as RecordingHlsInstance[] }))
-
-vi.mock('hls.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('hls.js')>()
-  class FakeHls implements HlsLike {
-    static Events = original.Events
-    static isSupported = () => true
-    private errorListeners: Array<HlsListeners[Events.ERROR]> = []
-    on = vi.fn<HlsLike['on']>((event, listener) => {
-      if (event === Events.ERROR) {
-        // listener の型は全イベントの listener のユニオン型になり、event を比べても絞られない。
-        // 直前の比較で ERROR と確かめたので、ERROR の listener の型として扱う。
-        this.errorListeners.push(listener as HlsListeners[Events.ERROR])
-      }
-    })
-    loadSource = vi.fn<HlsLike['loadSource']>((url) => {
-      this.source = url
-      if (this.media) this.media.dataset.hlsSource = url
-    })
-    attachMedia = vi.fn<HlsLike['attachMedia']>((media) => {
-      const mediaElement = media instanceof HTMLMediaElement ? media : media.media
-      this.media = mediaElement
-      if (this.source) mediaElement.dataset.hlsSource = this.source
-    })
-    destroy = vi.fn<HlsLike['destroy']>()
-    subtitleDisplay = true
-    audioTrack = 0
-    audioTracks: HlsLike['audioTracks'] = []
-    latency = 0
-    mainForwardBufferInfo: HlsLike['mainForwardBufferInfo'] = null
-    private source?: string
-    media?: HTMLMediaElement
-
-    emitFatalError(): void {
-      const data: ErrorData = {
-        type: original.ErrorTypes.NETWORK_ERROR,
-        details: original.ErrorDetails.MANIFEST_LOAD_ERROR,
-        error: new Error('recording HLS failed'),
-        fatal: true,
-      }
-      for (const listener of this.errorListeners) listener(Events.ERROR, data)
-    }
-
-    constructor() {
-      recordingHlsMockState.instances.push(this)
-    }
-  }
-
-  return { ...original, default: FakeHls }
-})
-
-export function emitRecordingHlsError(media: HTMLVideoElement): void {
-  const instance = [...recordingHlsMockState.instances].reverse().find((hls) => hls.media === media)
-  if (!instance) throw new Error('video に接続した hls.js instance がありません')
-  instance.emitFatalError()
-}
 
 afterEach(() => {
   try {
@@ -91,7 +26,6 @@ afterEach(() => {
   } finally {
     cleanup()
     vi.restoreAllMocks()
-    recordingHlsMockState.instances.length = 0
     resetTsPlayerMock()
   }
 })
@@ -194,7 +128,6 @@ export function createFakeServer(options: {
   seriesRecordings?: Recording[]
 }) {
   let recording = options.recording
-  let recordingHLSFailures = 0
   const sites = options.sites ?? ['default']
   const encodeProfiles = options.encodeProfiles ?? []
   const rules = options.rules ?? []
@@ -393,14 +326,6 @@ export function createFakeServer(options: {
       }
       return Promise.resolve(jsonResponse(null, 204))
     }
-    if (/^\/api\/media\/stores\/[^/]+\/recordings\/\d+\/hls\/v\d+\/[^/]+\/master\.m3u8$/.test(url.pathname)) {
-      if (recordingHLSFailures > 0) {
-        recordingHLSFailures -= 1
-        return Promise.resolve(new Response('expired generation\n', { status: 410 }))
-      }
-      return Promise.resolve(new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nhd.m3u8\n', { status: 200 }))
-    }
-
     throw new Error(`unexpected fetch: ${method} ${url.pathname}`)
   })
 
@@ -414,10 +339,6 @@ export function createFakeServer(options: {
     /** setChapters はサーバー側の層を差し替える（再取得は呼び出し側が invalidate する）。 */
     setChapters: (next: RecordingChapters) => {
       currentChapters = next
-    },
-    /** failRecordingHLS は録画 API HLS の master を次の count 回だけ 410 にする。 */
-    failRecordingHLS: (count: number) => {
-      recordingHLSFailures = count
     },
   }
 }
