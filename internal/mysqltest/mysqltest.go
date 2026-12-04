@@ -41,15 +41,19 @@ func SetupMigratedDB(t *testing.T) *sql.DB {
 func setup(t *testing.T, create func(context.Context, string) (*sql.DB, string, error)) *sql.DB {
 	t.Helper()
 	dsn := TestDSN(t)
+	start := time.Now()
 	db, name, err := create(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("creating migrated MySQL test database: %v", err)
 	}
+	ready := time.Now()
 	t.Cleanup(func() {
+		cleanup := time.Now()
 		if err := db.Close(); err != nil {
 			t.Errorf("closing MySQL test pool: %v", err)
 		}
 		dropDatabase(t, dsn, name)
+		recordCITrace(t.Name(), start, ready, cleanup, time.Now())
 	})
 	return db
 }
