@@ -8,7 +8,7 @@
 
 作業用のツールと専用ブラウザを揃え、計測専用の環境を起動する。
 
-Node.js と Go はリポジトリ指定の版を使う。Corepack、PostgreSQL 17.12、`libx264` が有効な ffmpeg、ffprobe、Google Chrome の実行ファイルを用意する。PostgreSQL は `btree_gist` を含む通常の配布物を用意する。
+Node.js と Go はリポジトリ指定の版を使う。Corepack、PostgreSQL 17.12、`libx264` が有効な ffmpeg、ffprobe、Google Chrome の実行ファイルを用意する。PostgreSQL は `btree_gist` を含む通常の配布物を用意する。ロケールは Linux では C.UTF-8、macOS では en_US.UTF-8 を使う。
 
 PostgreSQL のコマンドが PATH にない場合は `PG_BIN_DIR` に同じ版の bin ディレクトリを指定する。管理者ではなく通常ユーザーで実行する。別のベンチマークやビルドは、同じホストで並行させない。
 

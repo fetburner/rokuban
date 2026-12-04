@@ -28,13 +28,22 @@ async function build(root, work, commit) {
   await command('tar', ['xf', tar, '-C', source])
   const expectedNode = (await readFile(join(source, '.node-version'), 'utf8')).trim()
   assert.equal(process.versions.node, expectedNode, 'use the repository-pinned Node.js (see .node-version)')
-  const env = { ...process.env, NODE_ENV: 'production', GOENV: 'off', GOWORK: 'off', GOFLAGS: '', CGO_ENABLED: '0' }
+  const goMod = await readFile(join(source, 'go.mod'), 'utf8')
+  const expectedGo = goMod.match(/^go (\d+\.\d+\.\d+)$/m)?.[1]
+  assert.ok(expectedGo, 'cannot determine pinned Go version from go.mod')
+  const env = { ...process.env, NODE_ENV: 'production', GOENV: 'off', GOWORK: 'off', GOFLAGS: '',
+    GOTOOLCHAIN: 'go' + expectedGo, CGO_ENABLED: '0' }
   for (const key of Object.keys(env)) if (key.startsWith('VITE_')) delete env[key]
+  console.log('Build: installing locked Web dependencies')
   await command('corepack', ['pnpm', 'install', '--frozen-lockfile', '--prod=false'], { cwd: join(source, 'web'), env, timeout: 480_000 })
+  console.log('Build: Web production bundle')
   await command('corepack', ['pnpm', 'build'], { cwd: join(source, 'web'), env, timeout: 300_000 })
   const binary = join(work, 'rokuban')
+  console.log('Build: production Go binary')
   await command('go', ['build', '-buildvcs=false', '-trimpath', '-o', binary, './cmd/rokuban'], { cwd: source, env, timeout: 600_000 })
-  return { binary, dist: join(source, 'web/dist') }
+  const builtGo = await command('go', ['version', binary], { cwd: source, env })
+  assert.equal(builtGo.split(': ').at(-1), 'go' + expectedGo, 'Go compiler in built binary')
+  return { binary, dist: join(source, 'web/dist'), goVersion: 'go' + expectedGo }
 }
 
 export async function unusedPort() {
@@ -187,19 +196,20 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
   const pgBin = (name) => pg ? join(pg, name) : name
   const pgVersion = await command(pgBin('postgres'), ['--version'])
   assert.match(pgVersion, /\b17\.12\b/, 'use PostgreSQL 17.12')
-  const goVersion = await command('go', ['version'])
   const ffmpegVersion = (await command('ffmpeg', ['-version'])).split('\n')[0]
-  const { binary, dist } = await build(root, work, commit)
+  const { binary, dist, goVersion } = await build(root, work, commit)
 
   // Independent cluster without Unix sockets or caller credentials. A randomly generated
   // password prevents other local processes from mutating the fixture during a run.
+  const locale = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8'
   const datadir = join(work, 'pg')
   const password = randomBytes(24).toString('hex')
   const passwordFile = join(work, 'pg-password')
   await writeFile(passwordFile, password + '\n', { mode: 0o600 })
   const pgEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('PG')))
+  console.log('Fixture: initializing dedicated PostgreSQL cluster')
   await command(pgBin('initdb'), ['-D', datadir, '-U', 'perf', '-A', 'scram-sha-256',
-    '--pwfile', passwordFile, '--encoding=UTF8', '--locale=C', '--locale-provider=builtin', '--builtin-locale=C.UTF-8'], { env: pgEnv })
+    '--pwfile', passwordFile, '--encoding=UTF8', '--locale-provider=libc', '--locale', locale], { env: pgEnv })
   const pgPort = await unusedPort()
   const postgresLog = join(out, 'postgres.log')
   cleanups.push(async () => {
@@ -220,6 +230,7 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
   const mediaDir = join(work, 'media')
   const scratchDir = join(work, 'scratch')
   await mkdir(scratchDir)
+  console.log('Fixture: generating 1080p video and two thumbnail sizes')
   const assets = await makeMedia(work, mediaDir, command)
   const actualDBConfig = { host: loopback, port: pgPort, user: 'perf', password, database, sslmode: 'disable' }
   const config = join(work, 'config.yml')
@@ -233,6 +244,7 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
   }), { mode: 0o600 })
 
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('ROKUBAN_')))
+  console.log('Fixture: applying migrations and loading data')
   await command(binary, ['migrate', 'up', '--config', config], { env: appEnv })
   const anchor = new Date(Math.floor(Date.now() / 1_800_000) * 1_800_000).toISOString()
   await psql(['-v', `anchor=${anchor}`, '-v', `assets=${JSON.stringify(assets)}`, '-f', join(here, 'seed.sql')])
@@ -246,10 +258,11 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
     join(out, 'rokuban.log'), appEnv)
   cleanups.push(() => stopChild(server))
   await awaitHTTP(origin + '/readyz', server)
+  console.log('Fixture: checking the embedded bundle, API, media and SSE')
   const bundle = await fingerprint(origin, dist)
   const api = await verifyAPI(origin, anchor, assets)
   api.sse = await verifySSE(origin, () => psql(['-c', "SELECT pg_notify('rokuban', 'recordings')"]))
   assert.equal(api.sse, 'recordings', 'SSE notification through Go notifier')
-  return { origin, anchor, bundle, versions: { go: goVersion, postgres: pgVersion, ffmpeg: ffmpegVersion }, counts, api, assets,
+  return { origin, anchor, bundle, versions: { go: goVersion, postgres: pgVersion, ffmpeg: ffmpegVersion }, locale, counts, api, assets,
     changeRecording: () => psql(['-c', "UPDATE recordings SET title = title || ' ＳＳＥ更新済み' WHERE id = 1"]) }
 }

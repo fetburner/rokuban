@@ -104,7 +104,7 @@ async function run(config) {
     }
     checkInterrupt()
     const env = await launchEnvironment({ root, work, out, commit, cleanups })
-    meta.environment = { versions: env.versions, anchor: env.anchor, counts: env.counts, api: env.api,
+    meta.environment = { versions: env.versions, anchor: env.anchor, postgresLocale: env.locale, counts: env.counts, api: env.api,
       assets: env.assets, bundle: env.bundle }
     if (!config['fixture-only']) {
       // Rotate condition order across rounds and never overlap browser, builds, or measurement.

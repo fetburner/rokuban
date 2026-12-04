@@ -196,6 +196,8 @@ export async function checkInteractions({ env, chrome, headless, work, out }) {
   await withChrome(chrome, work, headless, async (page) => {
     await page.setViewport(settings('desktop').screenEmulation)
     const errors = []
+    const cdp = await page.createCDPSession()
+    await cdp.send('Network.enable')
     page.on('pageerror', (error) => errors.push(error.message))
     const desktop = (surface) => cases.find((test) => test.surface === surface && test.device === 'desktop')
     const url = (surface) => env.origin + desktop(surface).path
@@ -242,10 +244,7 @@ export async function checkInteractions({ env, chrome, headless, work, out }) {
     await enter('recordings')
     const rows = 'main a[href^="/recordings/"]'
     const beforeScroll = await page.$$eval(rows, (links) => new Set(links.map((link) => link.href)).size)
-    await page.$eval(`${rows}:last-of-type`, (link) => {
-      const items = document.querySelectorAll('main a[href^="/recordings/"]')
-      ;(items[items.length - 1] ?? link).scrollIntoView({ block: 'end' })
-    })
+    await page.$$eval(rows, (links) => links.at(-1).scrollIntoView({ block: 'end' }))
     await page.waitForFunction((count, selector) => new Set([...document.querySelectorAll(selector)].map((link) => link.href)).size > count, {}, beforeScroll, rows)
     await page.focus(searchInput)
     await page.type(searchInput, titleMarker)
@@ -255,8 +254,6 @@ export async function checkInteractions({ env, chrome, headless, work, out }) {
         document.querySelector('main')?.textContent.includes(marker), {}, titleMarker, rows)
     evidence.checks.push('recordings pagination from scrolling and unique search')
 
-    const cdp = await page.createCDPSession()
-    await cdp.send('Network.enable')
     const event = new Promise((resolve) => cdp.on('Network.eventSourceMessageReceived', (data) => {
       if (data.eventName === 'recordings') resolve(data.eventName)
     }))
