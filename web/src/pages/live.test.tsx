@@ -620,7 +620,7 @@ describe('LivePage', () => {
       durationMs: 60 * 60_000,
       recordingId: 501,
     })
-    const masterUrl = '/api/media/stores/media/recordings/501/ts/v1'
+    const tsUrl = '/api/media/stores/media/recordings/501/ts/v1'
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
@@ -630,7 +630,7 @@ describe('LivePage', () => {
         startAt: new Date(Date.parse(startAt) - 60_000).toISOString(),
         durationMs: 61 * 60_000,
         startedAt,
-        playbackUrl: masterUrl,
+        playbackUrl: tsUrl,
       }),
     })
     await renderLive('/live?service=100010')
@@ -974,7 +974,7 @@ describe('LivePage / 録画時間軸', () => {
       durationMs: 60 * 60_000,
       recordingId: 501,
     })
-    const masterUrl = '/api/media/stores/media/recordings/501/ts/v1'
+    const tsUrl = '/api/media/stores/media/recordings/501/ts/v1'
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
@@ -983,7 +983,7 @@ describe('LivePage / 録画時間軸', () => {
         startAt: new Date(Date.parse(startAt) - 60_000).toISOString(),
         durationMs: 61 * 60_000,
         startedAt,
-        playbackUrl: masterUrl,
+        playbackUrl: tsUrl,
       }),
     })
     await renderLive('/live?service=100010')
@@ -1000,7 +1000,7 @@ describe('LivePage / 録画時間軸', () => {
     fireEvent.pointerDown(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
     fireEvent.pointerUp(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
 
-    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(masterUrl))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrl))
     // 録画の開始位置は、読み込み後の loadedmetadata で video の再生位置に写す。
     const video = tsPlayerInstances().at(-1)!.video
     const readSeconds = controllableCurrentTime(video)
@@ -1056,8 +1056,8 @@ describe('LivePage / 録画時間軸', () => {
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()
     const endAt = new Date(now + 30 * 60_000).toISOString()
-    const masterV1 = '/api/media/stores/media/recordings/501/ts/v1'
-    const masterV2 = '/api/media/stores/media/recordings/501/ts/v2'
+    const tsUrlV1 = '/api/media/stores/media/recordings/501/ts/v1'
+    const tsUrlV2 = '/api/media/stores/media/recordings/501/ts/v2'
     const airing = program({
       serviceId: 10,
       startAt,
@@ -1070,7 +1070,7 @@ describe('LivePage / 録画時間軸', () => {
       durationMs: 60 * 60_000,
       status: 'recording',
       startedAt: startAt,
-      playbackUrl: masterV1,
+      playbackUrl: tsUrlV1,
     })
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
@@ -1082,12 +1082,12 @@ describe('LivePage / 録画時間軸', () => {
     await startLivePlayback(user)
     await screen.findByText(/接続できません/)
     await user.click(await screen.findByRole('button', { name: '最初から' }))
-    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(masterV1))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlV1))
 
     // 世代が替わったあとで失敗が届く。再取得した最新の世代へ移る。
-    currentRecording = withPlaybackUrl(currentRecording, masterV2)
+    currentRecording = withPlaybackUrl(currentRecording, tsUrlV2)
     emitTsPlayerError(tsPlayerInstances().at(-1)!.video)
-    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(masterV2))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlV2))
     const slider = await screen.findByRole('slider', { name: 'シークバー' })
     // 録画済みの尺は軸のライブ位置（番組開始から約 30 分）に出る。軸の右端は番組の予定 60 分のまま。
     expect(slider).toHaveAttribute('aria-valuemax', '3600')
@@ -1107,14 +1107,14 @@ describe('LivePage / 録画時間軸', () => {
       const now = Date.now()
       const startAt = new Date(now - 30 * 60_000).toISOString()
       const endAt = new Date(now + 30 * 60_000).toISOString()
-      const masterV1 = '/api/media/stores/media/recordings/501/ts/v1'
+      const tsUrlV1 = '/api/media/stores/media/recordings/501/ts/v1'
       const airing = program({ serviceId: 10, startAt, endAt, durationMs: 60 * 60_000, recordingId: 501 })
       const withTs = recording({
         startAt,
         durationMs: 60 * 60_000,
         status: 'recording',
         startedAt: startAt,
-        playbackUrl: masterV1,
+        playbackUrl: tsUrlV1,
       })
       let currentRecording = withTs
       let recordingFetches = 0
@@ -1131,7 +1131,7 @@ describe('LivePage / 録画時間軸', () => {
       await startLivePlayback(user)
       await screen.findByText(/接続できません/)
       await user.click(await screen.findByRole('button', { name: '最初から' }))
-      await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(masterV1))
+      await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlV1))
       // 失敗の時点で、世代が無い状態（playbackUrl が無い）へ切り替わっている。
       currentRecording = { ...withPlaybackUrl(withTs, undefined), ...emptyOverrides }
       const fetchesAtFailure = recordingFetches
@@ -1156,14 +1156,14 @@ describe('LivePage / 録画時間軸', () => {
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()
     const endAt = new Date(now + 30 * 60_000).toISOString()
-    const masterV1 = '/api/media/stores/media/recordings/501/ts/v1'
+    const tsUrlV1 = '/api/media/stores/media/recordings/501/ts/v1'
     const airing = program({ serviceId: 10, startAt, endAt, durationMs: 60 * 60_000, recordingId: 501 })
     const withTs = recording({
       startAt,
       durationMs: 60 * 60_000,
       status: 'recording',
       startedAt: startAt,
-      playbackUrl: masterV1,
+      playbackUrl: tsUrlV1,
     })
     let currentRecording = withTs
     let recordingFetches = 0
@@ -1180,7 +1180,7 @@ describe('LivePage / 録画時間軸', () => {
     await startLivePlayback(user)
     await screen.findByText(/接続できません/)
     await user.click(await screen.findByRole('button', { name: '最初から' }))
-    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(masterV1))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlV1))
     currentRecording = withPlaybackUrl(withTs, undefined)
     const fetchesAtFailure = recordingFetches
     emitTsPlayerError(tsPlayerInstances().at(-1)!.video)
