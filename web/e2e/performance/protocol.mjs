@@ -1,4 +1,17 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+// Keep the accepted result schema in lockstep with the benchmark's exact direct
+// dependency pin. This remains a strict check: a dependency update changes the
+// expected version only when the package manifest and lockfile are reviewed.
+const packageMetadata = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const lockMetadata = JSON.parse(readFileSync(new URL('./package-lock.json', import.meta.url), 'utf8'))
+export const LIGHTHOUSE_VERSION = packageMetadata.devDependencies.lighthouse
+assert.match(LIGHTHOUSE_VERSION, /^\d+\.\d+\.\d+$/, 'Lighthouse dependency must be pinned exactly')
+assert.equal(lockMetadata.packages?.['']?.devDependencies?.lighthouse, LIGHTHOUSE_VERSION,
+  'package-lock root Lighthouse dependency is out of sync')
+assert.equal(lockMetadata.packages?.['node_modules/lighthouse']?.version, LIGHTHOUSE_VERSION,
+  'locked Lighthouse package version is out of sync')
 
 export const MIN_SAMPLES = 5
 export const TARGET = 91
@@ -81,7 +94,7 @@ export function validAsset(requests, url) {
 }
 
 export function readSample(lhr, condition, { url, scriptURL, chromeVersion }) {
-  assert.equal(lhr.lighthouseVersion, '13.0.1', 'unexpected Lighthouse version')
+  assert.equal(lhr.lighthouseVersion, LIGHTHOUSE_VERSION, 'unexpected Lighthouse version')
   assert.match(lhr.environment?.hostUserAgent ?? '', new RegExp(`(?:Headless)?Chrome/${chromeVersion.split('.')[0]}\\.`), 'Lighthouse host user agent does not match Chrome major version')
   assert.ok(!lhr.runtimeError, lhr.runtimeError?.message)
   assert.equal(lhr.requestedUrl, url, 'unexpected requested URL')

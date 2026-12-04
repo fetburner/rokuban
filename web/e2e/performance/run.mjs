@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { checkInteractions, describeChrome, measureSample, preflightChrome } from './browser.mjs'
 import { command, launchEnvironment } from './environment.mjs'
-import { cases, MIN_SAMPLES, summarize } from './protocol.mjs'
+import { cases, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize } from './protocol.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const help = `Usage: npm run measure -- --chrome /path/to/GoogleChrome --chrome-version 158.x.y.z [options]
@@ -64,6 +64,7 @@ async function run(config) {
       lighthouseCPUAndNetwork: 'simulated, not actual wall clock; no worker or competing perf tasks',
       timezone: 'Asia/Tokyo in Chrome, UTC in PostgreSQL',
       liveTuner: 'disabled; stored H.264/AAC MP4 Range playback is enabled',
+      lighthouseVersion: LIGHTHOUSE_VERSION,
       headless: Boolean(config.headless), diagnostic: config.diagnostic,
     },
   }
