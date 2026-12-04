@@ -179,7 +179,18 @@ export function RecordingRow({
         <div className={cn('text-base', card ? 'line-clamp-2' : 'truncate')}>
           {programTitle(recording.title)}
         </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+        <div
+          data-testid="recording-row-metadata"
+          className={cn(
+            'flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground',
+            // Noto の swap でメタデータが 1 行から 2 行に折り返すと、その行より
+            // 下の全行が一度に動く（412px の実ブラウザで行の高さが 69px から
+            // 89px に変わる）。モバイルの list だけ 2 行ぶんの高さを先に確保し、
+            // 3 行以上になるときは隠さず伸ばす。カードとデスクトップは従来どおり
+            // 内容に合わせる。判定は web/e2e/recording-row-font-stability.mjs。
+            !card && 'min-h-[calc(2lh+0.25rem)] content-start md:min-h-0 md:content-normal',
+          )}
+        >
           <RecordingVerdictBadge
             recording={recording}
             isTrashed={trash}
