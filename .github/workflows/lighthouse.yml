@@ -2,6 +2,8 @@ name: Lighthouse benchmark (opt-in)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/bench-lighthouse-2401]
 
 permissions:
   contents: read
@@ -13,7 +15,7 @@ concurrency:
 jobs:
   lighthouse:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 50
     env:
       CHROME_VERSION: '158.0.8127.107'
       CHROME_SHA256: 6cd5523dce2a8fe69e1578f36602afcee2ddda3d89ca8030abe25d60929353f7
@@ -23,6 +25,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 4
 
       - uses: actions/setup-node@v7
         with:
@@ -90,55 +93,82 @@ jobs:
             sudo apparmor_parser -r /etc/apparmor.d/rokuban-lighthouse-chrome
           fi
 
-      - name: Install locked Lighthouse dependencies
-        run: npm --prefix web/e2e/performance ci
-
-      - name: Measure seven conditions on full Chrome
+      - name: Measure three revisions serially on this runner
         shell: bash
+        env:
+          BASE_SHA: e81494f0ea8c0e239f873a3191ae86fa7c020de0
+          IMAGE_SHA: 2b13caa62d4060f4d39b16722e085622194677d3
+          CANDIDATE_SHA: ad55e86edc5ab4bb3bd8677c08d02fca536bee33
         run: |
-          reports="$RUNNER_TEMP/lighthouse-reports"
-          set +e
-          xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure -- \
-            --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" \
-            2>&1 | tee "$RUNNER_TEMP/lighthouse-console.log"
-          statuses=("${PIPESTATUS[@]}")
-          set -e
-          status=${statuses[0]}
-          log_status=${statuses[1]}
+          git worktree add --detach "$RUNNER_TEMP/ab-base" "$BASE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/ab-candidate" "$CANDIDATE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/ab-image" "$IMAGE_SHA"
 
-          summary="$reports/summary.json"
-          verdict=invalid
-          table=
-          if [[ -f "$summary" ]] &&
-             parsed_verdict=$(jq -er '.verdict | strings' "$summary") &&
-             parsed_table=$(jq -er '.conditions[] | "| \(.device) | \(.surface) | \([.samples[] | select(.sample)] | length) / \(.samples | length) | \(.stats.score.min // "–") | \(.stats.score.median // "–") |"' "$summary"); then
-            verdict=$parsed_verdict
-            table=$parsed_table
+          # The harness seeds against the current half hour. Start with at
+          # least 20 minutes left in that window; reject unmatched anchors.
+          seconds_remaining=$((1800 - $(date +%s) % 1800))
+          if (( seconds_remaining < 1200 )); then
+            sleep "$((seconds_remaining + 1))"
           fi
 
-          case "$status:$log_status:$verdict" in
-            0:0:pass) outcome=pass; exit_status=0 ;;
-            1:0:below-target) outcome=below-target; exit_status=1 ;;
-            *) outcome=invalid; exit_status=2 ;;
-          esac
-          {
-            printf '## Lighthouse: %s\n\n' "$outcome"
-            printf 'Runner exit: %d; log exit: %d. See the artifact for evidence.\n\n' "$status" "$log_status"
-            if [[ -n "$table" ]]; then
-              printf '| Device | Surface | Valid / attempted | Minimum | Median |\n| --- | --- | --- | --- | --- |\n'
-              printf '%s\n' "$table"
+          exit_status=0
+          for label in base candidate image; do
+            work="$RUNNER_TEMP/ab-$label"
+            reports="$RUNNER_TEMP/lighthouse-$label"
+            npm --prefix "$work/web/e2e/performance" ci
+            set +e
+            xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix "$work/web/e2e/performance" run measure -- \
+              --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" \
+              2>&1 | tee "$RUNNER_TEMP/lighthouse-$label.log"
+            statuses=("${PIPESTATUS[@]}")
+            set -e
+            if ! verdict=$(jq -er '.verdict' "$reports/summary.json"); then
+              verdict=invalid
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+            case "${statuses[0]}:${statuses[1]}:$verdict" in
+              0:0:pass|1:0:below-target) ;;
+              *) exit_status=2 ;;
+            esac
+            printf '%s: %s\n' "$label" "$verdict" >> "$GITHUB_STEP_SUMMARY"
+          done
+          anchor=$(jq -er '.environment.anchor' "$RUNNER_TEMP/lighthouse-base/summary.json")
+          for label in candidate image; do
+            if ! test "$anchor" = "$(jq -er '.environment.anchor' "$RUNNER_TEMP/lighthouse-$label/summary.json")"; then
+              echo "$label: benchmark fixture anchor did not match." >> "$GITHUB_STEP_SUMMARY"
+              exit_status=2
+            fi
+          done
           exit "$exit_status"
 
-      - name: Upload Lighthouse evidence even when below target
-        if: ${{ always() }}
+      - name: Upload baseline Lighthouse evidence
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: lighthouse-${{ github.run_id }}-${{ github.run_attempt }}
+          name: lighthouse-controlled-base
           path: |
-            ${{ runner.temp }}/lighthouse-reports/
+            ${{ runner.temp }}/lighthouse-base/
+            ${{ runner.temp }}/lighthouse-base.log
             ${{ runner.temp }}/lighthouse-runner.txt
-            ${{ runner.temp }}/lighthouse-console.log
-          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload candidate Lighthouse evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse-controlled-candidate
+          path: |
+            ${{ runner.temp }}/lighthouse-candidate/
+            ${{ runner.temp }}/lighthouse-candidate.log
+            ${{ runner.temp }}/lighthouse-runner.txt
+          retention-days: 30
+
+      - name: Upload image Lighthouse evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse-controlled-image
+          path: |
+            ${{ runner.temp }}/lighthouse-image/
+            ${{ runner.temp }}/lighthouse-image.log
+            ${{ runner.temp }}/lighthouse-runner.txt
           retention-days: 30
