@@ -136,8 +136,11 @@ export async function listenFixtureServer(server, port) {
   return 'http://127.0.0.1:' + server.address().port
 }
 
-/** createS3ThrottleProxyServer は S3 fixture 向けの帯域制限付き HTTP プロキシを作る。 */
-export function createS3ThrottleProxyServer({ buckets, bytesPerSecond, shouldThrottle = () => true, onRequest = () => {}, onResponse = () => {}, onError = () => {} }) {
+/**
+ * createS3ThrottleProxyServer は S3 fixture 向けの帯域制限付き HTTP プロキシを作る。
+ * onClose は下流（streamer）への応答が閉じたときに呼ばれ、finished が false なら本体を送り切る前に閉じた。
+ */
+export function createS3ThrottleProxyServer({ buckets, bytesPerSecond, shouldThrottle = () => true, onRequest = () => {}, onResponse = () => {}, onError = () => {}, onClose = () => {} }) {
   /** throttle は前のチャンクの送り出し予定から送信間隔を計算する。 */
   function throttle() {
     let nextAt = Date.now()
@@ -159,6 +162,7 @@ export function createS3ThrottleProxyServer({ buckets, bytesPerSecond, shouldThr
       return
     }
     const record = onRequest({ request: req, url, bucket })
+    res.on('close', () => onClose(record, { finished: res.writableFinished }))
     const headers = { ...req.headers, host: req.headers.host }
     delete headers.connection
     delete headers['proxy-connection']
