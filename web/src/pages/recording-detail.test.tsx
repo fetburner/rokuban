@@ -2450,14 +2450,15 @@ describe('RecordingDetailPage 録画の原本 TS', () => {
   it('原本 TS はポスター操作後にのみ選択した世代の URL を player に渡す', async () => {
     const user = userEvent.setup()
     const url = tsUrlFor(1)
-    const fake = createFakeServer({
+    createFakeServer({
       recording: tsRecording({ sizeBytes: 1_000_000, encodedAssets: [] }, 1),
     })
     await renderAt('/recordings/3')
 
     await screen.findByTestId('recording-playback-start')
     expect(document.querySelector('video')).toBeNull()
-    expect(fake.fetchMock.mock.calls.some(([input]) => String(input).includes('/ts/'))).toBe(false)
+    // player を作らないので、原本 TS の配信を要求しない（偽 player は fetch しないので、生成の有無で見る）。
+    expect(tsPlayerInstances()).toHaveLength(0)
 
     await user.click(screen.getByTestId('recording-playback-start'))
     await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-ts-source')).toBe(url))
@@ -2570,6 +2571,31 @@ describe('RecordingDetailPage 録画の原本 TS', () => {
       const playsBefore = server.play.mock.calls.length
       fireEvent.canPlay(server.video)
       expect(server.play.mock.calls.length).toBe(playsBefore + 1)
+    })
+
+    it('再生中に player がエラーになって v2 へ替わったら、新しい player でも操作なしで再生を続ける', async () => {
+      const server = await playV1()
+      const playsBefore = server.play.mock.calls.length
+      server.setRecording(v2)
+      emitTsPlayerError(server.video)
+      await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlFor(2)))
+      const next = tsPlayerInstances().at(-1)!.video
+      fireEvent.loadedMetadata(next)
+      fireEvent.canPlay(next)
+      expect(server.play.mock.calls.length).toBe(playsBefore + 1)
+    })
+
+    it('停止中に player がエラーになって v2 へ替わったら、新しい player は再生を始めない', async () => {
+      const server = await playV1()
+      server.media.paused = true
+      const playsBefore = server.play.mock.calls.length
+      server.setRecording(v2)
+      emitTsPlayerError(server.video)
+      await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlFor(2)))
+      const next = tsPlayerInstances().at(-1)!.video
+      fireEvent.loadedMetadata(next)
+      fireEvent.canPlay(next)
+      expect(server.play.mock.calls.length).toBe(playsBefore)
     })
 
     it.each([
