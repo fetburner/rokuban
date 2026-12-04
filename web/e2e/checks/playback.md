@@ -1,43 +1,47 @@
 # 録画再生のブラウザ確認
 
-### 世代付き録画 HLS
+### 録画の原本 TS（`recording-playback-timeline.mjs`）
 
-`recording-playback-timeline.mjs` は、実ブラウザが録画 API の `hlsPlayback` にある master URL を直接読み、録画時間軸から seek することを確認する。Go の fixture test が実装の変換引数で HLS と目印入り TS を作るため、Go と ffmpeg が要る。
+実ブラウザで、原本 TS を `Mpeg2TsPlayer` に読ませ、録画時間軸から seek することを確認する。原本 TS の URL は `Recording.media.playbackUrl`（`/api/media/stores/{store}/recordings/{id}/ts/v{gen}`）である。Go の fixture test が目印入りの原本 TS を作るので、Go と ffmpeg が要る。
 
-録画中の途中シークでは、ページ遷移の前に時計を固定し、録画開始との差を 13 秒にする。起動が遅れて時間軸が伸びると、目印のフレームに当たる整数 px が見つからないことがあるためである。固定した時計は同じ context の後続ページにも残る（Chrome / WebKit のプローブで確認）ので、この判定だけ専用の BrowserContext で行う。録画済み時間も同じ固定時刻との差で検査する。Chrome / WebKit の実測では、遷移前に 40 秒待っても右端は 13.00 秒のままで、途中シークが通った。遷移前に固定しない実装で軸を 34.431 秒にする変異では、両ブラウザとも幅 1032px で判定に使える整数 px が 1 つも見つからず、落ちた。
+fixture は MPEG-2 映像（インターレース符号化、GOP 15）と AAC 音声の TS である。最初の映像フレームを音声より 0.7 秒遅らせる。放送では音が絵より先に始まることがあり、`zeroAtFirstVideo` を渡さない player は時刻 0 を音声の先頭に置くため、すべての目印が約 0.72 秒遅れて見える。期待する時刻は、フレームの PTS から最初の映像フレームの PTS を引いた秒で、ffprobe と ffmpeg の復号から求める。GOP を 60 フレームにしたインターレースの fixture では、`follow` の player の再生が約 5 秒で止まった（実 Chrome で測定。player 内部の原因は未調査）。
+
+**実 Chrome だけで確認する。** Playwright 同梱の Chromium は H.264 / AAC を再生できず、`Mpeg2TsPlayer` は MPEG-2 を H.264 へ変換して MSE に渡す。WebKit は対象にしない。player の型定義によると、MediaSource を持つのは Chrome では worker、WebKit ではページで、経路が違うので Chrome の結果は WebKit に当てはまらない。Playwright WebKit で通るかは未検証である。`E2E_BROWSER` を chrome 以外にすると、スクリプトは判定せずに失敗する。
+
+録画中の途中シークでは、ページ遷移の前に時計を固定し、録画開始との差を 13 秒にする。起動が遅れて時間軸が伸びると、目印のフレームに当たる整数 px が見つからないことがあるためである。固定した時計は同じ context の後続ページにも残るので、この判定だけ専用の BrowserContext で行う。録画済み時間も同じ固定時刻との差で検査する。実 Chrome 158 では右端が 13.00 秒になり、先頭 2 つの目印を整数 px で選べた。
 
 確認する項目:
 
-- `hlsPlayback` が空のとき HLS を要求せず、encoded が無い場合は再生可能ファイルの空状態を出す
-- recordings SSE 後に `hlsPlayback` が届くと再生開始操作を出す
-- `/api/media/stores/{store}/recordings/{id}/hls/v{gen}/{profile}/master.m3u8` を使い、録画中の時間軸と seek を実メディアで測る
-- ingest commit の前後で同じ世代付き URL を維持する
-- 世代 URL が 410 になり API が一時的に HLS を返さない場合も、新世代の URL を取得して停止直前の位置から再生を続ける
+- `playbackUrl` が空のとき TS を要求せず、空状態を出す。recordings SSE で `playbackUrl` が届くと再生開始操作を出し、押すまで TS を要求しない
+- `playbackUrl` を直接読み、録画中の時間軸と seek を実メディアで測る。途中シークは目印のフレームの秒に着地して表示も目印になり、末尾への操作は見えている範囲の末尾に収まる
+- ファイルが伸びる間は追従する。見えている長さ（全体の 45%、約 10 秒）の末尾付近で待ち、ファイルを全長にすると seekable が伸び、最初の長さを越えて再生が進む。伸びた先の目印も期待の時刻で表示する。末尾に着いたかは、見えている長さの 1.5 秒手前までで判定する。再生は見えている長さのぴったりではなく手前で止まった（実測で 0.9〜1.5 秒手前。原因は未調査）
+- ingest commit の前後で同じ URL を維持する。player を作り直さず（`loadstart` が増えない）、位置が戻らず、別の URL を要求せず、follow が外れて終端で `ended` になる
+- 世代 URL が 410 になり API が一時的に空を返す場合、新世代の URL を取得して、停止直前の位置（±1 秒）から、操作なしで再生が進む。録画詳細と、ライブ画面の「最初から」の 2 経路で測る
+- I キー: 取り込み中（follow あり）の録画で、止めたまま目印のフレームへシークして I を押すと、保存される CM の終わりがそのフレームの ms になる。取り込みが済んだ録画（follow なし）では、止めたままシークしても目印のフレームが表示されなかったので（0.5〜3.0 秒を 0.02 秒刻みで、目印が一度も出ない。原因は未調査）、この判定は取り込み中の状態で行う
 
 ```sh
 cd web
 pnpm build
 pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs recording-playback-timeline
-E2E_URL=http://localhost:4173 E2E_BROWSER=webkit node e2e/run.mjs recording-playback-timeline
 ```
 
 ### LivePlayer の 503 文言・離脱ヒント（`live-player-modes.mjs`）
 
-ライブの離脱ヒントと、ライブ・録画 HLS の 503 文言を、短い実メディアを再生する実ブラウザで測る。mirakc と実録画は要らない。
+ライブの離脱ヒントと、ライブの 503 文言を、短い実メディアを再生する実ブラウザで測る。mirakc と実録画は要らない。
 
 `/api/**` と HLS は `page.route` で差し替える。fixture は ffmpeg が作った 20 秒の HLS で、Chromium の hls.js が再生する。jsdom には `navigator.sendBeacon` が無く fetch に落ちるため、離脱ヒントの実送信は実ブラウザでしか測れない。
 
 - `visibilityState` を `visible` にした `visibilitychange` は、leave を 1 件も増やさない。hidden の判定を外す変異（visible でも送る）を落とす
-- `visibilityState` を `hidden` にした `visibilitychange` と `pagehide` は、ライブの `/live/leave` へ POST を 1 件ずつ送る。録画 HLS はセッションを作らないので離脱ヒントを持たない
-- playlist の 503 は、ライブがチューナー案内、録画 HLS が「いま録画を再生できません。」と再試行案内を表示し、録画 HLS にライブの案内を出さない
+- `visibilityState` を `hidden` にした `visibilitychange` と `pagehide` は、ライブの `/live/leave` へ POST を 1 件ずつ送る
+- playlist の 503 は、ライブがチューナー不足の見出し・本文・案内を表示する
 
 ```sh
 E2E_URL=http://localhost:4173 node e2e/run.mjs live-player-modes
 E2E_VALIDATE_FIXTURES_ONLY=1 node e2e/run.mjs live-player-modes
 ```
 
-`E2E_VALIDATE_FIXTURES_ONLY=1` は録画 fixture を Zod 契約で検査するだけでブラウザを起動しない。CI の `browser-e2e` ジョブが実ブラウザ判定を回す。
+`E2E_VALIDATE_FIXTURES_ONLY=1` は局と番組の fixture を Zod 契約で検査するだけでブラウザを起動しない。CI の `browser-e2e` ジョブが実ブラウザ判定を回す。
 
 ### 録画 HLS の再起動境界（`recording-segmented-vod.mjs`）
 
@@ -344,6 +348,8 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs seek-tiles
 - ③ 区間の中へシークしてから再生しても追い出されない。**cut でない OP を通り抜けても飛ばない**（両方を見る）。再生が進んでいることも確かめる（空虚な成功を防ぐ）
 - ④ 編集画面で境界を選ぶと、前後再生が 28 秒を経て 31 秒へ達する。境界そのものから始まる場合や、終端へ飛ぶ場合は NG にする
 - ⑤ 2 倍速でも前後再生が境界の 3 秒後で止まる。⑤-b は「境界まで」（30 秒で止まる）と「境界から」（33 秒で止まる）も 2 倍速で見る。実時間のタイマーで止める実装なら、「境界まで」は 33 秒付近まで進む
+
+⑪・⑫・⑲ は原本 TS の再生を測る。録画 API の `playbackUrl`（取り込み済み、encoded 無し）を、ffmpeg が作る MPEG-2 映像 + AAC 音声の 120 秒の TS で配り、`Mpeg2TsPlayer` が再生する。`Mpeg2TsPlayer` は MPEG-2 を H.264 へ変換するので、スクリプト全体を実 Chrome（`channel: 'chrome'`）で起動する。Playwright 同梱の Chromium は H.264 を再生できない。録画 HLS の画質（hd / sd）を替えて source を読み直す判定（⑬）は、原本 TS に画質の選択が無いので消した（欠番）。
 
 位置への到達と停止は最大 30 秒待ち、未到達は理由付きで NG にする。編集中の再生速度は、再生位置が進んだ `timeupdate` の間の位置差と実時間差の比で判定する。
 

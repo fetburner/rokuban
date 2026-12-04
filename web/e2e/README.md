@@ -92,7 +92,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | 節 | ファイル |
 |---|---|
 | LivePlayer の 503 文言・離脱ヒント（`live-player-modes.mjs`） | [checks/playback.md](checks/playback.md) |
-| 録画 HLS の時間軸・世代切替・再開（`recording-playback-timeline.mjs`） | [checks/playback.md](checks/playback.md) |
+| 録画の原本 TS の時間軸・追従・世代切替・再開（`recording-playback-timeline.mjs`） | [checks/playback.md](checks/playback.md) |
 | 録画 HLS の再起動境界（`recording-segmented-vod.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の署名付き URL への 302（`s3-302.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の streamer 中継（`s3-proxy.mjs`） | [checks/playback.md](checks/playback.md) |
@@ -148,7 +148,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 
 - **判定を足す** → 冒頭・§使い方・§判定を足すときの規律を読んでから、近い画面のファイルを開く
 - **番組表（グリッド・番組リストの空時間窓）** → [checks/programs.md](checks/programs.md)（⓪ の説明もここ）
-- **再生（録画 HLS・シークバー・チャプター）** → [checks/playback.md](checks/playback.md)
+- **再生（録画の原本 TS・録画 HLS・シークバー・チャプター）** → [checks/playback.md](checks/playback.md)
 - **ライブ視聴** → [checks/live.md](checks/live.md)
 - **色・トークン・スクリーンショット・フォントスケール** → [checks/design.md](checks/design.md)
 - **ヘッダー・ボトムタブ・セーフエリア・CLS** → [checks/layout.md](checks/layout.md)
@@ -191,7 +191,7 @@ PR では `web/`・`.node-version`・`.github/workflows/ci.yml`・`.github/actio
 ffmpeg は browser-e2e が常に用意するため宣言しない。Go を子プロセスで起動する判定は、冒頭コメントに `// e2e-go-deps: ./internal/worker ./internal/streamer` のように Go パッケージを書く。書くのは次の 2 種類である。
 
 - `go test` で起動するパッケージ（fixture を持つパッケージ）
-- fixture のテストファイルが import するパッケージのうち、起動パッケージの本体の依存に入らないもの。例: worker の fixture は streamer の公開 API を呼ぶが、worker の本体は streamer に依存しない
+- fixture のテストファイルが import するパッケージのうち、起動パッケージの本体の依存に入らないもの
 
 `scripts/citest -body-only` は、宣言したパッケージの本体（自身の `_test.go` と testdata を含む）と、テストを除いた依存だけで判定する。テストの依存だけが変わった PR では、この判定は回らない。外してよい前提は、テスト専用依存のパッケージ初期化（`init` とパッケージ変数の初期化）に、fixture の出力へ効く副作用が無いことである。
 

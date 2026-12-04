@@ -72,6 +72,8 @@ player の時刻 0 は、原本の最初の映像フレームに置く（player 
 
 再生元の選択と `playbackUrl` が空のときのフォールバックは `recording-playback-source.test.ts` で固定する。世代切替の位置保持は `recording-detail.test.tsx` と `web/e2e/recording-playback-timeline.mjs` で固定する。録画 HLS の固定長 segment と変換再起動境界は `web/e2e/recording-segmented-vod.mjs` で測る。
 
+`recording-playback-timeline.mjs` は実 Chrome で、録画の時間軸と目印のフレームへのシークを測る。伸びるファイルへの追従と、ingest commit をまたぐ同じ URL の維持（player を作り直さず、位置が戻らない）も見る。世代切れの後は、停止直前の位置から操作なしで再生が進むことを見る。WebKit は対象にしない（理由は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md)）。
+
 同じ録画で URL が替わるときの位置の持ち越しと別録画の開始位置は、`live-player.test.tsx` の「世代の切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」で固定する。
 
 player の生存期間は `use-ts-session.test.tsx` で固定する。
