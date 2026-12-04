@@ -44,6 +44,15 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs recording-next-episode
 
 </details>
 
+### 録画一覧のモバイル行とフォント差し替え
+
+6件のフィクスチャで Noto Sans JP の読み込み前後を測る。412px は字間を詰めて1→2行を再現し、2行予約が行高を保つことを見る。390 / 360 / 320px は予約高・見切れ・横 overflow を確認し、320px の3行以上は隠さない。カードとデスクトップでは予約が無効なことも見る。
+
+```sh
+pnpm build && pnpm preview --port 4173 --strictPort &
+E2E_URL=http://localhost:4173 node e2e/run.mjs recording-row-font-stability
+```
+
 ### CM 検出のロゴ位置（`cm-logo-area.mjs`）
 
 CM 検出のロゴ画面は `/cm-logos/{networkId}/{serviceId}` を局の資源として開く。旧い query 形式は画面側のリダイレクト契約であり、この判定は新しい局ルートを使う。API はブラウザ側で差し替え、1x1 PNG と `X-Coded-Width: 1440`、`X-Coded-Height: 1080`、`X-Sample-Aspect-Ratio: 4:3` を返す。画像の画素数ではなく coded size と SAR を使えていることを測る。⑩ の右上のケースだけは、拡大後も枠内の映像が見えることを実画素で判定するため、枠の位置（1311, 18, 92, 49）だけをマゼンタで塗った 1440×1080 の SVG を返す。
