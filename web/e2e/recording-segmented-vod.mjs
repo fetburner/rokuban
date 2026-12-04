@@ -494,6 +494,9 @@ async function startServer(upstream, eventShortSegments) {
   let activeCase
   let eventStartedAt
   let eventFinalSegmentPublished = false
+  // 内蔵の growing だけ、判定の側から公開を進める。forcedEventRows は公開する行数の下限、endListAllowed は ENDLIST を公開してよいかを表す。
+  let forcedEventRows = 0
+  let endListAllowed = false
 
   function rememberPlaylist(requestPath, search, text) {
     const lines = text.split(/\r?\n/)
@@ -547,12 +550,16 @@ async function startServer(upstream, eventShortSegments) {
     const finalDelay = isNegative ? 2 * EVENT_GROW_INTERVAL_MS : (EVENT_SEGMENT_COUNT - initialCount) * EVENT_GROW_INTERVAL_MS
     const ended = elapsed >= finalDelay
     if (mode === 'growing') {
-      const visibleCount = Math.min(EVENT_SEGMENT_COUNT, initialCount + Math.floor(elapsed / EVENT_GROW_INTERVAL_MS))
-      if (ended) eventFinalSegmentPublished = true
+      // 最後の短い行は ENDLIST と同じ応答でだけ載せる。それまでは EVENT_SEGMENT_COUNT - 1 行までにする。
+      const periodicCount = initialCount + Math.floor(elapsed / EVENT_GROW_INTERVAL_MS)
+      const visibleCount = endListAllowed
+        ? EVENT_SEGMENT_COUNT
+        : Math.min(EVENT_SEGMENT_COUNT - 1, Math.max(periodicCount, forcedEventRows))
+      if (endListAllowed) eventFinalSegmentPublished = true
       return buildGrowingEventPlaylist(source, {
         segmentCount: EVENT_SEGMENT_COUNT,
         visibleCount,
-        ended,
+        ended: endListAllowed,
         shortFinal: true,
       })
     }
@@ -641,6 +648,18 @@ async function startServer(upstream, eventShortSegments) {
       activeCase = entry
       eventStartedAt = undefined
       eventFinalSegmentPublished = false
+      forcedEventRows = 0
+      endListAllowed = false
+    },
+    // 伸びる EVENT で、seconds 秒までを載せるよう公開する行数の下限を上げる。下限は下げない。
+    publishThrough(seconds) {
+      if (upstream || activeCase?.eventMode !== 'growing') return
+      forcedEventRows = Math.min(EVENT_SEGMENT_COUNT - 1, Math.max(forcedEventRows, Math.ceil(seconds / SEGMENT_SECONDS)))
+    },
+    // ENDLIST と最後の短い行の公開を許す。
+    publishEndList() {
+      if (upstream || activeCase?.eventMode !== 'growing') return
+      endListAllowed = true
     },
     // 要求の通し番号。seek の前後で要求を分けるために使う。
     mark: () => requests.length,
@@ -769,6 +788,8 @@ async function chooseFarSeekTarget(adapter, server, playlistMark, growing) {
   const forwardBufferHorizon = Math.max(bufferedEnd, state.currentTime + HLS_FORWARD_BUFFER_SECONDS)
   // 実機の URL は E2E_FAR_SEEK_SECONDS も下限にする。内蔵フィクスチャは先読みの外であれば足りる。
   const notBefore = MASTER_URL ? Math.max(FAR_SEEK, forwardBufferHorizon) : forwardBufferHorizon
+  // 行き先の行と、その後ろ 2 行が載る秒まで公開する。
+  server.publishThrough(Math.ceil(notBefore / SEGMENT) * SEGMENT + 3 * SEGMENT)
   const findTargets = () => server.unrequestedSeekTargetsSince(playlistMark, notBefore)
   try {
     await waitForServer(
@@ -947,6 +968,7 @@ async function checkCase(adapter, server, { masterURL, hold, boundary: BOUNDARY 
     checkGrowthState('遠距離 seek の着地')
 
     if (requireEnded && growing) {
+      server.publishEndList()
       await waitForServer(() => server.hasEndListSince(playlistMark), EVENT_ENDLIST_TIMEOUT_MS, 'ENDLIST を含む media playlist')
       // ENDLIST の後、終端の 3 セグメント手前から終端まで再生して ended に届くことを見る。
       // 着地から 3 セグメント - 1 秒以上進むことも要る（着地がすでに終端なら ended は再生なしで立つ）。
@@ -1027,6 +1049,7 @@ async function main() {
     for (const entry of selected) {
       served.reset(entry)
       const hold = entry.holdPath ? served.hold(entry.holdPath) : undefined
+      const caseStarted = performance.now()
       let summary
       try {
         const masterURL = `${served.url}${entry.masterPath}`
@@ -1047,7 +1070,7 @@ async function main() {
       }
       const expectedFailures = entry.expect ? summary.failures.filter((failure) => entry.expect.some((tag) => failure.startsWith(`[${tag}]`))) : []
       const met = entry.expect ? expectedFailures.length > 0 : summary.failures.length === 0
-      const metrics = `boundary frames=${summary.boundaryFrames}; audio=${summary.audio}; far-seek=${summary.farSeekTarget ?? 'n/a'}s (published ${summary.publishedSeconds === undefined ? 'n/a' : `${summary.publishedSeconds.toFixed(3)}s`}; ${summary.farSeekSegments ?? 'n/a'} segments); playlist requests=${summary.playlistRequests ?? 'n/a'}${summary.ended ? `; ended=${summary.endedAt.toFixed(3)}s` : ''}${summary.skipped ? `; 省略: ${summary.skipped}` : ''}`
+      const metrics = `boundary frames=${summary.boundaryFrames}; audio=${summary.audio}; far-seek=${summary.farSeekTarget ?? 'n/a'}s (published ${summary.publishedSeconds === undefined ? 'n/a' : `${summary.publishedSeconds.toFixed(3)}s`}; ${summary.farSeekSegments ?? 'n/a'} segments); playlist requests=${summary.playlistRequests ?? 'n/a'}${summary.ended ? `; ended=${summary.endedAt.toFixed(3)}s` : ''}${summary.skipped ? `; 省略: ${summary.skipped}` : ''}; case ${((performance.now() - caseStarted) / 1000).toFixed(1)} s`
       log(`${met ? 'OK' : 'NG'}: ${entry.name}${entry.note ? ` (${entry.note})` : ''}${entry.expect ? ` (期待する失敗: ${entry.expect.join(' か ')})` : ''} via ${summary.browserPath}; ${metrics}`)
       if (summary.dump) log(`  境界のフレーム:\n    ${summary.dump.join('\n    ')}`)
       if (summary.hlsErrors?.length) log(`  hls.js のエラー: ${JSON.stringify(summary.hlsErrors)}`)
