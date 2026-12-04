@@ -41,7 +41,6 @@ jobs:
       pull-requests: read
     outputs:
       browser_e2e_matrix: ${{ steps.plan-browser-e2e.outputs.matrix }}
-      browser_e2e_scripts: ${{ steps.plan-browser-e2e.outputs.scripts }}
       browser_e2e_planned_skip: ${{ steps.plan-browser-e2e.outputs.planned_skip }}
       test_matrix: ${{ steps.plan-test.outputs.matrix }}
       test_planned_skip: ${{ steps.plan-test.outputs.planned_skip }}
@@ -95,11 +94,20 @@ jobs:
           path: timings
           key: mirakc-conformance-timings-${{ github.run_id }}
           restore-keys: mirakc-conformance-timings-
+      # browser-e2e の配分に使う各判定の実測（直前の main 実行が保存した browser-e2e-timings- のキャッシュ）。
+      # 保存と同じ path で復元する。Go の timings とは別のディレクトリなので、移し替えは要らない。
+      # 当たらなければ、run.mjs が全判定を byte 数で見積もる。
+      - uses: actions/cache/restore@v6
+        with:
+          path: browser-e2e-timings
+          key: browser-e2e-timings-${{ github.run_id }}
+          restore-keys: browser-e2e-timings-
       # PR の変更と citest から browser-e2e の matrix を作る。main の全件実行は冒頭の役割分担に従う。
       - id: plan-browser-e2e
         env:
           E2E_CI_FULL: ${{ steps.changes.outputs.web == 'true' || github.event_name == 'push' }}
           E2E_CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          E2E_CI_TIMINGS_DIR: browser-e2e-timings
         run: node web/e2e/run.mjs --ci-plan
       # 振り分けは直前の main 実行の実測（go-test-timings- のキャッシュ）を見て scripts/shardcount が
       # 決める。手で名前を並べると、パッケージが増えるたびに直すことになるため。
@@ -243,7 +251,8 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.browser_e2e_matrix) }}
     env:
       E2E_URL: http://localhost:40773
-      E2E_SCRIPTS: ${{ needs.plan.outputs.browser_e2e_scripts }}
+      # 判定の一覧は計画が shard ごとに決める。run.mjs は渡された一覧だけを回し、割り直さない。
+      E2E_SCRIPTS: ${{ matrix.scripts }}
       E2E_SHARD: ${{ matrix.shard }}/${{ matrix.count }}
     steps:
       - uses: actions/checkout@v7
@@ -273,7 +282,7 @@ jobs:
       # テスト本体は worker が 5〜6、streamer が 11〜14（ffmpeg を含む）で、キャッシュの有無で変わらない。
       # フィクスチャは `go test -count=1` で毎回生成する。
       # キーの作り・保存・古い世代の片付けは test-shard と同じ（そちらのコメントを参照）。lane は e2e、slot は shard 番号。
-      # 部分実行では対象の判定だけを詰め直すので、shard 番号が main と合わないことがある。restore-keys の
+      # Go 依存の判定がどの shard に入るかは、部分実行の対象と実測の配分で run ごとに変わる。restore-keys の
       # 2 行目は shard を外し、別 shard の中身でも std と依存のビルド結果が当たるようにする。
       - id: go-e2e-module-cache
         if: matrix.needs_go == true
@@ -299,8 +308,17 @@ jobs:
         working-directory: web
       - name: Run browser E2E
         if: ${{ !cancelled() }}
-        run: node e2e/run.mjs --scripts "$E2E_SCRIPTS" --shard "$E2E_SHARD" --preview
+        env:
+          E2E_TIMINGS_OUT: ${{ runner.temp }}/browser-e2e-timing-${{ matrix.shard }}.json
+        run: node e2e/run.mjs --scripts "$E2E_SCRIPTS" --shard "$E2E_SHARD" --preview --timings-out "$E2E_TIMINGS_OUT"
         working-directory: web
+      # 同じ run の browser-e2e-timings に渡すだけ。保存は main の実行だけで、残すのは cache 側。
+      - uses: actions/upload-artifact@v7
+        with:
+          name: browser-e2e-timing-${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser-e2e-timing-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
       # 保存の条件と continue-on-error の理由は test-shard の保存と同じ（そちらのコメントを参照）。
       - name: Save go e2e module cache
         if: github.event_name == 'push' && matrix.needs_go == true && steps.go-e2e-module-cache.outputs.cache-hit != 'true'
@@ -316,6 +334,23 @@ jobs:
         with:
           path: ${{ steps.go-e2e-dirs.outputs.gocache }}
           key: rokuban-go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-e2e-dirs.outputs.goos }}-${{ steps.go-e2e-dirs.outputs.goarch }}-${{ steps.go-e2e-dirs.outputs.goversion }}-${{ matrix.shard }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
+
+  # main の実行だけが browser-e2e の実測を更新する。PR は保存せず、main のキャッシュを読むだけ（test-timings と同じ形）。
+  # shard が 1 本でも失敗した run は保存しない。
+  browser-e2e-timings:
+    needs: browser-e2e-shard
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-slim
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: browser-e2e-timing-*
+          merge-multiple: true
+          path: browser-e2e-timings
+      - uses: actions/cache/save@v6
+        with:
+          path: browser-e2e-timings
+          key: browser-e2e-timings-${{ github.run_id }}
 
   # 必須チェック名 `browser-e2e` を保つ集約ジョブ。判定は alls-green（冒頭の役割分担に従う）。
   browser-e2e:
