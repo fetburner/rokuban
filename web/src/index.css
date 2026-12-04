@@ -11,7 +11,6 @@
  * 「配布物に残す」方式。docs/frontend/branding.md「ファビコンはスクリプトで
  * 生成する」）。
  */
-@import "@fontsource-variable/noto-sans-jp";
 
 /*
  * 全画面の要素は再生グループ（枠の下の兄弟も含む）。枠は 16:9 で幅いっぱいに取るので、兄弟が
@@ -59,7 +58,7 @@
      * PR 本文に残す）。ヒラギノ/游ゴシック/メイリオは Noto Sans JP のダウンロード
      * 前後（font-display: swap）とダウンロード失敗時のフォールバック
      */
-    --font-sans: 'Geist Variable', 'Noto Sans JP Variable', 'Hiragino Kaku Gothic ProN',
+    --font-sans: 'Geist Variable', 'Hiragino Kaku Gothic ProN',
       'Hiragino Sans', 'Yu Gothic Medium', 'Yu Gothic', 'Meiryo', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
