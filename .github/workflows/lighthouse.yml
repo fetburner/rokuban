@@ -1,0 +1,144 @@
+name: Lighthouse benchmark (opt-in)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lighthouse-benchmark
+  cancel-in-progress: false
+
+jobs:
+  lighthouse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CHROME_VERSION: '158.0.8127.107'
+      CHROME_SHA256: 6cd5523dce2a8fe69e1578f36602afcee2ddda3d89ca8030abe25d60929353f7
+      CHROME_BINARY: /opt/rokuban-lighthouse-chrome/chrome
+      PG_BIN_DIR: /usr/lib/postgresql/17/bin
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Provision native PostgreSQL and headed Chrome
+        shell: bash
+        run: |
+          runner_log="$RUNNER_TEMP/lighthouse-runner.txt"
+          {
+            printf 'GitHub runner image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            uname -a
+          } | tee "$runner_log"
+
+          key="$RUNNER_TEMP/pgdg.asc"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc --output "$key"
+          fingerprint=$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" && !found {print $10; found=1}')
+          test "$fingerprint" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8
+          sudo install -m 0644 "$key" /usr/share/keyrings/rokuban-pgdg.asc
+          sudo tee /etc/apt/sources.list.d/rokuban-pgdg.sources >/dev/null <<'PGDG'
+          Types: deb
+          URIs: https://apt.postgresql.org/pub/repos/apt
+          Suites: noble-pgdg
+          Architectures: amd64
+          Components: main
+          Signed-By: /usr/share/keyrings/rokuban-pgdg.asc
+          PGDG
+          sudo apt-get update -o Acquire::Retries=3
+          # No system cluster is used: the harness creates and stops its own.
+          sudo apt-get install -y --no-install-recommends postgresql-17 ffmpeg xvfb xauth
+          sudo systemctl stop postgresql.service
+          "$PG_BIN_DIR/postgres" --version | tee -a "$runner_log"
+          test -f /usr/share/postgresql/17/extension/btree_gist.control
+          test -f /usr/share/postgresql/17/extension/pg_trgm.control
+
+          archive="$RUNNER_TEMP/chrome-linux64.zip"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/linux64/chrome-linux64.zip" \
+            --output "$archive"
+          printf '%s  %s\n' "$CHROME_SHA256" "$archive" | sha256sum --check -
+          unzip -q "$archive" -d "$RUNNER_TEMP/chrome-for-testing"
+          sudo install -d -m 0755 /opt/rokuban-lighthouse-chrome
+          sudo cp -R --no-preserve=ownership "$RUNNER_TEMP/chrome-for-testing/chrome-linux64/." /opt/rokuban-lighthouse-chrome/
+          "$CHROME_BINARY" --version | tee -a "$runner_log"
+
+          # Ubuntu may restrict user namespaces for unpacked Chrome. Permit only
+          # this verified, root-owned binary so Chromium can keep its sandbox.
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] &&
+             [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]; then
+            sudo tee /etc/apparmor.d/rokuban-lighthouse-chrome >/dev/null <<'APPARMOR'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile rokuban-lighthouse-chrome /opt/rokuban-lighthouse-chrome/chrome flags=(unconfined) {
+            userns,
+          }
+          APPARMOR
+            sudo apparmor_parser -r /etc/apparmor.d/rokuban-lighthouse-chrome
+          fi
+
+      - name: Install locked Lighthouse dependencies
+        run: npm --prefix web/e2e/performance ci
+
+      - name: Measure seven conditions on full Chrome
+        shell: bash
+        run: |
+          reports="$RUNNER_TEMP/lighthouse-reports"
+          set +e
+          xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure -- \
+            --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" \
+            2>&1 | tee "$RUNNER_TEMP/lighthouse-console.log"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          status=${statuses[0]}
+          log_status=${statuses[1]}
+
+          summary="$reports/summary.json"
+          verdict=invalid
+          table=
+          if [[ -f "$summary" ]] &&
+             parsed_verdict=$(jq -er '.verdict | strings' "$summary") &&
+             parsed_table=$(jq -er '.conditions[] | "| \(.device) | \(.surface) | \([.samples[] | select(.sample)] | length) / \(.samples | length) | \(.stats.score.min // "–") | \(.stats.score.median // "–") |"' "$summary"); then
+            verdict=$parsed_verdict
+            table=$parsed_table
+          fi
+
+          case "$status:$log_status:$verdict" in
+            0:0:pass) outcome=pass; exit_status=0 ;;
+            1:0:below-target) outcome=below-target; exit_status=1 ;;
+            *) outcome=invalid; exit_status=2 ;;
+          esac
+          {
+            printf '## Lighthouse: %s\n\n' "$outcome"
+            printf 'Runner exit: %d; log exit: %d. See the artifact for evidence.\n\n' "$status" "$log_status"
+            if [[ -n "$table" ]]; then
+              printf '| Device | Surface | Valid / attempted | Minimum | Median |\n| --- | --- | --- | --- | --- |\n'
+              printf '%s\n' "$table"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$exit_status"
+
+      - name: Upload Lighthouse evidence even when below target
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lighthouse-reports/
+            ${{ runner.temp }}/lighthouse-runner.txt
+            ${{ runner.temp }}/lighthouse-console.log
+          if-no-files-found: warn
+          retention-days: 30
