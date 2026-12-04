@@ -12,6 +12,8 @@ import (
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
+// TestRecordingsHLSPlayback は hlsPlayback の既存条件を保ちつつ、同じ入力を指す playbackUrl を API が返すことを固定する。
+// 壊し方: recordingMediaURLs の playbackUrl 導出を RecordingHLSEnabled で囲うと、enabled=false の playable 行が落ちる。
 func TestRecordingsHLSPlayback(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
@@ -24,6 +26,7 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 				name, asset, status, removal string
 				generation                   *int64
 				progress                     bool
+				recordSync                   string
 				wantGen                      int64
 				playable                     bool
 			}{
@@ -43,6 +46,9 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 				{name: "trash temp", progress: true, removal: "deleted_at"},
 				{name: "purged", asset: "active", progress: true, removal: "purged_at"},
 				{name: "superseded", asset: "active", progress: true, removal: "superseded_at"},
+				// 進捗行は worker の後始末が失敗すると残る。取り消し・失敗の録画は入力として指さない。
+				{name: "canceled record with leftover temp", progress: true, recordSync: "canceled"},
+				{name: "failed record with leftover temp", progress: true, recordSync: "failed"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -58,6 +64,9 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 						if _, err := pool.Exec(context.Background(), `UPDATE media_assets SET ingest_generation=$2 WHERE id=$1`, asset, tc.generation); err != nil {
 							t.Fatal(err)
 						}
+					}
+					if tc.recordSync != "" {
+						seedRecordSync(t, pool, id, fmt.Sprintf("rec-%d-%s", id, tc.recordSync), tc.recordSync, nil)
 					}
 					if tc.progress {
 						seedIngestProgress(t, pool, id, 123, nil, time.Now())
@@ -81,6 +90,11 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 							want = append(want, RecordingHLSPlayback{Profile: profile, MasterUrl: fmt.Sprintf("/api/media/stores/%s/recordings/%d/hls/v%d/%s/master.m3u8", dbtest.StoreName, id, tc.wantGen, profile)})
 						}
 					}
+					var wantPlaybackURL *string
+					if tc.playable {
+						value := fmt.Sprintf("/api/media/stores/%s/recordings/%d/ts/v%d", dbtest.StoreName, id, tc.wantGen)
+						wantPlaybackURL = &value
+					}
 					hidden := tc.removal == "purged_at"
 					var detail Recording
 					detailURL := fmt.Sprintf("%s/api/recordings/%d", srv.URL, id)
@@ -92,6 +106,9 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 						detail = GetJSON[Recording](t, detailURL)
 						if !reflect.DeepEqual(detail.HlsPlayback, want) {
 							t.Errorf("detail hlsPlayback=%#v, want %#v", detail.HlsPlayback, want)
+						}
+						if !reflect.DeepEqual(detail.Media.PlaybackUrl, wantPlaybackURL) {
+							t.Errorf("detail media.playbackUrl=%#v, want %#v", detail.Media.PlaybackUrl, wantPlaybackURL)
 						}
 					}
 					var list []Recording
@@ -106,6 +123,9 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 							found = true
 							if !reflect.DeepEqual(rec.HlsPlayback, want) {
 								t.Errorf("list hlsPlayback=%#v, want %#v", rec.HlsPlayback, want)
+							}
+							if !reflect.DeepEqual(rec.Media.PlaybackUrl, wantPlaybackURL) {
+								t.Errorf("list media.playbackUrl=%#v, want %#v", rec.Media.PlaybackUrl, wantPlaybackURL)
 							}
 						}
 					}

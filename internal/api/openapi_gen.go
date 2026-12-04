@@ -2023,8 +2023,9 @@ type Recording struct {
 	KeepOriginal RecordingKeepOriginal `json:"keepOriginal"`
 
 	// Media 録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。
-	// 置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。
-	// 原本・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、
+	// `originalUrl` と `frameUrl` の置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。
+	// `playbackUrl` は録画 HLS と同じ DB 行から原本または ingest temp の置き場と世代を選ぶ。
+	// 原本・原本の TS・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、
 	// 派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL
 	// （`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。
 	Media     RecordingMedia `json:"media"`
@@ -2157,8 +2158,9 @@ type RecordingHLSPlayback struct {
 }
 
 // RecordingMedia 録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。
-// 置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。
-// 原本・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、
+// `originalUrl` と `frameUrl` の置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。
+// `playbackUrl` は録画 HLS と同じ DB 行から原本または ingest temp の置き場と世代を選ぶ。
+// 原本・原本の TS・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、
 // 派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL
 // （`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。
 type RecordingMedia struct {
@@ -2169,7 +2171,11 @@ type RecordingMedia struct {
 	FrameUrl *string `json:"frameUrl,omitempty"`
 
 	// OriginalUrl 原本のファイル URL。active な原本のコピーが無ければ省略する。
-	OriginalUrl  *string `json:"originalUrl,omitempty"`
+	OriginalUrl *string `json:"originalUrl,omitempty"`
+
+	// PlaybackUrl 原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。
+	// 原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。録画 HLS の設定とは独立して載る。
+	PlaybackUrl  *string `json:"playbackUrl,omitempty"`
 	SeekTilesUrl string  `json:"seekTilesUrl"`
 
 	// ThumbnailSmallUrl 一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。

@@ -50,7 +50,9 @@ HEAD /api/media/recordings/{id}/seek-tiles        →  ヘッダーのみ
 
 録画配信は一覧・詳細 API と `/api/recordings/{id}` の部分木を共有する。`{id}` は要求時まで列挙できないので、その後ろで api と streamer が分かれる。そのため標準 Ingress の `Exact` / `Prefix` だけでは、単一ホスト名から一意に振り分けられない。分割可能な外向きの形として、固定接頭辞に移設した。派生物は `/api/media/recordings/{id}/...`、原本は置き場ごとの `/api/media/stores/{store}/recordings/{id}/...` である。メソッド（`GET` / `HEAD`）とクエリは変えない。
 
-録画 API は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）を使って URL を返す。コピーが無ければ原本とコマの URL を省く。置き場の移動（転送と削除）で原本の置き場が変わると URL も変わるので、クライアントは URL を保存しない。
+原本の放送 TS も置き場ごとの Prefix の下に置き、録画 API が返す `media.playbackUrl` を使う。
+
+`originalUrl` と `frameUrl` は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）を使う。コピーが無ければ省く。置き場の移動（転送と削除）で原本の置き場が変わると URL も変わるので、クライアントは URL を保存しない。
 
 active な encoded のブラウザ VOD は MP4 progressive + Range を使う。家庭 LAN のオンデマンド再生では、単一ファイルの Range が十分である。原本だけが残る完了録画は一時 HLS でブラウザ再生する（[playback.md](playback.md)「録画原本のブラウザ再生」）。ライブ視聴の HLS は別経路（[live-hls.md](live-hls.md)「ライブ視聴の HLS」）のままである。
 
@@ -96,6 +98,42 @@ URL には site ではなく置き場の名前を入れる。規則しだいで 
 - 公開設定と置き場名: `config.example.yml`
 - 一覧・詳細の世代選択と非公開条件: `TestRecordingsHLSPlayback`
 - profile 名の検証と空の `live.profiles` の拒否: `TestLoadRecordingHLS`
+
+</details>
+
+##### 原本の TS の URL
+
+原本の放送 TS は、録画中から完了後まで同じ世代付き URL から Range で読める。
+
+録画 API の `media.playbackUrl` は、原本の放送 TS をそのまま返す URL である。録画中は ingest temp、commit 後は原本を同じ URL で読む。どの置き場と世代を選ぶかは [playback.md](playback.md#入力と世代) の規則に従う。API は DB の行だけから URL を組み、ファイルの存在は検査しない。`recording_hls.enabled` の設定にも左右されない。
+
+```text
+GET  /api/media/stores/{store}/recordings/{id}/ts/v{gen}
+HEAD /api/media/stores/{store}/recordings/{id}/ts/v{gen}
+```
+
+GET と HEAD は Range に対応し、`video/MP2T` を返す。temp は開いた時点のサイズまでを返し、その時点の末尾から先の Range は 416 になる。まだ temp が空でも有効な byte Range には 416 を返す。開いた後に書き足された分は、次の要求で前の末尾からの Range を指定すると返る。
+
+commit をまたぐ要求も 404 にしない。ingest は temp を原本の canonical パスへ hard link してから原本の行を commit し、その後で temp を unlink する。このため、temp を開いた後に commit が起きても、開いた fd は原本と同じファイルを指す。引き直しで同じ世代の原本が返り、その canonical パスが開いた fd と同じファイルなら、temp として返す。開く前に unlink で temp が消えていれば、入力を 1 回だけ引き直して開き直す。追従するクライアントが末尾を繰り返し要求すると、commit の瞬間に要求が重なりうる。
+
+| 条件 | 応答 |
+|---|---|
+| 置き場を知らない、パスの形が違う、id や世代の先頭に 0 がある | 404 |
+| ごみ箱・削除済み・置き換え済み、入力なし、取り消し・失敗、ファイルなし、temp の置き場が URL と違う | 404 |
+| URL の世代が現在の世代と違う | 410 |
+| DB に問い合わせられない | 503 と `Retry-After: 1` |
+
+原本のキャッシュ制御は `/file` と同じ `private, max-age=0, must-revalidate`、temp は `no-store` である。X-Accel-Redirect には委ねない。開いた fd と DB を再確認した後に同じ fd から返すためであり、パスを nginx に渡すと nginx が別の fd を開く。本体を返す応答には `X-Accel-Buffering: no` を付け、nginx に先読みさせない（SSE と同じ理由で、nginx の設定に依存させないため）。
+
+<details><summary>根拠</summary>
+
+- 入力と世代の選択: [playback.md](playback.md#入力と世代)、`TestRecordingsHLSPlayback`
+- GET / Range / HEAD: `TestRecordingTSOriginal`、`TestRecordingTSTemp`（開いた後の追記分の Range を含む）
+- 空 temp の 416 と開いたサイズ: `TestRecordingTSEmptyTempRangeReturns416`、`TestRecordingTSTempSizeIsFrozenBeforeTargetRecheck`
+- commit をまたぐ要求: `TestRecordingTSTempPromotedToOriginal`、`TestRecordingTSRetriesTempRemovedAfterCommit`
+- 原本のサイズ照合: `TestRecordingTSOriginalSizeMismatchIsLoggedAndServed`
+- 状態応答と DB 引き直し: `TestRecordingTSRejects`、`TestRecordingTSRevalidatesOpenedTarget`、`TestRecordingTSDatabaseErrorsAreRetryable`
+- streamer のロール・置き場ごとの登録: `TestServerStreamerMountsRecordingTS`、`TestServerStreamerMountsRecordingHLS`
 
 </details>
 
