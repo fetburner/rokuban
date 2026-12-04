@@ -152,6 +152,8 @@ export interface LoadCommand {
      * is still being written. See `Mpeg2TsPlayerOptions.follow`.
      */
     follow: boolean;
+    /** See `Mpeg2TsPlayerOptions.zeroAtFirstVideo`. */
+    zeroAtFirstVideo: boolean;
     /**
      * How many workers convert pictures alongside the one that owns the session.
      *
