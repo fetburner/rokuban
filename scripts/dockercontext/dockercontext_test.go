@@ -1,10 +1,10 @@
 // ci-extra-deps: ./cmd/rokuban
 // ci-extra-files: Dockerfile .dockerignore cmd internal
 
-// Package dockercontext はテストだけを持つ。Dockerfile の backend ステージが取り込むファイルの集合と、
-// 本番バイナリ（cmd/rokuban）のビルド入力が一致することを `go test ./...` で検査する。
+// Package dockercontext はテストだけを持つ。Dockerfile の backend ステージ（FROM でたどる元のステージを含む）が
+// 取り込むファイルの集合と、本番バイナリ（cmd/rokuban）のビルド入力が一致することを `go test ./...` で検査する。
 //
-// 取り込む集合は、backend ステージがビルドコンテキストからコピーするパスと `.dockerignore` から求める。
+// 取り込む集合は、backend ステージと FROM でたどる元のステージがビルドコンテキストからコピーするパスと、`.dockerignore` から求める。
 // ビルド入力は、Dockerfile が組む linux/amd64 と linux/arm64 について、CGO_ENABLED=0 の `go list -deps` で数える。
 // 見るのは `git ls-files` の追跡ファイルだけである。CI のビルドコンテキストは checkout した作業ツリーなので、
 // 追跡していないファイルは入らない。DB は使わない。
@@ -74,7 +74,7 @@ func TestBackendContextMatchesBuildInputs(t *testing.T) {
 	extra := sortedDiff(copied, inputs)
 	if len(missing) > 0 {
 		t.Errorf("本番バイナリのビルド入力が backend ステージに入らない（%d 件）。"+
-			"backend ステージの COPY に足すか、.dockerignore から外す。"+
+			"backend ステージか元のステージの COPY に足すか、.dockerignore から外す。"+
 			"外したままでも、go:embed のパターンが残りのファイルに一致すればコンパイルは通り、ファイルの欠けたイメージができる。\n%s",
 			len(missing), strings.Join(missing, "\n"))
 	}
@@ -86,49 +86,49 @@ func TestBackendContextMatchesBuildInputs(t *testing.T) {
 	}
 }
 
-// backendStage は Dockerfile の全文 src から backend ステージの COPY を読み、
+// backendStage は Dockerfile の全文 src から、backend ステージと FROM でたどる元のステージの COPY を読み、
 // ビルドコンテキストから取り込むパスと、他のステージからのコピー先を返す。
-// 読めない形（JSON 形式、グロブ、--from 以外のフラグ）と ADD、bind マウントがあれば失敗する。
+// 読めない形（JSON 形式、グロブ、--from 以外のフラグ）と ADD、ビルドコンテキストの bind マウント（from= の無いもの）があれば失敗する。
 // 取り込む範囲を読み落としたまま通さないためである。
 func backendStage(t *testing.T, src string) (sources, fromDests []string) {
 	t.Helper()
 	unreadable := func(line string) {
 		t.Helper()
-		t.Fatalf("backend ステージの %q を読めない。"+
+		t.Fatalf("backend ステージ（元のステージを含む）の %q を読めない。"+
 			"この形を使うなら、取り込む範囲を読めるようにこのテストも直す。", line)
 	}
 	clean := func(p string) string {
 		return path.Clean(strings.TrimPrefix(p, "./"))
 	}
 
-	found := false
-	inBackend := false
-	for _, line := range logicalLines(src) {
+	for _, line := range chainLines(t, src) {
 		fields := strings.Fields(line)
 		switch strings.ToUpper(fields[0]) {
-		case "FROM":
-			inBackend = false
-			for i := 0; i+1 < len(fields); i++ {
-				if strings.EqualFold(fields[i], "AS") {
-					inBackend = fields[i+1] == "backend"
+		case "ADD":
+			unreadable(line)
+		case "RUN":
+			for _, f := range fields[1:] {
+				if !strings.HasPrefix(f, "--") {
 					break
 				}
-			}
-			if inBackend {
-				found = true
-			}
-		case "ADD":
-			if inBackend {
-				unreadable(line)
-			}
-		case "RUN":
-			if inBackend && strings.Contains(line, "type=bind") {
-				unreadable(line)
+				if !strings.HasPrefix(f, "--mount=") {
+					continue
+				}
+				bind, hasFrom := false, false
+				for _, kv := range strings.Split(strings.TrimPrefix(f, "--mount="), ",") {
+					k, v, _ := strings.Cut(kv, "=")
+					if k == "type" && v == "bind" {
+						bind = true
+					}
+					if k == "from" {
+						hasFrom = true
+					}
+				}
+				if bind && !hasFrom {
+					unreadable(line)
+				}
 			}
 		case "COPY":
-			if !inBackend {
-				continue
-			}
 			args := fields[1:]
 			fromStage := false
 			for len(args) > 0 && strings.HasPrefix(args[0], "--") {
@@ -158,10 +158,70 @@ func backendStage(t *testing.T, src string) (sources, fromDests []string) {
 			}
 		}
 	}
-	if !found {
+	return sources, fromDests
+}
+
+// dockerStage は Dockerfile のステージ 1 つについて、元（FROM の後の語）と行を持つ。
+type dockerStage struct {
+	base  string
+	lines []string
+}
+
+// dockerStages は Dockerfile の全文 src を FROM ごとのステージに分け、AS の名前で引ける形で返す。
+// 名前の無いステージは FROM で参照できないので返さない。
+func dockerStages(src string) map[string]*dockerStage {
+	stages := map[string]*dockerStage{}
+	var cur *dockerStage
+	for _, line := range logicalLines(src) {
+		fields := strings.Fields(line)
+		if strings.ToUpper(fields[0]) == "FROM" {
+			args := fields[1:]
+			for len(args) > 0 && strings.HasPrefix(args[0], "--") {
+				args = args[1:]
+			}
+			cur = &dockerStage{}
+			if len(args) > 0 {
+				cur.base = args[0]
+			}
+			for i := 0; i+1 < len(fields); i++ {
+				if strings.EqualFold(fields[i], "AS") {
+					stages[fields[i+1]] = cur
+					break
+				}
+			}
+			continue
+		}
+		if cur != nil {
+			cur.lines = append(cur.lines, line)
+		}
+	}
+	return stages
+}
+
+// chainLines は backend ステージから FROM の元をたどり、通ったステージの行を集める。
+// 元が Dockerfile 内のステージでなくなったところで止まる。FROM の元が循環して同じステージを 2 回通ったら失敗する。
+func chainLines(t *testing.T, src string) []string {
+	t.Helper()
+	stages := dockerStages(src)
+	name := "backend"
+	st, ok := stages[name]
+	if !ok {
 		t.Fatalf("Dockerfile に backend ステージが無い。")
 	}
-	return sources, fromDests
+	var out []string
+	visited := map[string]bool{}
+	for {
+		if visited[name] {
+			t.Fatalf("ステージ %s を 2 回たどった。FROM の元が循環している。", name)
+		}
+		visited[name] = true
+		out = append(out, st.lines...)
+		next, ok := stages[st.base]
+		if !ok {
+			return out
+		}
+		name, st = st.base, next
+	}
 }
 
 func logicalLines(src string) []string {

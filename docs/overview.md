@@ -309,14 +309,41 @@ notice は `npm run third-party-notices` で生成する。生成器は追加の
 
 Go のビルド層には本番バイナリのビルド入力だけを取り込む。docs やテストだけの変更で Go のビルドをやり直さないためである。
 
-Dockerfile の backend ステージは、リポジトリ全体ではなく本番コードのディレクトリと Web の埋め込みを宣言するファイルだけをコピーする。その中にあるテスト・テスト専用パッケージ・コード生成の入力は `.dockerignore` で外す。go:embed のパターンは一部のファイルが欠けてもコンパイルが通るので、外し過ぎると SQL マイグレーションの欠けたイメージができる。そこで、取り込むファイルの集合が本番バイナリのビルド入力と一致することを、テストで検査する。
+Dockerfile の backend-src ステージは、リポジトリ全体ではなく本番コードのディレクトリと Web の埋め込みを宣言するファイルだけをコピーする。その中にあるテスト・テスト専用パッケージ・コード生成の入力は `.dockerignore` で外す。go:embed のパターンは一部のファイルが欠けてもコンパイルが通るので、外し過ぎると SQL マイグレーションの欠けたイメージができる。そこで、取り込むファイルの集合が本番バイナリのビルド入力と一致することを、テストで検査する。
 
 <details><summary>根拠</summary>
 
-- コピーの範囲: `Dockerfile` の backend ステージ
+- コピーの範囲: `Dockerfile` の backend-src ステージ（backend ステージと依存の一覧を作るステージがこれを継ぐ）
 - 外す対象: `.dockerignore`
 - 一致の検査: `scripts/dockercontext` の `TestBackendContextMatchesBuildInputs`
 - ビルド入力の数え方: linux/amd64 と linux/arm64 の `go list -deps ./cmd/rokuban`
+
+</details>
+
+### Go の依存のコンパイル結果
+
+Go の依存（標準ライブラリと外部モジュール）のコンパイル結果は、Dockerfile の通常の layer に置き、gha の layer キャッシュから runner をまたいで再利用する。依存が変わらないソースの変更では、依存をコンパイルし直さない。
+
+cache mount に置くと `--cache-to` に書き出されないので、新しい runner では空から始まり、ソースを 1 行変えただけでも依存まで全部コンパイルし直す。
+
+依存の layer はベースイメージ（Go の版）・go.mod・go.sum・依存パッケージの一覧・arch だけを入力にする。一覧はビルド入力から arch ごとに作るので、依存パッケージの集合が変わらない変更なら同じ layer を再利用する。本体のパッケージは毎回コンパイルし、依存の layer には入れない。そのため、ソースや埋め込みファイルを変えたときに古いコンパイル結果は使われない。依存の layer を使うときの CGO_ENABLED と GOARCH は、作るときと同じ値にする。ずれても Go のキャッシュは別の入力として扱うので、コンパイルし直すだけで済む。
+
+cache mount の中身を actions/cache で出し入れする案（buildkit-cache-dance）は採らない。本体のパッケージまで再利用できるが、注入・取り出し・保存に、短縮した時間とほぼ同じだけかかる。
+
+依存の layer の入力が変わった最初のビルドは、依存の layer を作って書き出す分だけ遅くなる。
+
+未解決: CI の docker ジョブ（amd64 だけ）と publish（amd64 と arm64）は同じ scope に書き、後から書いたほうだけが残る。CI が後に書くと、次の publish は arm64 の依存の layer を作り直す。
+
+<details><summary>根拠</summary>
+
+- 段の構成: `Dockerfile` の backend-deplist・backend-deps・backend ステージ
+- cache mount が `--cache-to` に含まれないこと: Dockerfile reference の `RUN --mount=type=cache` の注記
+- bind への書き込みが捨てられること: Dockerfile reference の `RUN --mount=type=bind` の `rw`
+- Go のキャッシュが入力の違いを見分けること: `go help cache`
+- 同じ scope に書くと前のキャッシュが上書きされること: Docker docs の GitHub Actions cache の Scope 節
+- 実測（2026-12、ubuntu-latest、Go のソースを 1 か所変えた 2 回）: CI の docker ジョブ 202〜216 秒 → 173〜175 秒、publish 201〜227 秒 → 119〜152 秒。version だけを変えた publish は 184 秒 → 103 秒。依存の layer を初めて作る run は CI 200 秒 → 248 秒、publish 213 秒 → 264 秒
+- buildkit-cache-dance の注入・取り出し・保存（同じ計測）: CI で 59〜60 秒、publish で 91〜96 秒。Go のビルドの短縮は CI で 48 秒、publish で 95〜98 秒
+- 依存の layer の入力が変わった頻度: main の直近 80 コミットのうち 5 回
 
 </details>
 

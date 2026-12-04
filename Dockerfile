@@ -13,20 +13,42 @@ COPY openapi.yaml /build/
 RUN pnpm build
 
 # Stage 2: Go バイナリビルド
-FROM --platform=$BUILDPLATFORM golang:1.27.1 AS backend
+# 依存のコンパイル結果は通常の layer に置き、runner をまたいで再利用する（docs/overview.md §Go の依存のコンパイル結果）。
+FROM --platform=$BUILDPLATFORM golang:1.27.1 AS gobase
 WORKDIR /build
-COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod \
-    go mod download
+
 # 取り込むのは本番バイナリのビルド入力だけ（docs/overview.md §Go のビルド層の入力）。
+FROM gobase AS backend-src
+COPY go.mod go.sum ./
 COPY cmd/rokuban/ cmd/rokuban/
 COPY internal/ internal/
 COPY web/embed.go web/
+
+# Stage 2a: 本体が読む依存パッケージの一覧を arch ごとに作る。web/dist は .dockerignore で除いてあり、
+# そのままでは go:embed のパターンに一致するファイルが無く go list が失敗するので、ここで web/dist/.gitkeep を作る。
+FROM backend-src AS backend-deplist
+ARG TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod \
+    mkdir -p web/dist && touch web/dist/.gitkeep && \
+    CGO_ENABLED=0 GOARCH=${TARGETARCH} go list -deps \
+      -f '{{if not (and .Module .Module.Main)}}{{.ImportPath}}{{end}}' ./cmd/rokuban > /deps.txt
+
+# Stage 2b: 依存のコンパイル結果。ソースは継がず、go.mod・go.sum・一覧だけを入力にする。
+# CGO_ENABLED と GOARCH は Stage 2c と同じ値にする。
+FROM gobase AS backend-deps
+COPY go.mod go.sum ./
+COPY --from=backend-deplist /deps.txt /deps.txt
+ARG TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod \
+    CGO_ENABLED=0 GOARCH=${TARGETARCH} xargs go build < /deps.txt
+
+# Stage 2c: 2b の GOCACHE を書き込み可能な bind でマウントする（書き込みは捨てられる）。
+FROM backend-src AS backend
 COPY --from=frontend /build/web/dist/ web/dist/
 ARG VERSION=dev
 ARG TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=bind,from=backend-deps,source=/root/.cache/go-build,target=/root/.cache/go-build,rw \
     CGO_ENABLED=0 GOARCH=${TARGETARCH} go build -ldflags "-s -w -X github.com/fetburner/rokuban/internal/api.version=${VERSION}" -o /rokuban ./cmd/rokuban
 
 # Stage 3: Debian trixie slim — curl (healthcheck) と ca-certificates を含む
