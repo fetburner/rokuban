@@ -30,7 +30,7 @@ import { ListRecordingsQueryParams } from '@/api/zod/list-recordings'
 import { genreCodeLabel } from '@/lib/program-search'
 import { periodLabel } from '@/lib/recording-period'
 import { ruleDisambiguator } from '@/lib/rule-label'
-import { ascending, asInteger, parseEnum, validArray, validValue } from '@/lib/url-search'
+import { ascending, asInteger, optionalArrayItem, parseEnum, validArray, validValue } from '@/lib/url-search'
 
 /**
  * q は openapi.yaml から生成した `GET /api/recordings` のクエリスキーマ。
@@ -180,11 +180,11 @@ function parseIsoDate(raw: unknown): string | undefined {
  */
 export function parseRecordingsSearch(search: Record<string, unknown>): RecordingsPageSearch {
   const ruleId = parseRuleId(search.ruleId)
-  const source = validValue<ListRecordingsSource>(q.source.unwrap(), search.source)
+  const source = validValue<ListRecordingsSource>(q.source, search.source)
   return {
     tab: search.tab === 'trash' ? 'trash' : undefined,
     q: typeof search.q === 'string' && search.q.trim() !== '' ? search.q : undefined,
-    genre: validArray<number>(q.genre.unwrap().element, search.genre, {
+    genre: validArray<number>(optionalArrayItem(q.genre), search.genre, {
       coerce: asInteger,
       sort: ascending,
     }),
@@ -197,16 +197,16 @@ export function parseRecordingsSearch(search: Record<string, unknown>): Recordin
     // ブラウザによって違う並びになり、queryKey が食い違う（正準化の目的を
     // 自分で壊す）。チップ側（`components/recording-filters.tsx`）の
     // `Array.prototype.sort()` と同じコード単位順に揃える。
-    site: validArray<string>(q.site.unwrap().element, search.site, {
+    site: validArray<string>(optionalArrayItem(q.site), search.site, {
       coerce: String,
       sort: (a, b) => (a < b ? -1 : a > b ? 1 : 0),
     }),
-    service: validArray<number>(q.service.unwrap().element, search.service, {
+    service: validArray<number>(optionalArrayItem(q.service), search.service, {
       coerce: asInteger,
       sort: ascending,
     }),
-    status: validValue<ListRecordingsStatus>(q.status.unwrap(), search.status),
-    encodeState: validValue<ListRecordingsEncodeStateValue>(q.encodeState.unwrap(), search.encodeState),
+    status: validValue<ListRecordingsStatus>(q.status, search.status),
+    encodeState: validValue<ListRecordingsEncodeStateValue>(q.encodeState, search.encodeState),
     source: ruleId !== undefined && isSourceMootWithRule(source) ? undefined : source,
     ruleId,
     from: parseIsoDate(search.from),

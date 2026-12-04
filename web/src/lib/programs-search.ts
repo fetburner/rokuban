@@ -13,7 +13,7 @@ import { ServiceChannelType, type Service } from '@/api/generated'
 import { ListProgramsQueryParams } from '@/api/zod/list-programs'
 import type { ProgramSearchRequest } from '@/api/generated'
 import { dayOrigin } from '@/lib/day-offset'
-import { ascending, asInteger, parseEnum, validArray } from '@/lib/url-search'
+import { ascending, asInteger, optionalArrayItem, parseEnum, validArray } from '@/lib/url-search'
 
 /**
  * serviceIdSchema は `?service=` の 1 要素。**openapi.yaml から生成した
@@ -22,7 +22,7 @@ import { ascending, asInteger, parseEnum, validArray } from '@/lib/url-search'
  * `/live` の `?service=`（`routes.tsx` の `LivePageSearch`）も同じ id 空間なので
  * この 1 本を共有する --- 別々に書くと同じパラメータ名で値域が食い違う。
  */
-export const serviceIdSchema = ListProgramsQueryParams.shape.service.unwrap().element
+export const serviceIdSchema = optionalArrayItem(ListProgramsQueryParams.shape.service)
 
 /** ProgramsPageSearch は `/programs` の URL クエリパラメータ（検証済み）。 */
 export type ProgramsPageSearch = {

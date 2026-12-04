@@ -78,10 +78,13 @@ orval で型付きフックまで生成物にできる。例えば録画一覧�
 
 本番コードが使う Zod 検証スキーマは、OpenAPI の `operationId` ごとに生成先を分ける。全操作をまとめた生成物を import すると、使わない response schema の初期化まで初期 JS に入るためである。生成するのは本番コードが使う query / body だけにする。制約は `openapi.yaml` から生成し、手書きで複製しない。全操作の `src/api/zod.ts` は E2E の fixture 契約検査用に残す。
 
+本番用には Zod Mini を使う。検証する制約を変えずに、初期 JS に含まれるコードを減らすためである。E2E 用の完全版には Zod Classic を使う。
+
 <details><summary>根拠</summary>
 
 - 操作ごとの生成設定: `web/orval.config.ts` の `operationZod`
 - 完全版を本番コードから import しない検査: `web/tests/zod-runtime-import-boundary.test.ts`
+- Mini と Classic の受理・拒否と出力の一致: `web/tests/zod-runtime-equivalence.test.ts`
 - 静的 entry 内の Zod 生成物の renderedLength: 分割前 108,308 B、分割後 6,042 B（orval 8.49.0。ルートを遅延 import にしたビルドのモジュールメタデータ）
 
 </details>

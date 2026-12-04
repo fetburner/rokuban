@@ -106,4 +106,15 @@ describe('OpenAPI Zod generation boundary', () => {
 
     expect(offenders).toEqual([])
   })
+
+  it('does not load Zod Classic alongside Mini in application source', () => {
+    const offenders = sourceFiles(sourceRoot)
+      .filter((path) => path !== fullSchemaFile && !/\.test\.[cm]?[jt]sx?$/u.test(path))
+      .filter((path) => runtimeSpecifiers(readFileSync(path, 'utf8'), path).some(
+        (specifier) => /^(?:zod|zod\/v[34]|zod\/v4\/classic)(?:\/index\.js)?$/u.test(specifier),
+      ))
+      .map((path) => path.slice(sourceRoot.length))
+
+    expect(offenders).toEqual([])
+  })
 })
