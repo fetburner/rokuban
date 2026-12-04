@@ -7,6 +7,8 @@ import { recordingMedia } from '@/test/recording-media'
 import { requireValue } from '@/test/require-value'
 
 import {
+  getGetEncodeQueueQueryKey,
+  getGetStorageQueryKey,
   useListRecordingDropStats,
   type DropStat,
   type EncodeProfileSummary,
@@ -835,6 +837,48 @@ describe('RecordingsPage エンコード待機列', () => {
     await renderPage()
 
     expect(await screen.findByRole('button', { name: '確認待ち 0件' })).toBeInTheDocument()
+  })
+})
+
+describe('RecordingsPage 管理情報の初回読み込み', () => {
+  it.each([
+    ['/api/encode-queue', getGetEncodeQueueQueryKey(), { queued: 0, running: 0, awaitingReview: 2 }, '確認待ち 2件'],
+    ['/api/storage', getGetStorageQueryKey(), [{
+      store: 'default', root: 'media', path: '/media',
+      totalBytes: 1000, usedBytes: 400, availableBytes: 600,
+      observedAt: '2026-12-04T03:00:00Z',
+    }], 'ストレージ詳細'],
+  ] as const)('%s が一度失敗したら再取得中の空の帯は出さない', async (path, queryKey, recovered, message) => {
+    const { fetchMock } = createFakeRecordingsServer({ library: [sampleRecording()] })
+    let respondToFirst!: (value: Response) => void
+    let respondToRefetch!: (value: Response) => void
+    const firstResponse = new Promise<Response>((resolve) => { respondToFirst = resolve })
+    const refetchResponse = new Promise<Response>((resolve) => { respondToRefetch = resolve })
+    let call = 0
+    globalThis.fetch = (input, init) => {
+      const pathname = new URL(String(input), 'http://localhost').pathname
+      if (pathname === path) return ++call === 1 ? firstResponse : refetchResponse
+      if (pathname === '/api/encode-queue') return Promise.resolve(jsonResponse({ error: 'unavailable' }, 500))
+      if (pathname === '/api/storage') return Promise.resolve(jsonResponse([]))
+      return fetchMock(input, init)
+    }
+    const { queryClient } = await renderPage()
+    await screen.findByRole('link', { name: 'ライブラリの録画' })
+    const summary = screen.getByTestId('recordings-management-summary')
+    const marker = () => summary.querySelector('[data-recordings-management-pending]')
+    await waitFor(() => expect(marker()).toHaveAttribute('hidden'))
+
+    respondToFirst(jsonResponse({ error: 'unavailable' }, 500))
+    await waitFor(() => expect(queryClient.getQueryState(queryKey)?.status).toBe('error'))
+    await waitFor(() => expect(summary).toBeEmptyDOMElement())
+
+    await act(async () => { void queryClient.invalidateQueries({ queryKey }) })
+    await waitFor(() => expect(call).toBe(2))
+    expect(queryClient.getQueryState(queryKey)?.fetchStatus).toBe('fetching')
+    expect(summary).toBeEmptyDOMElement()
+
+    respondToRefetch(jsonResponse(recovered))
+    expect(await within(summary).findByText(message)).toBeInTheDocument()
   })
 })
 
