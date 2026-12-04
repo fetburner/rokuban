@@ -315,7 +315,7 @@ Dockerfile の backend-src ステージは、リポジトリ全体ではなく�
 
 - コピーの範囲: `Dockerfile` の backend-src ステージ（backend ステージと依存の一覧を作るステージがこれを継ぐ）
 - 外す対象: `.dockerignore`
-- 一致の検査: `scripts/dockercontext` の `TestBackendContextMatchesBuildInputs`
+- 一致の検査: `scripts/dockercontext` の `TestBackendContextMatchesBuildInputs`（対象は Go のビルド層の全ステージ）
 - ビルド入力の数え方: linux/amd64 と linux/arm64 の `go list -deps ./cmd/rokuban`
 
 </details>
@@ -326,17 +326,22 @@ Go の依存（標準ライブラリと外部モジュール）のコンパイ�
 
 cache mount に置くと `--cache-to` に書き出されないので、新しい runner では空から始まり、ソースを 1 行変えただけでも依存まで全部コンパイルし直す。
 
-依存の layer はベースイメージ（Go の版）・go.mod・go.sum・依存パッケージの一覧・arch だけを入力にする。一覧はビルド入力から arch ごとに作るので、依存パッケージの集合が変わらない変更なら同じ layer を再利用する。本体のパッケージは毎回コンパイルし、依存の layer には入れない。そのため、ソースや埋め込みファイルを変えたときに古いコンパイル結果は使われない。依存の layer を使うときの CGO_ENABLED と GOARCH は、作るときと同じ値にする。ずれても Go のキャッシュは別の入力として扱うので、コンパイルし直すだけで済む。
+手元で `docker buildx bake` を回すと、backend の RUN のたびに本体のパッケージをすべてコンパイルし直す。GOCACHE を cache mount に置けば変わったパッケージだけで済むが、それは書き出されないので使わない。
+
+依存の layer はベースイメージ（Go の版）・gobase の設定（CGO_ENABLED と GOARCH）・go.mod・go.sum・並べ替えた依存パッケージの一覧・arch だけを入力にする。一覧はビルド入力から arch ごとに作るので、依存パッケージの集合が変わらない変更なら同じ layer を再利用する。本体のパッケージは毎回コンパイルし、依存の layer には入れない。そのため、ソースや埋め込みファイルを変えたときに古いコンパイル結果は使われない。CGO_ENABLED と GOARCH は gobase の ENV に 1 か所で置き、依存の段と本体の段が同じ値を継ぐ。コンパイルに効く設定を段ごとに書くと、片方だけ変わったときに依存のキャッシュに当たらず、依存を全部コンパイルし直すおそれがある（未計測）。
 
 cache mount の中身を actions/cache で出し入れする案（buildkit-cache-dance）は採らない。本体のパッケージまで再利用できるが、注入・取り出し・保存に、短縮した時間とほぼ同じだけかかる。
 
-依存の layer の入力が変わった最初のビルドは、依存の layer を作って書き出す分だけ遅くなる。
+依存の layer の入力が変わった最初のビルドは、依存の layer を作る分だけ遅くなる。gha への書き出しは、main への push（CI の docker ジョブと publish）とタグの release だけが行う。PR と main 以外のブランチは書き出さない。そのため go.sum を変える PR（Dependabot など）は、main に入るまで push のたびに依存の layer を作り直す。
 
 未解決: CI の docker ジョブ（amd64 だけ）と publish（amd64 と arm64）は同じ scope に書き、後から書いたほうだけが残る。CI が後に書くと、次の publish は arm64 の依存の layer を作り直す。
 
 <details><summary>根拠</summary>
 
 - 段の構成: `Dockerfile` の backend-deplist・backend-deps・backend ステージ
+- 依存の layer の大きさの測り方（2026-12-04、Colima・aarch64 ホスト）: `--target gocache-out` で backend-deps の GOCACHE を書き出す
+- 大きさの測り方: `du -sk` と `tar -czf`
+- 依存の layer の大きさ（上の測り方）: amd64 は 538712 KiB・gzip 94863360 バイト（3458 ファイル）。arm64 は 537016 KiB・gzip 90634240 バイト（3447 ファイル）
 - cache mount が `--cache-to` に含まれないこと: Dockerfile reference の `RUN --mount=type=cache` の注記
 - bind への書き込みが捨てられること: Dockerfile reference の `RUN --mount=type=bind` の `rw`
 - Go のキャッシュが入力の違いを見分けること: `go help cache`
