@@ -1,9 +1,10 @@
 // Hold the Noto requests for the six-row mobile recordings fixture, then release them to
-// verify a fallback-to-Noto-like width change does not grow the target metadata row. The
-// initial 412px state is narrowed deterministically because some CI hosts' fallback CJK
-// fonts happen to match Noto's wrapping and would otherwise make a natural swap vacuous.
-// The source/title/status data match the performance seed; the representative six items wrap
-// to two lines at 412px. Narrower screens are allowed to use more lines, with no clipping.
+// verify that metadata wrapping from one line to two does not change the target row's height.
+// The fallback CJK font differs by host, so a natural swap may not change the wrapping. The
+// 412px pre-swap state is therefore narrowed with letter-spacing so that the one-line → two-line
+// case always runs. The target row's metadata matches e2e/performance/seed.sql: manual source,
+// unwatched, playable through an encoded asset, and no original size. Recording 1 adds drop
+// badges so that its metadata reaches three lines at 320px and must grow past the reservation.
 //
 //   cd web && corepack pnpm build
 //   corepack pnpm preview --port 4173 --strictPort &
@@ -23,6 +24,9 @@ import {
 const BASE = process.env.E2E_URL ?? 'http://localhost:40773'
 const ng = []
 const SERIES = ['群青の港', '気象の窓', '瀬戸内紀行', '週末キッチン', '小さな鉄道', '銀河の旅']
+const MOBILE = {
+  deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo',
+}
 
 function recording(id) {
   return {
@@ -40,7 +44,8 @@ function recording(id) {
     durationMs: 8_000,
     status: 'finished',
     keepOriginal: 'always',
-    media: recordingMedia(id, []),
+    media: recordingMedia(id, ['fixture-1080p']),
+    encodedAssets: [{ profile: 'fixture-1080p', sizeBytes: 12_345_678 }],
     hlsPlayback: [],
     cmDetection: { state: 'disabled' },
     createdAt: '2026-12-04T12:00:00Z',
@@ -48,6 +53,8 @@ function recording(id) {
 }
 
 const recordings = SERIES.map((_, i) => recording(i + 1))
+const dense = recordings[0]
+dense.dropSummary = { packets: 1_500_000, drops: 12, errors: 3, scrambled: 0 }
 const target = recordings[5]
 const apiHandler = async ({ path, json, route }) => {
   if (path === '/api/events') return sseKeepAlive(route)
@@ -62,8 +69,41 @@ const apiHandler = async ({ path, json, route }) => {
   return json([])
 }
 
+// Flex items are centred within their line, so children sharing a centre share a line even
+// when a badge is taller than the surrounding text.
+const measure = (metadata) => {
+  const box = metadata.getBoundingClientRect()
+  const style = getComputedStyle(metadata)
+  const centres = [...metadata.children].map((child) => {
+    const rect = child.getBoundingClientRect()
+    return Math.round(rect.top + rect.height / 2)
+  })
+  return {
+    metadataHeight: box.height,
+    reservedHeight: Number.parseFloat(style.minHeight),
+    lineHeight: Number.parseFloat(style.lineHeight),
+    rowGap: Number.parseFloat(style.rowGap),
+    rowHeight: metadata.closest('li')?.firstElementChild?.getBoundingClientRect().height,
+    lines: new Set(centres).size,
+    clipped: metadata.scrollHeight > box.height + 0.5,
+  }
+}
+
+const metadataOf = (page, rowSelector, item) =>
+  page.locator(rowSelector).filter({ hasText: item.title }).locator('[data-testid="recording-row-metadata"]')
+
+async function newPage(context, label) {
+  const page = await context.newPage()
+  page.on('pageerror', (error) => ng.push(`pageerror ${label}: ${error.message}`))
+  await installApiStubs(page, apiHandler)
+  return page
+}
+
 log(`URL: ${BASE}`)
-await validateFixturesOrExit([['two-line mobile recording', ListRecordingsResponseItem, target]], ng)
+await validateFixturesOrExit([
+  ['two-line mobile recording', ListRecordingsResponseItem, target],
+  ['dense mobile recording', ListRecordingsResponseItem, dense],
+], ng)
 await verifyBundleMatchesOrExit(BASE, ng)
 const browser = await launchBrowser(
   'chromium',
@@ -74,13 +114,8 @@ for (const width of [412, 390, 360, 320]) {
   let releaseFonts
   const held = new Promise((resolve) => { releaseFonts = resolve })
   let heldNoto = 0
-  const context = await browser.newContext({
-    viewport: { width, height: 823 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
-    locale: 'ja-JP', timezoneId: 'Asia/Tokyo',
-  })
-  const page = await context.newPage()
-  page.on('pageerror', (error) => ng.push(`pageerror ${width}px: ${error.message}`))
-  await installApiStubs(page, apiHandler)
+  const context = await browser.newContext({ viewport: { width, height: 823 }, ...MOBILE })
+  const page = await newPage(context, `${width}px`)
   await page.route('**/*.woff2', async (route) => {
     if (route.request().url().includes('noto-sans-jp')) {
       heldNoto++
@@ -89,41 +124,19 @@ for (const width of [412, 390, 360, 320]) {
     await route.continue()
   })
   await page.goto(`${BASE}/recordings`, { waitUntil: 'domcontentloaded' })
-  const row = page.locator('main li').filter({ hasText: target.title }).locator('[data-testid="recording-row-metadata"]')
+  const row = metadataOf(page, 'main li', target)
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   await page.waitForFunction(() => document.fonts.status === 'loading', undefined, { timeout: 10_000 })
   if (width === 412) {
-    // Deterministic pre-swap width to reproduce the measured one-line → two-line boundary.
+    // Deterministic pre-swap width to reproduce the one-line → two-line boundary.
     await row.evaluate((metadata) => { metadata.style.letterSpacing = '-5px' })
   }
-  const before = await row.evaluate((metadata) => {
-    const lines = new Set([...metadata.children].map((child) => Math.round(child.getBoundingClientRect().top)))
-    return {
-      metadataHeight: metadata.getBoundingClientRect().height,
-      reservedHeight: Number.parseFloat(getComputedStyle(metadata).minHeight),
-      lineHeight: Number.parseFloat(getComputedStyle(metadata).lineHeight),
-      rowGap: Number.parseFloat(getComputedStyle(metadata).rowGap),
-      rowHeight: metadata.closest('li')?.firstElementChild?.getBoundingClientRect().height,
-      lines: lines.size,
-    }
-  })
+  const before = await row.evaluate(measure)
   releaseFonts()
   await page.evaluate(() => document.fonts.ready)
   const notoLoaded = await page.evaluate(() => document.fonts.check('14px "Noto Sans JP Variable"', '銀河の旅'))
   if (width === 412) await row.evaluate((metadata) => metadata.style.removeProperty('letter-spacing'))
-  const after = await row.evaluate((metadata) => {
-    const lines = new Set([...metadata.children].map((child) => Math.round(child.getBoundingClientRect().top)))
-    return {
-      metadataHeight: metadata.getBoundingClientRect().height,
-      reservedHeight: Number.parseFloat(getComputedStyle(metadata).minHeight),
-      lineHeight: Number.parseFloat(getComputedStyle(metadata).lineHeight),
-      rowGap: Number.parseFloat(getComputedStyle(metadata).rowGap),
-      rowHeight: metadata.closest('li')?.firstElementChild?.getBoundingClientRect().height,
-      lines: lines.size,
-      contentHeight: metadata.scrollHeight,
-      clipped: metadata.scrollHeight > metadata.getBoundingClientRect().height + 0.5,
-    }
-  })
+  const after = await row.evaluate(measure)
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
   log(`  ${width}px: Noto held=${heldNoto}, fallback=${JSON.stringify(before)}, loaded=${JSON.stringify(after)}`)
   if (heldNoto === 0) ng.push(`${width}px: Noto Sans JP request was not held`)
@@ -140,16 +153,23 @@ for (const width of [412, 390, 360, 320]) {
   }
   if (after.clipped) ng.push(`${width}px: metadata content is clipped`)
   if (overflow) ng.push(`${width}px: document has horizontal overflow`)
+  if (width === 320) {
+    const grown = await metadataOf(page, 'main li', dense).evaluate(measure)
+    log(`  320px dense: ${JSON.stringify(grown)}`)
+    if (grown.lines < 3 || !(grown.metadataHeight > grown.reservedHeight + 0.5)) {
+      ng.push(`320px: dense metadata did not grow past the two-line reservation (${grown.lines} lines, ${grown.metadataHeight}px, reserved ${grown.reservedHeight}px)`)
+    }
+    if (grown.clipped) ng.push('320px: dense metadata content is clipped')
+  }
   await context.close()
 }
 
 // The mobile-only reservation must not add blank height to desktop rows.
 {
   const context = await browser.newContext({ viewport: { width: 1024, height: 823 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
-  const page = await context.newPage()
-  await installApiStubs(page, apiHandler)
+  const page = await newPage(context, '1024px desktop')
   await page.goto(`${BASE}/recordings`, { waitUntil: 'domcontentloaded' })
-  const row = page.locator('main li').filter({ hasText: target.title }).locator('[data-testid="recording-row-metadata"]')
+  const row = metadataOf(page, 'main li', target)
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   const minHeight = await row.evaluate((metadata) => getComputedStyle(metadata).minHeight)
   log(`  1024px desktop: metadata min-height=${minHeight}`)
@@ -159,15 +179,11 @@ for (const width of [412, 390, 360, 320]) {
 
 // Card rows never receive the list-only reservation, even on a phone.
 {
-  const context = await browser.newContext({
-    viewport: { width: 412, height: 823 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
-    locale: 'ja-JP', timezoneId: 'Asia/Tokyo',
-  })
+  const context = await browser.newContext({ viewport: { width: 412, height: 823 }, ...MOBILE })
   await context.addInitScript(() => localStorage.setItem('rokuban:recordings:view', 'card'))
-  const page = await context.newPage()
-  await installApiStubs(page, apiHandler)
+  const page = await newPage(context, '412px card')
   await page.goto(`${BASE}/recordings`, { waitUntil: 'domcontentloaded' })
-  const row = page.locator('[data-testid="recording-card"]').filter({ hasText: target.title }).locator('[data-testid="recording-row-metadata"]')
+  const row = metadataOf(page, '[data-testid="recording-card"]', target)
   await row.waitFor({ state: 'visible', timeout: 15_000 })
   const minHeight = await row.evaluate((metadata) => getComputedStyle(metadata).minHeight)
   log(`  412px card: metadata min-height=${minHeight}`)

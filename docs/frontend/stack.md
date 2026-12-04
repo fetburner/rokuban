@@ -157,12 +157,29 @@ tabular-nums（[design.md](design.md)「数字は tabular-nums」）が実際に
 - Geist の preload。遅延なしでは CLS が 0.0909 から 0.0670 に下がるが、全フォントが遅れる条件では 0.1433 に上がる。遅延なしの利得は、遅延時の悪化と引き換えになる。
 - Noto の字種チャンクを preload する（画面の字種のチャンク 21 個）。モバイル `/recordings`（スロットル有り）の FCP が 5,516 ms になり、現行の 2,808 ms より遅れる。
 
-未解決: データのある `/recordings`（モバイル、スロットル無し）で全 woff2 を 3 秒遅らせると、CLS の中央値が 0.0675 から 0.1042 に上がる。フォールバックの計量を合わせて抑えられるかは未測定。
-
 <details><summary>根拠</summary>
 
 - 転送量の出典: `vite preview` が返す gzip 転送量。Go 配信も gzip に固定されている（`internal/api/compression.go`）。
 - 字の範囲の分割: `@fontsource-variable/noto-sans-jp` の `unicode-range`
 - 判定の実装: `web/e2e/font-delivery.mjs`（① 任意字種の欠字、② `font-display`）。2 書体と tabular-nums は `web/e2e/checks/design.md` の `design-appearance.mjs`。
+
+</details>
+
+#### 差し替えで録画行を動かさない
+
+モバイルの録画一覧では、行のメタデータに 2 行ぶんの高さを先に確保する。Noto に差し替わるとメタデータが 1 行から 2 行に折り返し、その行より下の全行が一度に動くためである。3 行以上になる行は隠さずに伸ばす。カード表示とデスクトップでは確保しない。
+
+代償として、1 行に収まる行ではメタデータの下に 24px の空きが残る。シリーズハブのエピソード一覧も同じ行の部品を使うので、同じように確保する。
+
+未解決: データのある `/recordings`（モバイル、スロットル無し）で全 woff2 を 3 秒遅らせると、CLS の中央値が 0.0675 から 0.1042 に上がる。この値は行の高さを確保する前の計測で、確保した後は測っていない。フォールバックの計量を合わせて抑えられるかも未測定。
+
+<details><summary>根拠</summary>
+
+- 確保の実装: `web/src/components/recording-row.tsx` の `recording-row-metadata`
+- 判定: `web/e2e/recording-row-font-stability.mjs`
+- 確保しない幅: Tailwind の `md` 以上（`md:min-h-0`）
+- 確保しないときの行の高さ: 412px の実ブラウザで 69px から 89px に変わる（同じ判定の変異で測った）
+- 空きの高さ: 確保は 44px、1 行のメタデータは 20px（412px の判定のログ）
+- Lighthouse のモバイル `/recordings`（同じ実行機で各 5 回、`web/e2e/performance/seed.sql` のデータ）: CLS の中央値は確保前 0.2241、確保後 0.0537。録画行全体が寄与 0.1 以上ずれた回は 5 回中 5 回から 0 回になった
 
 </details>
