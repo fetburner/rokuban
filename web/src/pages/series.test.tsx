@@ -9,6 +9,9 @@ import { render } from '@testing-library/react'
 import type { LabelRule, LabelRuleInput, RecordingShelf } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
 import { SeriesPage } from '@/pages/series'
+// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
+// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
+import '@/pages/recordings'
 import { routeTree } from '@/routes'
 import { type ApiRoutes, jsonResponse, stubApi } from '@/test/api-stub'
 import { renderInRouter } from '@/test/router'
