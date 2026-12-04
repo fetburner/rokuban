@@ -93,6 +93,14 @@ export interface Mpeg2TsPlayerOptions {
      */
     follow?: boolean;
     /**
+     * Put presentation time zero on the first video picture's own timestamp, so
+     * the picture a viewer sees first is at zero and the clock reads the source's
+     * own time. Sound that began before that picture is dropped up to it. Off by
+     * default, which keeps time zero ahead of the first video or sound. Read when
+     * a load starts.
+     */
+    zeroAtFirstVideo?: boolean;
+    /**
      * How many workers convert pictures alongside the one running the
      * conversion.
      *

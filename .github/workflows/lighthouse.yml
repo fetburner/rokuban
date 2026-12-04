@@ -2,8 +2,6 @@ name: Lighthouse benchmark (opt-in)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/bench-lighthouse-2401]
 
 permissions:
   contents: read
@@ -25,7 +23,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 3
 
       - uses: actions/setup-node@v7
         with:
@@ -93,67 +90,55 @@ jobs:
             sudo apparmor_parser -r /etc/apparmor.d/rokuban-lighthouse-chrome
           fi
 
-      - name: Measure baseline and candidate serially on this runner
+      - name: Install locked Lighthouse dependencies
+        run: npm --prefix web/e2e/performance ci
+
+      - name: Measure seven conditions on full Chrome
         shell: bash
-        env:
-          BASE_SHA: 142fc8b7dd2c62c59768103e65d97e4ead4b0d5e
-          CANDIDATE_SHA: 07389332fbcf88bc1f53d7a7dac1b13b440006c0
         run: |
-          git worktree add --detach "$RUNNER_TEMP/ab-base" "$BASE_SHA"
-          git worktree add --detach "$RUNNER_TEMP/ab-candidate" "$CANDIDATE_SHA"
+          reports="$RUNNER_TEMP/lighthouse-reports"
+          set +e
+          xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure -- \
+            --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" \
+            2>&1 | tee "$RUNNER_TEMP/lighthouse-console.log"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          status=${statuses[0]}
+          log_status=${statuses[1]}
 
-          # The harness seeds against the current half hour. Start with at
-          # least 16 minutes left in that window; reject unmatched anchors.
-          seconds_remaining=$((1800 - $(date +%s) % 1800))
-          if (( seconds_remaining < 960 )); then
-            sleep "$((seconds_remaining + 1))"
+          summary="$reports/summary.json"
+          verdict=invalid
+          table=
+          if [[ -f "$summary" ]] &&
+             parsed_verdict=$(jq -er '.verdict | strings' "$summary") &&
+             parsed_table=$(jq -er '.conditions[] | "| \(.device) | \(.surface) | \([.samples[] | select(.sample)] | length) / \(.samples | length) | \(.stats.score.min // "–") | \(.stats.score.median // "–") |"' "$summary"); then
+            verdict=$parsed_verdict
+            table=$parsed_table
           fi
 
-          exit_status=0
-          for label in base candidate; do
-            work="$RUNNER_TEMP/ab-$label"
-            reports="$RUNNER_TEMP/lighthouse-$label"
-            npm --prefix "$work/web/e2e/performance" ci
-            set +e
-            xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix "$work/web/e2e/performance" run measure -- \
-              --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" \
-              2>&1 | tee "$RUNNER_TEMP/lighthouse-$label.log"
-            statuses=("${PIPESTATUS[@]}")
-            set -e
-            if ! verdict=$(jq -er '.verdict' "$reports/summary.json"); then
-              verdict=invalid
+          case "$status:$log_status:$verdict" in
+            0:0:pass) outcome=pass; exit_status=0 ;;
+            1:0:below-target) outcome=below-target; exit_status=1 ;;
+            *) outcome=invalid; exit_status=2 ;;
+          esac
+          {
+            printf '## Lighthouse: %s\n\n' "$outcome"
+            printf 'Runner exit: %d; log exit: %d. See the artifact for evidence.\n\n' "$status" "$log_status"
+            if [[ -n "$table" ]]; then
+              printf '| Device | Surface | Valid / attempted | Minimum | Median |\n| --- | --- | --- | --- | --- |\n'
+              printf '%s\n' "$table"
             fi
-            case "${statuses[0]}:${statuses[1]}:$verdict" in
-              0:0:pass|1:0:below-target) ;;
-              *) exit_status=2 ;;
-            esac
-            printf '%s: %s\n' "$label" "$verdict" >> "$GITHUB_STEP_SUMMARY"
-          done
-          if ! test "$(jq -er '.environment.anchor' "$RUNNER_TEMP/lighthouse-base/summary.json")" = \
-                    "$(jq -er '.environment.anchor' "$RUNNER_TEMP/lighthouse-candidate/summary.json")"; then
-            echo 'The benchmark fixture anchors did not match.' >> "$GITHUB_STEP_SUMMARY"
-            exit_status=2
-          fi
+          } >> "$GITHUB_STEP_SUMMARY"
           exit "$exit_status"
 
-      - name: Upload baseline Lighthouse evidence
-        if: always()
+      - name: Upload Lighthouse evidence even when below target
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: lighthouse-controlled-base
+          name: lighthouse-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/lighthouse-base/
-            ${{ runner.temp }}/lighthouse-base.log
+            ${{ runner.temp }}/lighthouse-reports/
             ${{ runner.temp }}/lighthouse-runner.txt
-          retention-days: 30
-
-      - name: Upload candidate Lighthouse evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: lighthouse-controlled-candidate
-          path: |
-            ${{ runner.temp }}/lighthouse-candidate/
-            ${{ runner.temp }}/lighthouse-candidate.log
-            ${{ runner.temp }}/lighthouse-runner.txt
+            ${{ runner.temp }}/lighthouse-console.log
+          if-no-files-found: warn
           retention-days: 30

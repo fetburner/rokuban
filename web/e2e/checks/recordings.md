@@ -44,6 +44,24 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs recording-next-episode
 
 </details>
 
+### 録画一覧のモバイル行とフォント差し替え（`recording-row-font-stability.mjs`）
+
+録画一覧のモバイル表示で、Noto Sans JP を読み込む前と後で録画行の高さが変わらないことを実ブラウザで見る。Noto の要求を止めたまま開いて測り、止めを外して読み込ませてから測り直す。
+
+フィクスチャは録画 6 件で、判定の対象の行は `e2e/performance/seed.sql` と同じメタデータを持つ。
+
+- ① 412px では、読み込む前だけ字間を詰めてメタデータを 1 行にする。読み込んだ後は 2 行に折り返し、行とメタデータの高さは前後で変わらない
+- ② 412・390・360・320px のどれでも、メタデータに 2 行ぶんの高さを確保し、内容が見切れず、横にはみ出さない
+- ③ 320px では、ドロップのバッジを持つ録画のメタデータが 3 行以上になり、確保した高さを超えて伸びる
+- ④ カード表示とデスクトップ（1024px）では高さを確保しない
+
+**変異で落ちることを確認済み**: 確保の class を外す変異は ① と ②（「412px: font swap changed row geometry (69px → 89px)」）。確保と同じ高さの `max-h-` を足す変異は ③（「320px: dense metadata did not grow past the two-line reservation」）。ドロップのバッジを外す変異も ③ で落ちる。
+
+```sh
+pnpm build && pnpm preview --port 4173 --strictPort &
+E2E_URL=http://localhost:4173 node e2e/run.mjs recording-row-font-stability
+```
+
 ### CM 検出のロゴ位置（`cm-logo-area.mjs`）
 
 CM 検出のロゴ画面は `/cm-logos/{networkId}/{serviceId}` を局の資源として開く。旧い query 形式は画面側のリダイレクト契約であり、この判定は新しい局ルートを使う。API はブラウザ側で差し替え、1x1 PNG と `X-Coded-Width: 1440`、`X-Coded-Height: 1080`、`X-Sample-Aspect-Ratio: 4:3` を返す。画像の画素数ではなく coded size と SAR を使えていることを測る。⑩ の右上のケースだけは、拡大後も枠内の映像が見えることを実画素で判定するため、枠の位置（1311, 18, 92, 49）だけをマゼンタで塗った 1440×1080 の SVG を返す。
