@@ -31,9 +31,7 @@ npm --prefix web/e2e/performance run measure -- \
 
 専用ワークフローは、通常の PR 検査とは別に起動する。GitHub の Actions で「Lighthouse benchmark (opt-in)」を選び、「Run workflow」から対象の ref を指定する。
 
-ワークフローが既定ブランチに入る前は、`codex/bench-lighthouse-2401` への push で起動できる。ほかのブランチへの push や PR では計測しない。専用ブランチの更新は、計測を起動してよいときだけ行う。
-
-Ubuntu 24.04 ランナーでは、固定した通常版の Chrome for Testing を仮想ディスプレイ付きで起動する。PostgreSQL 17 は PGDG のパッケージを使い、実際の版を成果物に記録する。画面なしの診断や、別のランナーの結果とは混ぜない。
+Ubuntu 24.04 ランナーでは、固定した通常版の Chrome for Testing を仮想ディスプレイ付きで起動する。PostgreSQL 17 は PGDG のパッケージを使い、実際の版を成果物に記録する。
 
 ジョブの概要と成果物に、各条件の結果が残る。`below-target` は全条件を計測できた上での未達で、ジョブは成功扱いにならない。`invalid` は計測または検証に失敗した状態である。未達や失敗でも、残せた生のレポートとログを取得できる。
 

@@ -2,9 +2,6 @@ name: Lighthouse benchmark (opt-in)
 
 on:
   workflow_dispatch:
-  # Explicit opt-in branch also works before this workflow reaches main.
-  push:
-    branches: [codex/bench-lighthouse-2401]
 
 permissions:
   contents: read
