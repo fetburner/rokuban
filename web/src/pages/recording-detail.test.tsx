@@ -2466,6 +2466,22 @@ describe('RecordingDetailPage 録画の原本 TS', () => {
     expect(screen.queryByText('● 録画から再生中')).not.toBeInTheDocument()
   })
 
+  it('原本 TS の再生は画質と字幕の操作を出さず、音声と再生速度は出す', async () => {
+    const user = userEvent.setup()
+    createFakeServer({ recording: tsRecording({ sizeBytes: 1_000_000, encodedAssets: [] }, 1) })
+    await renderAt('/recordings/3')
+    await user.click(await screen.findByTestId('recording-playback-start'))
+
+    await user.click(await screen.findByRole('button', { name: '再生設定' }))
+    const menu = await screen.findByRole('menu', { name: '再生設定' })
+    // 行が描かれてから「無い」ことを見る（描かれる前に見ると空虚に通る）。
+    expect(within(menu).getByRole('menuitem', { name: /再生速度/ })).toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: /音声/ })).toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitem', { name: /画質/ })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitemcheckbox', { name: /字幕/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '字幕' })).not.toBeInTheDocument()
+  })
+
   it('再生元の TS がエラーになったら、最新の世代へ切り替え、保存位置から再生する', async () => {
     const user = userEvent.setup()
     const first = tsRecording({ sizeBytes: 1_000_000, encodedAssets: [] }, 1)
