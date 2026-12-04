@@ -58,9 +58,13 @@ export function validateSettings(actual, device) {
   }
 }
 
-export function validateRenderTiming(readyMs, traceEndMs) {
-  assert.ok(Number.isFinite(readyMs) && readyMs >= 0 && Number.isFinite(traceEndMs) && traceEndMs > 0 &&
-    readyMs <= traceEndMs + 0.5, 'fixture content was not rendered inside the Lighthouse trace')
+export const RENDER_MARK = 'rokuban-perf-surface-ready'
+
+export function validateRenderTiming(marks, startUs, endUs) {
+  assert.ok(Number.isFinite(startUs) && Number.isFinite(endUs) && endUs > startUs, 'invalid Lighthouse trace interval')
+  const mark = marks.find((event) => Number.isFinite(event.ts) && startUs <= event.ts && event.ts <= endUs)
+  assert.ok(mark, 'fixture content was not rendered inside the Lighthouse trace')
+  return (mark.ts - startUs) / 1000
 }
 
 const auditMetrics = {

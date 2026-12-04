@@ -5,7 +5,7 @@ import { performance } from 'node:perf_hooks'
 import lighthouse, { desktopConfig } from 'lighthouse'
 import puppeteer from 'puppeteer-core'
 import { command } from './environment.mjs'
-import { FIXTURE, cases, readSample, settings, validateRenderTiming } from './protocol.mjs'
+import { FIXTURE, RENDER_MARK, cases, readSample, settings, validateRenderTiming } from './protocol.mjs'
 
 const READY_TIMEOUT = 15_000
 const heroImage = '[data-testid="home-hero-thumbnail-image"]'
@@ -89,35 +89,48 @@ function surfaceReady(surface, selectors, fixture, marker, requireVideo) {
       visible(document.querySelector(selectors.recordingRow))
   }
   if (surface === 'programs-grid') {
-    const cells = [...document.querySelectorAll(selectors.gridCell)].filter(visible)
-    return cells.length > 1 && cells.some((cell) => cell.textContent.includes('雲の向こうへ')) &&
+    const cells = [...document.querySelectorAll(selectors.gridCell)]
+    return cells.length > 1 && cells.some((cell) => cell.textContent.includes('雲の向こうへ') && visible(cell)) &&
       !document.querySelector(selectors.programRow)
   }
-  const rows = [...document.querySelectorAll(selectors.programRow)].filter(visible)
-  return rows.length > 1 && rows.some((row) => row.textContent.includes('雲の向こうへ')) &&
+  const rows = [...document.querySelectorAll(selectors.programRow)]
+  return rows.length > 1 && rows.some((row) => row.textContent.includes('雲の向こうへ') && visible(row)) &&
     !document.querySelector(selectors.gridCell)
 }
 
 // Passive DOM/load observation in the measured navigation; it neither starts
 // requests nor waits during trace collection. Detach as soon as content is ready.
-function observeReadiness(check, args, expectedURL) {
+function observeReadiness(check, args, expectedURL, mark) {
   if (location.href !== expectedURL || window.top !== window) return
   let scheduled = false
-  const tryRead = () => {
-    scheduled = false
-    if (!check(...args)) return
-    globalThis.rokubanPerfReadyMs = performance.now()
+  let done = false
+  const deadline = performance.now() + 15_000
+  const stop = () => {
+    done = true
     observer.disconnect()
     document.removeEventListener('load', schedule, true)
+    window.removeEventListener('resize', schedule)
+    clearInterval(fallback)
+  }
+  const tryRead = () => {
+    scheduled = false
+    if (done) return
+    if (check(...args)) {
+      performance.mark(mark)
+      stop()
+    } else if (performance.now() > deadline) stop()
   }
   function schedule() {
-    if (scheduled) return
+    if (done || scheduled) return
     scheduled = true
     requestAnimationFrame(tryRead)
   }
   const observer = new MutationObserver(schedule)
   observer.observe(document, { childList: true, subtree: true, attributes: true })
   document.addEventListener('load', schedule, true)
+  window.addEventListener('resize', schedule)
+  // A layout-only change can make already-mounted virtual grid cells visible.
+  const fallback = setInterval(schedule, 125)
   schedule()
 }
 
@@ -146,7 +159,7 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
       page.on('pageerror', (error) => pageErrors.push(error.message))
       const url = env.origin + condition.path
       const args = JSON.stringify([condition.surface, selectors, FIXTURE, titleMarker, false])
-      await page.evaluateOnNewDocument(`(${observeReadiness})(${surfaceReady}, ${args}, ${JSON.stringify(url)})`)
+      await page.evaluateOnNewDocument(`(${observeReadiness})(${surfaceReady}, ${args}, ${JSON.stringify(url)}, ${JSON.stringify(RENDER_MARK)})`)
       const flags = { output: ['html', 'json'], logLevel: 'error', ...settings(condition.device) }
       const lh = await lighthouse(url, flags, condition.device === 'desktop' ? desktopConfig : undefined, page)
       assert.ok(lh && Array.isArray(lh.report) && lh.report.length === 2, 'Lighthouse returned no HTML/JSON')
@@ -156,10 +169,12 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
         result[ext] = filename
       }
       const metrics = readSample(lh.lhr, condition, { url, scriptURL: env.bundle.scriptURL, chromeVersion: chrome.version })
-      const renderedAt = await page.evaluate(() => globalThis.rokubanPerfReadyMs)
-      const traceEnd = lh.lhr.audits?.metrics?.details?.items?.[0]?.observedTraceEnd
-      validateRenderTiming(renderedAt, traceEnd)
-      result.render = { ...(await verifySurface(page, condition)), renderedAtMs: renderedAt, traceEndMs: traceEnd }
+      const { observedNavigationStartTs, observedTraceEndTs } = lh.lhr.audits?.metrics?.details?.items?.[0] ?? {}
+      const marks = (lh.artifacts?.Trace?.traceEvents ?? []).filter(({ name, cat }) =>
+        name === RENDER_MARK && cat?.includes('blink.user_timing'))
+      result.renderTrace = { observedNavigationStartTs, observedTraceEndTs, markTimestamps: marks.map(({ ts }) => ts) }
+      result.renderTrace.readyMs = validateRenderTiming(marks, observedNavigationStartTs, observedTraceEndTs)
+      result.render = await verifySurface(page, condition)
       assert.deepEqual(pageErrors, [], 'browser page errors')
       const expectedAPI = {
         home: '/api/recordings/continue-watching',
@@ -243,9 +258,28 @@ export async function checkInteractions({ env, chrome, headless, work, out }) {
 
     await enter('recordings')
     const rows = 'main a[href^="/recordings/"]'
-    const beforeScroll = await page.$$eval(rows, (links) => new Set(links.map((link) => link.href)).size)
-    await page.$$eval(rows, (links) => links.at(-1).scrollIntoView({ block: 'end' }))
-    await page.waitForFunction((count, selector) => new Set([...document.querySelectorAll(selector)].map((link) => link.href)).size > count, {}, beforeScroll, rows)
+    const beforeScroll = await page.$$eval(rows, (links) => [...new Set(links.map((link) => link.pathname))])
+    const nextPage = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.origin === env.origin && url.pathname === '/api/recordings' &&
+        url.searchParams.has('before') && url.searchParams.has('beforeId') && response.status() === 200
+    }, { timeout: READY_TIMEOUT })
+    // The list sentinel is after the final recording, not the final row itself.
+    const scroll = await page.$$eval(rows, (links) => {
+      let target = links.at(-1).parentElement
+      while (target && (!/^(?:auto|scroll)$/.test(getComputedStyle(target).overflowY) ||
+          target.scrollHeight <= target.clientHeight)) target = target.parentElement
+      target ??= document.scrollingElement
+      const before = target.scrollTop
+      target.scrollTop = target.scrollHeight
+      return { before, after: target.scrollTop }
+    })
+    const response = await nextPage
+    assert.ok(scroll.after > scroll.before, 'recording viewport did not scroll')
+    const added = (await response.json()).map(({ id }) => `/recordings/${id}`).filter((path) => !beforeScroll.includes(path))
+    assert.ok(added.length, 'recording cursor returned no new rows')
+    await page.waitForFunction((paths, selector) => [...document.querySelectorAll(selector)].some(
+      (link) => paths.includes(link.pathname)), {}, added, rows)
     await page.focus(searchInput)
     await page.type(searchInput, titleMarker)
     await page.keyboard.press('Enter')
