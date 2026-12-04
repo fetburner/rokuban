@@ -2,6 +2,8 @@ name: Lighthouse benchmark (opt-in)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/bench-lighthouse-2401]
 
 permissions:
   contents: read
