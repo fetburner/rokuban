@@ -6,7 +6,7 @@
     "measure": "node run.mjs"
   },
   "devDependencies": {
-    "lighthouse": "13.0.1",
-    "puppeteer-core": "24.43.1"
+    "lighthouse": "13.7.0",
+    "puppeteer-core": "26.0.0"
   }
 }
