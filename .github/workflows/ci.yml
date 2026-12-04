@@ -728,7 +728,7 @@ jobs:
     needs: [test-shard, browser-e2e-shard, mysql-contract-test, browser-s3-302]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-slim
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       actions: write
       contents: read

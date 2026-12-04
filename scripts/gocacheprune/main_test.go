@@ -125,9 +125,10 @@ func TestStaleEntries(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := idsOf(staleEntries(tt.entries))
+			_, stale := partition(tt.entries)
+			got := idsOf(stale)
 			if !slices.Equal(got, tt.want) {
-				t.Errorf("staleEntries() IDs = %v, want %v", got, tt.want)
+				t.Errorf("partition() stale IDs = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -293,6 +294,38 @@ func TestRunStopsWhenListFails(t *testing.T) {
 	}
 	if len(f.deletes) != 0 {
 		t.Errorf("DELETE IDs = %v, want none", f.deletes)
+	}
+}
+
+func TestRunReportsSizes(t *testing.T) {
+	f := &fakeGitHub{
+		entries: []cacheEntry{
+			{ID: 1, Ref: testMainRef, Key: ciKey("race", "0", "go1.27.1", "0f3a9c", "5"), SizeInBytes: 2097152},
+			{ID: 2, Ref: testMainRef, Key: ciKey("race", "0", "go1.27.1", "0f3a9c", "6"), SizeInBytes: 1258291},
+			{ID: 3, Ref: testMainRef, Key: ciKey("e2e", "0", "go1.27.1", "0f3a9c", "4"), SizeInBytes: 1610612},
+			{ID: 4, Ref: testMainRef, Key: ciKey("e2e", "0", "go1.27.1", "0f3a9c", "9"), SizeInBytes: 4194304},
+		},
+		deleteStatus: map[int64]int{3: http.StatusInternalServerError},
+	}
+	var out strings.Builder
+	err := run(context.Background(), newTestClient(t, f), &out)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if want := []int64{1, 3}; !slices.Equal(f.deletes, want) {
+		t.Errorf("DELETE IDs = %v, want %v", f.deletes, want)
+	}
+	if err == nil || !strings.Contains(err.Error(), "削除（id 3）") {
+		t.Errorf("run() error = %v, want it to contain %q", err, "削除（id 3）")
+	}
+	want := "消した: rokuban-go-build-race-Linux-X64-linux-amd64-go1.27.1-0-0f3a9c-5\n" +
+		"rokuban-go-build- の entry 4 件のうち 1 件を消した\n" +
+		"残した: rokuban-go-build-e2e-Linux-X64-linux-amd64-go1.27.1-0-0f3a9c-4 1.5 MiB\n" +
+		"残した: rokuban-go-build-e2e-Linux-X64-linux-amd64-go1.27.1-0-0f3a9c-9 4.0 MiB\n" +
+		"残した: rokuban-go-build-race-Linux-X64-linux-amd64-go1.27.1-0-0f3a9c-6 1.2 MiB\n" +
+		"合計: 残した 3 件 6.7 MiB / 消した 1 件 2.0 MiB\n"
+	if got := out.String(); got != want {
+		t.Errorf("output mismatch\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }
 
