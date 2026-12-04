@@ -656,7 +656,6 @@ describe('RecordingDetailPage', () => {
   it('原本 TS の次の回も自動再生し、再生元を替えても全画面コンテナを保つ', async () => {
     const user = userEvent.setup()
     const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe')
     const origin = sampleRecording({
       id: 3,
       title: '作品X 第1話',

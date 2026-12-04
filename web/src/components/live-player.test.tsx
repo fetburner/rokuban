@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { useState } from 'react'
+import { StrictMode, useState } from 'react'
 import type Hls from 'hls.js'
 import { AttrList, ErrorDetails, ErrorTypes, Events, type ErrorData, type HlsListeners } from 'hls.js'
 
@@ -648,6 +648,38 @@ describe('LivePlayer playback routes', () => {
     hlsErrorListener(mockHls.instances[0]!)(Events.ERROR, error)
 
     expect(mockHls.instances[0]!.destroy).not.toHaveBeenCalled()
+  })
+
+  it('StrictMode の probe は初回 cleanup で abort され、active HLS は cleanup で一度だけ破棄する', async () => {
+    const url = livePlaylistURL('default', 1, 2)
+    const signals: AbortSignal[] = []
+    const fetchMock = vi.fn().mockImplementation((input: string, init: RequestInit) => {
+      // 離脱ヒントなど、playlist 以外の要求は数えない。
+      if (input === url) signals.push(init.signal as AbortSignal)
+      return Promise.resolve(okPlaylist())
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { unmount } = render(<StrictMode><LivePlayer mode="live" site="default" networkId={1} serviceId={2} /></StrictMode>)
+    await waitFor(() => expect(mockHls.instances).toHaveLength(1))
+    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
+
+    expect(signals).toHaveLength(2)
+    expect(signals[0]?.aborted).toBe(true)
+    expect(signals[1]?.aborted).toBe(false)
+    unmount()
+    expect(mockHls.instances[0]?.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('canPlayType が maybe を返しても、ライブは hls.js で再生し、video に URL を直接渡さない', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+    const url = livePlaylistURL('default', 1, 2)
+
+    render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
+
+    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
+    expect(document.querySelector('video')?.getAttribute('src')).toBeNull()
   })
 
   it('診断 callback が無くても session cleanup は HLS の interval を clear する', async () => {
