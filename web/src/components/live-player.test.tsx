@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { StrictMode, useState } from 'react'
+import { useState } from 'react'
 import type Hls from 'hls.js'
 import { AttrList, ErrorDetails, ErrorTypes, Events, type ErrorData, type HlsListeners } from 'hls.js'
 
@@ -648,31 +648,6 @@ describe('LivePlayer playback routes', () => {
     hlsErrorListener(mockHls.instances[0]!)(Events.ERROR, error)
 
     expect(mockHls.instances[0]!.destroy).not.toHaveBeenCalled()
-  })
-
-  it('StrictMode の二重マウントでは、初回に作られた player を破棄し、残る 1 つだけに load する', async () => {
-    const props = {
-      mode: 'recording-ts' as const,
-      site: 'default',
-      recordingId: 42,
-      recordingDurationMs: 60_000,
-      recordingTsUrl: '/api/media/stores/media/recordings/42/ts/v1',
-      recordingStartPositionSeconds: 0,
-      recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
-      recordingInputGrowing: false,
-    }
-
-    const { unmount } = render(<StrictMode><LivePlayer {...props} /></StrictMode>)
-    await waitFor(() => expect(tsPlayerInstances()).toHaveLength(2))
-    await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(props.recordingTsUrl))
-
-    // 初回の cleanup の後に作り終えた player は、load せずに破棄する。
-    expect(tsPlayerInstances()[0]?.load).not.toHaveBeenCalled()
-    expect(tsPlayerInstances()[0]?.destroy).toHaveBeenCalledOnce()
-    expect(tsPlayerInstances()[1]?.destroy).not.toHaveBeenCalled()
-
-    unmount()
-    expect(tsPlayerInstances()[1]?.destroy).toHaveBeenCalledOnce()
   })
 
   it('診断 callback が無くても session cleanup は HLS の interval を clear する', async () => {

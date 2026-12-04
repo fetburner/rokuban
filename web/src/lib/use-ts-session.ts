@@ -45,24 +45,9 @@ export function applyTsAudio(
   player.selectAudio(choice === 'sub' ? sub.pid : main.pid)
 }
 
-let tsPlayerModule: Promise<typeof import('@mpeg2toh264/player')> | undefined
-
-/**
- * loadTsPlayerModule は player のモジュールを一度だけ読み込む。StrictMode の二重 effect のように
- * 並行して 2 回 import すると、2 つ目が本物のモジュールへ解決されることがあったため、読み込みを共有する。
- * 失敗したときは次の呼び出しで読み直せるように捨てる。
- */
-function loadTsPlayerModule(): Promise<typeof import('@mpeg2toh264/player')> {
-  tsPlayerModule ??= import('@mpeg2toh264/player').catch((err: unknown) => {
-    tsPlayerModule = undefined
-    throw err
-  })
-  return tsPlayerModule
-}
-
 async function createDefaultPlayer(video: HTMLVideoElement, options: Mpeg2TsPlayerOptions): Promise<TsPlayerLike> {
   // 動的 import にして、再生画面以外の初期バンドルに player を入れない。
-  const { Mpeg2TsPlayer: Player } = await loadTsPlayerModule()
+  const { Mpeg2TsPlayer: Player } = await import('@mpeg2toh264/player')
   return new Player(video, options)
 }
 

@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AudioTracks } from '@mpeg2toh264/player'
 
@@ -53,6 +54,8 @@ type Setup = {
   url?: string
   load?: (url: string) => Promise<void>
   handoff?: () => boolean
+  /** true なら StrictMode の下で描画し、effect を二重に走らせる。 */
+  strict?: boolean
 }
 
 async function setup(initial: Setup = {}) {
@@ -102,6 +105,7 @@ async function setup(initial: Setup = {}) {
   const rendered = renderHook(
     (p: { follow: boolean; audio: 'main' | 'sub' | undefined; url: string }) => useTsSession(props(p)),
     {
+      wrapper: initial.strict ? StrictMode : undefined,
       initialProps: {
         follow: initial.follow ?? false,
         audio: initial.audio,
@@ -147,6 +151,18 @@ describe('useTsSession の player の生存期間', () => {
     rendered.rerender({ follow: true, audio: undefined, url: URL_V1 })
     expect(players[0]?.follow).toBe(true)
     expect(createPlayer).toHaveBeenCalledTimes(1)
+  })
+
+  it('StrictMode の二重 effect では、初回に作った player を load せず破棄し、残る 1 つだけに load する', async () => {
+    const { rendered, players } = await setup({ strict: true })
+    expect(players).toHaveLength(2)
+    expect(players[0]?.load).not.toHaveBeenCalled()
+    expect(players[0]?.destroy).toHaveBeenCalledOnce()
+    expect(players[1]?.load).toHaveBeenCalledWith(URL_V1)
+    expect(players[1]?.destroy).not.toHaveBeenCalled()
+
+    rendered.unmount()
+    expect(players[1]?.destroy).toHaveBeenCalledOnce()
   })
 
   it('url が空なら player を作らない（live 側の hook は録画では何もしない）', async () => {
