@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { act, render, waitFor } from '@testing-library/react'
 import { expect, vi } from 'vitest'
 
@@ -10,10 +10,7 @@ import type {
   Service,
 } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/programs'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 import type { ApiRequest, ApiRouteBodies, ApiRoutes } from '@/test/api-stub'
 
 /**
@@ -318,14 +315,11 @@ export function stubMatchMedia(initial: boolean) {
  * （`validateSearch` を含む）を使う必要がある --- `pages/recordings.test.tsx`
  * の `renderPage` と同じ理由・同じ形。
  */
-export function renderPage(path = '/programs') {
+export async function renderPage(path = '/programs') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 0 } },
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [path] }),
-  })
+  const router = await createLoadedAppRouter([path])
   const view = render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>

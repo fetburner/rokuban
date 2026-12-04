@@ -197,7 +197,7 @@ async function expectLiveAudioSelected(user: LiveTestUser, label: '標準' | '�
 describe('LivePage / live.enabled が false のとき（issue #209）', () => {
   it('無効である旨と有効化の手がかりを出し、プレイヤーもチャンネル一覧も出さない', async () => {
     stubFetch({ live: false, services: [service({ serviceId: 1, name: 'チャンネル A' })] })
-    renderLive()
+    await renderLive()
 
     expect(await screen.findByText('この環境ではライブ視聴が無効です')).toBeInTheDocument()
     // 原因（サーバー設定）に辿り着ける文言が要る。無効だと言うだけでは、
@@ -210,7 +210,7 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
 
   it('プレイリストを一度も取りに行かない', async () => {
     stubFetch({ live: false, services: [service({ serviceId: 1, name: 'チャンネル A' })] })
-    renderLive()
+    await renderLive()
     await screen.findByText('この環境ではライブ視聴が無効です')
 
     expect(playlistFetchCalled()).toBe(false)
@@ -218,7 +218,7 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
 
   it('有効ならチャンネル一覧と選択画面（再生ボタン）が出る（両方向）', async () => {
     stubFetch({ live: true, services: [service({ serviceId: 1, name: 'チャンネル A' })] })
-    renderLive()
+    await renderLive()
 
     expect(await screen.findByRole('navigation', { name: 'チャンネル一覧' })).toBeInTheDocument()
     expect(screen.queryByText('この環境ではライブ視聴が無効です')).not.toBeInTheDocument()
@@ -240,7 +240,7 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
       capabilitiesStatus: 500,
       services: [service({ serviceId: 1, name: 'チャンネル A' })],
     })
-    renderLive()
+    await renderLive()
 
     expect(
       await screen.findByText('ライブ視聴が利用できるかを確認できませんでした'),
@@ -262,7 +262,7 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
       return settled(input)
     }) as unknown as typeof fetch
 
-    renderLive()
+    await renderLive()
     // 画面自体は描画される（ヘッダが出る）ところまで待ってから、断言が無いことと
     // チャンネル一覧も出ていないこと（= 読み込み中の表示）を見る
     await screen.findByRole('heading', { name: 'ライブ' })
@@ -283,7 +283,7 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
 describe('LivePage', () => {
   it('チャンネル一覧が無ければ空状態を出す', async () => {
     stubFetch({ services: [] })
-    renderLive()
+    await renderLive()
 
     expect(await screen.findByText('チャンネルがありません')).toBeInTheDocument()
   })
@@ -302,7 +302,7 @@ describe('LivePage', () => {
       }
       return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }))
     }) as unknown as typeof fetch
-    renderLive()
+    await renderLive()
 
     expect(await screen.findByText('チャンネル一覧の取得に失敗しました')).toBeInTheDocument()
   })
@@ -317,7 +317,7 @@ describe('LivePage', () => {
         2: [program({ serviceId: 2, name: '放送中の番組' })],
       },
     })
-    renderLive()
+    await renderLive()
 
     // 番組を持つ先頭（サービス 2）が選ばれる
     expect(await screen.findByText('放送中の番組')).toBeInTheDocument()
@@ -343,7 +343,7 @@ describe('LivePage', () => {
         20: [program({ serviceId: 20, name: 'B の番組' })],
       },
     })
-    renderLive('/live?service=100020')
+    await renderLive('/live?service=100020')
 
     expect(await screen.findByText('B の番組')).toBeInTheDocument()
   })
@@ -358,7 +358,7 @@ describe('LivePage', () => {
         20: [program({ serviceId: 20, name: 'B の番組' })],
       },
     })
-    renderLive('/live?service=100020')
+    await renderLive('/live?service=100020')
 
     expect(await screen.findByText('B の番組')).toBeInTheDocument()
 
@@ -378,7 +378,7 @@ describe('LivePage', () => {
         10: [program({ serviceId: 10, name: 'A の番組' })],
       },
     })
-    renderLive('/live?service=999999')
+    await renderLive('/live?service=999999')
 
     expect(await screen.findByText('A の番組')).toBeInTheDocument()
   })
@@ -401,7 +401,7 @@ describe('LivePage', () => {
         20: [program({ serviceId: 20, name: 'B の番組' })],
       },
     })
-    renderLive('/live?networkId=1&serviceId=10')
+    await renderLive('/live?networkId=1&serviceId=10')
 
     expect(await screen.findByText('B の番組')).toBeInTheDocument()
     expect(screen.queryByText('A の番組')).not.toBeInTheDocument()
@@ -435,7 +435,7 @@ describe('LivePage', () => {
     it('?service=<Service.id> を指定すると、その network のチャンネルだけが選ばれる（network 1 側）', async () => {
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
-      renderLive(`/live?service=${requireValue(services[0]).id}`)
+      await renderLive(`/live?service=${requireValue(services[0]).id}`)
 
       expect(await screen.findByText('GR の番組')).toBeInTheDocument()
       expect(screen.queryByText('BS の番組')).not.toBeInTheDocument()
@@ -450,7 +450,7 @@ describe('LivePage', () => {
     it('?service=<Service.id> を指定すると、その network のチャンネルだけが選ばれる（network 2 側）', async () => {
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
-      renderLive(`/live?service=${requireValue(services[1]).id}`)
+      await renderLive(`/live?service=${requireValue(services[1]).id}`)
 
       expect(await screen.findByText('BS の番組')).toBeInTheDocument()
       expect(screen.queryByText('GR の番組')).not.toBeInTheDocument()
@@ -472,7 +472,7 @@ describe('LivePage', () => {
       const user = userEvent.setup()
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
-      renderLive(`/live?service=${requireValue(services[1]).id}`)
+      await renderLive(`/live?service=${requireValue(services[1]).id}`)
       await screen.findByText('BS の番組')
 
       await user.click(screen.getByRole('button', { name: /再生/ }))
@@ -496,7 +496,7 @@ describe('LivePage', () => {
       const user = userEvent.setup()
       const services = crossNetworkServices()
       stubFetch({ services, programsByServiceId: crossNetworkPrograms() })
-      renderLive(`/live?service=${requireValue(services[0]).id}`)
+      await renderLive(`/live?service=${requireValue(services[0]).id}`)
       await screen.findByText('GR の番組')
 
       await user.click(screen.getByRole('button', { name: /再生/ }))
@@ -518,7 +518,7 @@ describe('LivePage', () => {
 
   it('いま放送中の番組が無いときは代わりの文言を出す', async () => {
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })] })
-    renderLive()
+    await renderLive()
 
     expect(await screen.findByText('いま放送中の番組の情報はありません')).toBeInTheDocument()
     // ON AIR は「いま電波に乗っている」を示すバッジ（走査線の 2 箇所のうち 1 つ。
@@ -531,7 +531,7 @@ describe('LivePage', () => {
       services: [service({ serviceId: 1, name: 'チャンネル A' })],
       programsByServiceId: { 1: [program({ serviceId: 1, name: '放送中の番組' })] },
     })
-    renderLive()
+    await renderLive()
 
     const badge = await screen.findByText('ON AIR')
     expect(badge.className.split(' ')).toContain('tally-scanlines')
@@ -572,7 +572,7 @@ describe('LivePage', () => {
       }
       return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }))
     }) as unknown as typeof fetch
-    renderLive()
+    await renderLive()
 
     await user.click(await screen.findByRole('button', { name: /チャンネル Aを再生/ }))
     resolvePlaylist(new Response('', { status: 200 }))
@@ -613,7 +613,7 @@ describe('LivePage', () => {
         hlsPlayback: [{ profile: 'hd', masterUrl }],
       }),
     })
-    renderLive('/live?service=100010')
+    await renderLive('/live?service=100010')
     pageHlsMockState.latency = 7
     await startLivePlayback(user)
     expect(await screen.findByTestId('live-diagnostics')).toHaveTextContent('放送から約7秒')
@@ -660,7 +660,7 @@ describe('LivePage', () => {
     stubFetch({
       services: [service({ serviceId: 1, name: 'チャンネル A', channelType: 'BS' })],
     })
-    renderLive()
+    await renderLive()
 
     // `screen.findByText('チャンネル A')` は情報欄（`<p>`）とチャンネル一覧の
     // 両方に一致して例外になるため、より具体的な「再生」ボタン（情報欄の直上に
@@ -685,7 +685,7 @@ describe('LivePage', () => {
     stubFetch({
       services: [service({ serviceId: 1, name: 'チャンネル A', remoteControlKeyId: 3 })],
     })
-    renderLive()
+    await renderLive()
 
     const link = await screen.findByRole('link', { name: /チャンネル A/ })
     // jsdom は色を測れないので、退行防止としてはクラス名のリテラル比較まで。
@@ -700,7 +700,7 @@ describe('LivePage', () => {
       programsByServiceId: { 1: [program({ serviceId: 1, name: '放送中の番組', recordingId: 7 })] },
       allSitePrograms: true,
     })
-    renderLive()
+    await renderLive()
 
     const link = await screen.findByRole('link', { name: /チャンネル A/ })
     const mark = await within(link).findByText('● 録画中')
@@ -720,7 +720,7 @@ describe('LivePage', () => {
         20: [program({ serviceId: 20, name: 'B の番組' })],
       },
     })
-    renderLive()
+    await renderLive()
 
     await screen.findByText('A の番組')
 
@@ -751,7 +751,7 @@ describe('LivePage', () => {
         20: [program({ serviceId: 20, name: 'B の番組' })],
       },
     })
-    renderLive()
+    await renderLive()
     await screen.findByText('A の番組')
 
     await user.click(screen.getByRole('link', { name: /チャンネル B/ }))
@@ -772,7 +772,7 @@ describe('LivePage', () => {
         services: [service({ serviceId: 10, name: 'チャンネル A' })],
         programsByServiceId: { 10: [program({ serviceId: 10, name: 'A の番組' })] },
       })
-      renderLive()
+      await renderLive()
 
       expect(await screen.findByText('A の番組')).toBeInTheDocument()
       // 選択（チャンネル一覧の描画・now/next の取得）だけでは probe しない
@@ -802,7 +802,7 @@ describe('LivePage', () => {
         services: [service({ serviceId: 10, name: 'チャンネル A' })],
         programsByServiceId: { 10: [program({ serviceId: 10, name: 'A の番組' })] },
       })
-      renderLive()
+      await renderLive()
 
       const preview = await screen.findByRole('button', { name: 'チャンネル Aを再生' })
       // 旧実装（中央の小さい <button> が aria-label を持ち、面全体は div）では
@@ -823,7 +823,7 @@ describe('LivePage', () => {
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [program({ serviceId: 10, name: 'A の番組' })] },
     })
-    renderLive('/live?service=100010')
+    await renderLive('/live?service=100010')
 
     expect(await screen.findByText('A の番組')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'チャンネル Aを再生' })).toBeInTheDocument()
@@ -842,7 +842,7 @@ describe('LivePage', () => {
         20: [program({ serviceId: 20, name: 'B の番組' })],
       },
     })
-    renderLive('/live?service=100010')
+    await renderLive('/live?service=100010')
     await screen.findByText('A の番組')
 
     await user.click(screen.getByRole('button', { name: 'チャンネル Aを再生' }))
@@ -888,7 +888,7 @@ describe('LivePage', () => {
         20: [program({ serviceId: 20, name: 'B の番組' })],
       },
     })
-    renderLive('/live?service=100010')
+    await renderLive('/live?service=100010')
     await screen.findByText('A の番組')
 
     await user.click(screen.getByRole('button', { name: /再生/ }))
@@ -921,7 +921,7 @@ describe('LivePage', () => {
           20: [program({ serviceId: 20, name: 'B の番組' })],
         },
       })
-      renderLive('/live?service=100010')
+      await renderLive('/live?service=100010')
       await screen.findByText('A の番組')
 
       await user.click(screen.getByRole('button', { name: /再生/ }))
@@ -966,7 +966,7 @@ describe('LivePage / 録画時間軸', () => {
         hlsPlayback: [{ profile: 'hd', masterUrl }],
       }),
     })
-    renderLive('/live?service=100010')
+    await renderLive('/live?service=100010')
 
     await startLivePlayback(user)
     await screen.findByText(/接続できません/)
@@ -1034,7 +1034,7 @@ describe('LivePage / 録画時間軸', () => {
       },
     })
     const initialInstanceCount = pageHlsMockState.instances.length
-    renderLive('/live?service=100010')
+    await renderLive('/live?service=100010')
 
     await startLivePlayback(user)
     await screen.findByText(/接続できません/)
@@ -1090,7 +1090,7 @@ describe('LivePage / 録画時間軸', () => {
           return new Response('generation expired', { status: 410 })
         },
       })
-      renderLive('/live?service=100010')
+      await renderLive('/live?service=100010')
 
       await startLivePlayback(user)
       await screen.findByText(/接続できません/)
@@ -1142,7 +1142,7 @@ describe('LivePage / 録画時間軸', () => {
         return new Response('generation expired', { status: 410 })
       },
     })
-    const { queryClient } = renderLive('/live?service=100010')
+    const { queryClient } = await renderLive('/live?service=100010')
 
     await startLivePlayback(user)
     await screen.findByText(/接続できません/)
@@ -1179,7 +1179,7 @@ describe('LivePage / 録画予約による中断予測（issue #235 M7-2）', ()
       },
       reservations: [reservation({ programId: 5, site: 'default', startAt, skip: false })],
     })
-    renderLive()
+    await renderLive()
 
     // 選択状態（値札）
     await screen.findByRole('button', { name: /再生/ })
@@ -1230,7 +1230,7 @@ describe('LivePage / 録画予約による中断予測（issue #235 M7-2）', ()
       ],
     })
 
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     expect(await screen.findByText(/から録画予約があります/)).toBeInTheDocument()
     await interruptionSettled(queryClient)
@@ -1239,7 +1239,7 @@ describe('LivePage / 録画予約による中断予測（issue #235 M7-2）', ()
 
   it('近い録画予約が無いときは何も出さない（沈黙。「安全に見られます」等の肯定文言は無い）', async () => {
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A', channelType: 'GR' })] })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     await screen.findByRole('button', { name: /再生/ })
     // 問い合わせが解決し切るまで待ってから確かめる（非同期の空虚な成功を避ける。
@@ -1264,7 +1264,7 @@ describe('LivePage / 録画予約による中断予測（issue #235 M7-2）', ()
       },
       reservations: [reservation({ programId: 5, site: 'default', startAt, skip: true })],
     })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     await screen.findByRole('button', { name: /再生/ })
     await interruptionSettled(queryClient)
@@ -1285,7 +1285,7 @@ describe('LivePage / 録画予約による中断予測（issue #235 M7-2）', ()
         reservation({ programId: 6, site: 'default', startAt, skip: false, channelType: 'BS' }),
       ],
     })
-    const { queryClient } = renderLive('/live?service=100010')
+    const { queryClient } = await renderLive('/live?service=100010')
 
     await screen.findByRole('button', { name: /再生/ })
     await interruptionSettled(queryClient)
@@ -1315,7 +1315,7 @@ describe('チューナー状態（issue #474）', () => {
         ],
       },
     })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     await screen.findByRole('button', { name: /再生/ })
     await tunerStatusSettled(queryClient)
@@ -1337,7 +1337,7 @@ describe('チューナー状態（issue #474）', () => {
         default: [tuner({ index: 0, isFault: false }), tuner({ index: 1, isFault: false })],
       },
     })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     await screen.findByRole('button', { name: /再生/ })
     await tunerStatusSettled(queryClient)
@@ -1359,7 +1359,7 @@ describe('チューナー状態（issue #474）', () => {
         ],
       },
     })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     await screen.findByRole('button', { name: /再生/ })
     await tunerStatusSettled(queryClient)
@@ -1374,7 +1374,7 @@ describe('チューナー状態（issue #474）', () => {
         default: [tuner({ index: 0, observedAt: new Date(Date.now() - 5 * 60_000).toISOString() })],
       },
     })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     await screen.findByRole('button', { name: /再生/ })
     await tunerStatusSettled(queryClient)
@@ -1395,7 +1395,7 @@ describe('チューナー状態（issue #474）', () => {
         ],
       },
     })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     await screen.findByRole('button', { name: /再生/ })
     await tunerStatusSettled(queryClient)
@@ -1419,7 +1419,7 @@ describe('チューナー状態（issue #474）', () => {
         takamatsu: [tuner({ index: 0, isFault: false })],
       },
     })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
 
     await screen.findByRole('button', { name: /再生/ })
     await tunerStatusSettled(queryClient)
@@ -1450,7 +1450,7 @@ describe('チューナー状態（issue #474）', () => {
       tunersBySite: { tokyo: [tuner({ index: 0, isFault: true })] },
       ...failure,
     })
-    renderLive()
+    await renderLive()
 
     const tokyo = await screen.findByTestId('tuner-status-tokyo')
     expect(within(tokyo).getByText('（故障1）')).toBeInTheDocument()
@@ -1475,7 +1475,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
   it('一覧が 2 件以上なら画質メニューを出し、既定は先頭（サーバー側と同じ）', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive()
+    await renderLive()
 
     await startLivePlayback(user)
     const quality = await openLiveSettingsSubmenu(user, '画質')
@@ -1492,7 +1492,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
       services: [service({ serviceId: 1, name: 'チャンネル A' })],
       liveProfiles: [{ name: 'hd', height: 720 }],
     })
-    renderLive()
+    await renderLive()
 
     await startLivePlayback(user)
     const settings = await openLiveSettingsMenu(user)
@@ -1502,7 +1502,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
   it('一覧が 0 件なら画質項目を出さない', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: [] })
-    renderLive()
+    await renderLive()
 
     await startLivePlayback(user)
     const settings = await openLiveSettingsMenu(user)
@@ -1518,7 +1518,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
   it('再生中の画質切替は同じセッションを保ち、離脱ヒントを送らない', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive()
+    await renderLive()
 
     await startLivePlayback(user)
     expect(playlistFetchCallCount()).toBe(1)
@@ -1543,7 +1543,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
   it('直リンクの ?profile= が選択状態として復元される', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive('/live?service=100001&site=default&profile=sd')
+    await renderLive('/live?service=100001&site=default&profile=sd')
 
     await startLivePlayback(user)
     await expectLiveProfileSelected(user, 'sd')
@@ -1561,7 +1561,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
   it('未知の ?profile= は既定に落ちる（400 を踏まない）', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive('/live?service=100001&site=default&profile=does-not-exist')
+    await renderLive('/live?service=100001&site=default&profile=does-not-exist')
 
     await startLivePlayback(user)
     await expectLiveProfileSelected(user, 'hd')
@@ -1576,7 +1576,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
   it('空の ?profile= は既定に落ちる', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })], liveProfiles: PROFILES })
-    renderLive('/live?service=100001&site=default&profile=')
+    await renderLive('/live?service=100001&site=default&profile=')
 
     await startLivePlayback(user)
     await expectLiveProfileSelected(user, 'hd')
@@ -1602,7 +1602,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
       liveProfiles: PROFILES,
       pendingLiveProfiles: true,
     })
-    renderLive()
+    await renderLive()
 
     // 一覧が未解決のまま「再生」を押す（既定のプロファイルで始まる）
     await user.click(await screen.findByRole('button', { name: /再生/ }))
@@ -1631,7 +1631,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
       liveProfiles: PROFILES,
       pendingLiveProfiles: true,
     })
-    const { queryClient } = renderLive('/live?service=100001&site=default&profile=sd')
+    const { queryClient } = await renderLive('/live?service=100001&site=default&profile=sd')
     await screen.findByRole('heading', { name: 'ライブ' })
 
     // **「出ていない」を空虚に成立させない。** チャンネル一覧のクエリが解決して
@@ -1666,7 +1666,7 @@ describe('LivePage / 画質（プロファイル）切替（issue #869）', () =
       ],
       liveProfiles: PROFILES,
     })
-    renderLive()
+    await renderLive()
 
     await startLivePlayback(user)
     await selectLiveProfile(user, 'sd')
@@ -1723,7 +1723,7 @@ describe('LivePage / 停滞したときの画質の自動降格（issue #871）'
       liveProfiles: PROFILES,
       playlist: 'ok',
     })
-    renderLive()
+    await renderLive()
 
     await stallOnce()
 
@@ -1747,7 +1747,7 @@ describe('LivePage / 停滞したときの画質の自動降格（issue #871）'
       liveProfiles: [{ name: 'hd', height: 720 }],
       playlist: 'ok',
     })
-    renderLive()
+    await renderLive()
 
     await stallOnce()
 
@@ -1769,7 +1769,7 @@ describe('LivePage / 停滞したときの画質の自動降格（issue #871）'
       liveProfiles: PROFILES,
       playlist: 'ok',
     })
-    renderLive('/live?service=100001&site=default&profile=hd')
+    await renderLive('/live?service=100001&site=default&profile=hd')
 
     await stallOnce()
 
@@ -1796,7 +1796,7 @@ describe('LivePage / 停滞したときの画質の自動降格（issue #871）'
       liveProfiles: PROFILES,
       playlist: 'ok',
     })
-    renderLive()
+    await renderLive()
 
     await stallOnce()
     await expectLiveProfileSelected(user, 'sd', true)
@@ -1831,7 +1831,7 @@ describe('LivePage / 停滞したときの画質の自動降格（issue #871）'
       liveProfiles: PROFILES,
       playlist: 'ok',
     })
-    const { queryClient } = renderLive()
+    const { queryClient } = await renderLive()
     // 一覧が届いてから、以後の一覧要求だけを失敗させて再取得する
     await waitFor(() => expect(queryClient.getQueryState(['/api/live-profiles'])?.status).toBe('success'))
     const fetchMock = vi.mocked(globalThis.fetch)
@@ -1875,7 +1875,7 @@ describe('LivePage / 停滞したときの画質の自動降格（issue #871）'
       liveProfiles: PROFILES,
       playlist: 'ok',
     })
-    renderLive()
+    await renderLive()
 
     await stallOnce()
     await screen.findByTestId('live-quality-downgraded')
@@ -1906,7 +1906,7 @@ describe('LivePage / 音声（issue #870）', () => {
   it('設定メニューに標準・主音声・副音声があり、選択は URL だけを変える', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })] })
-    const { router } = renderLive()
+    const { router } = await renderLive()
 
     await startLivePlayback(user)
     const audio = await openLiveSettingsSubmenu(user, '音声')
@@ -1927,7 +1927,7 @@ describe('LivePage / 音声（issue #870）', () => {
   it('直リンクの ?audio= が復元される', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })] })
-    renderLive('/live?service=100001&site=default&audio=sub')
+    await renderLive('/live?service=100001&site=default&audio=sub')
 
     await startLivePlayback(user)
     await expectLiveAudioSelected(user, '副音声')
@@ -1936,7 +1936,7 @@ describe('LivePage / 音声（issue #870）', () => {
   it('未知の ?audio= は標準に落ちる', async () => {
     const user = userEvent.setup()
     stubFetch({ services: [service({ serviceId: 1, name: 'チャンネル A' })] })
-    const { router } = renderLive('/live?service=100001&site=default&audio=both')
+    const { router } = await renderLive('/live?service=100001&site=default&audio=both')
 
     await startLivePlayback(user)
     await expectLiveAudioSelected(user, '標準')
@@ -1952,7 +1952,7 @@ describe('LivePage / 音声（issue #870）', () => {
         service({ serviceId: 2, name: 'チャンネル B' }),
       ],
     })
-    renderLive('/live?service=100001&site=default&audio=main')
+    await renderLive('/live?service=100001&site=default&audio=main')
     const link = await screen.findByRole('link', { name: /チャンネル B/ })
     expect(link.getAttribute('href')).toContain('audio=main')
   })

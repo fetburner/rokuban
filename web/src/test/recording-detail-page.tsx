@@ -1,7 +1,7 @@
 // 詳細ページの責務別テストは、この共有 API/React fixture と HLS mock を使う。
 // cleanup と mock の復元もここで登録し、各テストファイルが同じ境界を保つ。
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, vi, type Mock } from 'vitest'
 import { requireValue } from '@/test/require-value'
@@ -17,10 +17,7 @@ import type {
 } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
 import type { HlsLike } from '@/lib/hls-player'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/recording-detail'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 import { assertNoDuplicateAlertText } from '@/test/duplicate-alerts'
 
 type RecordingHlsInstance = HlsLike & {
@@ -413,13 +410,10 @@ export function createFakeServer(options: {
   }
 }
 
-export function renderAt(path: string) {
+export async function renderAt(path: string) {
   window.scrollTo = vi.fn()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [path] }),
-  })
+  const router = await createLoadedAppRouter([path])
   render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>

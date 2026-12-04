@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { act, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -8,11 +8,7 @@ import { recordingMedia } from '@/test/recording-media'
 import { ToastProvider } from '@/components/toaster'
 import { useServerEvents } from '@/lib/events'
 import { EncodeStatusBadges } from '@/components/recording-badges'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/recording-detail'
-import '@/pages/recordings'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 
 /**
  * 完了していないエンコードプロファイルの試行状態の表示（issue #316）。
@@ -85,7 +81,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function renderRecording(recording: Recording) {
+async function renderRecording(recording: Recording) {
   window.scrollTo = vi.fn()
   globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
   globalThis.fetch = vi.fn((input: string | URL | Request) => {
@@ -103,10 +99,7 @@ function renderRecording(recording: Recording) {
   }) as unknown as typeof fetch
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [`/recordings/${recording.id}`] }),
-  })
+  const router = await createLoadedAppRouter([`/recordings/${recording.id}`])
   render(
     <QueryClientProvider client={queryClient}>
       <ServerEvents />
@@ -118,7 +111,7 @@ function renderRecording(recording: Recording) {
 }
 
 /** renderList は録画一覧（`/recordings`）を描画する（一覧行のバッジ確認用）。 */
-function renderList(recordings: Recording[]) {
+async function renderList(recordings: Recording[]) {
   window.scrollTo = vi.fn()
   globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
   globalThis.fetch = vi.fn((input: string | URL | Request) => {
@@ -129,10 +122,7 @@ function renderList(recordings: Recording[]) {
   }) as unknown as typeof fetch
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: ['/recordings'] }),
-  })
+  const router = await createLoadedAppRouter(['/recordings'])
   render(
     <QueryClientProvider client={queryClient}>
       <ServerEvents />
@@ -145,7 +135,7 @@ function renderList(recordings: Recording[]) {
 
 describe('エンコード試行状態の表示', () => {
   it('queued / running / failed をそれぞれ文言で出す', async () => {
-    renderRecording(
+    await renderRecording(
       sampleRecording({
         encodeProfiles: ['h264', 'h265', 'aac'],
         encodeStatus: [
@@ -163,7 +153,7 @@ describe('エンコード試行状態の表示', () => {
   })
 
   it('途中参加では running を先に出し、次の SSE 進捗から百分率を出す', async () => {
-    renderRecording(
+    await renderRecording(
       sampleRecording({
         encodeProfiles: ['mobile'],
         encodeStatus: [{ profile: 'mobile', state: 'running' }],
@@ -269,14 +259,14 @@ describe('エンコード試行状態の表示', () => {
   })
 
   it('encodeStatus が省略されているときは何も出さない（プロファイル未設定・全完了済みの両方に使う）', async () => {
-    renderRecording(sampleRecording({ encodeStatus: undefined }))
+    await renderRecording(sampleRecording({ encodeStatus: undefined }))
 
     expect(await screen.findByText('エンコード状態を見る録画')).toBeInTheDocument()
     expect(screen.queryByText(/エンコード待ち|エンコード中|エンコード失敗/)).not.toBeInTheDocument()
   })
 
   it('完了済みプロファイル（encodedAssets）は encodeStatus のバッジに出ない', async () => {
-    renderRecording(
+    await renderRecording(
       sampleRecording({
         encodeProfiles: ['h264', 'h265'],
         encodedAssets: [{ profile: 'h264', sizeBytes: 500_000 }],
@@ -292,7 +282,7 @@ describe('エンコード試行状態の表示', () => {
 
 describe('録画一覧のエンコードバッジ', () => {
   it('一覧行の running も SSE 進捗で更新する', async () => {
-    renderList([
+    await renderList([
       sampleRecording({
         id: 21,
         title: '進捗がある録画',
@@ -317,7 +307,7 @@ describe('録画一覧のエンコードバッジ', () => {
   })
 
   it('失敗しているプロファイルがある録画は行を展開しなくても分かる', async () => {
-    renderList([
+    await renderList([
       sampleRecording({
         id: 21,
         title: '失敗している録画',

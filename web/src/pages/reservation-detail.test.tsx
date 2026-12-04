@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -7,10 +7,7 @@ import { requireValue } from '@/test/require-value'
 
 import type { CapacityOverage, Reservation, Rule } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/reservation-detail'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 import { assertNoDuplicateAlertText } from '@/test/duplicate-alerts'
 
 const dayStart = new Date(2026, 6, 25, 0, 0, 0, 0)
@@ -176,16 +173,13 @@ afterEach(() => {
   }
 })
 
-function renderAt(
+async function renderAt(
   path: string,
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) {
   clients.push(queryClient)
   window.scrollTo = vi.fn()
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [path] }),
-  })
+  const router = await createLoadedAppRouter([path])
   render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
@@ -229,7 +223,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation() : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByText('テスト番組')).toBeInTheDocument()
   })
@@ -241,7 +235,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation() : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByRole('link', { name: '戻る' })).toHaveAttribute(
       'href',
@@ -259,7 +253,7 @@ describe('ReservationDetailPage', () => {
         : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByText('テスト番組')).toBeInTheDocument()
     // 局名は日時・尺と同じ <p> 内で中点区切りのテキストになる（`getByText` の
@@ -272,7 +266,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation() : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     const title = await screen.findByRole('heading', { name: 'テスト番組' })
     expect(title.querySelector('a')).toBeNull()
@@ -289,7 +283,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation() : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByText('テスト番組')).toBeInTheDocument()
     expect(screen.queryByText('保存先パス')).not.toBeInTheDocument()
@@ -309,7 +303,7 @@ describe('ReservationDetailPage', () => {
         }),
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     const title = await screen.findByRole('heading', { name: 'テスト番組' })
     const description = await screen.findByText('地域の人々の暮らしを紹介します。')
@@ -334,7 +328,7 @@ describe('ReservationDetailPage', () => {
       () => errorResponse(404, 'program not found'),
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByRole('heading', { name: 'テスト番組' })).toBeInTheDocument()
     expect(await screen.findByText('録画予定')).toBeInTheDocument()
@@ -356,7 +350,7 @@ describe('ReservationDetailPage', () => {
     // retry は既定（3 回）のまま待ち時間だけ 0 にする。404 の retry 除外を外すと
     // 番組 GET が 4 回になって落ちる。capabilities などスタブ外のクエリも即座に
     // retry を使い切るので、テスト終了後にタイマーが残らない。
-    renderAt(
+    await renderAt(
       '/reservations/default/300000',
       new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } }),
     )
@@ -380,7 +374,7 @@ describe('ReservationDetailPage', () => {
     )
 
     // retry（3 回）は残し、待ち時間だけ 0 にする。
-    renderAt(
+    await renderAt(
       '/reservations/default/300000',
       new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } }),
     )
@@ -399,7 +393,7 @@ describe('ReservationDetailPage', () => {
       () => errorResponse(400, 'bad request'),
     )
 
-    renderAt(
+    await renderAt(
       '/reservations/default/300000',
       new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 0 } } }),
     )
@@ -417,7 +411,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation({ serviceName: '' }) : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByText('テスト番組')).toBeInTheDocument()
     expect(screen.getByText('7/25 00:00 · 30分')).toBeInTheDocument()
@@ -436,7 +430,7 @@ describe('ReservationDetailPage', () => {
         : null,
     )
 
-    const { queryClient } = renderAt('/reservations/default/300000')
+    const { queryClient } = await renderAt('/reservations/default/300000')
 
     expect(await screen.findByText('番組 (version=111)')).toBeInTheDocument()
 
@@ -465,7 +459,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation({ title }) : null,
     )
 
-    const { queryClient } = renderAt('/reservations/default/300000')
+    const { queryClient } = await renderAt('/reservations/default/300000')
 
     // 初回の表示を観測してから始める（「何も起きないまま成功」を避ける）
     expect(await screen.findByText('更新前のタイトル')).toBeInTheDocument()
@@ -481,7 +475,7 @@ describe('ReservationDetailPage', () => {
   it('予約直後に詳細が 404 なら、まだ無いともう無いの両方で真になる文言を出す', async () => {
     stubFetch(() => null)
 
-    renderAt('/reservations/default/999999')
+    await renderAt('/reservations/default/999999')
 
     expect(
       await screen.findByText('予約が見つかりません（予約した直後なら、作成され次第ここに出ます）'),
@@ -494,7 +488,7 @@ describe('ReservationDetailPage', () => {
   it('404 以外の失敗は予約が見つからないと誤案内しない', async () => {
     stubFetch(() => errorResponse(500, 'database unavailable'))
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByText('予約の取得に失敗しました')).toBeInTheDocument()
     expect(
@@ -517,7 +511,7 @@ describe('ReservationDetailPage', () => {
       ready && site === 'default' && programId === 300000 ? baseReservation() : null,
     )
 
-    const { queryClient } = renderAt('/reservations/default/300000')
+    const { queryClient } = await renderAt('/reservations/default/300000')
 
     expect(
       await screen.findByText('予約が見つかりません（予約した直後なら、作成され次第ここに出ます）'),
@@ -552,7 +546,7 @@ describe('ReservationDetailPage', () => {
       ['tokyo', 'osaka'],
     )
 
-    renderAt('/reservations/osaka/300000')
+    await renderAt('/reservations/osaka/300000')
 
     expect(await screen.findByText('テスト番組')).toBeInTheDocument()
 
@@ -577,7 +571,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation({ state }) : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByText(verdict)).toBeInTheDocument()
     expect(screen.queryByText('状態')).not.toBeInTheDocument()
@@ -597,7 +591,7 @@ describe('ReservationDetailPage', () => {
         : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByText(/録画しません（重複:/)).toBeInTheDocument()
     const link = screen.getByRole('link', { name: '録画 #42' })
@@ -622,7 +616,7 @@ describe('ReservationDetailPage', () => {
       }],
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(
       await screen.findByText('録画予定。この時間帯はチューナーが不足しています（GR が 1 本不足）'),
@@ -643,7 +637,7 @@ describe('ReservationDetailPage', () => {
       [sampleRule({ id: 7, name: 'ゆう6かがわ' })],
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     const link = await screen.findByRole('link', { name: 'ゆう6かがわ' })
     expect(link).toHaveAttribute('href', '/search?ruleId=7')
@@ -660,7 +654,7 @@ describe('ReservationDetailPage', () => {
       [sampleRule({ id: 7, name: '同名ルール' }), sampleRule({ id: 8, name: '同名ルール' })],
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByRole('link', { name: '同名ルール (#7)' })).toHaveAttribute(
       'href',
@@ -680,7 +674,7 @@ describe('ReservationDetailPage', () => {
       [],
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     expect(await screen.findByRole('link', { name: '#42' })).toHaveAttribute(
       'href',
@@ -695,7 +689,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation() : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     await screen.findByText('テスト番組')
     expect(screen.queryByText('programId')).not.toBeInTheDocument()
@@ -709,7 +703,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation() : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     await screen.findByText('テスト番組')
     // エンコードプロファイル一覧（既定で空配列に stub 済み）の解決を待って
@@ -734,7 +728,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation() : null,
     )
 
-    const { router } = renderAt('/reservations/default/300000')
+    const { router } = await renderAt('/reservations/default/300000')
 
     await cancelFromOverflow(user)
 
@@ -754,7 +748,7 @@ describe('ReservationDetailPage', () => {
       () => errorResponse(409, 'reservation already cleared'),
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     await cancelFromOverflow(user)
 
@@ -775,7 +769,7 @@ describe('ReservationDetailPage', () => {
       site === 'default' && programId === 300000 ? baseReservation({ source: 'manual' }) : null,
     )
 
-    const { router } = renderAt('/reservations/default/300000')
+    const { router } = await renderAt('/reservations/default/300000')
 
     await cancelFromOverflow(user)
     await waitFor(() => expect(router.state.location.pathname).toBe('/reservations'))
@@ -807,7 +801,7 @@ describe('ReservationDetailPage', () => {
         : null,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     await cancelFromOverflow(user)
     await user.click(await screen.findByRole('button', { name: '元に戻す' }))
@@ -841,7 +835,7 @@ describe('ReservationDetailPage', () => {
       },
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     await cancelFromOverflow(user)
     await screen.findByRole('button', { name: '元に戻す' })
@@ -865,7 +859,7 @@ describe('ReservationDetailPage', () => {
       () => pending,
     )
 
-    renderAt('/reservations/default/300000')
+    await renderAt('/reservations/default/300000')
 
     await openReservationOverflow(user)
     await user.click(screen.getByRole('menuitem', { name: '予約を取消' }))
@@ -891,7 +885,7 @@ describe('ReservationDetailPage', () => {
       () => pending,
     )
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const { router } = renderAt('/reservations/default/300000', queryClient)
+    const { router } = await renderAt('/reservations/default/300000', queryClient)
 
     await cancelFromOverflow(user)
     const cancelMutation = await waitFor(() => {

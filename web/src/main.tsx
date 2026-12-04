@@ -21,7 +21,7 @@ const queryClient = new QueryClient({
   },
 })
 
-const router = createRouter({ routeTree, defaultErrorComponent: RouteError })
+const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent' })
 
 declare module '@tanstack/react-router' {
   interface Register {

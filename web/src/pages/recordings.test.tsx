@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -16,10 +16,7 @@ import {
 } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
 import { DropStatsTable } from '@/components/drop-stats-table'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/recordings'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 
 /**
  * Harness は DropStatsTable と同じクエリキーを共有する監視用の隣接要素を描画する。
@@ -376,12 +373,9 @@ function createFakeRecordingsServer(options: {
  * （`validateSearch` を含む）を使う必要がある --- 検索条件の URL 往復を
  * 検証したいので、検証ロジックそのものを持たないルートでは意味がない。
  */
-function renderPage(path: string | string[] = '/recordings') {
+async function renderPage(path: string | string[] = '/recordings') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: typeof path === 'string' ? [path] : path }),
-  })
+  const router = await createLoadedAppRouter(typeof path === 'string' ? [path] : path)
   render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
@@ -415,7 +409,7 @@ describe('RecordingsPage タブ', () => {
       trash: [sampleRecording({ id: 2, title: '捨てた録画', deletedAt: '2026-01-02T00:00:00Z' })],
     })
 
-    renderPage('/recordings?tab=trash')
+    await renderPage('/recordings?tab=trash')
 
     expect(await screen.findByText('捨てた録画')).toBeInTheDocument()
     expect(screen.queryByText('ライブラリの録画')).not.toBeInTheDocument()
@@ -428,7 +422,7 @@ describe('RecordingsPage タブ', () => {
       trash: [sampleRecording({ id: 2, title: '捨てた録画', deletedAt: '2026-01-02T00:00:00Z' })],
     })
 
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
     expect(screen.queryByText('捨てた録画')).not.toBeInTheDocument()
@@ -456,7 +450,7 @@ describe('RecordingsPage タブ', () => {
       trash: [sampleRecording({ id: 9, title: 'マッチする録画', deletedAt: '2026-01-02T00:00:00Z' })],
     })
 
-    const { router } = renderPage(['/recordings?genre=7', '/recordings?q=マッチ'])
+    const { router } = await renderPage(['/recordings?genre=7', '/recordings?q=マッチ'])
     await screen.findByText('マッチする録画')
     const initialHistoryLength = router.history.length
 
@@ -486,7 +480,7 @@ describe('RecordingsPage タブ', () => {
   it('limit は 200 に固定しない（頭打ちの繋ぎを外した後の形）', async () => {
     const server = createFakeRecordingsServer({ library: [sampleRecording()] })
 
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
 
@@ -501,7 +495,7 @@ describe('RecordingsPage タブ', () => {
     const user = userEvent.setup()
     createFakeRecordingsServer({ library: [sampleRecording()], trash: [] })
 
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
 
@@ -518,7 +512,7 @@ describe('RecordingsPage タブ', () => {
       trash: [sampleRecording({ id: 9, title: 'マッチする録画', deletedAt: '2026-01-02T00:00:00Z' })],
     })
 
-    const { router } = renderPage()
+    const { router } = await renderPage()
     await screen.findByText('マッチする録画')
 
     const input = screen.getByRole('searchbox', { name: '番組名・説明で検索' })
@@ -551,7 +545,7 @@ describe('RecordingsPage 行は詳細へのリンク (issue #311)', () => {
       ],
     })
 
-    renderPage()
+    await renderPage()
 
     const link = await screen.findByRole('link', { name: '再生できる録画' })
     expect(link).toHaveAttribute('href', '/recordings/3')
@@ -567,7 +561,7 @@ describe('RecordingsPage 行は詳細へのリンク (issue #311)', () => {
       trash: [sampleRecording({ id: 9, title: '捨てた録画', deletedAt: '2026-01-02T00:00:00Z' })],
     })
 
-    renderPage()
+    await renderPage()
 
     await user.click(await screen.findByRole('button', { name: 'ごみ箱' }))
 
@@ -582,7 +576,7 @@ describe('RecordingsPage 行は詳細へのリンク (issue #311)', () => {
       ],
     })
 
-    renderPage()
+    await renderPage()
 
     const link = await screen.findByRole('link', { name: 'エンコード無し録画' })
     expect(link).toHaveAttribute('href', '/recordings/32')
@@ -596,7 +590,7 @@ describe('RecordingsPage 複数選択と一括操作', () => {
       library: [sampleRecording(), sampleRecording({ id: 2, title: '二つ目の録画' })],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('ライブラリの録画')
 
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
@@ -628,7 +622,7 @@ describe('RecordingsPage 複数選択と一括操作', () => {
       library: [sampleRecording(), sampleRecording({ id: 2, title: '二つ目の録画' })],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('二つ目の録画')
     await user.click(screen.getByRole('button', { name: '選択' }))
     await user.click(screen.getByRole('button', { name: '読み込み済みの 2 件を選択' }))
@@ -652,7 +646,7 @@ describe('RecordingsPage 複数選択と一括操作', () => {
         id === 3 ? jsonResponse({ error: 'recording conflict' }, 409) : undefined,
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('三つ目の録画')
     await user.click(screen.getByRole('button', { name: '選択' }))
     await user.click(screen.getByRole('button', { name: '読み込み済みの 3 件を選択' }))
@@ -683,7 +677,7 @@ describe('RecordingsPage 複数選択と一括操作', () => {
       ],
     })
 
-    renderPage('/recordings?tab=trash')
+    await renderPage('/recordings?tab=trash')
     await screen.findByText('二つ目の録画')
     await user.click(screen.getByRole('button', { name: '選択' }))
     await user.click(screen.getByRole('button', { name: '読み込み済みの 2 件を選択' }))
@@ -702,7 +696,7 @@ describe('RecordingsPage 複数選択と一括操作', () => {
       ],
     })
 
-    renderPage('/recordings?tab=trash')
+    await renderPage('/recordings?tab=trash')
     await screen.findByText('二つ目の録画')
     await user.click(screen.getByRole('button', { name: '選択' }))
     await user.click(screen.getByRole('button', { name: '読み込み済みの 2 件を選択' }))
@@ -734,7 +728,7 @@ describe('RecordingsPage 行の site 表示 (issue #283, #577)', () => {
       library: [sampleRecording({ id: 5, title: 'site2 の録画', site: 'site2' })],
     })
 
-    renderPage()
+    await renderPage()
 
     const row = (await screen.findByRole('link', { name: 'site2 の録画' })).closest('div')
     expect(within(row as HTMLElement).getByText('site2')).toBeInTheDocument()
@@ -746,7 +740,7 @@ describe('RecordingsPage 行の site 表示 (issue #283, #577)', () => {
       library: [sampleRecording({ id: 6, title: '単一サイトの録画', site: 'default' })],
     })
 
-    renderPage()
+    await renderPage()
 
     await screen.findByRole('link', { name: '単一サイトの録画' })
     expect(screen.queryByText('default')).not.toBeInTheDocument()
@@ -758,7 +752,7 @@ describe('RecordingsPage 行の site 表示 (issue #283, #577)', () => {
       library: [sampleRecording({ id: 7, title: '旧 site の録画', site: 'site2' })],
     })
 
-    renderPage()
+    await renderPage()
     const row = (await screen.findByRole('link', { name: '旧 site の録画' })).closest('div')
     expect(within(row as HTMLElement).getByText('site2')).toBeInTheDocument()
   })
@@ -777,7 +771,7 @@ describe('RecordingsPage 行の site 表示 (issue #283, #577)', () => {
     )
     createFakeRecordingsServer({ sites: ['default'], library: many })
 
-    renderPage()
+    await renderPage()
 
     await screen.findByText('録画51')
     // まだ 1 ページ目しか読んでおらず site の和集合が default のみ（1 件）なので出ない。
@@ -798,7 +792,7 @@ describe('RecordingsPage エンコード待機列', () => {
       library: [sampleRecording()],
       encodeQueue: { queued: 3, running: 1, awaitingReview: 2 },
     })
-    const { router } = renderPage()
+    const { router } = await renderPage()
 
     await screen.findByText('ライブラリの録画')
     const queued = await screen.findByRole('button', { name: '待機中 3件' })
@@ -838,7 +832,7 @@ describe('RecordingsPage エンコード待機列', () => {
   it('確認待ちは 0 件でも表示する', async () => {
     createFakeRecordingsServer({ encodeQueue: { queued: 0, running: 0, awaitingReview: 0 } })
 
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByRole('button', { name: '確認待ち 0件' })).toBeInTheDocument()
   })
@@ -849,7 +843,7 @@ describe('RecordingsPage 検索条件', () => {
     const user = userEvent.setup()
     createFakeRecordingsServer({ library: [sampleRecording({ title: '別の録画' })] })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('別の録画')
 
     const input = screen.getByRole('searchbox', { name: '番組名・説明で検索' })
@@ -867,7 +861,7 @@ describe('RecordingsPage 検索条件', () => {
   it('条件を指定していない 0 件は「録画がありません」', async () => {
     createFakeRecordingsServer({ library: [] })
 
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('録画がありません')).toBeInTheDocument()
     expect(screen.queryByText('条件に一致する録画がありません')).not.toBeInTheDocument()
@@ -881,7 +875,7 @@ describe('RecordingsPage 検索条件', () => {
         library: [sampleRecording({ title: 'ニュース7' }), sampleRecording({ id: 2, title: 'ドラマ' })],
       })
 
-      renderPage()
+      await renderPage()
       await screen.findByText('ニュース7')
       const initialCalls = recordingsRequests(server.fetchMock).length
 
@@ -915,7 +909,7 @@ describe('RecordingsPage 検索条件', () => {
         library: [sampleRecording({ title: 'ニュース7', status: 'finished' })],
       })
 
-      const { router } = renderPage('/recordings?genre=7&status=finished')
+      const { router } = await renderPage('/recordings?genre=7&status=finished')
       await screen.findByText('ニュース7')
       const lengthAfterInitialLoad = router.history.length
 
@@ -963,7 +957,7 @@ describe('RecordingsPage 検索条件', () => {
       ],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('完了した録画')
 
     await user.click(screen.getByRole('button', { name: /絞り込み/ }))
@@ -992,7 +986,7 @@ describe('RecordingsPage 検索条件', () => {
         sampleRecording({ id: 2, title: '手動で録る録画', source: 'manual' }),
       ],
     })
-    const { router } = renderPage()
+    const { router } = await renderPage()
 
     expect(await screen.findByText('ルールで録る録画')).toBeInTheDocument()
     expect(screen.getByText('手動で録る録画')).toBeInTheDocument()
@@ -1022,7 +1016,7 @@ describe('RecordingsPage 検索条件', () => {
       services: [sampleService(), sampleService({ serviceId: 5169, name: '別局' })],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('ライブラリの録画')
 
     await user.click(screen.getByRole('button', { name: /絞り込み/ }))
@@ -1056,7 +1050,7 @@ describe('RecordingsPage 検索条件', () => {
       library: [sampleRecording({ title: 'ソート確認用録画', status: 'finished' })],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('ソート確認用録画')
 
     // 並び順を「古い順」にしてから状態を絞り込む
@@ -1091,7 +1085,7 @@ describe('RecordingsPage 検索条件', () => {
       ],
     })
 
-    renderPage('/recordings?ruleId=5')
+    await renderPage('/recordings?ruleId=5')
 
     expect(await screen.findByText('ルール由来')).toBeInTheDocument()
     expect(screen.queryByText('手動録画')).not.toBeInTheDocument()
@@ -1106,7 +1100,7 @@ describe('RecordingsPage 検索条件', () => {
   it('不正な検索パラメータは落として開く（例外にしない）', async () => {
     const server = createFakeRecordingsServer({ library: [sampleRecording()] })
 
-    renderPage('/recordings?status=bogus&genre=99&genre=1&ruleId=abc&order=sideways')
+    await renderPage('/recordings?status=bogus&genre=99&genre=1&ruleId=abc&order=sideways')
 
     // 有効な genre（1）だけが残ってチップになる。他は「その条件なし」に落ちる。
     expect(await screen.findByText('ジャンル: スポーツ')).toBeInTheDocument()
@@ -1128,7 +1122,7 @@ describe('RecordingsPage 検索条件', () => {
   it('小数の ruleId は落とす（?ruleId=1.5 が recordings.ruleId int64 バインドで 400 にならないように）', async () => {
     const server = createFakeRecordingsServer({ library: [sampleRecording()] })
 
-    renderPage('/recordings?ruleId=1.5')
+    await renderPage('/recordings?ruleId=1.5')
 
     await waitFor(() => expect(recordingsRequests(server.fetchMock).length).toBeGreaterThan(0))
     const last = recordingsRequests(server.fetchMock).at(-1)
@@ -1149,7 +1143,7 @@ describe('RecordingsPage ページング', () => {
     )
     createFakeRecordingsServer({ library: many })
 
-    renderPage()
+    await renderPage()
 
     // 既定の並びは新しい順（startAt 降順）なので、先頭ページは録画60〜録画11。
     expect(await screen.findByText('録画60')).toBeInTheDocument()
@@ -1171,7 +1165,7 @@ describe('録画の出自ラベル', () => {
       library: [sampleRecording({ source: 'unattributed', title: '帰属なしの録画' })],
     })
 
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('帰属なしの録画')).toBeInTheDocument()
     expect(screen.getByText('帰属なし')).toBeInTheDocument()
@@ -1200,7 +1194,7 @@ describe('録画の結論バッジ', () => {
       library: [sampleRecording({ id: 21, title: '進行中', status: 'recording' })],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('進行中')
 
     const badge = badgeFor('録画中')
@@ -1216,7 +1210,7 @@ describe('録画の結論バッジ', () => {
       library: [sampleRecording({ id: 22, title: '落ちた録画', status: 'failed' })],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('落ちた録画')
 
     const badge = badgeFor('録画失敗')
@@ -1237,7 +1231,7 @@ describe('録画の結論バッジ', () => {
       ],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('取り込み中の録画')
 
     const badge = badgeFor('準備中')
@@ -1251,7 +1245,7 @@ describe('録画の結論バッジ', () => {
       library: [sampleRecording({ id: 24, title: '資産のない録画' })],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('資産のない録画')
 
     const badge = await screen.findByText('再生不可')
@@ -1271,7 +1265,7 @@ describe('録画の結論バッジ', () => {
       ],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('視聴できる録画')
 
     expect(screen.queryByText('完了')).not.toBeInTheDocument()
@@ -1292,7 +1286,7 @@ describe('ドロップ統計バッジは日本語ラベル（issue #454）', () 
       ],
     })
 
-    renderPage()
+    await renderPage()
     await screen.findByText('ドロップのある録画')
 
     expect(screen.getByText('ドロップ 12')).toBeInTheDocument()
@@ -1321,7 +1315,7 @@ describe('RecordingsPage の表示形式', () => {
   it('カード表示に切り替えると localStorage に残り、URL は変わらない', async () => {
     const user = userEvent.setup()
     createFakeRecordingsServer({ library: [sampleRecording()] })
-    const { router } = renderPage()
+    const { router } = await renderPage()
 
     expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
     const toggle = screen.getByRole('button', { name: 'カード表示' })
@@ -1342,7 +1336,7 @@ describe('RecordingsPage の表示形式', () => {
   it('保存済みのカード表示で開くと、一覧をグリッドで組む', async () => {
     localStorage.setItem(viewKey, 'card')
     createFakeRecordingsServer({ library: [sampleRecording()] })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'カード表示' })).toHaveAttribute(
@@ -1355,7 +1349,7 @@ describe('RecordingsPage の表示形式', () => {
 
   it('保存が無ければリスト（グリッドを組まない）', async () => {
     createFakeRecordingsServer({ library: [sampleRecording()] })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
     const list = screen.getByText('ライブラリの録画').closest('ul')!
@@ -1372,7 +1366,7 @@ describe('RecordingsPage の表示形式', () => {
     try {
       const user = userEvent.setup()
       createFakeRecordingsServer({ library: [sampleRecording()] })
-      renderPage()
+      await renderPage()
 
       // loadRecordingView（getItem 例外）は既定のリストへ落ちる
       expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
@@ -1396,7 +1390,7 @@ describe('RecordingsPage の表示形式', () => {
   it('カード表示のまま 0 件のタブに来ても、出るのはトグルだけで「選択」は出さない', async () => {
     localStorage.setItem(viewKey, 'card')
     createFakeRecordingsServer({ library: [] })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('録画がありません')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'カード表示' })).toBeInTheDocument()
@@ -1406,7 +1400,7 @@ describe('RecordingsPage の表示形式', () => {
   it('カード表示でも同じ事実を出す（状態・チャンネル・時刻・長さ）', async () => {
     localStorage.setItem(viewKey, 'card')
     createFakeRecordingsServer({ library: [sampleRecording()] })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
     expect(await screen.findByText('再生不可')).toBeInTheDocument()

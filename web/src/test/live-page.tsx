@@ -2,7 +2,7 @@
 // （live-program-boundary.test.tsx）の両方が使う。hls.js の fake・API の応答（stubFetch）・描画（renderLive）・後始末を置く。
 // 責務ごとの検査は各スイートに残す。
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { render } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
 import type Hls from 'hls.js'
@@ -10,10 +10,7 @@ import type Hls from 'hls.js'
 import type { LiveProfileSummary, ProgramListItem, Recording, Reservation, Service, Tuner } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
 import type { HlsLike } from '@/lib/hls-player'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/live'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 
 type HlsOptions = ConstructorParameters<typeof Hls>[0]
 type PageHlsRecord = { options: HlsOptions; sources: string[] }
@@ -94,13 +91,10 @@ export function program(overrides: Partial<ProgramListItem>): ProgramListItem {
  * 汎用の 1 ルート）ではなく、`routes.test.tsx` の `/search` テストと同じ流儀で
  * 本物のルートツリーを使う。
  */
-export function renderLive(initialEntry = '/live', queryGcTimeMs?: number) {
+export async function renderLive(initialEntry = '/live', queryGcTimeMs?: number) {
   window.scrollTo = vi.fn()
 
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [initialEntry] }),
-  })
+  const router = await createLoadedAppRouter([initialEntry])
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
