@@ -58,6 +58,9 @@ import { useSearchShortcut } from '@/lib/use-search-shortcut'
 /** pageSize は 1 回のフェッチで取る件数（API の既定と同じ）。 */
 const pageSize = 50
 
+// 初回要求だけ高さを予約する目印。操作や読み上げの対象を作らず、横幅も取らない。
+const managementPending = <span hidden data-recordings-management-pending />
+
 type RecordingsPageParam = { before?: string; beforeId?: number }
 
 type BulkFailure = { id: number; error: unknown }
@@ -106,7 +109,10 @@ export function RecordingsPage() {
 
   const sitesQuery = useListSites()
   const registeredSites = useMemo(() => unwrap(sitesQuery.data) ?? [], [sitesQuery.data])
-  const encodeQueue = unwrap(useGetEncodeQueue().data)
+  const encodeQueueQuery = useGetEncodeQueue()
+  const encodeQueue = unwrap(encodeQueueQuery.data)
+  const encodeQueueFirstRequest =
+    encodeQueueQuery.isLoading && !encodeQueueQuery.isFetched && encodeQueueQuery.failureCount === 0
   const updateSearch = (updater: (prev: RecordingsPageSearch) => RecordingsPageSearch) => {
     // debounce（キーワード）・チップの個別解除のどちらも history を汚さないよう
     // 常に replace で書く（docs/frontend.md「debounce と URL 同期で履歴を汚さない」）。
@@ -529,17 +535,21 @@ export function RecordingsPage() {
         {trash ? (
           <StorageBalance />
         ) : (
-          // エンコード待機列（encodeQueue 未解決/失敗）と StorageBalance（media root
-          // 無し）が両方とも何も描かないときは、空の帯だけを残さない（不変条件 10
-          // と同じ「意味を持たない行を作らない」規律の UI 版）。判定を親で
-          // 再実装せず（`StorageBalance` の沈黙条件が増えると親が取り残される）、
-          // 子が両方とも無ければこの div は実際に子ノード 0 個になることを使って
-          // `empty:hidden` に任せる。
+          // 初回要求中だけ管理情報の通常の 1 行を予約し、録画行が先に表示されても
+          // 後から押し下げない。帯の高さはチップ（16px の行高・上下余白・境界）
+          // または 44px のタップ領域と、帯自体の上下余白・上の境界に合わせる。
+          // 両方とも何も出さない状態に確定したら、従来どおり空の帯を残さない。
           <div
             data-testid="recordings-management-summary"
-            className="flex flex-wrap items-start gap-x-2 gap-y-1 border-t border-border px-4 py-0 text-xs text-muted-foreground empty:hidden sm:py-1"
+            className={cn(
+              'flex flex-wrap items-start gap-x-2 gap-y-1 border-t border-border px-4 py-0 text-xs text-muted-foreground empty:hidden sm:py-1',
+              'has-[[data-recordings-management-pending]]:min-h-[calc(1.5rem+3px)]',
+              'sm:has-[[data-recordings-management-pending]]:min-h-[calc(2.25rem+3px)]',
+              'pointer-coarse:has-[[data-recordings-management-pending]]:min-h-[calc(2.75rem+1px)]',
+              'sm:pointer-coarse:has-[[data-recordings-management-pending]]:min-h-[calc(3.25rem+1px)]',
+            )}
           >
-            {encodeQueue !== undefined && (
+            {encodeQueue !== undefined ? (
               <div
                 role="group"
                 aria-label="エンコード待機列"
@@ -596,8 +606,8 @@ export function RecordingsPage() {
                   確認待ち {encodeQueue.awaitingReview}件
                 </Chip>
               </div>
-            )}
-            <StorageBalance compact />
+            ) : encodeQueueFirstRequest ? managementPending : null}
+            <StorageBalance compact initialLoadingFallback={managementPending} />
           </div>
         )}
       </PageHeader>

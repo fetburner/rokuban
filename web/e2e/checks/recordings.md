@@ -62,6 +62,19 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs recording-row-font-stability
 ```
 
+### 録画一覧の管理情報の初回読み込み
+
+録画が先に表示された状態で管理情報を順に返し、表示済みの録画行が押し下がらないことを見る。観測なしや取得失敗でどちらも表示できない場合は空の帯を畳む。初回要求中には操作の代用品を置かない。
+
+- 360 / 390 / 412 / 640px のタッチ操作と 1350px のマウス操作で、エンコード待機列・残容量の両方の取得順を試す
+- 412px ではマウス操作、エンコード待機列だけ、残容量だけ、両方が欠ける場合も試す
+- 初回要求中の高さ予約を外す変異では、412px の録画行が 45px、1350px では最大 39px 下がる
+
+```sh
+pnpm build && pnpm preview --port 4173 --strictPort &
+E2E_URL=http://localhost:4173 node e2e/run.mjs recordings-management-loading
+```
+
 ### CM 検出のロゴ位置（`cm-logo-area.mjs`）
 
 CM 検出のロゴ画面は `/cm-logos/{networkId}/{serviceId}` を局の資源として開く。旧い query 形式は画面側のリダイレクト契約であり、この判定は新しい局ルートを使う。API はブラウザ側で差し替え、1x1 PNG と `X-Coded-Width: 1440`、`X-Coded-Height: 1080`、`X-Sample-Aspect-Ratio: 4:3` を返す。画像の画素数ではなく coded size と SAR を使えていることを測る。⑩ の右上のケースだけは、拡大後も枠内の映像が見えることを実画素で判定するため、枠の位置（1311, 18, 92, 49）だけをマゼンタで塗った 1440×1080 の SVG を返す。

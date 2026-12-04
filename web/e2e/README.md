@@ -140,6 +140,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | 録画一覧の絞り込みパネル（`recordings-rule-filter.mjs`） | [checks/recordings.md](checks/recordings.md) |
 | 録画一覧のツールバーと期間（`recordings-period-toolbar.mjs`） | [checks/recordings.md](checks/recordings.md) |
 | 録画一覧のモバイル行とフォント差し替え（`recording-row-font-stability.mjs`） | [checks/recordings.md](checks/recordings.md) |
+| 録画一覧の管理情報の初回読み込み（`recordings-management-loading.mjs`） | [checks/recordings.md](checks/recordings.md) |
 | 検索欄の `/` フォーカス（`search-shortcut.mjs`） | [checks/reservations-search.md](checks/reservations-search.md) |
 | 畳んだサイドバーの項目名（`sidebar-tooltips.mjs`） | [checks/layout.md](checks/layout.md) |
 
