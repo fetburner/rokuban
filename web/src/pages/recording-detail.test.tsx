@@ -36,7 +36,7 @@ describe('RecordingDetailPage', () => {
       recording: sampleRecording({ encodedAssets: [{ profile: 'web', sizeBytes: 500_000 }], sizeBytes: 1_000_000 }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const original = await screen.findByRole('link', { name: 'ダウンロード / VLC' })
     expect(original).toHaveAttribute('href', '/api/media/stores/takamatsu/recordings/3/file')
@@ -49,7 +49,7 @@ describe('RecordingDetailPage', () => {
   it('エンコード版が無い録画は、原本の URL を VLC 用リンクに使う', async () => {
     createFakeServer({ recording: sampleRecording({ sizeBytes: 1_000_000 }) })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByRole('link', { name: 'VLC 等で開く' })).toHaveAttribute(
       'href',
@@ -66,7 +66,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     // 原本の行が描かれてから否定を見る（行が無いだけの空虚な成功を避ける）。
     const originalRow = await screen.findByTestId('recording-original-row')
@@ -85,7 +85,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByText('単体ページの録画')).toBeInTheDocument()
     expect(await screen.findByText('再生可能なファイルがありません。')).toBeInTheDocument()
@@ -97,7 +97,7 @@ describe('RecordingDetailPage', () => {
       recording: sampleRecording({ encodedAssets: [{ profile: 'web', sizeBytes: 500_000 }], sizeBytes: 1_000_000 }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByText('単体ページの録画')).toBeInTheDocument()
     expect(await screen.findByRole('region', { name: '再生' })).toBeInTheDocument()
@@ -121,7 +121,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3?fromBeginning=true')
+    await renderAt('/recordings/3?fromBeginning=true')
     await screen.findByRole('region', { name: '再生' })
     const video = document.querySelector('video')!
     Object.defineProperty(video, 'currentTime', { value: 0, writable: true, configurable: true })
@@ -133,7 +133,7 @@ describe('RecordingDetailPage', () => {
     const { fetchMock } = createFakeServer({
       recording: sampleRecording({ encodedAssets: [{ profile: 'h264', sizeBytes: 123 }] }),
     })
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
     const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries')
 
     expect(await screen.findByText('単体ページの録画')).toBeInTheDocument()
@@ -168,7 +168,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    const { router } = renderAt('/recordings/3?source=layout#rough')
+    const { router } = await renderAt('/recordings/3?source=layout#rough')
     const pushStateSpy = vi.spyOn(window.history, 'pushState')
     const replaceStateSpy = vi.spyOn(window.history, 'replaceState')
 
@@ -202,7 +202,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByRole('button', { name: '復元' })).toBeInTheDocument()
     expect(screen.queryByTestId('recording-playback-group')).not.toBeInTheDocument()
@@ -225,7 +225,7 @@ describe('RecordingDetailPage', () => {
       dropStats: [{ pid: 256, pidType: 'video', packets: 1000, drops: 12, errors: 0, scrambled: 3, positions: [{ byteOffset: 1880, elapsedMs: 30000 }] }],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByRole('button', { name: 'ドロップ状態を記録タブで見る' })).toBeInTheDocument()
     await selectDetailTab('記録')
@@ -247,7 +247,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await selectDetailTab('記録')
 
     const observation = screen.getByTestId('recording-observations')
@@ -266,7 +266,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     expect(await screen.findByText('準備中')).toBeInTheDocument()
     for (const badge of [
       '録画状態を記録タブで見る',
@@ -294,7 +294,7 @@ describe('RecordingDetailPage', () => {
       dropStats: [{ pid: 256, packets: 1000, drops: 0, errors: 0, scrambled: 0, positions: [] }],
     })
 
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
 
     expect(await screen.findByText('単体ページの録画')).toBeInTheDocument()
     await waitFor(() => expect(queryClient.isFetching()).toBe(0))
@@ -313,7 +313,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
 
     expect(await screen.findByText('単体ページの録画')).toBeInTheDocument()
     await waitFor(() => expect(queryClient.isFetching()).toBe(0))
@@ -331,7 +331,7 @@ describe('RecordingDetailPage', () => {
         encodedAssets: [{ profile: 'web', sizeBytes: 500_000 }],
       }),
     })
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
 
     const video = (await screen.findByLabelText('録画映像')) as HTMLVideoElement
@@ -372,7 +372,7 @@ describe('RecordingDetailPage', () => {
           recording: sampleRecording({ ...overrides }),
         })
         const user = userEvent.setup()
-        renderAt('/recordings/3')
+        await renderAt('/recordings/3')
 
         if (_name === '録画 HLS のみ（プレイヤー内）') {
           await user.click(await screen.findByTestId('recording-playback-start'))
@@ -395,7 +395,7 @@ describe('RecordingDetailPage', () => {
 
       it('完了していない録画には出さない', async () => {
         createFakeServer({ recording: sampleRecording({ ...overrides, status: 'failed' }) })
-        renderAt('/recordings/3')
+        await renderAt('/recordings/3')
         await screen.findByText('単体ページの録画')
         expect(screen.queryByRole('button', { name: button(false).name })).not.toBeInTheDocument()
         expect(screen.queryByRole('button', { name: button(true).name })).not.toBeInTheDocument()
@@ -408,7 +408,7 @@ describe('RecordingDetailPage', () => {
   it('実効シリーズが無い録画にはシリーズの導線を出さない', async () => {
     createFakeServer({ recording: sampleRecording() })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByText('単体ページの録画')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'このシリーズへ' })).not.toBeInTheDocument()
@@ -447,7 +447,7 @@ describe('RecordingDetailPage', () => {
       ],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(
       within(await screen.findByTestId('recording-series-links')).getByRole('link', { name: /^このシリーズへ/ }),
@@ -491,7 +491,7 @@ describe('RecordingDetailPage', () => {
     })
     createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const shelf = await screen.findByTestId('recording-series-shelf')
     await waitFor(() => expect(shelf.querySelector('a[href="/recordings/4"]')).not.toBeNull())
@@ -511,7 +511,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByTestId('recording-actual-time-difference')).toHaveTextContent(
       '2秒遅れて終了',
@@ -543,7 +543,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByTestId('player-controls')
     expect(screen.queryByTestId('recorded-outside-program-range')).not.toBeInTheDocument()
@@ -558,7 +558,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('heading', { name: '単体ページの録画' })
     expect(screen.queryByTestId('recording-actual-time-difference')).not.toBeInTheDocument()
@@ -571,7 +571,7 @@ describe('RecordingDetailPage', () => {
   it('タイトル行の放送時刻は開始〜終了を「〜」でつなぐ', async () => {
     createFakeServer({ recording: sampleRecording() })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('heading', { name: '単体ページの録画' })
     expect(screen.getByText(/ 21:00〜21:30$/)).toBeInTheDocument()
@@ -585,7 +585,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByTestId('recording-actual-time-difference')).toHaveTextContent(
       '30秒遅れて開始・30秒早く終了',
@@ -605,7 +605,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     const video = (await screen.findByLabelText('録画映像')) as HTMLVideoElement
     Object.defineProperty(video, 'currentTime', { value: 120, writable: true, configurable: true })
     fireEvent.ended(video)
@@ -642,7 +642,7 @@ describe('RecordingDetailPage', () => {
       startAt: '2026-01-08T12:00:00Z',
     })
     createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
-    const { router } = renderAt('/recordings/3')
+    const { router } = await renderAt('/recordings/3')
     const video = await screen.findByLabelText('録画映像')
 
     fireEvent.ended(video)
@@ -678,7 +678,7 @@ describe('RecordingDetailPage', () => {
       seriesRecordings: [origin, next],
     })
 
-    const { router } = renderAt('/recordings/3')
+    const { router } = await renderAt('/recordings/3')
     const fullscreenContainer = await screen.findByTestId('recording-playback-group')
     const fullscreenDescriptor = Object.getOwnPropertyDescriptor(document, 'fullscreenElement')
     const requestFullscreenDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'requestFullscreen')
@@ -758,7 +758,7 @@ describe('RecordingDetailPage', () => {
         startAt: '2026-01-08T12:00:00Z',
       })
       createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
-      const { router } = renderAt('/recordings/3')
+      const { router } = await renderAt('/recordings/3')
       const video = await screen.findByLabelText('録画映像')
 
       fireEvent.ended(video)
@@ -798,7 +798,7 @@ describe('RecordingDetailPage', () => {
         startAt: '2026-01-08T12:00:00Z',
       })
       createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
-      const { router } = renderAt('/recordings/3')
+      const { router } = await renderAt('/recordings/3')
       fireEvent.ended(await screen.findByLabelText('録画映像'))
       expect(await screen.findByText('次のエピソード · 3 秒後に再生')).toBeInTheDocument()
 
@@ -815,7 +815,7 @@ describe('RecordingDetailPage', () => {
   it('「戻る」は /recordings へのリンク（history.back ではない）', async () => {
     createFakeServer({ recording: sampleRecording() })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     expect(await screen.findByRole('link', { name: '戻る' })).toHaveAttribute('href', '/recordings')
   })
@@ -828,7 +828,7 @@ describe('RecordingDetailPage', () => {
       recording: sampleRecording({ encodedAssets: [{ profile: 'web', sizeBytes: 500_000 }] }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('region', { name: '再生' })
     expect(playSpy).not.toHaveBeenCalled()
@@ -841,7 +841,7 @@ describe('RecordingDetailPage', () => {
       recording: sampleRecording({ site: 'site2' }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('heading', { name: '単体ページの録画' })
     await selectDetailTab('番組')
@@ -851,7 +851,7 @@ describe('RecordingDetailPage', () => {
   it('単一サイトのときは詳細に site を出さない', async () => {
     createFakeServer({ sites: ['default'], recording: sampleRecording() })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('heading', { name: '単体ページの録画' })
     await selectDetailTab('番組')
@@ -865,7 +865,7 @@ describe('RecordingDetailPage', () => {
       recording: sampleRecording({ site: 'site2' }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('heading', { name: '単体ページの録画' })
     await selectDetailTab('番組')
@@ -875,7 +875,7 @@ describe('RecordingDetailPage', () => {
   it('存在しない id は「録画が見つかりません」を表示する', async () => {
     createFakeServer({ recording: null })
 
-    renderAt('/recordings/999999')
+    await renderAt('/recordings/999999')
 
     expect(await screen.findByText('録画が見つかりません')).toBeInTheDocument()
   })
@@ -893,7 +893,7 @@ describe('RecordingDetailPage', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     // 展開内容（削除日時）が出るまで待ってから「無い」ことを確認する
     // （クエリ未解決のうちに queryBy で通ってしまう空虚な成功を避ける）
@@ -917,7 +917,7 @@ describe('RecordingDetailPage', () => {
       recording: sampleRecording({ encodedAssets: [{ profile: 'web', sizeBytes: 500_000 }], sizeBytes: 1_000_000 }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('region', { name: '再生' })
 
@@ -942,7 +942,7 @@ describe('RecordingDetailPage', () => {
       encodeProfiles: [{ name: 'web' }],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await user.click(await screen.findByRole('button', { name: /エンコードを追加/ }))
     const checkbox = await screen.findByRole('checkbox', { name: 'web' })
@@ -963,7 +963,7 @@ describe('RecordingDetailPage 原本保持ポリシー (issue #697)', () => {
       encodeProfiles: [{ name: 'h264' }],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const select = await expandKeepOriginalEditor()
     expect(select).toHaveValue('always')
@@ -1013,7 +1013,7 @@ describe('RecordingDetailPage 原本保持ポリシー (issue #697)', () => {
       encodeProfiles: [],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const select = await expandKeepOriginalEditor()
     await user.selectOptions(select, 'until_encoded')
@@ -1044,7 +1044,7 @@ describe('RecordingDetailPage 原本保持ポリシー (issue #697)', () => {
       encodePolicyResponse: () => pendingPatch,
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const select = await expandKeepOriginalEditor()
     await user.selectOptions(select, 'until_encoded')
@@ -1068,7 +1068,7 @@ describe('RecordingDetailPage 原本保持ポリシー (issue #697)', () => {
       recording: sampleRecording({ encodeProfiles: [] }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('heading', { name: '単体ページの録画' })
     expect(screen.queryByLabelText('原本の保持')).not.toBeInTheDocument()
@@ -1083,7 +1083,7 @@ describe('RecordingDetailPage の追加エンコード導線', () => {
       recording: sampleRecording({ sizeBytes: 1_000_000, encodeProfiles: [] }),
       encodeProfiles: [{ name: 'h264' }],
     })
-    const { router } = renderAt('/recordings/3#review')
+    const { router } = await renderAt('/recordings/3#review')
     const assets = await screen.findByTestId('recording-assets-group')
     expect(screen.getByText('原本: 常に保持')).toBeInTheDocument()
     expect(screen.queryByLabelText('原本の保持')).not.toBeInTheDocument()
@@ -1128,7 +1128,7 @@ describe('RecordingDetailPage の追加エンコード導線', () => {
       encodeProfiles: [{ name: 'h264' }, { name: 'h265' }],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await screen.findByRole('heading', { name: '作品X 第1話' })
     await user.click(screen.getByRole('button', { name: 'この回だけ変える' }))
     const retention = await screen.findByRole('combobox', { name: '原本の保持' })
@@ -1155,7 +1155,7 @@ describe('RecordingDetailPage の追加エンコード導線', () => {
 
   it('プロファイル未設定なら空の追加エンコード枠を作らない', async () => {
     createFakeServer({ recording: sampleRecording({ sizeBytes: 1_000_000, encodeProfiles: [] }) })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await screen.findByRole('heading', { name: '単体ページの録画' })
     expect(screen.queryByRole('button', { name: /エンコードを追加/ })).not.toBeInTheDocument()
     expect(screen.queryByText('すべてのエンコードプロファイルが追加済みです。')).not.toBeInTheDocument()
@@ -1173,7 +1173,7 @@ describe('RecordingDetailPage の追加エンコード導線', () => {
       }),
       encodeProfiles: [{ name: 'h264' }],
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await screen.findByRole('heading', { name: '単体ページの録画' })
     expect(screen.queryByRole('button', { name: /エンコードを追加/ })).not.toBeInTheDocument()
     expect(screen.queryByText('すべてのエンコードプロファイルが追加済みです。')).not.toBeInTheDocument()
@@ -1191,7 +1191,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
       recording: sampleRecording({ encodedAssets: [{ profile: 'web', sizeBytes: 500_000 }], sizeBytes: 1_000_000 }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await openRecordingMenu()
     await user.click(screen.getByRole('menuitem', { name: 'ごみ箱へ' }))
@@ -1212,7 +1212,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
     const user = userEvent.setup()
     createFakeServer({ recording: sampleRecording({ deletedAt: '2026-01-02T00:00:00Z' }) })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await user.click(await screen.findByRole('button', { name: '復元' }))
 
     await waitFor(() => expect(screen.getByRole('button', { name: '録画のその他の操作' })).toBeInTheDocument())
@@ -1230,7 +1230,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
       deleteResponse: () => jsonResponse({ error: 'server error' }, 500),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await openRecordingMenu()
     await user.click(screen.getByRole('menuitem', { name: 'ごみ箱へ' }))
 
@@ -1255,7 +1255,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
         deleteResponse: () => jsonResponse({ error: 'server error' }, 500),
       })
 
-      renderAt('/recordings/3')
+      await renderAt('/recordings/3')
       await openRecordingMenu()
       await user.click(screen.getByRole('menuitem', { name: 'ごみ箱へ' }))
       expect(await screen.findByText('削除に失敗しました: server error')).toBeInTheDocument()
@@ -1277,7 +1277,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
       restoreResponse: () => jsonResponse({ error: 'server error' }, 500),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await user.click(await screen.findByRole('button', { name: '復元' }))
 
     expect(await screen.findByText('復元に失敗しました: server error')).toBeInTheDocument()
@@ -1293,7 +1293,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
       deleteResponse: () => new Response(null, { status: 500 }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await openRecordingMenu()
     await user.click(screen.getByRole('menuitem', { name: 'ごみ箱へ' }))
 
@@ -1310,7 +1310,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
       purgeResponse: () => jsonResponse({ error: 'server error' }, 500),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await user.click(await screen.findByRole('button', { name: '録画のその他の操作' }))
     await user.click(await screen.findByRole('menuitem', { name: '今すぐ完全削除' }))
     await user.click(await screen.findByRole('button', { name: '完全削除を予約する' }))
@@ -1330,7 +1330,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
       recording: sampleRecording({ deletedAt: '2026-01-02T00:00:00Z' }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const purgeCalls = () =>
       fetchMock.mock.calls.filter((c) => String(c[0]).includes('/purge'))
@@ -1381,7 +1381,7 @@ describe('RecordingDetailPage サイズが取れない資産（値札、issue #2
     createFakeServer({ recording: sampleRecording({ encodedAssets: [{ profile: 'web' }] }) })
     const user = userEvent.setup()
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const region = await screen.findByRole('region', { name: '再生' })
     expect(document.querySelector('video')).toBeInTheDocument()
@@ -1403,7 +1403,7 @@ describe('RecordingDetailPage 事後エンコード追加 (AddEncodeProfilesActi
       encodeProfiles: [{ name: 'h264' }, { name: 'h265' }],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await userEvent.setup().click(await screen.findByRole('button', { name: /エンコードを追加/ }))
     expect(screen.getByText('追加済み: h264')).toBeInTheDocument()
@@ -1417,7 +1417,7 @@ describe('RecordingDetailPage 事後エンコード追加 (AddEncodeProfilesActi
       encodeProfiles: [{ name: 'h264' }],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('heading', { name: '単体ページの録画' })
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
@@ -1432,7 +1432,7 @@ describe('RecordingDetailPage 事後エンコード追加 (AddEncodeProfilesActi
       encodeProfiles: [{ name: 'h264' }],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('heading', { name: '単体ページの録画' })
     expect(screen.queryByRole('tab', { name: '版' })).not.toBeInTheDocument()
@@ -1453,7 +1453,7 @@ describe('RecordingDetailPage 事後エンコード追加 (AddEncodeProfilesActi
       encodePostResponse: () => jsonResponse({ error: rawEnglishMessage }, 409),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await user.click(await screen.findByRole('button', { name: /エンコードを追加/ }))
     await user.click(await screen.findByRole('checkbox', { name: 'h264' }))
     await user.click(screen.getByRole('button', { name: '追加エンコードを依頼' }))
@@ -1477,7 +1477,7 @@ describe('RecordingDetailPage 事後エンコード追加 (AddEncodeProfilesActi
       encodeProfiles: [{ name: 'h264' }],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByText('削除日時')
     expect(screen.queryByRole('button', { name: /エンコードを追加/ })).not.toBeInTheDocument()
@@ -1494,7 +1494,7 @@ describe('RecordingDetailPage ルール導線 (issue #230)', () => {
       rules: [sampleRule({ id: 5, name: 'ニュース全部' })],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('番組')
     // 録画のしかたの行に「ルール「名前」」の形で出る（見出しにしない）。
@@ -1515,7 +1515,7 @@ describe('RecordingDetailPage ルール導線 (issue #230)', () => {
       rules: [sampleRule({ id: 5, name: '同名ルール' }), sampleRule({ id: 6, name: '同名ルール' })],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('番組')
     expect(await screen.findByRole('link', { name: '同名ルール (#5)' })).toHaveAttribute(
@@ -1527,7 +1527,7 @@ describe('RecordingDetailPage ルール導線 (issue #230)', () => {
   it('ruleId が無い録画には「ルール」セクションを出さない（手動予約由来）', async () => {
     createFakeServer({ recording: sampleRecording({ source: 'manual' }) })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('番組')
     await screen.findByText('録画のしかた')
@@ -1545,7 +1545,7 @@ describe('RecordingDetailPage ルール導線 (issue #230)', () => {
       rules: [sampleRule({ id: 1, name: '既知のルール' })],
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('番組')
     await screen.findByText('録画のしかた')
@@ -1565,7 +1565,7 @@ describe('RecordingDetailPage ルール導線 (issue #230)', () => {
       rulesResponse: () => pendingRules,
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('番組')
     // 録画単体は解決済みだがルール一覧は未解決の状態を明示的に作る。
@@ -1606,7 +1606,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z', overrides)
     createFakeServer({ recording: origin, seriesRecordings: [origin] })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     // 棚が無い幅（とごみ箱）向けのタイトル下の行。見出し語「シリーズ」で、タイトルの繰り返しに見せない。
     const row = await screen.findByTestId('recording-series-links')
@@ -1631,7 +1631,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const next = seriesEpisode(4, '2026-01-08T12:00:00Z')
     const originalOnly = seriesEpisode(3, '2026-01-01T12:00:00Z', { encodedAssets: undefined })
     createFakeServer({ recording: originalOnly, seriesRecordings: [originalOnly, next] })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     const row = await screen.findByTestId('recording-series-links')
     expect(await within(row).findByRole('link', { name: '次のエピソード: 作品X 第4話' })).toHaveAttribute(
       'href',
@@ -1641,7 +1641,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
 
     const withPlayer = seriesEpisode(3, '2026-01-01T12:00:00Z')
     createFakeServer({ recording: withPlayer, seriesRecordings: [withPlayer, next] })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await screen.findByTestId('next-episode-link')
     expect(screen.getAllByRole('link', { name: '次のエピソード: 作品X 第4話' })).toHaveLength(1)
     expect(within(screen.getByTestId('recording-series-links')).queryByRole('link', { name: /次のエピソード/ })).toBeNull()
@@ -1655,7 +1655,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const later = seriesEpisode(4, '2026-01-08T12:00:00Z', big)
     createFakeServer({ recording: origin, seriesRecordings: [later, origin, past] })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const summary = await screen.findByTestId('series-shelf-summary')
     // 3 本 × (原本 1 GB + エンコード 1 GB)
@@ -1670,7 +1670,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z', { status: 'recording', encodedAssets: undefined, sizeBytes: undefined })
     createFakeServer({ recording: origin, seriesRecordings: [origin] })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const shelf = await screen.findByTestId('recording-series-shelf')
     expect(shelf).toHaveTextContent('録画中')
@@ -1683,7 +1683,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z')
     const next = seriesEpisode(4, '2026-01-08T12:00:00Z')
     createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
-    const { router } = renderAt('/recordings/3')
+    const { router } = await renderAt('/recordings/3')
     const frame = await screen.findByTestId('recording-player-frame')
     await screen.findByTestId('next-episode-link')
 
@@ -1709,7 +1709,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z')
     const next = seriesEpisode(4, '2026-01-08T12:00:00Z')
     createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await user.click(await screen.findByTestId('next-episode-link'))
     expect(await screen.findByRole('heading', { name: '作品X 第4話' })).toBeInTheDocument()
@@ -1721,7 +1721,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z')
     const next = seriesEpisode(4, '2026-01-08T12:00:00Z')
     createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     fireEvent.ended(await screen.findByLabelText('録画映像'))
 
@@ -1740,7 +1740,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z', { description: '第3話の説明' })
     const next = seriesEpisode(4, '2026-01-08T12:00:00Z', { description: '第4話の説明' })
     createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('記録')
     await user.click(await screen.findByTestId('recording-description'))
@@ -1763,7 +1763,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z', { encodedAssets: assets })
     const next = seriesEpisode(4, '2026-01-08T12:00:00Z', { encodedAssets: assets })
     createFakeServer({ recording: origin, seriesRecordings: [origin, next] })
-    const { router } = renderAt('/recordings/3')
+    const { router } = await renderAt('/recordings/3')
     await screen.findByTestId('next-episode-link')
 
     await user.click(screen.getByRole('button', { name: '再生設定' }))
@@ -1810,7 +1810,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
         spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
       },
     })
-    const { queryClient, router } = renderAt('/recordings/3')
+    const { queryClient, router } = await renderAt('/recordings/3')
     // 移動先のチャプターを先に取得しておく（取得待ちで編集器が一度消える経路に頼らない）。
     await queryClient.fetchQuery({
       queryKey: getGetRecordingChaptersQueryKey(4),
@@ -1881,7 +1881,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
         chapters,
         chapterReview: { materialsAvailable, logoRanges: [], candidates: [], autoSpans: [] },
       })
-      renderAt('/recordings/3')
+      await renderAt('/recordings/3')
       await screen.findByTestId('recording-player-frame')
       const reviewRequests = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/3/chapter-review'))
       expect(reviewRequests()).toHaveLength(0)
@@ -1907,7 +1907,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
           ],
         },
       })
-      renderAt('/recordings/3')
+      await renderAt('/recordings/3')
       const video = await screen.findByLabelText('録画映像')
       Object.defineProperty(video, 'duration', { value: 100 })
       fireEvent.loadedMetadata(video)
@@ -1931,7 +1931,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
         cmDetectCapability: true,
         chapterReview: { materialsAvailable: false, logoRanges: [], candidates: [], autoSpans: chapters.spans },
       })
-      const { queryClient } = renderAt('/recordings/3')
+      const { queryClient } = await renderAt('/recordings/3')
       const video = await screen.findByLabelText('録画映像')
       Object.defineProperty(video, 'duration', { value: 100 })
       fireEvent.loadedMetadata(video)
@@ -1962,7 +1962,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
         chapters: { ...chapters, source },
         cmDetectCapability: true,
       })
-      renderAt('/recordings/3')
+      await renderAt('/recordings/3')
       const editor = await enterEditing(user)
       const retry = await within(editor).findByRole('button', { name: '再検出' })
       await waitFor(() => expect(retry).toBeEnabled())
@@ -1993,7 +1993,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
         chapters,
         chapterReviewResponse: () => jsonResponse({ error: 'unavailable' }, 500),
       })
-      renderAt('/recordings/3')
+      await renderAt('/recordings/3')
       const editor = await enterEditing(user)
 
       expect(await within(editor).findByText('要確認の候補を読み込めませんでした')).toBeInTheDocument()
@@ -2005,7 +2005,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
       const user = userEvent.setup()
       const origin = seriesEpisode(3, '2026-01-01T12:00:00Z')
       createFakeServer({ recording: origin, seriesRecordings: [origin], chapters })
-      renderAt('/recordings/3')
+      await renderAt('/recordings/3')
       const video = (await screen.findByLabelText('録画映像')) as HTMLVideoElement
       Object.defineProperty(video, 'duration', { configurable: true, value: 120 })
       video.currentTime = 51.5
@@ -2027,7 +2027,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
         const origin = seriesEpisode(3, '2026-01-01T12:00:00Z')
         const next = seriesEpisode(4, '2026-01-08T12:00:00Z')
         createFakeServer({ recording: origin, seriesRecordings: [origin, next], chapters })
-        const { router } = renderAt('/recordings/3')
+        const { router } = await renderAt('/recordings/3')
         await enterEditing(user)
 
         fireEvent.ended(screen.getByLabelText('録画映像'))
@@ -2044,7 +2044,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
       const origin = seriesEpisode(3, '2026-01-01T12:00:00Z')
       const next = seriesEpisode(4, '2026-01-08T12:00:00Z')
       createFakeServer({ recording: origin, seriesRecordings: [origin, next], chapters })
-      const { router } = renderAt('/recordings/3')
+      const { router } = await renderAt('/recordings/3')
       await enterEditing(user)
 
       act(() => {
@@ -2066,7 +2066,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
       const user = userEvent.setup()
       const origin = seriesEpisode(3, '2026-01-01T12:00:00Z')
       createFakeServer({ recording: origin, seriesRecordings: [origin], chapters })
-      renderAt('/recordings/3')
+      await renderAt('/recordings/3')
 
       await enterEditing(user)
       await user.click(screen.getByRole('button', { name: 'やめる' }))
@@ -2086,7 +2086,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z', { resumePositionMs: 450_000, durationMs: 1_800_000 })
     const unwatched = seriesEpisode(4, '2026-01-08T12:00:00Z')
     createFakeServer({ recording: origin, seriesRecordings: [unwatched, origin, watched] })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const shelf = await screen.findByTestId('recording-series-shelf')
     await waitFor(() => expect(within(within(shelf).getByRole('list')).getAllByRole('link')).toHaveLength(3))
@@ -2125,7 +2125,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
       spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
     }
     const { fetchMock } = createFakeServer({ recording: recordingWithEncodedAsset(), chapters })
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
     const encodeQueueKey = getGetEncodeQueueQueryKey()
     queryClient.setQueryData(encodeQueueKey, { queued: 0, running: 0, awaitingReview: 1 })
     await enterEditing(user)
@@ -2159,7 +2159,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
       spans: [],
     }
     const { fetchMock } = createFakeServer({ recording: recordingWithEncodedAsset(), chapters })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await enterEditing(user)
 
     await user.click(await screen.findByRole('button', { name: 'このまま確認' }))
@@ -2179,7 +2179,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
       spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
     }
     createFakeServer({ recording: recordingWithEncodedAsset(), chapters })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await enterEditing(user)
 
     await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeDisabled())
@@ -2195,7 +2195,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
       spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
     }
     const server = createFakeServer({ recording: recordingWithEncodedAsset(), chapters })
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
     const editor = await enterEditing(user)
     const label = within(editor).getByLabelText('ラベル')
     await user.clear(label)
@@ -2223,7 +2223,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
       spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
     }
     createFakeServer({ recording: recordingWithEncodedAsset(), chapters })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     expect(await screen.findByTestId('chapter-detecting')).toBeInTheDocument()
     await screen.findByTestId('recording-player-frame')
     await user.click(screen.getByRole('button', { name: '再生設定' }))
@@ -2249,7 +2249,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
       }),
       chapters,
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await user.click(await screen.findByTestId('recording-playback-start'))
     const video = (await screen.findByLabelText('録画映像')) as HTMLVideoElement
     const masterUrl = '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8'
@@ -2280,7 +2280,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
       },
       chapterDeleteResponse: () => jsonResponse({ error: 'server error' }, 500),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await user.click(await screen.findByTestId('recording-playback-start'))
     const editor = await enterEditing(user)
     const label = within(editor).getByLabelText('ラベル')
@@ -2307,7 +2307,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
         hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await selectDetailTab('版')
 
     const originalButton = await screen.findByRole('button', { name: '録画 HLS を再生' })
@@ -2338,7 +2338,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
         ],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await selectDetailTab('版')
     await user.click(await screen.findByRole('button', { name: 'hdを再生' }))
     await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/3/file?profile=hd&fixture=1'))
@@ -2354,7 +2354,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
         encodedAssets: [{ profile: 'cut-only', cut: true, cutStale: true, sizeBytes: 500_000 }],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByRole('region', { name: '再生' })
     expect(screen.queryByRole('button', { name: '作り直す' })).not.toBeInTheDocument()
@@ -2367,7 +2367,7 @@ describe('RecordingDetailPage メニューと版タブの細部 (#1018)', () => 
       recording: sampleRecording({ ruleId: 5, source: 'rule' }),
       rules: [sampleRule({ id: 5, name: 'ニュース全部' })],
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const menu = await openRecordingMenu()
     await waitFor(() => expect(within(menu).getByTestId('menu-rule-name')).toHaveTextContent('ニュース全部'))
@@ -2381,7 +2381,7 @@ describe('RecordingDetailPage メニューと版タブの細部 (#1018)', () => 
       }),
       cmDetectCapability: true,
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await openRecordingMenu()
     await waitFor(() => expect(screen.getByRole('menuitem', { name: 'CM 検出をやり直す' })).toHaveAttribute('aria-disabled', 'true'))
@@ -2392,7 +2392,7 @@ describe('RecordingDetailPage メニューと版タブの細部 (#1018)', () => 
       recording: sampleRecording({ ruleId: 5, source: 'rule', sizeBytes: 1_000_000, keepOriginal: 'always' }),
       rules: [sampleRule({ id: 5, keepOriginal: 'always' })],
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('版')
     expect(await screen.findByText('原本: 常に保持（ルールの既定）')).toBeInTheDocument()
@@ -2401,7 +2401,7 @@ describe('RecordingDetailPage メニューと版タブの細部 (#1018)', () => 
   it('説明は番組タブに繰り返さず、タイトル行の 1 か所だけに出す（押すと全文を開く）', async () => {
     const user = userEvent.setup()
     createFakeServer({ recording: sampleRecording({ description: '説明の本文です' }) })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const description = await screen.findByTestId('recording-description')
     await selectDetailTab('番組')
@@ -2414,7 +2414,7 @@ describe('RecordingDetailPage メニューと版タブの細部 (#1018)', () => 
   it('版タブは中身の無い区切り枠を先頭に出さない', async () => {
     // 版が 1 つも無い（エンコード待ちだけ）なら、行の無い枠そのものを出さない。
     createFakeServer({ recording: sampleRecording({ encodeProfiles: ['web'] }) })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('版')
     await screen.findByTestId('recording-assets-group')
@@ -2437,7 +2437,7 @@ describe('RecordingDetailPage 録画 HLS', () => {
         hlsPlayback: [{ profile: 'hd', masterUrl: url }],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByTestId('recording-playback-start')
     expect(document.querySelector('video')).toBeNull()
@@ -2466,7 +2466,7 @@ describe('RecordingDetailPage 録画 HLS', () => {
       recording: first,
       playbackState: { positionMs: 12_500 },
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await screen.findByText('単体ページの録画')
     fake.setRecording(latest)
@@ -2530,7 +2530,7 @@ describe('RecordingDetailPage 録画 HLS', () => {
       const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
       const user = userEvent.setup()
       const fake = createFakeServer({ recording: v1 })
-      const rendered = renderAt('/recordings/3')
+      const rendered = await renderAt('/recordings/3')
       await user.click(await screen.findByTestId('recording-playback-start'))
       await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-hls-source')).toBe(urlFor(1)))
       const video = document.querySelector('video')!
@@ -2627,7 +2627,7 @@ describe('RecordingDetailPage 再生状態遷移', () => {
         return delayedResponse
       },
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/3/file?profile=hd&fixture=1'))
 
     delayNextRead = true
@@ -2659,7 +2659,7 @@ describe('RecordingDetailPage 再生状態遷移', () => {
       }),
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     const firstVideo = (await screen.findByLabelText('録画映像')) as HTMLVideoElement
     await waitFor(() => expect(firstVideo).toHaveAttribute('src', '/api/media/recordings/3/file?profile=hd&fixture=1'))
     setMediaProps(firstVideo, { currentTime: 30, duration: 300 })
@@ -2717,7 +2717,7 @@ describe('RecordingDetailPage 再生状態遷移', () => {
 
     // 録画 4 を先に読んで詳細の cache に入れる。cache があると移動で読み込み表示に戻らず、
     // 同じ RecordingDetail に録画 4 が来る（読み込み中に作り直すと、前の録画の応答は別の部品に届く）。
-    const { router, queryClient } = renderAt('/recordings/4')
+    const { router, queryClient } = await renderAt('/recordings/4')
     await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/4/file?profile=h264&fixture=1'))
     await act(async () => {
       await router.navigate({ to: '/recordings/$id', params: { id: '3' }, hash: '' })
@@ -2770,7 +2770,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
         ],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('版')
     await user.click(await screen.findByRole('button', { name: 'h264のその他の操作' }))
@@ -2809,7 +2809,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
         ],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const dialog = await openRemoveDialog(user, 'h264')
     expect(within(dialog).getByRole('alert')).toHaveTextContent('元に戻せません')
@@ -2829,7 +2829,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
         ],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const dialog = await openRemoveDialog(user, 'h264')
     const alerts = within(dialog).getAllByRole('alert')
@@ -2852,7 +2852,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
         ],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     let dialog = await openRemoveDialog(user, 'h264')
     expect(within(dialog).getByText('原本の保持は「常に保持」に切り替わります。')).toBeInTheDocument()
@@ -2875,7 +2875,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
         encodedAssets: [{ profile: 'h264', sizeBytes: 2_000_000 }],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('版')
     await user.click(await screen.findByRole('button', { name: 'h264のその他の操作' }))
@@ -2899,7 +2899,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
       }),
       encodedRemoveResponse: () => jsonResponse({ error: 'this is the last viewable copy' }, 409),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const dialog = await openRemoveDialog(user, 'h264')
     await user.click(within(dialog).getByRole('button', { name: '削除する' }))
@@ -2921,7 +2921,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
       }),
       encodedRemoveResponse: () => jsonResponse({ error: 'cut-only selection is not allowed' }, 400),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const dialog = await openRemoveDialog(user, 'h264')
     await user.click(within(dialog).getByRole('button', { name: '削除する' }))
@@ -2943,7 +2943,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
         ],
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/3/file?profile=h264&fixture=1'))
     const dialog = await openRemoveDialog(user, 'h264')
@@ -2974,7 +2974,7 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
         hlsPlayback,
       }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await waitFor(() => expect(screen.getByLabelText('録画映像')).toHaveAttribute('src', '/api/media/recordings/3/file?profile=h264&fixture=1'))
     const dialog = await openRemoveDialog(user, 'h264')

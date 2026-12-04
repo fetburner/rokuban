@@ -108,7 +108,7 @@ describe('LivePage / 番組境界の再取得', () => {
       return new Response(JSON.stringify(programs), { status: 200 })
     }) as unknown as typeof fetch
 
-    const { queryClient } = renderLive('/live', queryGcTimeMs)
+    const { queryClient } = await renderLive('/live', queryGcTimeMs)
     expect(await screen.findByLabelText('番組表の予定: 前の番組')).toBeInTheDocument()
     expect(screen.getByText('予定:')).toBeInTheDocument()
     await act(async () => {
@@ -377,7 +377,7 @@ describe('LivePage / 番組境界の再取得', () => {
       })
     }) as unknown as typeof fetch
 
-    renderLive('/live?service=100001&site=default')
+    await renderLive('/live?service=100001&site=default')
     expect(await screen.findByText('A の番組')).toBeInTheDocument()
 
     await user.click(screen.getByRole('link', { name: /チャンネル B/ }))

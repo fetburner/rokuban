@@ -3,16 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { render } from '@testing-library/react'
 
 import type { LabelRule, LabelRuleInput, RecordingShelf } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
 import { SeriesPage } from '@/pages/series'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/recordings'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 import { type ApiRoutes, jsonResponse, stubApi } from '@/test/api-stub'
 import { renderInRouter } from '@/test/router'
 
@@ -374,12 +371,12 @@ describe('SeriesPage', () => {
  * `validateSearch`（`parseSeriesSearch`）を通る経路を確かめるため、アドホックな
  * ルートではなく実際のルート定義を使う。棚への GET の URL を記録する。
  */
-function renderSeriesRoute(path: string, shelvesBody: RecordingShelf[] = shelves) {
+async function renderSeriesRoute(path: string, shelvesBody: RecordingShelf[] = shelves) {
   const api = stubApi({ ...seriesRoutes, 'GET /api/recording-shelves': shelvesBody })
   const shelvesRequests = () =>
     api.calls.filter((c) => c.url.pathname === '/api/recording-shelves').map((c) => c.url)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [path] }) })
+  const router = await createLoadedAppRouter([path])
   render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
@@ -395,7 +392,7 @@ describe('SeriesPage の絞り込み', () => {
 
   it('URL の条件を棚の API に渡し、パネルとチップに反映する', async () => {
     const user = userEvent.setup()
-    const { shelvesRequests } = renderSeriesRoute(winter)
+    const { shelvesRequests } = await renderSeriesRoute(winter)
 
     const chips = await screen.findByRole('group', { name: '適用中の条件' })
     expect(within(chips).getByText(/ジャンル: アニメ・特撮/)).toBeInTheDocument()
@@ -414,7 +411,7 @@ describe('SeriesPage の絞り込み', () => {
   })
 
   it('ごみ箱・並び順・エンコード状況は URL のパース時点で落とし、API にも渡さない', async () => {
-    const { router, shelvesRequests } = renderSeriesRoute('/series?genre=7&tab=trash&order=asc&encodeState=queued')
+    const { router, shelvesRequests } = await renderSeriesRoute('/series?genre=7&tab=trash&order=asc&encodeState=queued')
 
     await screen.findByRole('group', { name: '適用中の条件' })
     expect(screen.queryByText(/エンコード: /)).not.toBeInTheDocument()
@@ -427,7 +424,7 @@ describe('SeriesPage の絞り込み', () => {
 
   it('チップを外すと URL と API から条件が消える', async () => {
     const user = userEvent.setup()
-    const { router, shelvesRequests } = renderSeriesRoute('/series?genre=7&genre=3')
+    const { router, shelvesRequests } = await renderSeriesRoute('/series?genre=7&genre=3')
 
     const chips = await screen.findByRole('group', { name: '適用中の条件' })
     await user.click(within(chips).getByRole('button', { name: /ジャンル: アニメ・特撮/ }))
@@ -437,7 +434,7 @@ describe('SeriesPage の絞り込み', () => {
 
   it('「録画」への切り替えは同じ条件を引き継ぐ', async () => {
     const user = userEvent.setup()
-    const { router } = renderSeriesRoute(winter)
+    const { router } = await renderSeriesRoute(winter)
 
     const toggle = await screen.findByRole('group', { name: '録画とシリーズの表示切替' })
     await user.click(within(toggle).getByRole('link', { name: '録画' }))
@@ -451,7 +448,7 @@ describe('SeriesPage の絞り込み', () => {
 
   it('録画一覧からの「シリーズ」への切り替えは、棚が受けない次元を落として条件を引き継ぐ', async () => {
     const user = userEvent.setup()
-    const { router, shelvesRequests } = renderSeriesRoute(
+    const { router, shelvesRequests } = await renderSeriesRoute(
       '/recordings?genre=7&site=tokyo&tab=trash&order=asc&encodeState=queued',
     )
 
@@ -464,7 +461,7 @@ describe('SeriesPage の絞り込み', () => {
   })
 
   it('条件があって棚が 0 件なら、条件に一致しない旨を出す', async () => {
-    renderSeriesRoute(winter, [])
+    await renderSeriesRoute(winter, [])
 
     expect(await screen.findByText('条件に一致するシリーズがありません')).toBeInTheDocument()
   })

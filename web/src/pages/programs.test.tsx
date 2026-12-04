@@ -76,7 +76,7 @@ afterEach(() => {
 describe('ProgramsPage の表示形式', () => {
   it('条件なし・空 cond では全件検索 API を呼ばない', async () => {
     const { calls } = stubApi(programsRoutes)
-    renderPage(`/programs?cond=${encodeURIComponent('{}')}`)
+    await renderPage(`/programs?cond=${encodeURIComponent('{}')}`)
 
     await screen.findByText(soon.name)
     expect(calls.filter((call) => call.url.pathname === '/api/programs/search')).toHaveLength(0)
@@ -91,7 +91,7 @@ describe('ProgramsPage の表示形式', () => {
         return []
       }),
     })
-    const { router } = renderPage(
+    const { router } = await renderPage(
       `/programs?cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`,
     )
 
@@ -127,7 +127,7 @@ describe('ProgramsPage の表示形式', () => {
       }),
     })
     stubMatchMedia(true)
-    const { router } = renderPage('/programs?view=grid')
+    const { router } = await renderPage('/programs?view=grid')
 
     await screen.findByTestId('program-grid')
     await userEvent.click(screen.getByRole('button', { name: 'アニメ・特撮' }))
@@ -171,7 +171,7 @@ describe('ProgramsPage の表示形式', () => {
       }),
     })
     stubMatchMedia(true)
-    renderPage(`/programs?view=grid&cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`)
+    await renderPage(`/programs?view=grid&cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`)
 
     const secondCell = await screen.findByRole('button', { name: /手話ニュース/ })
     expect(await screen.findByRole('alert')).toHaveTextContent('一致番組の取得に失敗しました')
@@ -210,7 +210,7 @@ describe('ProgramsPage の表示形式', () => {
       ),
     })
     stubMatchMedia(true)
-    const { queryClient } = renderPage(
+    const { queryClient } = await renderPage(
       `/programs?view=grid&cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`,
     )
 
@@ -254,7 +254,7 @@ describe('ProgramsPage の表示形式', () => {
             }),
       ),
     })
-    const { queryClient } = renderPage(
+    const { queryClient } = await renderPage(
       `/programs?cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`,
     )
     await screen.findByText('1 件一致')
@@ -291,12 +291,12 @@ describe('ProgramsPage の表示形式', () => {
       'POST /api/programs/search': searchRoute(() => [toMatch(first), toMatch(second)]),
     })
     stubMatchMedia(true)
-    const narrowed = renderPage(`/programs?view=grid&service=3273601024&cond=${cond}`)
+    const narrowed = await renderPage(`/programs?view=grid&service=3273601024&cond=${cond}`)
     await screen.findByText('1 件一致')
     expect(screen.getAllByTestId('day-match-count')[0]).toHaveTextContent('1件')
     narrowed.unmount()
 
-    renderPage(`/programs?view=grid&cond=${cond}`)
+    await renderPage(`/programs?view=grid&cond=${cond}`)
     await screen.findByText('2 件一致')
     expect(screen.getAllByTestId('day-match-count')[0]).toHaveTextContent('2件')
   })
@@ -324,7 +324,7 @@ describe('ProgramsPage の表示形式', () => {
         'POST /api/programs/search': searchRoute(() => [match]),
         'GET /api/sites/default/services': servicesResponse,
       })
-      const view = renderPage(`/programs?service=3273601024&cond=${cond}`)
+      const view = await renderPage(`/programs?service=3273601024&cond=${cond}`)
       await screen.findByText('1 件一致')
       expect(screen.getAllByTestId('day-match-count')[0]).toHaveTextContent('1件')
       view.unmount()
@@ -349,7 +349,7 @@ describe('ProgramsPage の表示形式', () => {
       ...programRoutes([animeFromApi, animeOmittedByApi]),
       'POST /api/programs/search': searchRoute(() => [match]),
     })
-    renderPage(`/programs?cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`)
+    await renderPage(`/programs?cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`)
 
     expect(await screen.findByText('一致するアニメ')).toBeInTheDocument()
     await screen.findByText('1 件一致')
@@ -375,7 +375,7 @@ describe('ProgramsPage の表示形式', () => {
       ...programRoutes([first, second, laterMatch]),
       'POST /api/programs/search': searchRoute(() => [match]),
     })
-    renderPage(`/programs?cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`)
+    await renderPage(`/programs?cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`)
 
     expect(
       await screen.findByText('この時間帯に条件に一致する番組がありません'),
@@ -390,7 +390,7 @@ describe('ProgramsPage の表示形式', () => {
       ...programsRoutes,
       ...programRoutes([airingSoon]),
     })
-    renderPage()
+    await renderPage()
 
     const row = await screen.findByTestId('program-row')
     const link = await within(row).findByRole('link', { name: 'ニュース7の録画を開く' })
@@ -404,7 +404,7 @@ describe('ProgramsPage の表示形式', () => {
       ...programRoutes([airingSoon]),
     })
     stubMatchMedia(true)
-    renderPage('/programs?view=grid')
+    await renderPage('/programs?view=grid')
 
     await screen.findByTestId('program-grid')
     const cell = document.querySelector(`[data-program-id="${airingSoon.programId}"]`)
@@ -423,7 +423,7 @@ describe('ProgramsPage の表示形式', () => {
         reservation(alsoSoon.programId, '手話ニュース'),
       ],
     })
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
 
     await reservationsSettled(queryClient)
     const reservedRow = screen
@@ -448,7 +448,7 @@ describe('ProgramsPage の表示形式', () => {
         reservations.length = 0
       },
     })
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
 
     await reservationsSettled(queryClient)
     expect(screen.getByText(/同じ時間帯に1件の予約があります（.*手話ニュース/)).toBeInTheDocument()
@@ -476,7 +476,7 @@ describe('ProgramsPage の表示形式', () => {
       ...programsRoutes,
       'GET /api/reservations': () => (++reservationCalls === 1 ? pending : []),
     })
-    renderPage()
+    await renderPage()
 
     // 番組は表示されるが、予約一覧の解決前（=クエリが確定していない状態）
     // であることをバナーで確認してから、警告が無いことを見る --- クエリが
@@ -502,7 +502,7 @@ describe('ProgramsPage の表示形式', () => {
       'GET /api/reservations': () =>
         ++reservationCalls === 1 ? errorResponse(500, 'reservations unavailable') : [],
     })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('予約状態の取得に失敗しました')).toBeInTheDocument()
     const reserveButtons = await screen.findAllByRole('button', { name: '予約' })
@@ -533,7 +533,7 @@ describe('ProgramsPage の表示形式', () => {
       'GET /api/sites': () =>
         ++sitesCalls === 1 ? errorResponse(500, 'registry down') : ['default'],
     })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('番組の取得に失敗しました')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '再試行' }))
@@ -546,7 +546,7 @@ describe('ProgramsPage の表示形式', () => {
     // が続くので、`isError` に畳まないと ListSkeleton が永久に出続ける
     // （旧 site-gate.tsx が持っていた「空配列を弾く」分岐の再発）。
     stubApi({ ...programsRoutes, 'GET /api/sites': [] })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('番組の取得に失敗しました')).toBeInTheDocument()
     expect(screen.queryByText('ニュース7')).not.toBeInTheDocument()
@@ -560,7 +560,7 @@ describe('ProgramsPage の表示形式', () => {
         ++serviceCalls === 1 ? errorResponse(500, 'services down') : services,
     })
     stubMatchMedia(true)
-    renderPage('/programs?view=grid')
+    await renderPage('/programs?view=grid')
 
     expect(await screen.findByText('番組の取得に失敗しました')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '再試行' }))
@@ -571,7 +571,7 @@ describe('ProgramsPage の表示形式', () => {
   it('lg 未満ではグリッドを出さず、切り替えも見せない', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(false)
-    renderPage()
+    await renderPage()
 
     // リストが出揃うまで待つ。待たずに不在を確認すると、クエリが解決する前の
     // 「まだ何も無い」状態を見て通ってしまう
@@ -584,7 +584,7 @@ describe('ProgramsPage の表示形式', () => {
     localStorage.setItem(viewKey, 'grid')
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     // 初回フレームがリストで一瞬描かれないかは jsdom の act 内 effect flush では
     // 観測できない（RTL の render は commit 後の状態しか見せない）。ここで見て
@@ -597,7 +597,7 @@ describe('ProgramsPage の表示形式', () => {
     localStorage.setItem(viewKey, 'grid')
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    const { router } = renderPage()
+    const { router } = await renderPage()
 
     expect(await screen.findByTestId('program-grid')).toBeInTheDocument()
 
@@ -618,7 +618,7 @@ describe('ProgramsPage の表示形式', () => {
     localStorage.setItem(viewKey, 'grid')
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage('/programs?view=list')
+    await renderPage('/programs?view=list')
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(screen.queryByTestId('program-grid')).not.toBeInTheDocument()
@@ -628,7 +628,7 @@ describe('ProgramsPage の表示形式', () => {
   it('lg 以上では切り替えが出て、番組表を選ぶとグリッドになる', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(screen.getByRole('group', { name: '表示形式' })).toBeInTheDocument()
@@ -645,7 +645,7 @@ describe('ProgramsPage の表示形式', () => {
   it('グリッドの時間軸を 3 段階で拡大し、セルの高さも同じ倍率になる', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage('/programs?view=grid')
+    await renderPage('/programs?view=grid')
 
     await screen.findByTestId('program-grid')
     const scaleGroup = screen.getByRole('group', { name: '時間軸の縮尺' })
@@ -672,7 +672,7 @@ describe('ProgramsPage の表示形式', () => {
     localStorage.setItem(gridScaleKey, '480')
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage('/programs?view=grid')
+    await renderPage('/programs?view=grid')
 
     await screen.findByTestId('program-grid')
     const scaleGroup = screen.getByRole('group', { name: '時間軸の縮尺' })
@@ -687,7 +687,7 @@ describe('ProgramsPage の表示形式', () => {
   it('ジャンル凡例はグリッドだけに出て、リストへ戻すと消える', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'ジャンル凡例' })).not.toBeInTheDocument()
@@ -707,7 +707,7 @@ describe('ProgramsPage の表示形式', () => {
   it('番組表を選んだあとに画面が狭くなるとリストへ戻る', async () => {
     stubApi(programsRoutes)
     const media = stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '番組表' }))
@@ -727,7 +727,7 @@ describe('ProgramsPage の表示形式', () => {
   it('グリッドは 24 時間ぶんを 1 回で取る（リストの窓では見えない番組が出る）', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     // リストの最初の窓は 6 時間なので 8 時間後の番組は出ない
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
@@ -742,7 +742,7 @@ describe('ProgramsPage の表示形式', () => {
   it('日付・サービスの選択は表示形式を切り替えても保持される', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     // サービスの選択はポップオーバーの中。開いてから選ぶ
@@ -782,7 +782,7 @@ describe('ProgramsPage の表示形式', () => {
       'GET /api/reservations': [reservation(soon.programId, 'ニュース7')],
     })
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     // リストでは行右端が「取消」になる
     expect(await screen.findByRole('button', { name: '取消' })).toBeInTheDocument()
@@ -802,7 +802,7 @@ describe('ProgramsPage の表示形式', () => {
       ...programsRoutes,
       ...programRoutes([skipped]),
     })
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
 
     await reservationsSettled(queryClient)
     const row = (await screen.findAllByTestId('program-row')).find((candidate) =>
@@ -837,7 +837,7 @@ describe('ProgramsPage の表示形式', () => {
         ++reservationCalls === 1 ? errorResponse(500, 'reservations unavailable') : [],
     })
     stubMatchMedia(true)
-    renderPage('/programs?view=grid')
+    await renderPage('/programs?view=grid')
 
     expect(await screen.findByText('予約状態の取得に失敗しました')).toBeInTheDocument()
     await screen.findByTestId('program-grid')
@@ -862,7 +862,7 @@ describe('ProgramsPage の表示形式', () => {
       'GET /api/reservations': () =>
         ++reservationCalls === 2 ? errorResponse(500, 'reservations unavailable') : [],
     })
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
 
     const reserveButtonBefore = (await screen.findAllByRole('button', { name: '予約' }))[0]!
     expect(reserveButtonBefore).not.toBeDisabled()
@@ -894,7 +894,7 @@ describe('ProgramsPage の表示形式', () => {
       'GET /api/reservations': [reservation(soon.programId, 'ニュース7', 'other')],
     })
     stubMatchMedia(false)
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
     await reservationsSettled(queryClient)
 
     // 現在サイトの予約は無いので「予約」ボタンのまま（「取消」にならない）
@@ -905,7 +905,7 @@ describe('ProgramsPage の表示形式', () => {
   it('グリッドのセルを押すと、リスト chrome の無い予約パネルから予約できる', async () => {
     const { calls } = stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '番組表' }))
@@ -940,7 +940,7 @@ describe('ProgramsPage の表示形式', () => {
   it('モーダルを Escape で閉じると、クリック元のセルへフォーカスを戻す', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage('/programs?view=grid')
+    await renderPage('/programs?view=grid')
 
     await screen.findByTestId('program-grid')
     const cell = document.querySelector<HTMLElement>(`[data-program-id="${soon.programId}"]`)
@@ -957,7 +957,7 @@ describe('ProgramsPage の表示形式', () => {
   it('モーダルの overlay をクリックすると閉じる', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage('/programs?view=grid')
+    await renderPage('/programs?view=grid')
 
     await screen.findByTestId('program-grid')
     const cell = document.querySelector<HTMLElement>(`[data-program-id="${soon.programId}"]`)
@@ -984,7 +984,7 @@ describe('ProgramsPage の表示形式', () => {
       ),
     })
     stubMatchMedia(true)
-    const { queryClient } = renderPage('/programs?view=grid')
+    const { queryClient } = await renderPage('/programs?view=grid')
 
     await screen.findByTestId('program-grid')
     const cell = document.querySelector<HTMLElement>(`[data-program-id="${soon.programId}"]`)
@@ -1028,7 +1028,7 @@ describe('ProgramsPage の表示形式', () => {
       ],
     })
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '番組表' }))
@@ -1060,7 +1060,7 @@ describe('ProgramsPage の容量超過の帯', () => {
       'GET /api/capacity/overages': [overage(1, 2)],
     })
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
     await openGrid()
 
     const band = await screen.findByTestId('capacity-band')
@@ -1078,7 +1078,7 @@ describe('ProgramsPage の容量超過の帯', () => {
       'GET /api/capacity/overages': [overage(1, 2, { site: 'other' })],
     })
     stubMatchMedia(true)
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
     await openGrid()
     await overagesSettled(queryClient)
 
@@ -1088,7 +1088,7 @@ describe('ProgramsPage の容量超過の帯', () => {
   it('超過区間が無ければ帯を出さない（沈黙を肯定にしない）', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
     await openGrid()
     await overagesSettled(queryClient)
 
@@ -1103,7 +1103,7 @@ describe('ProgramsPage の容量超過の帯', () => {
       'GET /api/capacity/overages': [overage(1, 2)],
     })
     stubMatchMedia(true)
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
     await openGrid()
     await overagesSettled(queryClient)
 
@@ -1121,7 +1121,7 @@ describe('ProgramsPage の容量超過の帯', () => {
     const { calls } = stubApi(programsRoutes)
     stubMatchMedia(true)
     vi.setSystemTime(origin - 2 * 3_600_000)
-    const first = renderPage('/programs?view=grid')
+    const first = await renderPage('/programs?view=grid')
     await screen.findByTestId('program-grid')
     first.unmount()
 
@@ -1129,7 +1129,7 @@ describe('ProgramsPage の容量超過の帯', () => {
     vi.setSystemTime(origin)
     // ここまでの記録を捨てる（以前の `fetchMock.mockClear()` と同じ）
     calls.splice(0)
-    renderPage('/programs?view=grid')
+    await renderPage('/programs?view=grid')
     await screen.findByTestId('program-grid')
 
     const windowsOf = (pathname: string) =>
@@ -1205,7 +1205,7 @@ describe('ProgramsPage の容量超過の帯', () => {
 
     stubMatchMedia(true)
     vi.setSystemTime(origin)
-    const { queryClient } = renderPage('/programs?view=grid')
+    const { queryClient } = await renderPage('/programs?view=grid')
     try {
       await screen.findByTestId('program-grid')
       await waitFor(() => {
@@ -1326,7 +1326,7 @@ describe('ProgramsPage の容量超過の帯', () => {
   it('予約すると超過を取り直す（帯は予約集合からの導出値）', async () => {
     const { calls } = stubApi(programsRoutes)
     stubMatchMedia(true)
-    const { queryClient } = renderPage()
+    const { queryClient } = await renderPage()
     await openGrid()
     await waitFor(() => {
       const currentOverageQuery = queryClient
@@ -1359,7 +1359,7 @@ describe('ProgramsPage の容量超過の帯', () => {
       'GET /api/capacity/overages': [overage(1, 2)],
     })
     stubMatchMedia(false)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await waitFor(() => expect(calls.length).toBeGreaterThan(0))
@@ -1374,7 +1374,7 @@ describe('ProgramsPage の容量超過の帯', () => {
 describe('ProgramsPage のリスト（回帰）', () => {
   it('日付の選択、チャンネル絞り込みのトリガー、続きの読み込みが出る', async () => {
     stubApi(programsRoutes)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     // 「今」という別枠の選択肢は無い。今日のセルが aria-current="date" で
@@ -1389,7 +1389,7 @@ describe('ProgramsPage のリスト（回帰）', () => {
 
   it('続きを読み込むと次の窓の番組が増える', async () => {
     stubApi(programsRoutes)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(screen.queryByText('深夜ドラマ')).not.toBeInTheDocument()
@@ -1403,7 +1403,7 @@ describe('ProgramsPage のリスト（回帰）', () => {
 
   it('日付の選択肢は横スクロールする容器に入っていない', async () => {
     stubApi(programsRoutes)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     const group = screen.getByRole('group', { name: '日付' })
@@ -1412,7 +1412,7 @@ describe('ProgramsPage のリスト（回帰）', () => {
 
   it('チャンネルを選ぶとトリガーにその名前が出る（項目を押しただけでは閉じない）', async () => {
     stubApi(programsRoutes)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'チャンネル: すべて' }))
@@ -1438,7 +1438,7 @@ describe('ProgramsPage のリスト（回帰）', () => {
   it('チャンネル絞り込みのトリガーはリスト表示でもグリッド表示でも存在する', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'チャンネル: すべて' })).toBeInTheDocument()
@@ -1453,7 +1453,7 @@ describe('ProgramsPage のリスト（回帰）', () => {
 describe('ProgramsPage のチャンネル複数選択', () => {
   it('残りの局を加えると全候補へ正規化され、両方の番組が出る', async () => {
     stubApi(programsRoutes)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(screen.getByText('手話ニュース')).toBeInTheDocument()
@@ -1488,7 +1488,7 @@ describe('ProgramsPage のチャンネル複数選択', () => {
 
   it('1 局を選んだ状態でもピッカーの候補が減らない（filterableServices の回帰）', async () => {
     stubApi(programsRoutes)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'チャンネル: すべて' }))
@@ -1514,7 +1514,7 @@ describe('ProgramsPage のチャンネル複数選択', () => {
 
   it('「すべて」を押すと選択が空に戻り、全局の番組が出る', async () => {
     stubApi(programsRoutes)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'チャンネル: すべて' }))
@@ -1541,7 +1541,7 @@ describe('ProgramsPage のチャンネル複数選択', () => {
   it('チャンネルを選ぶと API に service（合成 id）が付く', async () => {
     const { calls } = stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
 
@@ -1607,7 +1607,7 @@ describe('ProgramsPage のチャンネル複数選択', () => {
       'GET /api/sites/default/services': [...services, bs, cs],
     })
     stubMatchMedia(true)
-    renderPage('/programs?service=400101&service=600101')
+    await renderPage('/programs?service=400101&service=600101')
 
     expect(await screen.findByRole('button', { name: 'チャンネル: 2 局を選択中' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '番組表' }))
@@ -1623,7 +1623,7 @@ describe('ProgramsPage のチャンネル複数選択', () => {
   it('グリッド表示で、選んだ局だけが列になる', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '番組表' }))
@@ -1657,7 +1657,7 @@ describe('ProgramsPage のチャンネル複数選択', () => {
 describe('ProgramsPage のチャンネル絞り込みの URL 化（issue #231）', () => {
   it('?service= 付きの URL で開くと、絞り込み済みの番組表がピッカーの表示と一致して開く', async () => {
     stubApi(programsRoutes)
-    renderPage('/programs?service=3273601024')
+    await renderPage('/programs?service=3273601024')
 
     // NHK総合（1024）に絞り込んだ状態で開く。ピッカーのラベルは URL の解決だけで
     // 決まる（データ取得を待たない）ので、先に番組の取得完了（データ取得の完了を
@@ -1670,7 +1670,7 @@ describe('ProgramsPage のチャンネル絞り込みの URL 化（issue #231）
 
   it('チャンネルを選ぶと URL の厳密な ?service= に反映される（history を汚さず replace）', async () => {
     stubApi(programsRoutes)
-    const { router } = renderPage()
+    const { router } = await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(router.state.location.search.service).toBeUndefined()
@@ -1691,7 +1691,7 @@ describe('ProgramsPage のチャンネル絞り込みの URL 化（issue #231）
 
   it('選択済み URL に残りの候補を足すと全局に正規化する', async () => {
     stubApi(programsRoutes)
-    const { router } = renderPage('/programs?service=3273601024')
+    const { router } = await renderPage('/programs?service=3273601024')
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'チャンネル: NHK総合' }))
@@ -1705,7 +1705,7 @@ describe('ProgramsPage のチャンネル絞り込みの URL 化（issue #231）
 
   it('不正な値（?service=abc）は絞り込みなしに落ちて開ける（壊れたリンクを踏んでも画面は開く）', async () => {
     stubApi(programsRoutes)
-    renderPage('/programs?service=abc')
+    await renderPage('/programs?service=abc')
 
     expect(await screen.findByRole('button', { name: 'チャンネル: すべて' })).toBeInTheDocument()
     // 絞り込みなしなので両局の番組が出る（データ取得の完了を待ってから見る ---
@@ -1732,7 +1732,7 @@ describe('ProgramsPage のピッカーの定義域（issue #231 のレビュー 
       ...programsRoutes,
       'GET /api/sites/default/services': [...services, subService],
     })
-    renderPage('/programs?service=3273601040')
+    await renderPage('/programs?service=3273601040')
 
     // サブサービスは番組を持たないので一覧は空になる。だが「絞り込みで全部
     // 隠れている」ことがトリガーから読める必要がある
@@ -1753,7 +1753,7 @@ describe('ProgramsPage のピッカーの定義域（issue #231 のレビュー 
 
   it('services にも実在しない id への深いリンク（削除された局・壊れた共有リンク）は「チャンネル #<id>」で示され、個別に解除できる', async () => {
     stubApi(programsRoutes)
-    renderPage('/programs?service=3273609999')
+    await renderPage('/programs?service=3273609999')
 
     expect(await screen.findByText('この時間帯の番組がありません')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'チャンネル: チャンネル #3273609999' })).toBeInTheDocument()
@@ -1784,7 +1784,7 @@ describe('ProgramsPage の進行方向の無限スクロール', () => {
     ;(globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = observerCtor
 
     try {
-      renderPage()
+      await renderPage()
       expect(await screen.findByText('ニュース7')).toBeInTheDocument()
       // 自動が使えない環境なので、ボタンが最初から受け皿として出ている
       expect(screen.getByRole('button', { name: 'さらに読み込む' })).toBeInTheDocument()
@@ -1805,7 +1805,7 @@ describe('ProgramsPage の進行方向の無限スクロール', () => {
         callIndex === 2 ? new Response(null, { status: 500 }) : undefined,
       ),
     })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'さらに読み込む' }))
@@ -1839,7 +1839,7 @@ describe('ProgramsPage の進行方向の無限スクロール', () => {
         return undefined
       }),
     })
-    renderPage()
+    await renderPage()
 
     const programRequests = () =>
       calls.filter((call) => call.url.pathname === '/api/sites/default/programs').length
@@ -1872,7 +1872,7 @@ describe('ProgramsPage の進行方向の無限スクロール', () => {
       ...programsRoutes,
       ...programRoutes(firstWindow, (callIndex) => (callIndex === 2 ? [] : undefined)),
     })
-    renderPage()
+    await renderPage()
 
     const programRequests = () =>
       calls.filter((call) => call.url.pathname === '/api/sites/default/programs').length
@@ -1893,7 +1893,7 @@ describe('ProgramsPage の進行方向の無限スクロール', () => {
       ...programsRoutes,
       ...programRoutes([]),
     })
-    renderPage('/programs?day=2026-08-21')
+    await renderPage('/programs?day=2026-08-21')
 
     const programRequests = () =>
       calls.filter((call) => call.url.pathname === '/api/sites/default/programs').length
@@ -1935,7 +1935,7 @@ describe('ProgramsPage から予約時にエンコード設定を指定できる
       ...programsRoutes,
       ...programRoutes([soon]),
     })
-    renderPage()
+    await renderPage()
 
     const title = await screen.findByText('ニュース7')
     await userEvent.click(title)
@@ -1952,7 +1952,7 @@ describe('ProgramsPage から予約時にエンコード設定を指定できる
       ...programsRoutes,
       ...programRoutes([soon]),
     })
-    renderPage()
+    await renderPage()
 
     const title = await screen.findByText('ニュース7')
     await userEvent.click(title) // 展開するが設定は既定のまま変えない
@@ -1980,7 +1980,7 @@ describe('ProgramsPage から予約時にエンコード設定を指定できる
       ...programsRoutes,
       ...programRoutes([soon]),
     })
-    renderPage()
+    await renderPage()
 
     const title = await screen.findByText('ニュース7')
     await userEvent.click(title)
@@ -2022,7 +2022,7 @@ describe('ProgramsPage から予約時にエンコード設定を指定できる
       'PATCH /api/sites/default/programs/:programId/overrides': () =>
         errorResponse(400, 'program not found in the EPG projection'),
     })
-    renderPage()
+    await renderPage()
 
     const title = await screen.findByText('ニュース7')
     await userEvent.click(title)
@@ -2058,7 +2058,7 @@ describe('ProgramsPage の予約 / 取消失敗時のエラー本文（issue #45
       'PUT /api/sites/default/programs/:programId/intent': () =>
         errorResponse(409, 'overlaps with another reservation'),
     })
-    renderPage()
+    await renderPage()
 
     await userEvent.click(requireValue((await screen.findAllByRole('button', { name: '予約' }))[0]))
 
@@ -2074,7 +2074,7 @@ describe('ProgramsPage の予約 / 取消失敗時のエラー本文（issue #45
       'PUT /api/sites/default/programs/:programId/intent': () =>
         errorResponse(409, 'reservation already cleared'),
     })
-    renderPage()
+    await renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: '取消' }))
 
@@ -2090,7 +2090,7 @@ describe('ProgramsPage の予約 / 取消失敗時のエラー本文（issue #45
       'PUT /api/sites/default/programs/:programId/intent': () =>
         new Response(null, { status: 500 }),
     })
-    renderPage()
+    await renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: '取消' }))
 
@@ -2123,7 +2123,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
         reservations.length = 0
       },
     })
-    renderPage()
+    await renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: '取消' }))
     expect(await screen.findByText('予約を取消しました')).toBeInTheDocument()
@@ -2183,7 +2183,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
         return putCalls === 2 ? new Response(null, { status: 500 }) : undefined
       },
     })
-    renderPage()
+    await renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: '取消' }))
     await screen.findByRole('button', { name: '元に戻す' })
@@ -2213,7 +2213,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
       'GET /api/reservations': [reservation(soon.programId, 'ニュース7')],
       ...programRoutes([soon]),
     })
-    const { router } = renderPage()
+    const { router } = await renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: '取消' }))
     expect(await screen.findByText('予約を取消しました')).toBeInTheDocument()
@@ -2243,7 +2243,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
       ...programsRoutes,
       ...programRoutes([soon]),
     })
-    const { router } = renderPage()
+    const { router } = await renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: '予約' }))
     const message = await screen.findByText(`予約しました: ${soon.name}`)
@@ -2268,7 +2268,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
       ...programsRoutes,
       ...programRoutes([soon]),
     })
-    const { router } = renderPage()
+    const { router } = await renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: '予約' }))
     expect(await screen.findByText(`予約しました: ${soon.name}`)).toBeInTheDocument()
@@ -2301,7 +2301,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
       ],
       ...programRoutes([soon]),
     })
-    renderPage()
+    await renderPage()
 
     await userEvent.click(await screen.findByRole('button', { name: '取消' }))
     await userEvent.click(await screen.findByRole('button', { name: '元に戻す' }))

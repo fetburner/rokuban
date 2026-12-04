@@ -18,7 +18,7 @@ describe('RecordingDetailPage CM 検出の有効化導線', () => {
   it('cm_detect.enabled が false のデプロイでは、無効な録画に「検出を有効化」を出さない', async () => {
     createFakeServer({ recording: sampleRecording({ sizeBytes: 1_000_000 }) })
 
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
 
     // 要求が投げられた時点ではなく、無効という応答が反映された後に項目の不在を見る。
     await waitFor(() => expect(queryClient.getQueryState(getGetCapabilitiesQueryKey())?.status).toBe('success'))
@@ -29,7 +29,7 @@ describe('RecordingDetailPage CM 検出の有効化導線', () => {
   it('cm_detect.enabled が true なら「検出を有効化」が出る', async () => {
     createFakeServer({ recording: sampleRecording({ sizeBytes: 1_000_000 }), cmDetectCapability: true })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await openRecordingMenu()
     expect(screen.getByRole('menuitem', { name: 'CM 検出を有効にする' })).toBeInTheDocument()
@@ -54,7 +54,7 @@ describe('RecordingDetailPage CM 検出の有効化導線', () => {
         cmDetectCapability: true,
       })
 
-      renderAt('/recordings/3')
+      await renderAt('/recordings/3')
 
       await selectDetailTab('記録')
       const cmRow = screen.getAllByTestId('recording-diagnostic-row').find((row) => row.textContent?.includes('CM 検出'))
@@ -83,7 +83,7 @@ describe('RecordingDetailPage CM 検出の有効化導線', () => {
       recording: sampleRecording({ sizeBytes: 1_000_000, cmDetection: { state: 'detected', ranges: [] } }),
       cmDetectCapability: true,
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     const menu = await openRecordingMenu()
     expect(within(menu).getByRole('menuitem', { name: 'CM 検出をやり直す' })).toBeInTheDocument()
@@ -100,7 +100,7 @@ describe('RecordingDetailPage CM 検出の有効化導線', () => {
       cmDetectCapability: true,
     })
 
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
 
     await selectDetailTab('記録')
     const details = await screen.findByTestId('cm-detection-technical-details')
@@ -124,7 +124,7 @@ describe('RecordingDetailPage の検出器結果', () => {
 
   it('検出器の生区間が空なら一文だけを出して詳細を作らない', async () => {
     createFakeServer({ recording: sampleRecording({ cmDetection: { state: 'detected', ranges: [] } }) })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await selectDetailTab('記録')
     expect(await screen.findByText('0 区間')).toBeInTheDocument()
     expect(screen.queryByTestId('cm-detector-results-details')).not.toBeInTheDocument()
@@ -134,7 +134,7 @@ describe('RecordingDetailPage の検出器結果', () => {
     createFakeServer({
       recording: sampleRecording({ sizeBytes: 500, cmDetection: { state: 'detected', ranges: rawRanges } }),
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await selectDetailTab('記録')
     const details = await screen.findByTestId('cm-detector-results-details')
     expect(details.querySelector('summary')).toHaveTextContent('検出器の結果')
@@ -153,7 +153,7 @@ describe('RecordingDetailPage の検出器結果', () => {
       }),
       chaptersResponse: () => response,
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await screen.findByTestId('recording-assets-group')
     await selectDetailTab('記録')
     expect(screen.queryByTestId('cm-detector-results-details')).not.toBeInTheDocument()
@@ -169,7 +169,7 @@ describe('RecordingDetailPage の検出器結果', () => {
       }),
       chaptersResponse: () => Promise.resolve(jsonResponse({ error: 'unavailable' }, 500)),
     })
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
     await waitFor(() => {
       expect(queryClient.getQueryState(getGetRecordingChaptersQueryKey(3))?.status).toBe('error')
     })
@@ -185,7 +185,7 @@ describe('RecordingDetailPage の検出器結果', () => {
       }),
       chapters: { ...autoChapters, source: 'user', spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }] },
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await selectDetailTab('記録')
     expect(await screen.findByTestId('cm-detector-results-details')).toBeInTheDocument()
   })
@@ -198,7 +198,7 @@ describe('RecordingDetailPage の検出器結果', () => {
       }),
       chapters: autoChapters,
     })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await selectDetailTab('記録')
     expect(await screen.findByTestId('cm-detector-results-details')).toBeInTheDocument()
   })
@@ -214,7 +214,7 @@ describe('RecordingDetailPage の検出器結果', () => {
         spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
       },
     })
-    const { queryClient } = renderAt('/recordings/3')
+    const { queryClient } = await renderAt('/recordings/3')
     await waitFor(() => {
       expect(queryClient.getQueryState(getGetRecordingChaptersQueryKey(3))?.status).toBe('success')
     })
@@ -224,7 +224,7 @@ describe('RecordingDetailPage の検出器結果', () => {
 
   it('検出状態でなければ検出器結果を表示しない', async () => {
     createFakeServer({ recording: sampleRecording({ cmDetection: { state: 'disabled' } }) })
-    renderAt('/recordings/3')
+    await renderAt('/recordings/3')
     await selectDetailTab('記録')
     expect(await screen.findByText(/無効/)).toBeInTheDocument()
     expect(screen.queryByTestId('cm-detector-results-details')).not.toBeInTheDocument()

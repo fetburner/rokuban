@@ -1,16 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Recording } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
 import { ToastProvider } from '@/components/toaster'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/recording-detail'
-import '@/pages/recordings'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 
 afterEach(() => {
   cleanup()
@@ -61,7 +57,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function renderRecording(recording: Recording) {
+async function renderRecording(recording: Recording) {
   window.scrollTo = vi.fn()
   globalThis.fetch = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
@@ -78,10 +74,7 @@ function renderRecording(recording: Recording) {
   }) as unknown as typeof fetch
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [`/recordings/${recording.id}`] }),
-  })
+  const router = await createLoadedAppRouter([`/recordings/${recording.id}`])
   render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
@@ -101,7 +94,7 @@ function renderRecording(recording: Recording) {
  * 一覧ページはヘッダーのストレージ残高など多くの副次的なクエリを叩くので、
  * 知らないパスは空配列で答える（本題ではない）。
  */
-function renderList(recordings: Recording[]) {
+async function renderList(recordings: Recording[]) {
   window.scrollTo = vi.fn()
   globalThis.fetch = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
@@ -111,10 +104,7 @@ function renderList(recordings: Recording[]) {
   }) as unknown as typeof fetch
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: ['/recordings'] }),
-  })
+  const router = await createLoadedAppRouter(['/recordings'])
   render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
@@ -126,7 +116,7 @@ function renderList(recordings: Recording[]) {
 
 describe('録画一覧の取り込みバッジ', () => {
   it('取り込み中の録画は行を展開しなくても分かる', async () => {
-    renderList([
+    await renderList([
       sampleRecording({
         id: 11,
         title: '取り込み中の録画',
@@ -154,7 +144,7 @@ describe('録画一覧の取り込みバッジ', () => {
 
 describe('取り込み進捗の表示', () => {
   it('転送中は割合と実バイト数が出る（sizeBytes には混ざらない）', async () => {
-    renderRecording(
+    await renderRecording(
       sampleRecording({
         ingest: {
           state: 'transferring',
@@ -177,7 +167,7 @@ describe('取り込み進捗の表示', () => {
   })
 
   it('進捗が古いままなら停滞と言う', async () => {
-    renderRecording(
+    await renderRecording(
       sampleRecording({
         ingest: {
           state: 'transferring',
@@ -197,7 +187,7 @@ describe('取り込み進捗の表示', () => {
   it('同じ進捗データのまま 60 秒を越えたら停滞へ切り替わる', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const observedAtMs = Date.now()
-    renderRecording(
+    await renderRecording(
       sampleRecording({
         ingest: {
           state: 'transferring',
@@ -225,7 +215,7 @@ describe('取り込み進捗の表示', () => {
   })
 
   it('取り込み待ちは「削除済み」ではなく待機中として出る', async () => {
-    renderRecording(sampleRecording({ ingest: { state: 'pending' } }))
+    await renderRecording(sampleRecording({ ingest: { state: 'pending' } }))
 
     expect(await screen.findByText('取り込みを見る録画')).toBeInTheDocument()
     expect(screen.getByText('取り込み待ち')).toBeInTheDocument()
@@ -237,7 +227,7 @@ describe('取り込み進捗の表示', () => {
   // issue #211 の区別。原本 media_asset 行はあるが state='deleted' の録画だけが
   // 「削除済み」を名乗る。
   it('取り込み済みで原本が消えている録画だけが「原本は削除済み」と言う', async () => {
-    renderRecording(sampleRecording({ ingest: { state: 'committed' } }))
+    await renderRecording(sampleRecording({ ingest: { state: 'committed' } }))
 
     expect(await screen.findByText('取り込みを見る録画')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '取り込み状態を記録タブで見る' }))
@@ -250,7 +240,7 @@ describe('取り込み進捗の表示', () => {
   // internal/api の TestListRecordingsIngestNoJobComing）。「取り込み待ち」を
   // 出すと来ない未来を断定することになる（#211 と同じ形）。
   it('失敗した録画には「取り込み待ち」を出さない', async () => {
-    renderRecording(
+    await renderRecording(
       sampleRecording({ title: '失敗した録画', status: 'failed', ingest: { state: 'unknown' } }),
     )
 
@@ -261,7 +251,7 @@ describe('取り込み進捗の表示', () => {
   })
 
   it('正常に取り込めた録画には取り込み欄そのものが出ない', async () => {
-    renderRecording(sampleRecording({ ingest: { state: 'committed' }, sizeBytes: 1_000_000 }))
+    await renderRecording(sampleRecording({ ingest: { state: 'committed' }, sizeBytes: 1_000_000 }))
 
     expect(await screen.findByText('取り込みを見る録画')).toBeInTheDocument()
     // 「取り込み」という dt ごと出ない（言うことが無いときに行を並べない）。

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { act, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,11 +7,7 @@ import type { Recording } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
 import { ToastProvider } from '@/components/toaster'
 import { ingestRefetchIntervalMs, ingestStaleAfterMs } from '@/lib/ingest'
-// routeTree の遅延画面は、テスト本体の findBy の待ち時間の外で読み込んでおく。
-// 読み込みを先頭のテストが既定の 1 秒の中で払うと、遅い環境で落ちる。
-import '@/pages/recording-detail'
-import '@/pages/recordings'
-import { routeTree } from '@/routes'
+import { createLoadedAppRouter } from '@/test/app-router'
 
 /**
  * 取り込み進捗の**定期再取得の配線**（issue #212）。
@@ -123,11 +119,7 @@ async function renderPage(path: string, build: () => Recording[]) {
     // 増分が refetchInterval 由来であることをこれで担保する
     defaultOptions: { queries: { retry: false, staleTime: Infinity, gcTime: Infinity } },
   })
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: [path] }),
-  })
-  await router.load()
+  const router = await createLoadedAppRouter([path])
   await act(async () => {
     render(
       <QueryClientProvider client={queryClient}>

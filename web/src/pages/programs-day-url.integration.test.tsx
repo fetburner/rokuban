@@ -51,7 +51,7 @@ describe('ProgramsPage の選択日の URL 化', () => {
       ...programsRoutes,
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
-    renderPage('/programs?day=2026-08-16')
+    await renderPage('/programs?day=2026-08-16')
 
     expect(await screen.findByText('URL で選んだ日の番組')).toBeInTheDocument()
     expect(screen.queryByText('ニュース7')).not.toBeInTheDocument()
@@ -65,7 +65,7 @@ describe('ProgramsPage の選択日の URL 化', () => {
       ...programsRoutes,
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
-    const { router } = renderPage('/programs?service=3273601024')
+    const { router } = await renderPage('/programs?service=3273601024')
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     const initialHistoryLength = router.history.length
@@ -103,7 +103,7 @@ describe('ProgramsPage の選択日の URL 化', () => {
       ...programsRoutes,
       ...programRoutes([...allPrograms, tomorrowProgram]),
     })
-    const { router } = renderPage('/programs?view=grid')
+    const { router } = await renderPage('/programs?view=grid')
     try {
       await screen.findByTestId('program-grid')
       const dayGroup = screen.getByRole('group', { name: '日付' })
@@ -139,7 +139,7 @@ describe('ProgramsPage の選択日の URL 化', () => {
       ...programsRoutes,
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
-    const { router } = renderPage(`/programs?day=2026-08-15&at=${at}`)
+    const { router } = await renderPage(`/programs?day=2026-08-15&at=${at}`)
 
     expect(await screen.findByText('URL で選んだ日の番組')).toBeInTheDocument()
     expect(screen.queryByText('ニュース7')).not.toBeInTheDocument()
@@ -157,7 +157,7 @@ describe('ProgramsPage の選択日の URL 化', () => {
       ...programsRoutes,
       ...programRoutes([...allPrograms, aheadOne, aheadTwo]),
     })
-    const { router } = renderPage('/programs?day=2026-08-15')
+    const { router } = await renderPage('/programs?day=2026-08-15')
     const dayGroup = await screen.findByRole('group', { name: '日付' })
 
     expect(await screen.findByText('1日後の番組')).toBeInTheDocument()
@@ -210,7 +210,7 @@ describe('ProgramsPage の選択日の URL 化', () => {
         return original(request)
       },
     })
-    const { router } = renderPage('/programs?day=2026-08-15')
+    const { router } = await renderPage('/programs?day=2026-08-15')
     const dayGroup = await screen.findByRole('group', { name: '日付' })
 
     expect(await screen.findByText('1日後の番組')).toBeInTheDocument()
@@ -262,7 +262,7 @@ describe('ProgramsPage の日付ジャンプ（先頭の窓に重なる前日の
       ...programsRoutes,
       ...programRoutes([...allPrograms, overlapping, insideWindow]),
     })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     const dayGroup = screen.getByRole('group', { name: '日付' })
@@ -312,7 +312,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
     stubMatchMedia(false)
-    renderPage(`/programs?view=grid&at=${targetMs}`)
+    await renderPage(`/programs?view=grid&at=${targetMs}`)
 
     // 「ニュース7」（今日の番組）ではなく、day 2 の番組が出る ---
     // 日付ジャンプが実際に効いていることの証拠（効いていなければ今日のまま
@@ -332,7 +332,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
     stubMatchMedia(true)
-    renderPage(`/programs?view=grid&at=${targetMs}`)
+    await renderPage(`/programs?view=grid&at=${targetMs}`)
 
     // `at` の有無や画面幅からの推論を経由せず `view=grid` がそのままグリッドに
     // なる（何レンダー目でマウントされるかは jsdom では測れないので e2e の担当）。
@@ -354,7 +354,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
     stubMatchMedia(true)
-    renderPage(`/programs?at=${targetMs}`)
+    await renderPage(`/programs?at=${targetMs}`)
 
     expect(await screen.findByText('容量バッジ導線の番組')).toBeInTheDocument()
     expect(screen.queryByTestId('program-grid')).not.toBeInTheDocument()
@@ -366,7 +366,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
     const media = stubMatchMedia(true)
-    const { router } = renderPage(`/programs?view=grid&at=${targetMs}`)
+    const { router } = await renderPage(`/programs?view=grid&at=${targetMs}`)
 
     await screen.findByTestId('program-grid')
 
@@ -406,7 +406,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
     stubMatchMedia(true)
-    const { router } = renderPage(`/programs?view=grid&at=${targetMs}`)
+    const { router } = await renderPage(`/programs?view=grid&at=${targetMs}`)
 
     await screen.findByTestId('program-grid')
     expect(screen.getByText('容量バッジ導線の番組')).toBeInTheDocument()
@@ -435,7 +435,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
   it('Date の time value の定義域を超える at を踏んでもエラー境界に落ちない（壊れたリンクでも画面は開く）', async () => {
     stubApi(programsRoutes)
     stubMatchMedia(true)
-    renderPage('/programs?at=1e30')
+    await renderPage('/programs?at=1e30')
 
     // 通常表示（「今日」のまま）に落ちる。エラー境界の文言が出ていないこと
     // まで見る（`document.body.textContent` に "Something went wrong" を
@@ -454,7 +454,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
       ...programsRoutes,
       ...programRoutes([...allPrograms, aheadOne, dayTwoProgram]),
     })
-    const { router } = renderPage(`/programs?day=2026-08-17&at=${targetMs}`)
+    const { router } = await renderPage(`/programs?day=2026-08-17&at=${targetMs}`)
 
     expect(await screen.findByText('容量バッジ導線の番組')).toBeInTheDocument()
     const dayGroup = screen.getByRole('group', { name: '日付' })
@@ -496,7 +496,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
       ...programsRoutes,
       ...programRoutes([...allPrograms, dayTwoProgram]),
     })
-    const { router } = renderPage(`/programs?at=${targetMs}`)
+    const { router } = await renderPage(`/programs?at=${targetMs}`)
 
     expect(await screen.findByText('容量バッジ導線の番組')).toBeInTheDocument()
     const dayGroup = screen.getByRole('group', { name: '日付' })
@@ -511,7 +511,7 @@ describe('ProgramsPage の at パラメータ（容量バッジからの導線�
   it('今日の at は URL の競合する未来 day より優先する', async () => {
     const atToday = new Date('2026-08-14T14:00:00+09:00').getTime()
     const { calls } = stubApi(programsRoutes)
-    const { router } = renderPage(`/programs?day=2026-08-17&at=${atToday}`)
+    const { router } = await renderPage(`/programs?day=2026-08-17&at=${atToday}`)
 
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     const dayGroup = screen.getByRole('group', { name: '日付' })
@@ -573,7 +573,7 @@ describe('ProgramsPage の日付ハイライト（深夜、起点 + 1 時間の�
       ...programsRoutes,
       ...programRoutes([nightSoon]),
     })
-    renderPage()
+    await renderPage()
 
     expect(await screen.findByText('深夜またぎの番組')).toBeInTheDocument()
     const dayGroup = screen.getByRole('group', { name: '日付' })
