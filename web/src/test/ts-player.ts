@@ -27,8 +27,7 @@ export function tsPlayerInstances(): readonly FakeTsPlayer[] {
   return tsPlayerMock.instances
 }
 
-vi.mock('@mpeg2toh264/player', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@mpeg2toh264/player')>()
+vi.mock('@mpeg2toh264/player', () => {
   class FakeMpeg2TsPlayer extends EventTarget implements FakeTsPlayer {
     follow: boolean
     url: string | null = null
@@ -58,7 +57,7 @@ vi.mock('@mpeg2toh264/player', async (importOriginal) => {
       this.dispatchEvent(new CustomEvent(type, { detail }))
     }
   }
-  return { ...original, Mpeg2TsPlayer: FakeMpeg2TsPlayer }
+  return { Mpeg2TsPlayer: FakeMpeg2TsPlayer }
 })
 
 /** tsPlayerFor は video に接続した最新の偽 player を返す。 */
