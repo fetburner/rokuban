@@ -288,7 +288,7 @@ nginx は必須コンポーネントにしない。ただし、前段に置け�
 
 公式イメージには、本体のライセンスと notice を置く。
 
-notice には、Go バイナリの実ビルド依存、Go 標準ライブラリ、Web の画面に組み込む本番 Web 依存のソース archive・著作権表示・ライセンス全文を含める。Debian ベースイメージと apt パッケージのライセンス情報は Debian 側の配布物に任せ、ここでは重複させない。
+notice には、Go バイナリの実ビルド依存、Go 標準ライブラリ、Web の画面に組み込む本番 Web 依存、および Web 依存の WASM に組み込まれた Rust crate のソース・著作権表示・ライセンス全文を含める。Debian ベースイメージと apt パッケージのライセンス情報は Debian 側の配布物に任せ、ここでは重複させない。
 
 notice は `npm run third-party-notices` で生成する。生成器は追加のランタイム依存を持たず、CI のジョブが検査モードで実行する。
 
@@ -297,6 +297,7 @@ notice は `npm run third-party-notices` で生成する。生成器は追加の
 - 置き場所: `/usr/share/doc/rokuban/LICENSE` と `/usr/share/doc/rokuban/THIRD_PARTY_NOTICES`
 - 組み込む Web 依存: `web/dist`
 - 実ビルド依存の取得: `go list -deps ./cmd/rokuban`
+- WASM の Rust crate とライセンス一覧: 固定 commit から `cargo tree` で生成（詳細は [vendor README](../web/vendor/mpeg2toh264/README.md)）
 - 検査の実行: `generated-diff` ジョブの `--check`
 
 </details>

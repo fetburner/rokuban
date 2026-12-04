@@ -1,0 +1,1 @@
+{"name":"@mpeg2toh264/player","version":"0.0.1-rokuban.1","type":"module","license":"MIT","exports":{".":{"types":"./dist/index.d.ts","import":"./dist/index.js"}}}

@@ -6,6 +6,7 @@ FROM --platform=$BUILDPLATFORM node:24.20.0 AS frontend
 RUN corepack enable
 WORKDIR /build/web
 COPY web/package.json web/pnpm-lock.yaml ./
+COPY web/vendor/ ./vendor/
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 COPY web/ ./
