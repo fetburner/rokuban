@@ -1,0 +1,12 @@
+{
+  "name": "rokuban-performance",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "measure": "node run.mjs"
+  },
+  "devDependencies": {
+    "lighthouse": "13.0.1",
+    "puppeteer-core": "24.43.1"
+  }
+}

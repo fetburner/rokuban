@@ -14,6 +14,7 @@ mirakc に繋いだ Rokuban の導入・切り替え、移行作業、障害対�
 | [runbook/managed-postgres.md](runbook/managed-postgres.md) | managed PostgreSQL で `btree_gist` の作成が通るかの確認手順 |
 | [runbook/cm-detection.md](runbook/cm-detection.md) | CM ロゴの実機確認。フルイメージ・専用 DB・原本録画を使い、候補採用後の再検出と採用待ちを確かめる |
 | [runbook/testing.md](runbook/testing.md) | 開発時のテスト |
+| [runbook/lighthouse.md](runbook/lighthouse.md) | 本番 Go と専用 DB を使う Lighthouse 計測 |
 | [runbook/cutover.md](runbook/cutover.md) | 視聴・寿命・移行と主運用の切替。出口基準チェックリスト / エンコード・ごみ箱・ブレーカー・rescue 練習の手順 / 二重録画を避ける切替順 / ロールバック |
 | [runbook/split-deploy.md](runbook/split-deploy.md) | デプロイの形。`--all` から k8s 参照実装への切替・復帰・出口基準 |
 | [runbook/edge-store.md](runbook/edge-store.md) | エッジに置き場を持つ構成の導入。`internal_url` の網の範囲、帯域と転送待ちの上限、転送が終わるまでの原本の所在 |
