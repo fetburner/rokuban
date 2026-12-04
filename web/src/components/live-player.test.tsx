@@ -446,6 +446,7 @@ describe('LivePlayer playback routes', () => {
     const second = '/api/media/stores/media/recordings/42/ts/v2'
     let currentTime = 0
     let paused = true
+    let readyState = 0
     let recovery: { positionSeconds: number | undefined; wasPlaying: boolean } | null = null
     const play = vi.fn().mockImplementation(() => {
       paused = false
@@ -483,17 +484,20 @@ describe('LivePlayer playback routes', () => {
       set: (value: number) => { currentTime = value },
     })
     Object.defineProperty(video, 'paused', { configurable: true, get: () => paused })
+    Object.defineProperty(video, 'readyState', { configurable: true, get: () => readyState })
     Object.defineProperty(video, 'play', { configurable: true, value: play })
     await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(first))
 
     fireEvent(video, new Event('canplay'))
     currentTime = 9.8
     paused = false
+    readyState = 4
     fireEvent.playing(video)
-    tsPlayerInstances()[0]!.destroy.mockImplementation(() => {
-      currentTime = 0
-      paused = true
-    })
+    fireEvent.timeUpdate(video)
+    // 実 player は error を出す前に video を作り直す。paused は true、readyState と currentTime は 0 に戻る。
+    currentTime = 0
+    paused = true
+    readyState = 0
     tsPlayerInstances()[0]!.emit('error')
 
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
@@ -501,6 +505,74 @@ describe('LivePlayer playback routes', () => {
     fireEvent(video, new Event('canplay'))
     await waitFor(() => expect(play).toHaveBeenCalledOnce())
     expect(paused).toBe(false)
+  })
+
+  it('停止中の録画は、error の回復で世代が替わっても、video が作り直された後でも再生を始めない', async () => {
+    const first = '/api/media/stores/media/recordings/42/ts/v1'
+    const second = '/api/media/stores/media/recordings/42/ts/v2'
+    let currentTime = 0
+    let paused = true
+    let readyState = 0
+    let recovery: { positionSeconds: number | undefined; wasPlaying: boolean } | null = null
+    const play = vi.fn().mockImplementation(() => {
+      paused = false
+      return Promise.resolve()
+    })
+    const Harness = () => {
+      const [source, setSource] = useState(first)
+      const [startSeconds, setStartSeconds] = useState(0)
+      const onRecordingPlaybackError = async (positionSeconds: number | undefined, wasPlaying: boolean) => {
+        recovery = { positionSeconds, wasPlaying }
+        setStartSeconds(positionSeconds ?? 0)
+        setSource(second)
+        return true
+      }
+      return (
+        <LivePlayer
+          mode="recording-ts"
+          recordingInputGrowing={false}
+          site="default"
+          recordingId={42}
+          recordingDurationMs={60_000}
+          recordingTsUrl={source}
+          recordingStartPositionSeconds={startSeconds}
+          recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
+          onRecordingPlaybackError={onRecordingPlaybackError}
+        />
+      )
+    }
+
+    render(<Harness />)
+    const video = screen.getByLabelText('録画映像') as HTMLVideoElement
+    Object.defineProperty(video, 'currentTime', {
+      configurable: true,
+      get: () => currentTime,
+      set: (value: number) => { currentTime = value },
+    })
+    Object.defineProperty(video, 'paused', { configurable: true, get: () => paused })
+    Object.defineProperty(video, 'readyState', { configurable: true, get: () => readyState })
+    Object.defineProperty(video, 'play', { configurable: true, value: play })
+    await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(first))
+
+    fireEvent(video, new Event('canplay'))
+    // 一度再生してから一時停止した状態（位置が確定し、paused が true）。
+    readyState = 4
+    fireEvent.play(video)
+    paused = false
+    fireEvent.playing(video)
+    currentTime = 9.8
+    paused = true
+    fireEvent.pause(video)
+    // 実 player は error を出す前に video を作り直す（readyState と currentTime が 0 に戻る）。
+    currentTime = 0
+    readyState = 0
+    tsPlayerInstances()[0]!.emit('error')
+
+    await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
+    expect(recovery).toEqual({ positionSeconds: 9.8, wasPlaying: false })
+    fireEvent(video, new Event('canplay'))
+    expect(play).not.toHaveBeenCalled()
+    expect(paused).toBe(true)
   })
 
   it('error 後の再読み込みは、報告を止めた時点の録画位置から再開する', async () => {

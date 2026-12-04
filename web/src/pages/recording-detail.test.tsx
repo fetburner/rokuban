@@ -2425,16 +2425,27 @@ describe('RecordingDetailPage メニューと版タブの細部 (#1018)', () => 
 describe('RecordingDetailPage 録画の原本 TS', () => {
   const tsUrlFor = (generation: number) => `/api/media/stores/media/recordings/3/ts/v${generation}`
 
-  /** controllableVideo は jsdom の video に再生位置と一時停止の状態を持たせる。 */
+  /** controllableVideo は jsdom の video に再生位置・一時停止・readyState の状態を持たせる。 */
   function controllableVideo(video: HTMLVideoElement) {
-    const state = { currentTime: 0, paused: true }
+    const state = { currentTime: 0, paused: true, readyState: 0 }
     Object.defineProperty(video, 'currentTime', {
       get: () => state.currentTime,
       set: (value: number) => { state.currentTime = value },
       configurable: true,
     })
     Object.defineProperty(video, 'paused', { get: () => state.paused, configurable: true })
+    Object.defineProperty(video, 'readyState', { get: () => state.readyState, configurable: true })
     return state
+  }
+
+  /**
+   * resetByPlayer は player が error の前に video を作り直した状態を作る。実 Chrome の player は
+   * srcObject を外した後 paused が true、readyState と currentTime が 0 になってから error を出す。
+   */
+  function resetByPlayer(media: ReturnType<typeof controllableVideo>) {
+    media.paused = true
+    media.readyState = 0
+    media.currentTime = 0
   }
 
   /** tsRecording は playbackUrl を世代の URL にした録画を作る（null なら再生元なし）。 */
@@ -2541,6 +2552,7 @@ describe('RecordingDetailPage 録画の原本 TS', () => {
       fireEvent.loadedMetadata(video)
       fireEvent.canPlay(video)
       expect(media.currentTime).toBe(12.5)
+      media.readyState = 4
       media.paused = false
       fireEvent.playing(video)
       media.currentTime = 40
@@ -2592,6 +2604,7 @@ describe('RecordingDetailPage 録画の原本 TS', () => {
       const server = await playV1()
       const playsBefore = server.play.mock.calls.length
       server.setRecording(v2)
+      resetByPlayer(server.media)
       emitTsPlayerError(server.video)
       await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlFor(2)))
       const next = tsPlayerInstances().at(-1)!.video
@@ -2603,8 +2616,10 @@ describe('RecordingDetailPage 録画の原本 TS', () => {
     it('停止中に player がエラーになって v2 へ替わったら、新しい player は再生を始めない', async () => {
       const server = await playV1()
       server.media.paused = true
+      fireEvent.pause(server.video)
       const playsBefore = server.play.mock.calls.length
       server.setRecording(v2)
+      resetByPlayer(server.media)
       emitTsPlayerError(server.video)
       await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlFor(2)))
       const next = tsPlayerInstances().at(-1)!.video

@@ -237,6 +237,74 @@ describe('useTsSession の回復', () => {
     expect(recovery.handoffRecordingError).toHaveBeenCalledWith(expect.objectContaining({ positionSeconds: 300 }))
   })
 
+  /**
+   * 再生中・停止中の観測を作って、player のリセットを模す。実 Chrome の player は error を出す前に video を
+   * 作り直す（srcObject を外した後 paused が true、readyState と currentTime が 0 になる）。
+   */
+  async function observeThenReset(
+    setupResult: Awaited<ReturnType<typeof setup>>,
+    options: { paused: boolean; event: string },
+  ) {
+    const { players, video } = setupResult
+    let paused = options.paused
+    Object.defineProperty(video, 'paused', { get: () => paused, configurable: true })
+    Object.defineProperty(video, 'readyState', { value: 4, configurable: true })
+    Object.defineProperty(video, 'currentTime', { value: 4.69, writable: true, configurable: true })
+    video.dispatchEvent(new Event(options.event))
+    paused = true
+    Object.defineProperty(video, 'readyState', { value: 0, configurable: true })
+    Object.defineProperty(video, 'currentTime', { value: 0, writable: true, configurable: true })
+    await act(async () => {
+      players[0]?.emit('error')
+    })
+  }
+
+  it.each(['timeupdate', 'seeking', 'play'])(
+    'error の前に再生中だと観測していたら、video が作り直されて paused が true でも、再生中として回復に渡す（%s）',
+    async (event) => {
+      const result = await setup()
+      await observeThenReset(result, { paused: false, event })
+      expect(result.recovery.handoffRecordingError).toHaveBeenCalledWith(
+        expect.objectContaining({ positionSeconds: 4.69, wasPlaying: true }),
+      )
+    },
+  )
+
+  it.each(['timeupdate', 'pause'])(
+    'error の前に停止中だと観測していたら、停止中として回復に渡す（%s）',
+    async (event) => {
+      const result = await setup()
+      await observeThenReset(result, { paused: true, event })
+      expect(result.recovery.handoffRecordingError).toHaveBeenCalledWith(
+        expect.objectContaining({ wasPlaying: false }),
+      )
+    },
+  )
+
+  it('再生してから一時停止した後の error は、停止中として回復に渡す（最後の観測を使う）', async () => {
+    const result = await setup()
+    const { video } = result
+    let paused = false
+    Object.defineProperty(video, 'paused', { get: () => paused, configurable: true })
+    Object.defineProperty(video, 'readyState', { value: 4, configurable: true })
+    Object.defineProperty(video, 'currentTime', { value: 8, writable: true, configurable: true })
+    video.dispatchEvent(new Event('play'))
+    paused = true
+    video.dispatchEvent(new Event('pause'))
+    await act(async () => {
+      result.players[0]?.emit('error')
+    })
+    expect(result.recovery.handoffRecordingError).toHaveBeenCalledWith(expect.objectContaining({ wasPlaying: false }))
+  })
+
+  it('観測が無いまま error になったら、wasPlaying は渡さず、回復が video の現在の状態で決める', async () => {
+    const { players, recovery } = await setup()
+    await act(async () => {
+      players[0]?.emit('error')
+    })
+    expect(recovery.handoffRecordingError).toHaveBeenCalledWith(expect.objectContaining({ wasPlaying: undefined }))
+  })
+
   it('回復が引き受けられたら、失敗の表示を出さない', async () => {
     const { rendered, players } = await setup({ handoff: () => true })
     await act(async () => {
