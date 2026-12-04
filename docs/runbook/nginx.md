@@ -230,6 +230,20 @@ grep -F 'retry: 3000' "$TMP/events.txt"
 test "$(grep -c ': ping' "$TMP/events.txt")" -ge 4
 ```
 
+### ライブの放送 TS 中継
+
+認証付きの中継が TS を返し続け、188 バイトごとに 0x47 が並ぶことを確認する。種類の表示と、長さの無い応答であることも見る。
+
+```sh
+curl -sk --max-time 5 -u "$AUTH" -D "$TMP/stream.h" \
+  "$URL/api/sites/$SITE/networks/$NID/services/$SID/live/stream" > "$TMP/stream.ts"; test $? -eq 28
+grep -qi '^content-type: video/MP2T' "$TMP/stream.h"
+! grep -qi '^content-length:' "$TMP/stream.h"
+python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); n = len(d) // 188; assert n > 0 and all(d[i * 188] == 0x47 for i in range(n))' "$TMP/stream.ts"
+```
+
+`$SITE` と `$NID`・`$SID` は、束縛しているサイトと、そのサイトに実在するネットワーク・サービスの値にする。nginx は `X-Accel-Buffering` を消費するので、応答にはそのヘッダーが出ない。認証なしの要求は `401` になる。
+
 ### 壊して確認する項目
 
 正常系だけでは nginx の設定漏れを見逃す。一度に 1 つだけ変更し、確認後に元へ戻す。
@@ -243,5 +257,7 @@ test "$(grep -c ': ping' "$TMP/events.txt")" -ge 4
 - `internal/streamer/streamer.go` の `accelURI` から `url.PathEscape` を一時的に外す。`segments[i] = seg` だけに変えると `net/url` が未使用でビルドが落ちるので、import も `_ "net/url"` にしてコンパイルが通る形で壊す。`%` を含む `$REL_PATH` の配信が `404` になることを確認する。
 
   nginx は不正なエスケープを捨てて名前を組み立てるので、error.log には `50OFF` のように不正な名前で `open() failed` が出る。その後に戻して同じ fixture が `200` / `206` で返ることを確認する。日本語・空白・括弧だけの fixture はエスケープを外しても `200` で通ることを実測済みで、この経路の検出には使えない。Go 側の unit test はヘッダーがエスケープ済みであることまでしか主張できない。
+
+- 入れ子の `location ~ ^/api/sites/.../live/stream$` を外す。`location ^~ /api/` の内側に入れ子が無いと、中継は外側の location だけで処理される。入れ子が選ばれていることは、一時的に `add_header X-Relay-Route nested always;` を入れ子の中へ足し、`/live/stream` の応答にその印が出ることで確かめる。同じ階層へ移したときに正規表現が評価されないことは nginx の location の文書の記述で、この構成では未実測である。
 
 設定を戻すたびに `nginx -t` を通し、reload 後に正常系を 1 回繰り返す。Go 側を戻したときは `go build` し直してから確認する。

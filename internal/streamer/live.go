@@ -290,12 +290,62 @@ func (ls *LiveStreamer) Mount(r chi.Router) {
 	if !ls.cfg.Enabled {
 		return
 	}
+	r.Get(LiveRoutePattern+"/stream", ls.Stream)
 	r.Get(LiveRoutePattern+"/playlist.m3u8", ls.Playlist)
 	r.Get(LiveRoutePattern+"/segments/{name}", ls.Segment)
 	// ffmpeg の variant playlist は master と同じディレクトリに置かれる。
 	// master の相対 URI（`h264.0.m3u8` / `playlist_0.m3u8`）をそのまま解決できるようにする。
 	r.Get(LiveRoutePattern+"/{name}", ls.Segment)
 	r.Post(LiveRoutePattern+"/leave", ls.Leave)
+}
+
+// Stream は mirakc の放送 TS をそのまま中継する（1 リクエスト = mirakc への 1 ストリーム）。
+//
+// Range は無視して常に 200 を返す（伸び続けるストリームに範囲は無い）。mirakc が
+// ストリームを開けなければ 503 を返し、mirakc の状態コードは漏らさない（枯渇が
+// ルートの無い 404 と見分けられなくなるため）。再試行はしない。視聴者が切断すると
+// r.Context() が切れ、mirakc への接続が閉じてチューナーが解放される。
+func (ls *LiveStreamer) Stream(w http.ResponseWriter, r *http.Request) {
+	serviceID, ok := ls.resolveRequest(w, r)
+	if !ok {
+		return
+	}
+	body, err := ls.mirakc.StreamService(r.Context(), serviceID, ls.cfg.TunerPriority)
+	if err != nil {
+		slog.WarnContext(r.Context(), "live stream: mirakc did not open the stream", "service_id", serviceID, "err", err)
+		http.Error(w, "live stream unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	defer func() { _ = body.Close() }()
+
+	h := w.Header()
+	h.Set("Content-Type", "video/MP2T")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	// 読んだ分を都度 flush する。書き込みエラー（視聴者の切断）で止まり、
+	// defer の Close が mirakc 側の接続を閉じてチューナーを解放する。
+	_, err = io.Copy(flushWriter{w: w, rc: http.NewResponseController(w)}, body)
+	if err != nil && !errors.Is(err, context.Canceled) {
+		slog.DebugContext(r.Context(), "live stream: copy ended", "service_id", serviceID, "err", err)
+	}
+}
+
+// flushWriter は Write のたびに flush する。
+type flushWriter struct {
+	w  io.Writer
+	rc *http.ResponseController
+}
+
+func (f flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if err != nil {
+		return n, err
+	}
+	if err := f.rc.Flush(); err != nil {
+		return n, err
+	}
+	return n, nil
 }
 
 // Run は idle GC ループを ctx が Done になるまで回す。ctx が Done になったら

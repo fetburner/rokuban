@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,5 +123,55 @@ func TestLiveSites_MountRegistersNothingWhenUnbound(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("status = %d, want 404 (no live routes registered for an unbound process)", resp.StatusCode)
+	}
+}
+
+// TestLiveSites_StreamDispatchesByURLSite は中継 `/live/stream` が本番の配線
+// （liveSites.Mount）で URL の site の mirakc に届くことを固定する（罠 2: 本番は
+// LiveStreamer.Mount を通らない）。届いたことは mirakc スタブが受けた
+// `/api/services/{合成 id}/stream` で確かめる。スタブは 503 を返すので、応答は
+// 404（ルート無し）でも 400（id 不正）でもなく 503 になる。
+func TestLiveSites_StreamDispatchesByURLSite(t *testing.T) {
+	var mu sync.Mutex
+	var tokyoPaths []string
+	var takamatsuHits atomic.Int32
+	tokyoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		tokyoPaths = append(tokyoPaths, r.URL.Path)
+		mu.Unlock()
+		http.Error(w, "no tuner in this test", http.StatusServiceUnavailable)
+	}))
+	defer tokyoSrv.Close()
+	takamatsuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		takamatsuHits.Add(1)
+		http.Error(w, "no tuner in this test", http.StatusServiceUnavailable)
+	}))
+	defer takamatsuSrv.Close()
+
+	cfg := streamer.LiveConfig{Enabled: true, SegmentDir: t.TempDir(), MaxSessions: 4, IdleTimeout: time.Minute, Profiles: []streamer.LiveProfile{{Name: "default"}}}
+	sites := newLiveStreamersBySite([]config.MirakcSite{
+		{Site: "tokyo", URL: tokyoSrv.URL},
+		{Site: "takamatsu", URL: takamatsuSrv.URL},
+	}, cfg)
+	r := chi.NewRouter()
+	sites.Mount(r)
+	ts := httptest.NewServer(r)
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/api/sites/tokyo/networks/1/services/2/live/stream")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503 (the tokyo mirakc stub refused the stream)", resp.StatusCode)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"/api/services/100002/stream"}; !slices.Equal(tokyoPaths, want) {
+		t.Errorf("tokyo mirakc received %v, want %v", tokyoPaths, want)
+	}
+	if got := takamatsuHits.Load(); got != 0 {
+		t.Errorf("takamatsu mirakc received %d requests, want 0", got)
 	}
 }

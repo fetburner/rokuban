@@ -123,3 +123,58 @@ func TestLiveStreamReleaseUnderRecording(t *testing.T) {
 	t.Logf("mirakc live tuner release: 2 tuners + 1 recording, Close -> next live response = %s (%d attempt(s))",
 		time.Since(closedAt), attempts)
 }
+
+// TestLiveStreamSameServiceSharesTuner は、同じサービスを 2 本開いたときに mirakc が
+// チューナーを 1 本で共有するかを測る。2 本の後に別の波（別チャンネル）のサービスが
+// 開ければ共有しており、開けなければ 2 本が 2 台のチューナーを使っている。
+//
+// 観測値（この構成・この mirakc 版）: 共有する。2 本目の後も別の波が開け、2 本は 1 台のチューナーを使う。
+// docs/api/media/live.md の「チューナーの共有」はこの結果に従う。
+func TestLiveStreamSameServiceSharesTuner(t *testing.T) {
+	dir := harness.TestDir(t)
+	tunerBin := harness.BuildFixtureTuner(t, dir)
+	container := harness.StartMirakcWithConfig(t, dir, tunerBin, "",
+		harness.MirakcLiveReleaseConfigYAML("/fixtures/fixturetuner {{{channel}}}"))
+	client := mirakc.NewClient(container.BaseURL, nil)
+	ctx := context.Background()
+
+	serviceID := func(siServiceID int) int64 {
+		return programid.ServiceID(fixture.NetworkID, siServiceID)
+	}
+	const (
+		sharedLiveService = 102
+		otherWaveService  = 103
+	)
+	for _, siServiceID := range []int{sharedLiveService, otherWaveService} {
+		harness.WaitForService(t, ctx, client, serviceID(siServiceID))
+	}
+
+	first, err := client.StreamService(ctx, serviceID(sharedLiveService), 1)
+	if err != nil {
+		t.Fatalf("StreamService(first): %v", err)
+	}
+	defer func() { _ = first.Close() }()
+	second, err := client.StreamService(ctx, serviceID(sharedLiveService), 1)
+	if err != nil {
+		t.Fatalf("StreamService(second, same service): %v", err)
+	}
+	defer func() { _ = second.Close() }()
+
+	failedCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	other, err := client.StreamService(failedCtx, serviceID(otherWaveService), 1)
+	cancel()
+	shared := err == nil
+	if shared {
+		_ = other.Close()
+	} else {
+		var apiErr *mirakc.APIError
+		if !errors.As(err, &apiErr) || (apiErr.StatusCode != http.StatusNotFound && apiErr.StatusCode != http.StatusServiceUnavailable) {
+			t.Fatalf("StreamService(other wave) error = %v, want mirakc capacity response (404 or 503)", err)
+		}
+	}
+	t.Logf("mirakc same-service tuner sharing: 2 streams on service %d, other wave opened = %v (err = %v)",
+		sharedLiveService, shared, err)
+	if !shared {
+		t.Fatalf("mirakc did not share a tuner across two streams of the same service (other wave err = %v); docs/api/media/live.md must be updated", err)
+	}
+}

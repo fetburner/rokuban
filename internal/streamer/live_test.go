@@ -1792,6 +1792,9 @@ func TestLiveStreamer_RejectsHostileIDSegments(t *testing.T) {
 		{"leading zero network id", "/api/sites/default/networks/00/services/1024/live/playlist.m3u8", http.StatusBadRequest},
 		{"network id non numeric", "/api/sites/default/networks/abc/services/1024/live/playlist.m3u8", http.StatusBadRequest},
 		{"network id beyond 16 bit", "/api/sites/default/networks/65536/services/1024/live/playlist.m3u8", http.StatusBadRequest},
+		// 中継のルートも同じ入口（resolveRequest）を通り、mirakc には届かない。
+		{"stream non numeric", "/api/sites/default/networks/0/services/abc/live/stream", http.StatusBadRequest},
+		{"stream leading zero", "/api/sites/default/networks/0/services/01024/live/stream", http.StatusBadRequest},
 		// 生の '/' は階層が変わるのでルート自体に一致しない。
 		{"literal extra segment", "/api/sites/default/networks/0/services/1/stream/live/playlist.m3u8", http.StatusNotFound},
 		// セグメント側も同じ入口（resolveRequest）を通る。
@@ -1920,6 +1923,7 @@ func TestLiveStreamer_URLPathFixedDepth(t *testing.T) {
 
 	routes := walkLiveRoutes(t, r)
 	want := []string{
+		"/api/sites/{site}/networks/{networkId}/services/{serviceId}/live/stream",
 		"/api/sites/{site}/networks/{networkId}/services/{serviceId}/live/playlist.m3u8",
 		"/api/sites/{site}/networks/{networkId}/services/{serviceId}/live/segments/{name}",
 		// master が相対 URI で指す variant playlist（どの構成でも master を返す）。
@@ -3491,6 +3495,7 @@ func TestLiveMount_DisabledDoesNotFallBackToSPA(t *testing.T) {
 		playlistURL(srv.URL, 31920, 53248, ""),
 		fmt.Sprintf("%s/api/sites/%s/networks/31920/services/53248/live/segments/segment_000.ts",
 			srv.URL, testLiveSite),
+		fmt.Sprintf("%s/api/sites/%s/networks/31920/services/53248/live/stream", srv.URL, testLiveSite),
 	} {
 		resp, body := get(t, path, nil)
 		if resp.StatusCode != http.StatusNotFound {
