@@ -70,6 +70,9 @@ export function useHlsSession(options: {
   }, [])
 
   useEffect(() => {
+    // 録画の hook と live の hook の片方は URL が空で呼ばれる。その側では session を始めない。
+    // 始めると、一度きりの自動再生の予約を空の側が消費してしまう。
+    if (url === '') return undefined
     let cancelled = false
     // 切替の render 後から passive cleanup までの間も旧 listener を止める。
     const sessionKey = renderedSessionKey
@@ -143,7 +146,7 @@ export function useHlsSession(options: {
         recordingId: options.recordingId,
         sourceURL: url,
         media,
-        positionSeconds: position.readRecoveryPosition(sessionKey, media),
+        positionSeconds: position.readRecoveryPosition(sessionKey, media?.currentTime ?? null),
         allowSameSourceRetry: true,
       })
       return await result

@@ -58,6 +58,7 @@ import type { PlaybackMode } from '@/lib/playback-mode'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
 import { createPlaybackSessionKey } from '@/lib/playback-session'
 import { useHlsSession } from '@/lib/use-hls-session'
+import { useTsSession } from '@/lib/use-ts-session'
 import { usePlaybackPosition } from '@/lib/use-playback-position'
 import { usePlaybackRecovery } from '@/lib/use-playback-recovery'
 import { LiveErrorMessage } from '@/components/live-error-message'
@@ -223,8 +224,10 @@ type RecordingPlaybackProps = {
 }
 
 type RecordingTSProps = {
-  /** recordings.hlsPlayback の選択中プロファイルが返した master playlist URL。 */
+  /** `Recording.media.playbackUrl`。原本の放送 TS の URL。Range で読み、録画中は伸びる。 */
   recordingTsUrl: string
+  /** 録画中、または取り込みの pending / transferring の間 true。player の follow に写す。 */
+  recordingInputGrowing: boolean
   /** 初回再生位置。profile 切替後は現在の currentTime を優先する。 */
   recordingHlsStartSeconds: number
   /** `Recording.media.seekTilesUrl`。シークタイルの URL をここから組み立てない。 */
@@ -266,6 +269,7 @@ type LivePlayerProps =
       liveNotice?: string
       recordingId?: never
       recordingTsUrl?: never
+      recordingInputGrowing?: never
       recordingHlsStartSeconds?: never
       recordingSeekTilesUrl?: never
       recordingDurationMs?: never
@@ -360,6 +364,7 @@ export function LivePlayer(props: LivePlayerProps) {
     onDeleteWatched,
     onWatched,
     recordingTsUrl,
+    recordingInputGrowing,
     recordingHlsStartSeconds,
     recordingSeekTilesUrl,
     showWatched: recordingHlsShowWatched,
@@ -382,13 +387,6 @@ export function LivePlayer(props: LivePlayerProps) {
   const playbackRateRef = useRef(playbackRate)
   const saveActivePlaybackRateRef = useRef(saveActivePlaybackRate)
   const setActivePlaybackRateRef = useRef(setActivePlaybackRate)
-  const [recordingHLSProfileOverrideState, setRecordingHLSProfileOverrideState] = useState<{
-    recordingId: number | undefined
-    value: string | undefined
-  }>({ recordingId, value: undefined })
-  const recordingHLSProfileOverride = recordingHLSProfileOverrideState.recordingId === recordingId
-    ? recordingHLSProfileOverrideState.value
-    : undefined
   const [recordingHLSAudioOverrideState, setRecordingHLSAudioOverrideState] = useState<{
     recordingId: number | undefined
     set: boolean
@@ -401,9 +399,7 @@ export function LivePlayer(props: LivePlayerProps) {
     set: boolean
     value: LiveAudioChoice | undefined
   }>({ set: false, value: undefined })
-  const playbackProfile = isRecordingTS
-    ? onProfileChange ? profile : recordingHLSProfileOverride ?? profile
-    : profile
+  const playbackProfile = profile
   const sessionUrl = mode === 'recording-ts'
     ? recordingTsUrl ?? ''
     : livePlaylistURL(site, props.networkId, props.serviceId, playbackProfile)
@@ -485,7 +481,8 @@ export function LivePlayer(props: LivePlayerProps) {
   })
   const clearChapterPlayback = chapterPlayback.clear
   const pendingBoundarySeekMsRef = useRef<number | null>(null)
-  const [recordingSubtitlesEnabled, setRecordingSubtitlesEnabled] = useState(isRecordingTS)
+  // 録画の TS は字幕を出さない（字幕の操作も出さない）。live の字幕は hls.js の text track。
+  const [recordingSubtitlesEnabled, setRecordingSubtitlesEnabled] = useState(false)
   const [chapterSkipEnabled, setChapterSkipEnabled] = useState(loadChapterSkip)
   const chapterEditorStatusChange = onChapterEditorStatusChange ?? (() => {})
   const previousRecordingSecondsRef = useRef(0)
@@ -559,19 +556,10 @@ export function LivePlayer(props: LivePlayerProps) {
     }
   }, [activePlaybackRate, chapterEditing, isRecordingTS, saveActivePlaybackRate, setActivePlaybackRate, videoRef])
 
-  const hlsSession = useHlsSession({
-    sessionKey,
-    mode,
-    url: sessionUrl,
-    recordingId,
-    videoRef,
-    position,
-    recovery,
-    classifyLoadError: strategy.classifyLoadError,
-    errorMessages: strategy.errorMessages,
-    audioTrackIndex: liveAudioTrackIndex(playbackAudio),
-    onDiagnostics,
-    onSessionStart: (key) => {
+  // 録画と live の再生は hook を両方呼ぶ（hook は条件付きで呼べない）。使わない側には URL の空を渡し、
+  // その hook は何もしない（セッションも位置も張らない）。
+  const sessionCallbacks = {
+    onSessionStart: (key: string) => {
       const positionSession = position.beginSession({
         key,
         mode,
@@ -587,16 +575,46 @@ export function LivePlayer(props: LivePlayerProps) {
         preservedSubtitles: restored.preservedSubtitles,
       }
     },
-    onSessionEnd: (session, video) => {
+    onSessionEnd: (
+      session: { positionSession: ReturnType<typeof position.beginSession> },
+      video: HTMLVideoElement | null,
+    ) => {
       const recordingRecovery = recovery.finishSession(session.positionSession.key, video)
       position.finishSession(session.positionSession, video, recordingRecovery)
     },
-    onPositionSettled: (seconds) => {
+    onPositionSettled: (seconds: number) => {
       updatePlaybackAxisState({ positionSeconds: axisHeadSeconds + seconds })
     },
     setMediaPlaying,
+  }
+  const hlsSession = useHlsSession({
+    sessionKey,
+    mode,
+    url: isLive ? sessionUrl : '',
+    recordingId,
+    videoRef,
+    position,
+    recovery,
+    classifyLoadError: strategy.classifyLoadError,
+    errorMessages: strategy.errorMessages,
+    audioTrackIndex: liveAudioTrackIndex(playbackAudio),
+    onDiagnostics,
+    ...sessionCallbacks,
   })
-  const { error, loading, setSubtitleDisplay } = hlsSession
+  const tsSession = useTsSession({
+    sessionKey,
+    url: isRecordingTS ? sessionUrl : '',
+    recordingId,
+    videoRef,
+    position,
+    recovery,
+    failureMessage: strategy.errorMessages.fatalTitle,
+    audio: playbackAudio,
+    follow: recordingInputGrowing === true,
+    ...sessionCallbacks,
+  })
+  const { error, loading } = isRecordingTS ? tsSession : hlsSession
+  const { setSubtitleDisplay } = hlsSession
 
   const currentAxisSeconds = liveTimelineBar?.liveEdgeSeconds ??
     playbackAxisForRender.previewSeconds ?? playbackAxisForRender.positionSeconds
@@ -902,10 +920,7 @@ export function LivePlayer(props: LivePlayerProps) {
           updatePlaybackAxisState({ hoverSeconds: isSelectableLiveProgramPoint(seconds) ? seconds : null })
         } else updatePlaybackAxisState({ previewSeconds: seconds })
       }}
-      onSelectProfile={(nextProfile) => {
-        if (onProfileChange) onProfileChange(nextProfile)
-        else if (isRecordingTS) setRecordingHLSProfileOverrideState({ recordingId, value: nextProfile })
-      }}
+      onSelectProfile={(nextProfile) => onProfileChange?.(nextProfile)}
       onPreviousChapter={() => jumpRecordingChapter('prev')}
       onNextChapter={() => jumpRecordingChapter('next')}
       playbackRate={activePlaybackRate}
@@ -924,7 +939,8 @@ export function LivePlayer(props: LivePlayerProps) {
         setActivePlaybackRate(applied)
         saveActivePlaybackRate(applied)
       }}
-      onToggleSubtitles={() => {
+      // 録画の TS は字幕を出さないので、字幕の操作を渡さない（操作バーとメニューの行が出ない）。
+      onToggleSubtitles={isRecordingTS ? undefined : () => {
         const enabled = !recordingSubtitlesEnabled
         setSubtitleDisplay(enabled)
         setRecordingSubtitlesEnabled(enabled)

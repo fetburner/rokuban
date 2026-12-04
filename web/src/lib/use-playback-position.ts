@@ -123,15 +123,16 @@ export function usePlaybackPosition(options: {
     if (current) confirmIdentity(current)
   }, [confirmIdentity, isCurrentKey])
 
-  const readRecoveryPosition = useCallback((key: string, video: HTMLVideoElement | null): number | undefined => {
+  /** readRecoveryPosition は復帰に渡す位置を返す。`seconds` は呼び出し側が観測した録画先頭からの秒。 */
+  const readRecoveryPosition = useCallback((key: string, seconds: number | null): number | undefined => {
     const current = isCurrentKey(key)
     if (
-      !video ||
+      seconds === null ||
       !current?.isRecordingTS ||
       current.resumePending !== null ||
       confirmedRecordingIdentityRef.current !== current.recordingIdentity
     ) return undefined
-    return video.currentTime
+    return seconds
   }, [isCurrentKey])
 
   const settleResumePosition = useCallback((key: string, video: HTMLVideoElement): number | null => {

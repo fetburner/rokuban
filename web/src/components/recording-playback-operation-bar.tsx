@@ -53,7 +53,8 @@ type PlaybackOperationBarProps = {
     nextEpisode?: { id: number; title: string; startAt: string }
     onNavigate?: () => void
   }
-  subtitles: {
+  /** 字幕の操作。省略すると字幕のボタンを出さない（録画の TS は字幕を出さない）。 */
+  subtitles?: {
     enabled: boolean
     onToggle: () => void
   }
@@ -99,7 +100,7 @@ export function PlaybackOperationBar({
   } = transport
   const { muted, volume: volumeLevel, onToggleMute, onVolumeChange } = volume
   const { nextEpisode, onNavigate: onNextEpisodeNavigate } = episode
-  const { enabled: subtitlesEnabled, onToggle: onToggleSubtitles } = subtitles
+  const subtitleControl = subtitles
   const {
     visible: showWatched,
     value: watchedValue,
@@ -220,24 +221,26 @@ export function PlaybackOperationBar({
           <span className="hidden md:inline">次: {formatDate(nextEpisode.startAt)}</span>
         </Link>
       )}
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className={cn(
-          playerGhostButtonClass,
-          mobileActionsPlacement === 'row'
-            ? 'shrink-0'
-            : 'absolute top-1.5 right-11 pointer-coarse:right-14 md:relative md:top-auto md:right-auto',
-          subtitlesEnabled &&
-            'after:absolute after:inset-x-2 after:bottom-1 after:h-0.5 after:rounded-full after:bg-orange-400',
-        )}
-        aria-label="字幕"
-        aria-pressed={subtitlesEnabled}
-        onClick={onToggleSubtitles}
-      >
-        <Captions />
-      </Button>
+      {subtitleControl && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            playerGhostButtonClass,
+            mobileActionsPlacement === 'row'
+              ? 'shrink-0'
+              : 'absolute top-1.5 right-11 pointer-coarse:right-14 md:relative md:top-auto md:right-auto',
+            subtitleControl.enabled &&
+              'after:absolute after:inset-x-2 after:bottom-1 after:h-0.5 after:rounded-full after:bg-orange-400',
+          )}
+          aria-label="字幕"
+          aria-pressed={subtitleControl.enabled}
+          onClick={subtitleControl.onToggle}
+        >
+          <Captions />
+        </Button>
+      )}
       {showWatched && (
         <Button
           type="button"

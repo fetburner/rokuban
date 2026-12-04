@@ -32,13 +32,23 @@ describe('recordingVerdict', () => {
     ['encoded asset', { encodedAssets: [{ profile: 'web', sizeBytes: 500 }] }, 'viewable'],
     ['ingest pending', { ingest: { state: 'pending' } }, 'preparing'],
     ['no playback source', {}, 'unavailable'],
-    ['original without recording HLS', { sizeBytes: 1_000 }, 'unavailable'],
-    ['recording HLS', {
+    ['original without playbackUrl', { sizeBytes: 1_000 }, 'unavailable'],
+    ['original TS (playbackUrl)', {
       sizeBytes: 1_000,
-      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/main/recordings/42/hls/v1/hd/master.m3u8' }],
+      media: recordingMedia(42, [], { playbackUrl: true }),
     }, 'viewable'],
   ] as const)('returns %s verdict', (_name, recording, expected) => {
     expect(recordingVerdict({ recording: { ...base, ...recording } as Recording })).toBe(expected)
+  })
+
+  it('does not treat hlsPlayback alone as a playable original TS', () => {
+    expect(recordingVerdict({
+      recording: {
+        ...base,
+        sizeBytes: 1_000,
+        hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/main/recordings/42/hls/v1/hd/master.m3u8' }],
+      },
+    })).toBe('unavailable')
   })
 
   it('keeps a stalled ingest in preparing', () => {

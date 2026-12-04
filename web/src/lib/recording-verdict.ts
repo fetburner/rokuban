@@ -32,7 +32,7 @@ export function recordingVerdict({
     status: recording.status,
     hasEncoded,
     hasNonCutEncoded,
-    hasPlaybackUrl: recording.hlsPlayback.length > 0,
+    hasPlaybackUrl: recording.media.playbackUrl !== undefined,
   })
 
   if (recording.status === 'recording') return 'recording'

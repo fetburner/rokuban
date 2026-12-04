@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
 
-import { isRecordingTsGenerationGap, selectRecordingPlaybackSource } from '@/lib/recording-playback-source'
+import {
+  isRecordingInputGrowing,
+  isRecordingTsGenerationGap,
+  selectRecordingPlaybackSource,
+} from '@/lib/recording-playback-source'
 
 describe('selectRecordingPlaybackSource', () => {
-  it('uses recording HLS while a recording is in progress', () => {
+  it('uses the original TS while a recording is in progress', () => {
     expect(selectRecordingPlaybackSource({
       status: 'recording', hasEncoded: false, hasNonCutEncoded: false, hasPlaybackUrl: true,
     })).toBe('recording-ts')
   })
 
-  it('falls back to an encoded file when recording HLS is not advertised', () => {
+  it('falls back to an encoded file when playbackUrl is not advertised', () => {
     expect(selectRecordingPlaybackSource({
       status: 'recording', hasEncoded: true, hasNonCutEncoded: true, hasPlaybackUrl: false,
     })).toBe('encoded')
@@ -24,20 +28,20 @@ describe('selectRecordingPlaybackSource', () => {
     })).toBe('encoded')
   })
 
-  it('uses recording HLS while a finished recording is still ingesting', () => {
+  it('uses the original TS while a finished recording is still ingesting', () => {
     expect(selectRecordingPlaybackSource({
       status: 'finished', ingestState: 'transferring', hasEncoded: true,
       hasNonCutEncoded: true, hasPlaybackUrl: true,
     })).toBe('recording-ts')
   })
 
-  it('falls back to cut encoded media when HLS is unavailable', () => {
+  it('falls back to cut encoded media when playbackUrl is unavailable', () => {
     expect(selectRecordingPlaybackSource({
       status: 'finished', hasEncoded: true, hasNonCutEncoded: false, hasPlaybackUrl: false,
     })).toBe('encoded')
   })
 
-  it('returns no source when neither HLS nor an encoded file is available', () => {
+  it('returns no source when neither playbackUrl nor an encoded file is available', () => {
     expect(selectRecordingPlaybackSource({
       status: 'recording', hasEncoded: false, hasNonCutEncoded: false, hasPlaybackUrl: false,
     })).toBe('none')
@@ -67,7 +71,7 @@ describe('isRecordingTsGenerationGap', () => {
     ['録画中', { status: 'recording' as const }],
     ['完了後の ingest が pending', { status: 'finished' as const, ingestState: 'pending' as const }],
     ['完了後の ingest が transferring', { status: 'finished' as const, ingestState: 'transferring' as const }],
-  ])('%s で hlsPlayback が空なら世代の作り直しとして待つ', (_label, input) => {
+  ])('%s で playbackUrl が空なら世代の作り直しとして待つ', (_label, input) => {
     expect(isRecordingTsGenerationGap({ ...empty, ...input })).toBe(true)
   })
 
@@ -81,7 +85,20 @@ describe('isRecordingTsGenerationGap', () => {
     expect(isRecordingTsGenerationGap({ ...empty, ...input })).toBe(false)
   })
 
-  it('hlsPlayback があれば空き状態ではない', () => {
+  it('playbackUrl があれば空き状態ではない', () => {
     expect(isRecordingTsGenerationGap({ status: 'recording', hasPlaybackUrl: true })).toBe(false)
+  })
+})
+
+describe('isRecordingInputGrowing', () => {
+  it.each([
+    ['録画中', { status: 'recording' as const }, true],
+    ['完了後の ingest が pending', { status: 'finished' as const, ingestState: 'pending' as const }, true],
+    ['完了後の ingest が transferring', { status: 'finished' as const, ingestState: 'transferring' as const }, true],
+    ['取り込み済み（committed）', { status: 'finished' as const, ingestState: 'committed' as const }, false],
+    ['取り込みの行なし', { status: 'finished' as const }, false],
+    ['失敗', { status: 'failed' as const }, false],
+  ])('%s の入力は伸びる（follow）か: %s', (_label, input, expected) => {
+    expect(isRecordingInputGrowing(input)).toBe(expected)
   })
 })
