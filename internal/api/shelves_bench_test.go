@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -41,7 +39,7 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 //
 // seed の録画は 141 棚のうち 47 棚をアニメ（genre lv1=7）、残りをドラマにする。
 //
-// 測る形は棚クエリ 10 個と予約一覧 2 つである。
+// 測る形は棚クエリ 10 個である（予約一覧は TestReservationSeries_PlanAndHTTPBenchmark）。
 //
 //   - (a) 本番: buildRecordingShelvesQuery の絞り込みなし。生きている録画を母集団にして
 //     playable_assets を LEFT JOIN し、再生可能数・未視聴イベント数・latestStartAt を同じ集計から
@@ -55,8 +53,6 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 //   - (f) 本番の組み立てでアニメ × 期間に絞った形。(f_static) は同じ条件を sqlc の静的クエリの
 //     まま `sqlc.narg` で受けた形（staticFilteredShelfQuery）で、prepared statement 経由で回す
 //   - (q) / (q_static) 同じ 2 形をキーワード 1 つで絞った形
-//   - (d) / (d') 予約一覧に実効シリーズを LEFT JOIN / 相関サブクエリで足す形。予約数と、予約に
-//     載らない EPG の行数を別々に動かす
 //
 // 各形を同じ接続で、形を交互に回すラウンド 12 回ずつ実行し（実行順の偏りを消す）、
 // 7 回目以降の中央値を t.Logf に出す。prepared statement は同じ文の 6 回目から汎用プランに
@@ -68,7 +64,6 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 // 一致する。(a) の本番 SQL の max や FILTER を壊すとここで落ちる。
 // (c) も (a) の全列と一致する。(a) の未視聴件数は、独立に集計した「再生可能な live 放送イベントのうち、
 // 全録画行を通じて watched 印が無いイベント数」と棚ごとに一致し、合計は 64,600 である。
-// (d') は (d) と予約ごとの実効シリーズが一致する。
 // (f) / (q) は、Go で別に集計した期待値（checkFilteredShelves）と全列が一致し、静的な形とも一致する。
 //
 // 既知の 617 ms（playable の MATERIALIZED を外すと数倍遅い）は、現スキーマ・この合成
@@ -76,7 +71,6 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 //
 // 渡された DB はマイグレーション済みであることを前提とし、seed の冒頭で棚用の
 // recordings / media_assets / recording_watched / label_rules / label_rule_hits を無条件に TRUNCATE する。
-// 棚の測定の後、予約用の reservations / program_snapshots / epg_programs も TRUNCATE する。
 // CASCADE で program_intents / program_overrides も消える（必ず専用 DB を渡す）。
 func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
@@ -227,52 +221,6 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 		float64(medians[6])/float64(medians[5]), float64(medians[7])/float64(medians[5]),
 		float64(medians[8])/float64(medians[5]), float64(medians[9])/float64(medians[5]), 200.0/141.0)
 
-	conn, err = pool.Acquire(ctx)
-	if err != nil {
-		t.Fatalf("acquiring reservation benchmark connection: %v", err)
-	}
-	defer conn.Release()
-	benchmarkReservationsWithSeries(t, ctx, conn.Conn())
-}
-
-// benchmarkReservationsWithSeries は予約一覧に実効シリーズを足す 2 形を、予約数と EPG の行数を
-// 別々に動かして測る。epg_program_series は EPG の全行で label_rule_winner を評価しうるので、
-// 予約と無関係な EPG 行を足した点を含める。
-func benchmarkReservationsWithSeries(t *testing.T, ctx context.Context, conn *pgx.Conn) {
-	t.Helper()
-	points := []struct {
-		reservations, unrelatedEPG, nullSeries int
-	}{
-		{500, 0, 5},
-		{2_000, 0, 20},
-		{2_000, 134_000, 20},
-	}
-	seeded := 0
-	for _, p := range points {
-		if p.reservations > seeded {
-			seedReservationBenchmarkRange(t, conn, seeded+1, p.reservations)
-			seeded = p.reservations
-		}
-		if p.unrelatedEPG > 0 {
-			seedUnrelatedEPGPrograms(t, conn, p.unrelatedEPG)
-		}
-		got, err := measureReservationsWithSeries(ctx, conn)
-		if err != nil {
-			t.Fatalf("measuring reservations at %d reservations / +%d EPG rows: %v", p.reservations, p.unrelatedEPG, err)
-		}
-		for i, shape := range got {
-			if shape.rows != p.reservations || shape.nullSeries != p.nullSeries {
-				t.Errorf("%s at %d reservations / +%d EPG rows returned %d rows with %d null series, want %d / %d",
-					reservationSeriesShapes[i].name, p.reservations, p.unrelatedEPG, shape.rows, shape.nullSeries, p.reservations, p.nullSeries)
-			}
-			if !slices.Equal(shape.series, got[0].series) {
-				t.Errorf("%s series differ from %s at %d reservations / +%d EPG rows",
-					reservationSeriesShapes[i].name, reservationSeriesShapes[0].name, p.reservations, p.unrelatedEPG)
-			}
-			t.Logf("%s, %d reservations, +%d unrelated EPG rows: median %s (null series %d)",
-				reservationSeriesShapes[i].name, p.reservations, p.unrelatedEPG, shape.median, shape.nullSeries)
-		}
-	}
 }
 
 type shelfShape struct {
@@ -419,147 +367,6 @@ func queryFullShelves(ctx context.Context, pool *pgxpool.Pool, query string, arg
 		out[shelfKey(v)] = r
 	}
 	return out, rows.Err()
-}
-
-func seedReservationBenchmarkRange(t *testing.T, conn *pgx.Conn, first, last int) {
-	t.Helper()
-	ctx := context.Background()
-	if first == 1 {
-		if _, err := conn.Exec(ctx, `
-TRUNCATE reservations, program_snapshots, epg_programs RESTART IDENTITY CASCADE;
-`, pgx.QueryExecModeSimpleProtocol); err != nil {
-			t.Fatalf("truncating reservation benchmark tables: %v", err)
-		}
-	}
-	if _, err := conn.Exec(ctx, `
-INSERT INTO program_snapshots (
-  site, program_id, title, start_at, duration_ms, network_id, service_id,
-  channel_type, channel, event_id, service_name
-)
-SELECT
-  'bench', i, format('シリーズ%s 第%s回', lpad(((i - 1) % 141)::text, 3, '0'), i),
-  timestamptz '2026-01-01 00:00:00+00' + i * interval '1 minute', 1800000,
-  32678, 5168, 'GR', '27', i, 'benchmark'
-FROM generate_series($1::integer, $2::integer) AS s(i);
-`, first, last); err != nil {
-		t.Fatalf("seeding program snapshots %d..%d: %v", first, last, err)
-	}
-
-	if _, err := conn.Exec(ctx, `
-INSERT INTO epg_programs (
-  site, program_id, network_id, service_id, event_id, start_at, duration_ms,
-  end_at, is_free, name
-)
-SELECT
-  'bench', i, 32678, 5168, i,
-  timestamptz '2026-01-01 00:00:00+00' + i * interval '1 minute', 1800000,
-  timestamptz '2026-01-01 00:00:00+00' + i * interval '1 minute' + interval '30 minutes',
-  true, format('シリーズ%s 第%s回', lpad(((i - 1) % 141)::text, 3, '0'), i)
-FROM generate_series($1::integer, $2::integer) AS s(i)
-WHERE i % 100 <> 0;
-`, first, last); err != nil {
-		t.Fatalf("seeding EPG programs %d..%d: %v", first, last, err)
-	}
-
-	if _, err := conn.Exec(ctx, `
-INSERT INTO reservations (site, program_id)
-SELECT 'bench', i FROM generate_series($1::integer, $2::integer) AS s(i);
-	`, first, last); err != nil {
-		t.Fatalf("seeding reservation benchmark rows %d..%d: %v", first, last, err)
-	}
-	if _, err := conn.Exec(ctx, "ANALYZE reservations, program_snapshots, epg_programs"); err != nil {
-		t.Fatalf("analyzing reservation benchmark tables: %v", err)
-	}
-}
-
-// seedUnrelatedEPGPrograms は予約に載らない EPG 行を足す。番組名は予約側と同じ 141 系列に散らす。
-func seedUnrelatedEPGPrograms(t *testing.T, conn *pgx.Conn, n int) {
-	t.Helper()
-	ctx := context.Background()
-	if _, err := conn.Exec(ctx, `
-INSERT INTO epg_programs (
-  site, program_id, network_id, service_id, event_id, start_at, duration_ms,
-  end_at, is_free, name
-)
-SELECT
-  'bench', 1000000 + i, 32678, 5169, i,
-  timestamptz '2026-01-01 00:00:00+00' + i * interval '1 minute', 1800000,
-  timestamptz '2026-01-01 00:00:00+00' + i * interval '1 minute' + interval '30 minutes',
-  true, format('シリーズ%s 第%s回', lpad(((i - 1) % 141)::text, 3, '0'), i)
-FROM generate_series(1, $1::integer) AS s(i);
-`, n); err != nil {
-		t.Fatalf("seeding %d unrelated EPG programs: %v", n, err)
-	}
-	if _, err := conn.Exec(ctx, "ANALYZE epg_programs"); err != nil {
-		t.Fatalf("analyzing epg_programs: %v", err)
-	}
-}
-
-// reservationSeriesShape は 1 形ぶんの測定結果である。series は予約一覧の順に並べた実効シリーズで、
-// 形どうしの一致を見る（NULL は空文字ではなく "<null>" にする）。
-type reservationSeriesShape struct {
-	median     time.Duration
-	rows       int
-	nullSeries int
-	series     []string
-}
-
-// measureReservationsWithSeries は reservationSeriesShapes を交互に 10 ラウンド回し、形ごとの中央値と
-// 最終ラウンドの結果を返す。ラウンド間で結果が変わったらエラーにする。
-func measureReservationsWithSeries(ctx context.Context, conn *pgx.Conn) ([]reservationSeriesShape, error) {
-	// prepared statement は同じ文の 6 回目から汎用プランに切り替わりうるので、
-	// 判定には 7 回目以降の中央値を使う（序盤の 5 回の中央値も並べて出す）。
-	const rounds, warmup = 12, 6
-	out := make([]reservationSeriesShape, len(reservationSeriesShapes))
-	samples := make([][]time.Duration, len(reservationSeriesShapes))
-	for round := 0; round < rounds; round++ {
-		for i, shape := range reservationSeriesShapes {
-			started := time.Now()
-			series, err := queryReservationSeries(ctx, conn, shape.query)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", shape.name, err)
-			}
-			samples[i] = append(samples[i], time.Since(started))
-			if round > 0 && !slices.Equal(series, out[i].series) {
-				return nil, fmt.Errorf("%s: result changed between rounds", shape.name)
-			}
-			out[i].series = series
-		}
-	}
-	for i := range out {
-		out[i].median = median(samples[i])
-		out[i].rows = len(out[i].series)
-		for _, v := range out[i].series {
-			if v == "<null>" {
-				out[i].nullSeries++
-			}
-		}
-	}
-	return out, nil
-}
-
-func queryReservationSeries(ctx context.Context, conn *pgx.Conn, query string) ([]string, error) {
-	rows, err := conn.Query(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var series []string
-	for rows.Next() {
-		values, err := rows.Values()
-		if err != nil {
-			return nil, err
-		}
-		if len(values) != 24 {
-			return nil, fmt.Errorf("returned %d columns, want 24", len(values))
-		}
-		if values[23] == nil {
-			series = append(series, "<null>")
-		} else {
-			series = append(series, fmt.Sprint(values[23]))
-		}
-	}
-	return series, rows.Err()
 }
 
 // reevaluateAndVacuumShelfBenchmark はラベルルールの当たりを本番の再評価で付け、統計を取り直す。
@@ -841,46 +648,6 @@ FROM live l
 GROUP BY l.value
 ORDER BY recording_count DESC, l.value ASC NULLS LAST
 `
-
-// reservationsWithSeriesTemplate は sqlc の ListReservationsFull と同じ投影・結合を保ち、
-// epg_program_series の値だけを追加で読む測定用クエリである。EPG から消失しても snapshot が
-// 残っている予約は一覧に残り、series は NULL になる。
-const reservationsWithSeriesTemplate = `
-SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity,
-       s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name,
-       i.action AS intent_action, o.overrides AS overrides,
-       (EXISTS (
-           SELECT 1 FROM never_scheduled_events nse
-           WHERE nse.site = r.site
-             AND nse.network_id = s.network_id
-             AND nse.service_id = s.service_id
-             AND nse.event_id = s.event_id
-       ) AND NOT EXISTS (
-           SELECT 1 FROM recordings rec
-           WHERE rec.site = r.site
-             AND rec.network_id = s.network_id
-             AND rec.service_id = s.service_id
-             AND rec.event_id = s.event_id
-       ))::boolean AS never_recorded,
-       %s AS series
-FROM reservations r
-JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
-LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
-LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
-%sORDER BY r.site, s.start_at
-`
-
-// reservationSeriesShapes は実効シリーズの読み方 2 形である。JOIN 形はビューを予約で絞れず、
-// EPG の全行で label_rule_winner を評価しうる。相関形は予約 1 件ごとに
-// (site, program_id) でビューを引く。
-var reservationSeriesShapes = []struct {
-	name, query string
-}{
-	{"(d) ListReservationsFull LEFT JOIN epg_program_series", fmt.Sprintf(reservationsWithSeriesTemplate,
-		"eps.value", "LEFT JOIN epg_program_series eps ON eps.site = r.site AND eps.program_id = r.program_id\n")},
-	{"(d') ListReservationsFull with correlated epg_program_series", fmt.Sprintf(reservationsWithSeriesTemplate,
-		"(SELECT eps.value FROM epg_program_series eps WHERE eps.site = r.site AND eps.program_id = r.program_id)", "")},
-}
 
 // 絞り込みありの形の条件。期間はアニメ（lv1=7）の 47 棚のうち、2020-01-15〜2020-02-01 に
 // 放送した回だけを数える（seed の program_start_at は 2020-01-01 から 1 分刻み）。
