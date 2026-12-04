@@ -86,8 +86,6 @@ export function useTsSession(options: {
   videoRef: RefObject<HTMLVideoElement | null>
   position: PlaybackPositionController
   recovery: PlaybackRecoveryController
-  /** 回復できなかった失敗の表示文言。player の error 文言は使わない。 */
-  failureMessage: string
   audio: LiveAudioChoice | undefined
   /** 入力がまだ伸びる間 true（録画中、または取り込みの pending / transferring）。 */
   follow: boolean
@@ -107,7 +105,6 @@ export function useTsSession(options: {
   const {
     audio,
     createPlayer,
-    failureMessage,
     follow,
     position,
     recordingId,
@@ -241,7 +238,7 @@ export function useTsSession(options: {
         destroyPlayer()
         if (handled) return
         setMediaPlaying(false)
-        setError({ kind: 'other', status: 0, message: failureMessage })
+        setError({ kind: 'other', status: 0, message: '' })
         setLoading(false)
       }
       void handOff(video).then(finish, () => finish(false))
@@ -308,7 +305,7 @@ export function useTsSession(options: {
         video.load()
       }
     }
-  }, [createPlayer, failureMessage, recordingId, renderedSessionKey, url, videoRef, position, recovery])
+  }, [createPlayer, recordingId, renderedSessionKey, url, videoRef, position, recovery])
 
   return { error, loading }
 }

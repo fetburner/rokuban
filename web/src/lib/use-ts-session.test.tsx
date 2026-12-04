@@ -91,7 +91,6 @@ async function setup(initial: Setup = {}) {
     videoRef,
     position: position as never,
     recovery: recovery as never,
-    failureMessage: '録画の再生中にエラーが発生しました',
     audio: p.audio,
     follow: p.follow,
     createPlayer,
@@ -230,7 +229,7 @@ describe('useTsSession の回復', () => {
     expect(rendered.result.current.error).toBeNull()
   })
 
-  it('回復が引き受けられなければ、failureMessage を失敗の表示にする（player の文言は使わない）', async () => {
+  it('回復が引き受けられなければ、失敗の表示は文言を持たず、player の文言も使わない', async () => {
     const { rendered, players, setMediaPlaying } = await setup({ handoff: () => false })
     await act(async () => {
       players[0]?.emit('error', { error: new Error('HTTP 503 Service Unavailable') })
@@ -238,7 +237,7 @@ describe('useTsSession の回復', () => {
     expect(rendered.result.current.error).toEqual({
       kind: 'other',
       status: 0,
-      message: '録画の再生中にエラーが発生しました',
+      message: '',
     })
     expect(rendered.result.current.loading).toBe(false)
     expect(setMediaPlaying).toHaveBeenCalledWith(false)
