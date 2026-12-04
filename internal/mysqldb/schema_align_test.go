@@ -63,7 +63,7 @@ func insertAlignTransferObject(db *sql.DB, copyID int64) error {
 // TestTransferObjectsRejectDuplicateKey は同じ (copy_id, rel_path) の 2 回目の INSERT が一意キー違反になることを固定する。
 // 00020 までの表には主キーが無く、この検査は落ちる。
 func TestTransferObjectsRejectDuplicateKey(t *testing.T) {
-	db := mysqltest.SetupDB(t)
+	db := mysqltest.SetupMigratedDB(t)
 	copyID := seedAlignTransferCopy(t, db)
 	if err := insertAlignTransferObject(db, copyID); err != nil {
 		t.Fatalf("first insert: %v", err)
@@ -77,7 +77,7 @@ func TestTransferObjectsRejectDuplicateKey(t *testing.T) {
 // TestChapterSpansRejectSameStart は同じ (recording_id, start_ms) の 2 行が一意キー違反になることを固定する。
 // 00020 までは索引が一意でないので、この検査は落ちる。
 func TestChapterSpansRejectSameStart(t *testing.T) {
-	db := mysqltest.SetupDB(t)
+	db := mysqltest.SetupMigratedDB(t)
 	recordingID := seedAlignRecording(t, db)
 	ctx := context.Background()
 	if _, err := db.ExecContext(ctx, `INSERT INTO recording_chapter_ownership (recording_id) VALUES (?)`, recordingID); err != nil {
@@ -95,7 +95,7 @@ func TestChapterSpansRejectSameStart(t *testing.T) {
 // TestCircuitBreakerTrippedAtAfter2038 は 2038-01-19 を過ぎた tripped_at が書けて同じ値で読めることを固定する。
 // TIMESTAMP のままだと書き込みが範囲外で失敗する。
 func TestCircuitBreakerTrippedAtAfter2038(t *testing.T) {
-	db := mysqltest.SetupDB(t)
+	db := mysqltest.SetupMigratedDB(t)
 	ctx := context.Background()
 	want := time.Date(2038, 1, 20, 3, 14, 7, 123456000, time.UTC)
 	if _, err := db.ExecContext(ctx, `INSERT INTO circuit_breakers (scope, name, tripped_at, pending, threshold, detail)
@@ -115,7 +115,7 @@ VALUES ('test', 'breaker', ?, 1, 1, JSON_OBJECT())`, want); err != nil {
 // 1 段だけ戻すと、後続の migration が増えたときに 00021 ではない版を戻すので、版を名指しする。
 // 00020 までの表には主キーが無く、Up 後の重複検査は落ちる。
 func TestMigration00021RoundTrip(t *testing.T) {
-	db := mysqltest.SetupDB(t)
+	db := mysqltest.SetupMigratedDB(t)
 	ctx := context.Background()
 	copyID := seedAlignTransferCopy(t, db)
 	if err := insertAlignTransferObject(db, copyID); err != nil {

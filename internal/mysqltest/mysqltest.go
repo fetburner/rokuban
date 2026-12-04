@@ -21,13 +21,27 @@ import (
 
 var databaseSequence atomic.Uint64
 
-// SetupDB はテスト専用 DB を作り、MySQL 用の初期 migration を適用する。
+// SetupDB はテスト専用 DB を作り、全 migration を適用した後と同じスキーマと初期行を入れる。
+// migration は 1 本ずつ流さず、プロセスで 1 回だけ全適用した DB から読み取った最終形を流す。
+// 一致は TestSnapshotMatchesMigrations が検査する。migration 自身を検査するテストは SetupMigratedDB を使う。
 // テスト終了時に DB を削除する。DSN はサーバーを指し、テスト自身は変更しない。
 // テストごとに DB を分けるので、呼び出し元の t.Parallel と両立する。
 func SetupDB(t *testing.T) *sql.DB {
 	t.Helper()
+	return setup(t, newSnapshotDatabase)
+}
+
+// SetupMigratedDB はテスト専用 DB を作り、埋め込みの migration を 1 本ずつ適用する。
+// migration の適用や巻き戻しそのものを検査するテストが使う。後始末は SetupDB と同じである。
+func SetupMigratedDB(t *testing.T) *sql.DB {
+	t.Helper()
+	return setup(t, newDatabase)
+}
+
+func setup(t *testing.T, create func(context.Context, string) (*sql.DB, string, error)) *sql.DB {
+	t.Helper()
 	dsn := TestDSN(t)
-	db, name, err := newDatabase(context.Background(), dsn)
+	db, name, err := create(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("creating migrated MySQL test database: %v", err)
 	}
@@ -55,23 +69,11 @@ func TestDSN(t testing.TB) string {
 	return ""
 }
 
+// newDatabase は空の DB を作り、埋め込みの migration を 1 本ずつ適用する。
 func newDatabase(ctx context.Context, dsn string) (*sql.DB, string, error) {
-	name := nextDatabaseName()
-	admin, err := mysqldb.OpenPool(ctx, dsn)
+	name, databaseDSN, err := createEmptyDatabase(ctx, dsn)
 	if err != nil {
 		return nil, "", err
-	}
-	_, createErr := admin.ExecContext(ctx, "CREATE DATABASE `"+name+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs")
-	closeErr := admin.Close()
-	if createErr != nil {
-		return nil, "", errors.Join(fmt.Errorf("creating MySQL test database: %w", createErr), closeErr)
-	}
-	if closeErr != nil {
-		return nil, "", joinCleanupError(ctx, dsn, name, fmt.Errorf("closing MySQL admin pool: %w", closeErr))
-	}
-	databaseDSN, err := dsnForDatabase(dsn, name)
-	if err != nil {
-		return nil, "", joinCleanupError(ctx, dsn, name, fmt.Errorf("building test database DSN: %w", err))
 	}
 	db, err := mysqldb.OpenPool(ctx, databaseDSN)
 	if err != nil {
@@ -86,6 +88,29 @@ func newDatabase(ctx context.Context, dsn string) (*sql.DB, string, error) {
 		return nil, "", joinCleanupError(ctx, dsn, name, migrationErr)
 	}
 	return db, name, nil
+}
+
+// createEmptyDatabase はテスト用の空の DB を作り、その名前と、その DB を指す DSN を返す。
+// 実 migration で作る DB とスナップショットから組み立てる DB は、どちらもここで作る（DB の既定の文字集合と照合順序を揃える）。
+func createEmptyDatabase(ctx context.Context, dsn string) (string, string, error) {
+	name := nextDatabaseName()
+	admin, err := mysqldb.OpenPool(ctx, dsn)
+	if err != nil {
+		return "", "", err
+	}
+	_, createErr := admin.ExecContext(ctx, "CREATE DATABASE `"+name+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs")
+	closeErr := admin.Close()
+	if createErr != nil {
+		return "", "", errors.Join(fmt.Errorf("creating MySQL test database: %w", createErr), closeErr)
+	}
+	if closeErr != nil {
+		return "", "", joinCleanupError(ctx, dsn, name, fmt.Errorf("closing MySQL admin pool: %w", closeErr))
+	}
+	databaseDSN, err := dsnForDatabase(dsn, name)
+	if err != nil {
+		return "", "", joinCleanupError(ctx, dsn, name, fmt.Errorf("building test database DSN: %w", err))
+	}
+	return name, databaseDSN, nil
 }
 
 func joinCleanupError(ctx context.Context, dsn, name string, err error) error {
