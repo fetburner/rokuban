@@ -104,12 +104,23 @@ function requestCount(tracker, asset) {
   return tracker.requested.filter((url) => url.endsWith(`/${asset}`)).length
 }
 
+// 要求されたら true、タイムアウトしたら false を返す（落とさずに check へ渡す）。
+async function becomesRequested(tracker, asset, timeoutMs = 10_000) {
+  try {
+    await waitUntil(() => requestCount(tracker, asset) > 0, `${asset} の要求`, timeoutMs)
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function installFixtures(page, {
   liveEnabled = false,
   holdNewTimeline = false,
   timelineState,
+  withRecordings = false,
 } = {}) {
-  const designHandler = apiHandler({ emptyHome: true })
+  const designHandler = apiHandler({ emptyHome: !withRecordings })
   let resolveCapabilities
   const capabilitiesSettled = new Promise((resolve) => { resolveCapabilities = resolve })
   await installApiStubs(page, async (args) => {
@@ -377,6 +388,41 @@ async function main() {
     await page.getByRole('link', { name: 'ライブ' }).first().click()
     await page.getByRole('heading', { name: 'ライブ' }).waitFor()
     check(requestCount(scripts, liveAsset) === 1, 'ルートを訪れたときにライブ画面の本文が読み込まれる')
+    await context.close()
+    await failFast(browser)
+
+    log('\n=== リンクの hover とタッチで遷移先の chunk を先に取得する ===')
+    const recordingDetailAsset = assetsByExport.get('RecordingDetailPage')
+    const detailLink = (target) => target.locator('a[href="/recordings/12"]').first()
+
+    context = await browser.newContext()
+    page = await context.newPage()
+    scripts = trackScripts(page)
+    await installFixtures(page, { withRecordings: true })
+    await page.goto(`${URL_BASE}/recordings`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('heading', { name: '録画' }).waitFor()
+    await detailLink(page).waitFor()
+    await waitForScriptsSettled(scripts)
+    check(requestCount(scripts, recordingDetailAsset) === 0, 'hover の前は録画詳細の chunk が読み込まれていない')
+    await detailLink(page).hover()
+    check(await becomesRequested(scripts, recordingDetailAsset), 'リンクに hover すると、クリックの前に録画詳細の chunk の取得が始まる')
+    await detailLink(page).click()
+    await page.getByRole('heading', { name: '録画の詳細' }).waitFor({ timeout: 10_000 })
+    check(requestCount(scripts, recordingDetailAsset) === 1, 'hover のあとのクリックで録画詳細の chunk は 1 回だけ読み込まれる')
+    await context.close()
+    await failFast(browser)
+
+    context = await browser.newContext({ hasTouch: true })
+    page = await context.newPage()
+    scripts = trackScripts(page)
+    await installFixtures(page, { withRecordings: true })
+    await page.goto(`${URL_BASE}/recordings`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('heading', { name: '録画' }).waitFor()
+    await detailLink(page).waitFor()
+    await waitForScriptsSettled(scripts)
+    check(requestCount(scripts, recordingDetailAsset) === 0, 'タッチの前は録画詳細の chunk が読み込まれていない')
+    await detailLink(page).dispatchEvent('touchstart')
+    check(await becomesRequested(scripts, recordingDetailAsset), 'リンクにタッチを始めると、クリックせずに録画詳細の chunk の取得が始まる')
     await context.close()
     await failFast(browser)
 
