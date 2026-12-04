@@ -1,18 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { StrictMode, useRef, useState } from 'react'
+import { StrictMode, useState } from 'react'
 import type Hls from 'hls.js'
-import { AttrList, ErrorDetails, ErrorTypes, Events, type ErrorData, type HlsListeners, type LevelLoadedData } from 'hls.js'
+import { AttrList, ErrorDetails, ErrorTypes, Events, type ErrorData, type HlsListeners } from 'hls.js'
 
 import { LivePlayer } from '@/components/live-player'
 import { tsPlayerInstances, resetTsPlayerMock } from '@/test/ts-player'
-import { useHlsSession } from '@/lib/use-hls-session'
 import type { HlsLike } from '@/lib/hls-player'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
-import { classifyLiveLoadError, livePlaylistURL } from '@/lib/live'
-import type { usePlaybackPosition } from '@/lib/use-playback-position'
-import type { usePlaybackRecovery } from '@/lib/use-playback-recovery'
-import { playbackStrategy } from '@/lib/playback-mode'
+import { livePlaylistURL } from '@/lib/live'
 
 type HlsMockInstance = HlsLike & {
   on: Mock<HlsLike['on']>
@@ -62,12 +58,6 @@ function hlsErrorListener(hls: HlsMockInstance): HlsListeners[Events.ERROR] {
   const call = hls.on.mock.calls.find(([event]) => event === Events.ERROR)
   if (!call) throw new Error('hls.js ERROR listener is not registered')
   return call[1] as HlsListeners[Events.ERROR]
-}
-
-function hlsLevelLoadedListener(hls: HlsMockInstance): HlsListeners[Events.LEVEL_LOADED] {
-  const call = hls.on.mock.calls.find(([event]) => event === Events.LEVEL_LOADED)
-  if (!call) throw new Error('hls.js LEVEL_LOADED listener is not registered')
-  return call[1] as HlsListeners[Events.LEVEL_LOADED]
 }
 
 afterEach(() => {
@@ -715,96 +705,6 @@ describe('LivePlayer playback routes', () => {
     const ownedInterval = setIntervalSpy.mock.results[intervalIndex]?.value
     unmount()
     expect(clearIntervalSpy).toHaveBeenCalledWith(ownedInterval)
-  })
-
-  it('fatal teardown 後に遅れて届いた LEVEL_LOADED は録画位置を確定しない', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
-    const sessionKey = 'recording-session-1'
-    const markFinalized = vi.fn()
-    const position = {
-      isCurrent: vi.fn(() => true),
-      markMetadataLoaded: vi.fn(),
-      settleResumePosition: vi.fn(() => null),
-      readRecoveryPosition: vi.fn(() => undefined),
-      markFinalized,
-      markReportingBlocked: vi.fn(),
-    } as unknown as ReturnType<typeof usePlaybackPosition>
-    const recovery = {
-      isCurrent: vi.fn(() => true),
-      handoffRecordingError: vi.fn(() => false),
-      clearResumePending: vi.fn(),
-      consumeResumeOnCanPlay: vi.fn(() => false),
-      isResumePending: vi.fn(() => false),
-      observePlaybackStall: vi.fn(() => false),
-      notifyPlaybackStall: vi.fn(() => false),
-      resetStallObservation: vi.fn(),
-    } as unknown as ReturnType<typeof usePlaybackRecovery>
-    const strategy = playbackStrategy({ mode: 'recording-ts', recordingDurationMs: 60_000 })
-    const recordingSession = {
-      positionSession: {
-        id: 1,
-        key: sessionKey,
-        recordingIdentity: '["recording-ts","default",42]',
-        recordingId: 42,
-        isRecordingTS: true,
-        startAt: null,
-      },
-      resumePlayback: false,
-      preservedSubtitles: null,
-    }
-    const Harness = () => {
-      const videoRef = useRef<HTMLVideoElement>(null)
-      useHlsSession({
-        sessionKey,
-        mode: 'recording-ts',
-        url: '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8',
-        recordingId: 42,
-        videoRef,
-        position,
-        recovery,
-        classifyLoadError: classifyLiveLoadError,
-        errorMessages: strategy.errorMessages,
-        audioTrackIndex: 0,
-        onSessionStart: () => recordingSession,
-        onSessionEnd: () => {},
-        onPositionSettled: () => {},
-        setMediaPlaying: () => {},
-      })
-      return <video ref={videoRef} />
-    }
-
-    render(<Harness />)
-    const url = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(url, expect.any(Object)))
-    await waitFor(() => expect(mockHls.instances).toHaveLength(1))
-    expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url)
-    const hls = mockHls.instances[0]!
-    const levelLoaded = hlsLevelLoadedListener(hls)
-    const levelLoadedData = { details: { live: false } } as LevelLoadedData
-    await act(async () => { levelLoaded(Events.LEVEL_LOADED, levelLoadedData) })
-    expect(markFinalized).toHaveBeenCalledOnce()
-    markFinalized.mockClear()
-
-    const fatalError: ErrorData = {
-      type: ErrorTypes.NETWORK_ERROR,
-      details: ErrorDetails.FRAG_LOAD_ERROR,
-      error: new Error('recording playback failed'),
-      fatal: true,
-      response: { url, code: 500 },
-    }
-    await act(async () => {
-      hlsErrorListener(hls)(Events.ERROR, fatalError)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    expect(hls.destroy).toHaveBeenCalledOnce()
-    expect(position.markReportingBlocked).toHaveBeenCalledOnce()
-
-    await act(async () => {
-      levelLoaded(Events.LEVEL_LOADED, levelLoadedData)
-    })
-    expect(markFinalized).not.toHaveBeenCalled()
   })
 
   it('old session の play() 拒否は新しい録画の再生状態を止めない', async () => {

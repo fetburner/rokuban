@@ -589,9 +589,7 @@ export function LivePlayer(props: LivePlayerProps) {
   }
   const hlsSession = useHlsSession({
     sessionKey,
-    mode,
     url: isLive ? sessionUrl : '',
-    recordingId,
     videoRef,
     position,
     recovery,

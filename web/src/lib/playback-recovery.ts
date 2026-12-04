@@ -20,15 +20,6 @@ export function shouldResumePlayback(input: {
   return (preserved?.playing === true && sameRecording) || (mode === 'recording-ts' && autoPlay)
 }
 
-/** shouldHandlePlaybackHlsError は fatal と録画世代切れだけを回復対象にする。 */
-export function shouldHandlePlaybackHlsError(
-  mode: PlaybackMode,
-  fatal: boolean,
-  statusCode: number | undefined,
-): boolean {
-  return fatal || (mode === 'recording-ts' && statusCode === 410)
-}
-
 /** isPlaybackSessionCurrent は遅れて届いた通知の適用可否を判定する。 */
 export function isPlaybackSessionCurrent(activeSessionKey: string | null, callbackSessionKey: string): boolean {
   return activeSessionKey === callbackSessionKey
