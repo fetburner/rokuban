@@ -44,7 +44,7 @@ describe('playbackStrategy', () => {
     expect(strategy.recording?.seekTarget(80)).toBe(45)
     expect(strategy.recording?.seekTarget(80, 20)).toBe(20)
     expect(strategy.recording?.seekTarget(-2)).toBe(0)
-    expect(strategy.errorMessages.otherTitle).toBe('録画 HLS の再生でエラーが発生しました。')
+    expect(strategy.errorMessages.otherTitle).toBe('録画の再生でエラーが発生しました。')
   })
 
   it('ライブ画面の録画軸は番組基準で、軸上の秒から録画先頭の位置を引いて丸める', () => {

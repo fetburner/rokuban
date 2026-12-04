@@ -97,9 +97,9 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
       title: 'いま録画を再生できません。',
       guidance: 'しばらく待ってから再読み込みしてください。',
     },
-    otherTitle: '録画 HLS の再生でエラーが発生しました。',
-    fatalTitle: '録画 HLS の再生中にエラーが発生しました',
-    unsupported: 'このブラウザは録画 HLS に対応していません',
+    otherTitle: '録画の再生でエラーが発生しました。',
+    fatalTitle: '録画の再生でエラーが発生しました。',
+    unsupported: 'このブラウザは録画の再生に対応していません',
   }
   if (liveRecording) {
     return {
