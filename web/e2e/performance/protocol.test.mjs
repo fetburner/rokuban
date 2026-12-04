@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import manifest from './package.json' with { type: 'json' }
 import { test } from 'vitest'
 import { cases, FIXTURE, readSample, settings, summarize, validateFixture, validateRenderTiming, validateSettings } from './protocol.mjs'
 
@@ -62,7 +63,7 @@ test('only an actual scored production navigation with healthy assets and metric
   const args = { url, scriptURL, chromeVersion: '158.0.1.2' }
   const condition = cases[0]
   const makeResult = () => ({
-    lighthouseVersion: '13.0.1',
+    lighthouseVersion: manifest.devDependencies.lighthouse,
     environment: { hostUserAgent: 'Mozilla/5.0 Chrome/158.0.0.0' },
     requestedUrl: url,
     finalDisplayedUrl: url,
@@ -78,6 +79,9 @@ test('only an actual scored production navigation with healthy assets and metric
     },
   })
   assert.equal(readSample(makeResult(), condition, args).score, 91)
+  const wrongVersion = makeResult()
+  wrongVersion.lighthouseVersion = '0.0.0'
+  assert.throws(() => readSample(wrongVersion, condition, args), /unexpected Lighthouse version/)
   const brokenAsset = makeResult()
   brokenAsset.audits['network-requests'].details.items[1].statusCode = 404
   assert.throws(() => readSample(brokenAsset, condition, args), /production document\/bundle/)

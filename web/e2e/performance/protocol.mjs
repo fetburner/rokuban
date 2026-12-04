@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import manifest from './package.json' with { type: 'json' }
+
+// Accept only reports from the Lighthouse version pinned exactly in package.json.
+export const LIGHTHOUSE_VERSION = manifest.devDependencies.lighthouse
+assert.match(LIGHTHOUSE_VERSION, /^\d+\.\d+\.\d+$/, 'Lighthouse dependency must be pinned exactly')
 
 export const MIN_SAMPLES = 5
 export const TARGET = 91
@@ -81,7 +86,7 @@ export function validAsset(requests, url) {
 }
 
 export function readSample(lhr, condition, { url, scriptURL, chromeVersion }) {
-  assert.equal(lhr.lighthouseVersion, '13.0.1', 'unexpected Lighthouse version')
+  assert.equal(lhr.lighthouseVersion, LIGHTHOUSE_VERSION, 'unexpected Lighthouse version')
   assert.match(lhr.environment?.hostUserAgent ?? '', new RegExp(`(?:Headless)?Chrome/${chromeVersion.split('.')[0]}\\.`), 'Lighthouse host user agent does not match Chrome major version')
   assert.ok(!lhr.runtimeError, lhr.runtimeError?.message)
   assert.equal(lhr.requestedUrl, url, 'unexpected requested URL')

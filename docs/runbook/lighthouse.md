@@ -45,7 +45,7 @@ Ubuntu 24.04 ランナーでは、固定した通常版の Chrome for Testing �
 
 操作の証跡は別に残す。ホームの再訪と再生画面への SPA 遷移は、初回表示の点数に混ぜない。番組の選択と矢印移動、録画一覧のスクロールと検索も確かめる。最後に DB を更新し、実 SSE による画面の更新を確認する。
 
-比較には、実行機、各ツールの版、Chrome の起動方法、同じハーネスを揃える。実行条件とコミットは `summary.json` に残る。`--headless` は通常版 Chrome 自体の画面なし起動であり、Chrome Headless Shell ではない。画面付きの結果と混ぜない。
+比較には、実行機、各ツールの版、Chrome の起動方法、同じハーネスを揃える。実行条件とコミットは `summary.json` に残る。Lighthouse は `web/e2e/performance/package.json` で固定した版だけを使い、レポートの版が異なる標本は無効にする。`--headless` は通常版 Chrome 自体の画面なし起動であり、Chrome Headless Shell ではない。画面付きの結果と混ぜない。
 
 ### 失敗した場合
 
