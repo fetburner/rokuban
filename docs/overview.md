@@ -326,11 +326,13 @@ Go の依存（標準ライブラリと外部モジュール）のコンパイ�
 
 cache mount に置くと `--cache-to` に書き出されないので、新しい runner では空から始まり、ソースを 1 行変えただけでも依存まで全部コンパイルし直す。
 
-依存の layer はベースイメージ（Go の版）・gobase の設定（CGO_ENABLED と GOARCH）・go.mod・go.sum・並べ替えた依存パッケージの一覧・arch だけを入力にする。一覧はビルド入力から arch ごとに作るので、依存パッケージの集合が変わらない変更なら同じ layer を再利用する。本体のパッケージは毎回コンパイルし、依存の layer には入れない。そのため、ソースや埋め込みファイルを変えたときに古いコンパイル結果は使われない。CGO_ENABLED と GOARCH は gobase の ENV に 1 か所で置き、依存の段と本体の段が同じ値を継ぐ。コンパイルに効く設定（-trimpath など）を本体の段だけに足すと、依存の layer のキャッシュに当たらず、依存をコンパイルし直す。
+依存の layer はベースイメージ（Go の版）・gobase の設定（CGO_ENABLED と GOARCH）・go.mod・go.sum・並べ替えた依存パッケージの一覧・arch だけを入力にする。一覧はビルド入力から arch ごとに作るので、依存パッケージの集合が変わらない変更なら同じ layer を再利用する。本体のパッケージは毎回コンパイルし、依存の layer には入れない。そのため、ソースや埋め込みファイルを変えたときに古いコンパイル結果は使われない。
+
+CGO_ENABLED と GOARCH は gobase の ENV に 1 か所で置き、依存の段と本体の段が同じ値を継ぐ。コンパイルに効く設定（-trimpath など）を本体の段だけに足すと、依存の layer はキャッシュに当たっても中のコンパイル結果が使われず、依存を全部コンパイルし直す。ビルドは通るので気付きにくい。
 
 cache mount の中身を actions/cache で出し入れする案（buildkit-cache-dance）は採らない。本体のパッケージまで再利用できるが、注入・取り出し・保存に、短縮した時間とほぼ同じだけかかる。
 
-依存の layer の入力が変わった最初のビルドは、依存の layer を作る分だけ遅くなる。gha への書き出しは、main への push（CI の docker ジョブと publish）とタグの release だけが行う。PR と main 以外のブランチは書き出さない。そのため go.sum を変える PR（Dependabot など）は、main に入るまで push のたびに依存の layer を作り直す。
+依存の layer の入力が変わった最初のビルドは、依存の layer を作る分だけ遅くなる。gha への書き出しは、main への push（CI の docker ジョブと publish）とタグの release だけが行う。PR と main 以外のブランチは書き出さない。依存の layer は arch ごとに gzip 後でおよそ 90 MiB あり、入力が変わるたびに書き出す経路では新しい layer として gha に書かれる。古い layer は gha の追い出しで消える。そのため go.sum を変える PR（Dependabot など）は、main に入るまで push のたびに依存の layer を作り直す。
 
 手元で `docker buildx bake` を回すときも、ソースを変えるたびに本体のパッケージをすべてコンパイルし直す。本体のコンパイル結果は bind への書き込みとして捨てられ、次のビルドに残らないためである。
 
@@ -339,7 +341,7 @@ cache mount の中身を actions/cache で出し入れする案（buildkit-cache
 <details><summary>根拠</summary>
 
 - 段の構成: `Dockerfile` の backend-deplist・backend-deps・backend ステージ
-- 依存の layer の大きさ（2026-12-04、手元の Colima・aarch64、backend-deps の GOCACHE を書き出して計測）: 展開後 amd64 526 MiB・arm64 524 MiB。gzip 後 90 MiB・86 MiB
+- 依存の layer の大きさ（2026-12-04、手元の Colima・aarch64、backend-deps の GOCACHE を書き出して計測）: 展開後 amd64 526 MiB・arm64 524 MiB。gzip 後 amd64 90 MiB・arm64 86 MiB
 - -trimpath の再コンパイル（2026-12-04、手元の Go 1.27.1、linux/amd64、空の GOCACHE）: 対照は依存 0 件、-trimpath 付きは依存 577 件（一覧は 578 件）
 - cache mount が `--cache-to` に含まれないこと: Dockerfile reference の `RUN --mount=type=cache` の注記
 - bind への書き込みが捨てられること: Dockerfile reference の `RUN --mount=type=bind` の `rw`
