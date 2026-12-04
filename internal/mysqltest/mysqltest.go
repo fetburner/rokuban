@@ -28,6 +28,9 @@ var databaseSequence atomic.Uint64
 // テストごとに DB を分けるので、呼び出し元の t.Parallel と両立する。
 func SetupDB(t *testing.T) *sql.DB {
 	t.Helper()
+	if os.Getenv("ROKUBAN_MYSQL_SETUP_MODE") == "migrate" { // #2412 の対応のある計測
+		return setup(t, newDatabase)
+	}
 	return setup(t, newSnapshotDatabase)
 }
 
