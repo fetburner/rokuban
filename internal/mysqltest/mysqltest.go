@@ -28,7 +28,7 @@ var databaseSequence atomic.Uint64
 // テストごとに DB を分けるので、呼び出し元の t.Parallel と両立する。
 func SetupDB(t *testing.T) *sql.DB {
 	t.Helper()
-	return setup(t, newSnapshotDatabase)
+	return setup(t, newDatabase) // #2412 の計測: 旧方式
 }
 
 // SetupMigratedDB はテスト専用 DB を作り、埋め込みの migration を 1 本ずつ適用する。
