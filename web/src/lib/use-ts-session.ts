@@ -61,8 +61,9 @@ async function createDefaultPlayer(video: HTMLVideoElement, options: Mpeg2TsPlay
  * 作り直すと再生位置がセッションの開始へ戻る）。
  *
  * player の error は文言を読まずに、録画の再生元の回復（`recovery.handoffRecordingError`）へ渡す。
- * 回復の位置は、error の前に観測した位置を使う。MEDIA_ERR_DECODE の後、要素は currentTime を
- * 0 に戻すため、error を受けてから読むと先頭から再生し直す。
+ * 回復の位置と、再生中だったかは、error の前に観測した値を使う。player は error を出す前に video を
+ * 作り直す（MEDIA_ERR_DECODE の後も、要素は currentTime を 0 に戻す）ので、error を受けてから読むと
+ * 先頭から、しかも停止した状態で再生し直す。
  */
 export function useTsSession(options: {
   sessionKey: string
@@ -164,16 +165,20 @@ export function useTsSession(options: {
     }
     // MEDIA_ERR_DECODE の後、要素は currentTime を 0 に戻す（readyState も 0）。error を受けた時点で
     // 読むと 0:00 から復帰してしまうので、readyState > 0 の間に観測した位置を覚えておく。
+    // 再生中だったかも同じ観測で覚える。player は error を出す前に video を作り直し、paused を true に
+    // 戻すので、error の後で読むと再生中でも停止中に見える（実 Chrome で測定）。
     let lastObservedSeconds: number | null = null
+    let lastObservedPlaying: boolean | null = null
     if (video) {
       const observe = () => {
-        if (isCurrent() && video.readyState > 0) lastObservedSeconds = video.currentTime
+        if (!isCurrent() || video.readyState <= 0) return
+        lastObservedSeconds = video.currentTime
+        lastObservedPlaying = !video.paused
       }
-      video.addEventListener('timeupdate', observe)
-      video.addEventListener('seeking', observe)
+      const observed = ['timeupdate', 'seeking', 'play', 'pause'] as const
+      for (const type of observed) video.addEventListener(type, observe)
       teardown.push(() => {
-        video.removeEventListener('timeupdate', observe)
-        video.removeEventListener('seeking', observe)
+        for (const type of observed) video.removeEventListener(type, observe)
       })
       video.addEventListener('loadedmetadata', markLoaded, { once: true })
       teardown.push(() => video.removeEventListener('loadedmetadata', markLoaded))
@@ -210,6 +215,7 @@ export function useTsSession(options: {
           sessionKey,
           lastObservedSeconds ?? media?.currentTime ?? null,
         ),
+        wasPlaying: lastObservedPlaying ?? undefined,
         allowSameSourceRetry: true,
       })
     }

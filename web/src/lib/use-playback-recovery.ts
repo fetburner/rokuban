@@ -139,6 +139,12 @@ export function usePlaybackRecovery(options: {
     sourceURL: string
     media: HTMLVideoElement | null
     positionSeconds: number | undefined
+    /**
+     * error の前に観測した再生中だったか。渡されたときは media の現在の paused より優先する。
+     * player は error を出す前に video を作り直す（paused が true に戻る）ので、media を error の後で
+     * 読むと再生中でも停止中に見える。
+     */
+    wasPlaying?: boolean
     allowSameSourceRetry?: boolean
   }): boolean | Promise<boolean> => {
     const current = activeSessionRef.current
@@ -151,7 +157,7 @@ export function usePlaybackRecovery(options: {
     ) return existing.result
 
     const wasPlaying = input.media
-      ? !input.media.paused || current.resumePending
+      ? (input.wasPlaying ?? !input.media.paused) || current.resumePending
       : true
     const recovery: RecordingRecovery = {
       key: input.key,
