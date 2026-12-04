@@ -116,7 +116,18 @@ function observeReadiness(check, args, expectedURL, mark) {
     scheduled = false
     if (done) return
     if (check(...args)) {
-      performance.mark(mark)
+      const [surface, selectors] = args
+      const image = document.querySelector(surface === 'home' ? selectors.heroImage : 'main img[src*="/thumbnail"]')
+      const snapshot = {
+        surface,
+        viewport: { width: innerWidth, height: innerHeight },
+        gridCells: document.querySelectorAll(selectors.gridCell).length,
+        programRows: document.querySelectorAll(selectors.programRow).length,
+        image: image ? { width: image.naturalWidth, height: image.naturalHeight } : null,
+      }
+      // Put the small snapshot in the mark name: it survives trace serialization
+      // and responsive DOM changes when Lighthouse removes its emulation.
+      performance.mark(mark + ':' + JSON.stringify(snapshot))
       stop()
     } else if (performance.now() > deadline) stop()
   }
@@ -170,11 +181,14 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
       }
       const metrics = readSample(lh.lhr, condition, { url, scriptURL: env.bundle.scriptURL, chromeVersion: chrome.version })
       const { observedNavigationStartTs, observedTraceEndTs } = lh.lhr.audits?.metrics?.details?.items?.[0] ?? {}
+      const prefix = RENDER_MARK + ':'
       const marks = (lh.artifacts?.Trace?.traceEvents ?? []).filter(({ name, cat }) =>
-        name === RENDER_MARK && cat?.includes('blink.user_timing'))
+        name.startsWith(prefix) && cat?.includes('blink.user_timing'))
       result.renderTrace = { observedNavigationStartTs, observedTraceEndTs, markTimestamps: marks.map(({ ts }) => ts) }
-      result.renderTrace.readyMs = validateRenderTiming(marks, observedNavigationStartTs, observedTraceEndTs)
-      result.render = await verifySurface(page, condition)
+      const mark = validateRenderTiming(marks, observedNavigationStartTs, observedTraceEndTs)
+      result.renderTrace.readyMs = (mark.ts - observedNavigationStartTs) / 1000
+      result.render = JSON.parse(mark.name.slice(prefix.length))
+      assert.equal(result.render.surface, condition.surface, 'unexpected rendered surface in Lighthouse trace')
       assert.deepEqual(pageErrors, [], 'browser page errors')
       const expectedAPI = {
         home: '/api/recordings/continue-watching',

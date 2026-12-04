@@ -64,7 +64,7 @@ export function validateRenderTiming(marks, startUs, endUs) {
   assert.ok(Number.isFinite(startUs) && Number.isFinite(endUs) && endUs > startUs, 'invalid Lighthouse trace interval')
   const mark = marks.find((event) => Number.isFinite(event.ts) && startUs <= event.ts && event.ts <= endUs)
   assert.ok(mark, 'fixture content was not rendered inside the Lighthouse trace')
-  return (mark.ts - startUs) / 1000
+  return mark
 }
 
 const auditMetrics = {

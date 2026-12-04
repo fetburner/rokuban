@@ -87,7 +87,7 @@ test('only an actual scored production navigation with healthy assets and metric
 })
 
 test('content becoming ready after collection cannot pass as a real scored render', () => {
-  assert.equal(validateRenderTiming([{ ts: 1200400 }], 1000000, 1300000), 200.4)
+  assert.deepEqual(validateRenderTiming([{ ts: 1200400 }], 1000000, 1300000), { ts: 1200400 })
   assert.throws(() => validateRenderTiming([{ ts: 1300001 }], 1000000, 1300000), /inside the Lighthouse trace/)
   assert.throws(() => validateRenderTiming([{ ts: 999999 }], 1000000, 1300000), /inside the Lighthouse trace/)
   assert.throws(() => validateRenderTiming([], 1000000, 1300000), /inside the Lighthouse trace/)
