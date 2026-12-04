@@ -41,6 +41,8 @@ go test ./...
 
 テストが DB を共有しないので、`t.Parallel()` を付けたテストが行を取り合うことはない。マイグレーションは、テストごとには走らず、プロセスごとに 1 回だけ走るので速い。
 
+MySQL の契約テストも、テストごとに専用の DB を作って終了時に DROP する。MySQL には `TEMPLATE` に当たる複製が無いので、プロセスごとに 1 回だけ全マイグレーションを適用した DB を作り、表・初期行・view・trigger を読み取ってその DB は捨てる。各テストの DB は、読み取った最終形から直接組み立てる。マイグレーションの適用や巻き戻しを検査するテストだけは、実マイグレーションで DB を作る。最終形が実マイグレーションの結果と一致することは、照合テストが形・全行・接続設定で確かめる。復元できない種類のオブジェクト（stored routine・event）をマイグレーションに足すと、組み立てがエラーになる。
+
 テンプレート DB は実行後も残る（次回の実行が DROP して作り直す）。テスト用 DB は終了時に消える。異常終了で残ったものを掃除するときは次のコマンドを使う。
 
 ```sh
@@ -56,6 +58,7 @@ mirakc を相手にするテストは `internal/mirakc/mirakctest` の fake を�
 <details><summary>根拠</summary>
 
 - テスト用 DB の導出と複製: `testutil.SetupDB`
+- MySQL のテスト用 DB: `mysqltest.SetupDB`（最終形からの組み立て）と `mysqltest.SetupMigratedDB`（実マイグレーション）。一致の照合は `TestSnapshotMatchesMigrations`
 - ロック待ちのタイムアウト: `lock_timeout`
 
 </details>
