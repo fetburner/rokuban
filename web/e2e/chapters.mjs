@@ -5,7 +5,7 @@
 // 前後再生は `<video>` の実再生と `currentTime` の推移でしか観測できない。
 // CLAUDE.md §テスト規律のとおり、実装より先にここで判定手段を作る。
 //
-// 見るのは次の 24 点:
+// 見るのは次の 23 点（⑬ は欠番）:
 //   ① 目盛りの位置が区間の割合と一致し、cut と ラベル付きが別の見た目で出る
 //   ② 通常の再生で cut 区間の先頭に差し掛かると、その終端へ飛ぶ
 //   ③ 手動のシークで区間の中に入ったときは飛ばない（cut / ラベル付きの両方）
@@ -17,15 +17,15 @@
 //   ⑧ スマホの操作表示（中央の前後チャプター・右上の CC と歯車）と画面下からのシート
 //   ⑨ md 未満の幅でもマウスで映像（操作の幕）を押すと再生 / 一時停止する
 //   ⑩ 停止位置まで進まない場合に実時間タイマーが録画ファイルの再生を止め、編集中の再生は 33 秒を越えて続く
-//   ⑪ LivePlayer の録画 HLS が境界の 3 秒後（33 秒付近）で、手で止めずに再生位置で止まる
-//   ⑫ 停止位置まで進まない場合に実時間タイマーが録画 HLS を止め、編集中の再生は 33 秒を越えて続く
-//   ⑬ 停止タイマー後に HLS の canplay 自動再開が復活しない（録画 HLS が再生できないときは飛ばす）
+//   ⑪ 原本 TS の再生（LivePlayer の録画モード）が境界の 3 秒後（33 秒付近）で、手で止めずに再生位置で止まる
+//   ⑫ 停止位置まで進まない場合に実時間タイマーが原本 TS の再生を止め、編集中の再生は 33 秒を越えて続く
+//   ⑬ 欠番（録画 HLS の画質を替えて source を読み直す判定だった。原本 TS に画質の選択が無いので消した）
 //   ⑭ 400px 幅の区間行で開始・終了を選び分けられ、開始付近から終了の前後再生を始められる
 //   ⑮ 編集バーの区間名が下書きの CM 境界を越えて変わり、再生中の行が強調される
 //   ⑯ フィルムストリップと概観の再生位置線が実寸の時刻位置に合う
 //   ⑰ 表示範囲外へ追従し、一時停止・シーク・境界選択後も範囲を保ってズームできる
 //   ⑱ 編集中の → と次の境界ボタンが 1 回だけ移動し、選んだフレームから再生できる
-//   ⑲ 録画 HLS の編集中に → が 1 回だけシークし、次の境界ボタンでも次の境界を選べる
+//   ⑲ 原本 TS の編集中に → が 1 回だけシークし、次の境界ボタンでも次の境界を選べる
 //   ⑳ 狭い画面でフィルムストリップのホバーにコマ・時刻・区間名が出て、帯の左右と境界ボタンを塞がない
 //   ㉑ 要確認の帯が正しい位置に種類ごとの色と 3px 以上の太さで描かれ、N で先頭へ戻った後も次へ進める
 //   ㉒ 再生位置に追従して区間一覧がスクロールしても、1280×800 と 400×667 で残件数と次の要確認ボタンが見える
@@ -33,7 +33,8 @@
 //   ㉔ 材料が無いときの案内と再検出が狭い画面の操作行に収まる
 //
 // フィクスチャは ffmpeg で作る（再生位置の推移が判定に要る）。無い環境では
-// この判定だけを skip として終了する。
+// この判定だけを skip として終了する。⑪〜⑲ の原本 TS は `@mpeg2toh264/player` が H.264 へ変換して
+// 再生するので、実 Chrome（`channel: 'chrome'`）で回す。Playwright 同梱の Chromium は H.264 を再生できない。
 //
 //   cd web && corepack pnpm build
 //   corepack pnpm preview --port 4173 --strictPort &
@@ -45,7 +46,9 @@ import path from 'node:path'
 
 import { GetRecordingChapterReviewResponse, ListRecordingsResponseItem } from '../src/api/zod.ts'
 import {
+  ensureBroadcastTs,
   finish,
+  fulfillRange,
   installApiStubs,
   launchBrowser,
   log,
@@ -53,6 +56,7 @@ import {
   validateFixturesOrExit,
   verifyBundleMatchesOrExit,
   recordingMedia,
+  recordingTsUrl,
 } from './lib.mjs'
 
 const URL_BASE = process.env.E2E_URL ?? 'http://localhost:40773'
@@ -122,21 +126,16 @@ const recording = {
   ],
   createdAt: '2026-01-02T12:30:00Z',
 }
-const RECORDING_HLS_MASTER_URL = '/api/media/stores/media/recordings/1/hls/v1/hd/master.m3u8'
-const RECORDING_HLS_SD_MASTER_URL = '/api/media/stores/media/recordings/1/hls/v1/sd/master.m3u8'
-const recordingHls = {
+// 原本 TS で再生する、取り込み済みの録画（encoded 無し）。
+const recordingTs = {
   ...recording,
   status: 'finished',
   startedAt: '2026-01-01T12:00:00.000Z',
   endedAt: '2026-01-01T12:02:00.000Z',
   durationMs: 120_000,
-  media: recordingMedia(1, [], { original: true }),
+  media: recordingMedia(1, [], { original: true, playbackUrl: recordingTsUrl(1) }),
   encodedAssets: [],
-  hlsPlayback: [
-    { profile: 'hd', masterUrl: RECORDING_HLS_MASTER_URL },
-    { profile: 'sd', masterUrl: RECORDING_HLS_SD_MASTER_URL },
-  ],
-  ingest: { state: 'transferring', writtenBytes: 1_000_000, observedAt: '2026-01-01T12:02:00.000Z' },
+  ingest: { state: 'committed' },
 }
 let activeRecording = recording
 
@@ -212,50 +211,9 @@ function ensureSeekTilesFixture(videoPath) {
   return existsSync(fixturePath) ? fixturePath : undefined
 }
 
-/** rangeResponse は Range に応じる（応じないと Chromium は seekable にしない）。 */
-function rangeResponse(route, bytes, contentType) {
-  const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range ?? '')
-  if (!range) {
-    return route.fulfill({ status: 200, contentType, body: bytes, headers: { 'Accept-Ranges': 'bytes' } })
-  }
-  const start = Number(range[1])
-  const end = range[2] ? Number(range[2]) : bytes.length - 1
-  return route.fulfill({
-    status: 206,
-    contentType,
-    body: bytes.subarray(start, end + 1),
-    headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${bytes.length}` },
-  })
-}
-
 let videoBytes = Buffer.alloc(0)
 let tileBytes = Buffer.alloc(0)
-let hlsMasterPath
-let delayRecordingHlsSdMaster = false
-let releaseRecordingHlsSdMaster
-const recordingHlsRequests = []
-
-/** ensureHlsFixture は LivePlayer の録画 HLS 経路で使う 120 秒の MPEG-TS VOD を作る。 */
-function ensureHlsFixture(videoPath) {
-  const hlsDir = path.join(path.dirname(videoPath), 'recording-hls')
-  const masterPath = path.join(hlsDir, 'master.m3u8')
-  const playlistPath = path.join(hlsDir, 'index.m3u8')
-  if (existsSync(masterPath) && existsSync(playlistPath)) return masterPath
-
-  mkdirSync(hlsDir, { recursive: true })
-  execFileSync(
-    'ffmpeg',
-    [
-      '-y', '-i', videoPath, '-an', '-c:v', 'libx264', '-preset', 'ultrafast',
-      '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-g', '60', '-keyint_min', '60',
-      '-sc_threshold', '0', '-f', 'hls', '-hls_time', '120', '-hls_playlist_type', 'vod',
-      '-hls_segment_filename', path.join(hlsDir, 'segment%03d.ts'), playlistPath,
-    ],
-    { stdio: 'ignore' },
-  )
-  writeFileSync(masterPath, '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nindex.m3u8\n')
-  return existsSync(playlistPath) ? masterPath : undefined
-}
+let tsBytes = Buffer.alloc(0)
 
 async function apiHandler({ path: apiPath, url, json, route }) {
   const method = route.request().method()
@@ -284,7 +242,7 @@ async function apiHandler({ path: apiPath, url, json, route }) {
     return route.fulfill({ status: 204 })
   }
   if (/^\/api\/media\/recordings\/1\/file$/.test(apiPath)) {
-    return rangeResponse(route, videoBytes, 'video/webm')
+    return fulfillRange(route, videoBytes, 'video/webm')
   }
   if (/^\/api\/media\/recordings\/\d+\/seek-tiles$/.test(apiPath)) {
     seekTileRequests.push(apiPath)
@@ -293,25 +251,7 @@ async function apiHandler({ path: apiPath, url, json, route }) {
   if (/^\/api\/media\/recordings\/\d+\/thumbnail$/.test(apiPath)) {
     return route.fulfill({ status: 404 })
   }
-  const recordingHlsMatch = /^\/api\/media\/stores\/media\/recordings\/1\/hls\/v1\/(hd|sd)\/(.+)$/.exec(apiPath)
-  if (recordingHlsMatch && hlsMasterPath !== undefined) {
-    recordingHlsRequests.push(apiPath)
-    const hlsDir = path.dirname(hlsMasterPath)
-    const profile = recordingHlsMatch[1]
-    const resource = recordingHlsMatch[2]
-    if (profile === 'sd' && resource === 'master.m3u8' && delayRecordingHlsSdMaster) {
-      delayRecordingHlsSdMaster = false
-      await new Promise((resolve) => { releaseRecordingHlsSdMaster = resolve })
-    }
-    const file = path.resolve(hlsDir, resource)
-    if (!file.startsWith(`${hlsDir}${path.sep}`)) return route.fulfill({ status: 404 })
-    if (!existsSync(file)) return route.fulfill({ status: 404, body: `fixture missing: ${resource}` })
-    return route.fulfill({
-      status: 200,
-      contentType: resource.endsWith('.ts') ? 'video/mp2t' : 'application/vnd.apple.mpegurl',
-      body: readFileSync(file),
-    })
-  }
+  if (apiPath === recordingTsUrl(1)) return fulfillRange(route, tsBytes, 'video/MP2T')
   return json([])
 }
 
@@ -319,7 +259,7 @@ log(`URL: ${URL_BASE}`)
 log('\n=== 契約検証: フィクスチャの zod parse ===')
 await validateFixturesOrExit([
   ['recording', ListRecordingsResponseItem, recording],
-  ['recording HLS', ListRecordingsResponseItem, recordingHls],
+  ['recording original TS', ListRecordingsResponseItem, recordingTs],
   ['chapter review', GetRecordingChapterReviewResponse, CHAPTER_REVIEW],
   ['chapter review without materials', GetRecordingChapterReviewResponse, CHAPTER_REVIEW_WITHOUT_MATERIALS],
 ], ng)
@@ -339,15 +279,12 @@ if (tilesPath === undefined) {
   await finish(ng)
 }
 tileBytes = readFileSync(tilesPath)
-hlsMasterPath = ensureHlsFixture(videoPath)
-if (hlsMasterPath === undefined) {
-  ng.push('LivePlayer の録画 HLS 判定に使うフィクスチャを生成できない')
-  await finish(ng)
-}
+tsBytes = readFileSync(ensureBroadcastTs(path.join(path.dirname(videoPath), 'clip.ts'), 120))
 
 // 音声トラックの無いフィクスチャでも Chromium の自動再生ポリシーは掛かる。判定は
 // 「実際に再生が進むこと」に依存するので、ジェスチャ無しの再生を許す。
 const browser = await launchBrowser('chromium', {
+  channel: 'chrome',
   args: ['--autoplay-policy=no-user-gesture-required'],
 })
 const context = await browser.newContext({
@@ -2719,7 +2656,7 @@ if (await page.getByRole('button', { name: '自動に戻す', exact: true }).isV
   ng.push('#1019: 確認済み状態のヘッダーに自動に戻すがない')
 }
 log('\n=== ⑩ 停止位置まで進まないときは実時間タイマーが録画ファイルを止め、編集中の再生は 33 秒を越える ===')
-// 時計は BrowserContext 全体に掛かる。⑤ などの速度比は実時計で測るので、時計を入れた Context は ⑩⑫⑬ だけに使う。
+// 時計は BrowserContext 全体に掛かる。⑤ などの速度比は実時計で測るので、時計を入れた Context は ⑩⑫ だけに使う（⑬ は欠番）。
 const clockContext = await browser.newContext({
   viewport: { width: 1280, height: 900 },
   locale: 'ja-JP',
@@ -2771,76 +2708,76 @@ if ((await stalledFileBoundary.count()) !== 1) {
 }
 await clockFilePage.close()
 
-log('\n=== ⑪ LivePlayer の録画 HLS は境界の 3 秒後（33 秒付近）で再生位置により止まる ===')
-activeRecording = recordingHls
+log('\n=== ⑪ 原本 TS の再生は境界の 3 秒後（33 秒付近）で再生位置により止まる ===')
+activeRecording = recordingTs
 currentChapters = CHAPTERS
-const hlsPage = await context.newPage()
-await installApiStubs(hlsPage, apiHandler)
-await hlsPage.goto(URL_BASE + '/recordings/1', { waitUntil: 'domcontentloaded' })
-await hlsPage.getByTestId('recording-playback-start').click()
-const hlsVideo = hlsPage.locator('video')
-await hlsVideo.waitFor({ timeout: 15000 })
-await hlsVideo.evaluate((v) => {
+const tsPage = await context.newPage()
+await installApiStubs(tsPage, apiHandler)
+await tsPage.goto(URL_BASE + '/recordings/1', { waitUntil: 'domcontentloaded' })
+await tsPage.getByTestId('recording-playback-start').click()
+const tsVideo = tsPage.locator('video')
+await tsVideo.waitFor({ timeout: 15000 })
+await tsVideo.evaluate((v) => {
   v.muted = true
   v.playbackRate = 1
   v.defaultPlaybackRate = 1
 })
-const hlsReady = await hlsPage.waitForFunction(() => {
+const tsReady = await tsPage.waitForFunction(() => {
   const video = document.querySelector('video')
   return video && Number.isFinite(video.duration) && video.duration > 0 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
 }, undefined, { timeout: 20000 }).then(() => true).catch(() => false)
-if (!hlsReady) {
-  const state = await hlsVideo.evaluate((v) => ({ duration: v.duration, currentTime: v.currentTime, paused: v.paused, readyState: v.readyState }))
-  ng.push(`⑪ LivePlayer の録画 HLS fixture が再生できない (${JSON.stringify(state)})`)
+if (!tsReady) {
+  const state = await tsVideo.evaluate((v) => ({ duration: v.duration, currentTime: v.currentTime, paused: v.paused, readyState: v.readyState }))
+  ng.push(`⑪ 原本 TS の fixture が再生できない (${JSON.stringify(state)})`)
 } else {
-  await hlsVideo.evaluate((v) => v.pause())
-  await hlsPage.getByRole('button', { name: '再生設定' }).click()
-  await hlsPage.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click()
-  await hlsPage.waitForSelector('[data-testid="chapter-edit-layout"]', { timeout: 5000 })
-  await waitForChapterEditorContent(hlsPage)
-  const hlsBoundary = hlsPage.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="30000"]')
-  if ((await hlsBoundary.count()) !== 1) {
-    ng.push('⑪ LivePlayer の録画 HLS に 30 秒境界が無い --- 判定の前提が崩れている')
+  await tsVideo.evaluate((v) => v.pause())
+  await tsPage.getByRole('button', { name: '再生設定' }).click()
+  await tsPage.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click()
+  await tsPage.waitForSelector('[data-testid="chapter-edit-layout"]', { timeout: 5000 })
+  await waitForChapterEditorContent(tsPage)
+  const tsBoundary = tsPage.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="30000"]')
+  if ((await tsBoundary.count()) !== 1) {
+    ng.push('⑪ 原本 TS の再生に 30 秒境界が無い --- 判定の前提が崩れている')
   } else {
     // 手で止めない。停止位置（33 秒付近）に届いて paused になるのを待つ。
     // 止める処理が無いと 35 秒付近（実時間タイマーの発火）まで進むので、範囲の外で落ちる。
-    await hlsBoundary.click()
-    await hlsPage.getByRole('button', { name: '選択中の境界の前後3秒を再生' }).click()
-    const stoppedByPosition = await hlsPage.waitForFunction(() => {
+    await tsBoundary.click()
+    await tsPage.getByRole('button', { name: '選択中の境界の前後3秒を再生' }).click()
+    const stoppedByPosition = await tsPage.waitForFunction(() => {
       const video = document.querySelector('video')
       return video && video.paused && video.currentTime >= 32
     }, undefined, { timeout: 15000 }).then(() => true).catch(() => false)
-    const atStop = await hlsVideo.evaluate((v) => ({ seconds: v.currentTime, paused: v.paused }))
+    const atStop = await tsVideo.evaluate((v) => ({ seconds: v.currentTime, paused: v.paused }))
     log(`  ⑪ 停止位置 ${atStop.seconds.toFixed(2)} 秒 paused=${atStop.paused}`)
     if (!stoppedByPosition || atStop.seconds < 32 || atStop.seconds > 34.5) {
-      ng.push(`⑪ LivePlayer の録画 HLS が境界の 3 秒後（33 秒付近）で再生位置により止まらない（${JSON.stringify(atStop)}）`)
+      ng.push(`⑪ 原本 TS の再生が境界の 3 秒後（33 秒付近）で再生位置により止まらない（${JSON.stringify(atStop)}）`)
     }
   }
 }
 
-log('\n=== ⑲ LivePlayer の録画 HLS で → と次の境界ボタンが次の境界を選ぶ ===')
+log('\n=== ⑲ 原本 TS の再生で → と次の境界ボタンが次の境界を選ぶ ===')
 {
-  const hlsBoundary = hlsPage.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="30000"]')
-  const readSelectedBoundary = () => hlsPage.evaluate(() =>
+  const tsBoundary = tsPage.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="30000"]')
+  const readSelectedBoundary = () => tsPage.evaluate(() =>
     document.querySelector('[data-testid="chapter-selected-boundary"]')?.textContent.trim())
-  await safeClick(hlsBoundary, '→ の移動元', '⑲ 録画 HLS の 30 秒境界を選べない')
+  await safeClick(tsBoundary, '→ の移動元', '⑲ 原本 TS の 30 秒境界を選べない')
   if (await readSelectedBoundary() !== '0:30.000') ng.push('⑲ → の前に 30 秒境界が選ばれていない')
-  await hlsVideo.evaluate((v) => {
+  await tsVideo.evaluate((v) => {
     v.pause()
     v.currentTime = 33
   })
-  const startSettled = await hlsPage.waitForFunction(() => {
+  const startSettled = await tsPage.waitForFunction(() => {
     const v = document.querySelector('video')
     return v.paused && !v.seeking && Math.abs(v.currentTime - 33) < 0.5
   }, undefined, { timeout: 5000 }).then(() => true, () => false)
-  if (!startSettled) ng.push('⑲ → の前に録画 HLS の映像を 33 秒付近で停止できない')
-  await hlsPage.evaluate(() => document.activeElement?.blur())
-  if (!(await hlsPage.evaluate(() => document.activeElement === document.body))) {
+  if (!startSettled) ng.push('⑲ → の前に原本 TS の映像を 33 秒付近で停止できない')
+  await tsPage.evaluate(() => document.activeElement?.blur())
+  if (!(await tsPage.evaluate(() => document.activeElement === document.body))) {
     ng.push('⑲ → の前にフォーカスを body に戻せない')
   }
 
   // ⑱ と同様に setter を記録し、seek イベントだけでは見逃す連続した書き込みを数える。
-  await hlsVideo.evaluate((v) => {
+  await tsVideo.evaluate((v) => {
     const currentTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')
     const seeks = []
     v.boundaryNavigationSeeks = seeks
@@ -2854,185 +2791,94 @@ log('\n=== ⑲ LivePlayer の録画 HLS で → と次の境界ボタンが次�
     })
   })
   try {
-    await hlsPage.keyboard.press('ArrowRight')
-    // ⑪ と同様に HLS の位置は範囲で判定する。40 秒のフレーム中央付近に前後 0.5 秒を許し、
+    await tsPage.keyboard.press('ArrowRight')
+    // ⑪ と同様に原本 TS の位置は範囲で判定する。40 秒のフレーム中央付近に前後 0.5 秒を許し、
     // 33 秒のままの場合とページ側の 10 秒シークで 43 秒に移る場合を範囲から外す。
-    const reached = await hlsPage.waitForFunction(() => {
+    const reached = await tsPage.waitForFunction(() => {
       const v = document.querySelector('video')
       return v.paused && !v.seeking && Math.abs(v.currentTime - 40) < 0.5
     }, undefined, { timeout: 5000 }).then(() => true, () => false)
-    const state = await hlsVideo.evaluate((v) => ({ seconds: v.currentTime, seeks: v.boundaryNavigationSeeks }))
+    const state = await tsVideo.evaluate((v) => ({ seconds: v.currentTime, seeks: v.boundaryNavigationSeeks }))
     const selected = await readSelectedBoundary()
     if (!reached || selected !== '0:40.000' || state.seeks.length !== 1 || Math.abs(state.seeks[0] - 40) >= 0.5) {
-      ng.push(`⑲ 録画 HLS の → で 40 秒境界へ 1 回だけシークしない（選択=${selected} ${JSON.stringify(state)}）`)
+      ng.push(`⑲ 原本 TS の → で 40 秒境界へ 1 回だけシークしない（選択=${selected} ${JSON.stringify(state)}）`)
     }
   } finally {
-    await hlsVideo.evaluate((v) => {
+    await tsVideo.evaluate((v) => {
       delete v.currentTime
       delete v.boundaryNavigationSeeks
     })
   }
 
-  await safeClick(hlsBoundary, 'ボタンの移動元', '⑲ 録画 HLS の 30 秒境界を選び直せない')
+  await safeClick(tsBoundary, 'ボタンの移動元', '⑲ 原本 TS の 30 秒境界を選び直せない')
   if (await readSelectedBoundary() !== '0:30.000') ng.push('⑲ ボタンを押す前に 30 秒境界が選ばれていない')
-  const nextBoundaryButton = hlsPage.getByTestId('chapter-edit-playback-controls')
+  const nextBoundaryButton = tsPage.getByTestId('chapter-edit-playback-controls')
     .getByRole('button', { name: '次の境界', exact: true })
-  await safeClick(nextBoundaryButton, '次の境界', '⑲ 録画 HLS の編集バーで次の境界ボタンを押せない')
+  await safeClick(nextBoundaryButton, '次の境界', '⑲ 原本 TS の編集バーで次の境界ボタンを押せない')
   const selected = await readSelectedBoundary()
   if (selected !== '0:40.000') {
-    ng.push(`⑲ 録画 HLS の次の境界ボタンで 40 秒境界が選ばれない（選択=${selected}）`)
+    ng.push(`⑲ 原本 TS の次の境界ボタンで 40 秒境界が選ばれない（選択=${selected}）`)
   }
 }
 
-await hlsPage.close()
+await tsPage.close()
 
-log('\n=== ⑫ 停止位置まで進まないときは実時間タイマーが LivePlayer の録画 HLS を止め、編集中の再生は 33 秒を越える ===')
-const clockHlsPage = await clockContext.newPage()
-await installApiStubs(clockHlsPage, apiHandler)
-await clockHlsPage.goto(URL_BASE + '/recordings/1', { waitUntil: 'domcontentloaded' })
-await clockHlsPage.getByTestId('recording-playback-start').click()
-const clockHlsVideo = clockHlsPage.locator('video')
-await clockHlsVideo.waitFor({ timeout: 15000 })
-await clockHlsVideo.evaluate((v) => {
+log('\n=== ⑫ 停止位置まで進まないときは保険タイマーが原本 TS の再生を止め、編集中の再生は 33 秒を越える ===')
+const clockTsPage = await clockContext.newPage()
+await installApiStubs(clockTsPage, apiHandler)
+await clockTsPage.goto(URL_BASE + '/recordings/1', { waitUntil: 'domcontentloaded' })
+await clockTsPage.getByTestId('recording-playback-start').click()
+const clockTsVideo = clockTsPage.locator('video')
+await clockTsVideo.waitFor({ timeout: 15000 })
+await clockTsVideo.evaluate((v) => {
   v.muted = true
   v.playbackRate = 1
   v.defaultPlaybackRate = 1
 })
-const clockHlsReady = await clockHlsPage.waitForFunction(() => {
+const clockTsReady = await clockTsPage.waitForFunction(() => {
   const video = document.querySelector('video')
   return video && Number.isFinite(video.duration) && video.duration > 0 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
 }, undefined, { timeout: 20000 }).then(() => true).catch(() => false)
-if (!clockHlsReady) {
-  const state = await clockHlsVideo.evaluate((v) => ({ duration: v.duration, currentTime: v.currentTime, paused: v.paused, readyState: v.readyState }))
-  ng.push(`⑫ LivePlayer の録画 HLS fixture が再生できない (${JSON.stringify(state)})`)
+if (!clockTsReady) {
+  const state = await clockTsVideo.evaluate((v) => ({ duration: v.duration, currentTime: v.currentTime, paused: v.paused, readyState: v.readyState }))
+  ng.push(`⑫ 原本 TS の fixture が再生できない (${JSON.stringify(state)})`)
 } else {
-  await clockHlsVideo.evaluate((v) => v.pause())
-  await clockHlsPage.getByRole('button', { name: '再生設定' }).click()
-  await clockHlsPage.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click()
-  await clockHlsPage.waitForSelector('[data-testid="chapter-edit-layout"]', { timeout: 5000 })
-  await waitForChapterEditorContent(clockHlsPage)
-  const hlsBoundary = clockHlsPage.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="30000"]')
-  if ((await hlsBoundary.count()) !== 1) {
-    ng.push('⑫ LivePlayer の録画 HLS に 30 秒境界が無い --- 判定の前提が崩れている')
+  await clockTsVideo.evaluate((v) => v.pause())
+  await clockTsPage.getByRole('button', { name: '再生設定' }).click()
+  await clockTsPage.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click()
+  await clockTsPage.waitForSelector('[data-testid="chapter-edit-layout"]', { timeout: 5000 })
+  await waitForChapterEditorContent(clockTsPage)
+  const tsBoundary = clockTsPage.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="30000"]')
+  if ((await tsBoundary.count()) !== 1) {
+    ng.push('⑫ 原本 TS の再生に 30 秒境界が無い --- 判定の前提が崩れている')
   } else {
-    await hlsBoundary.click()
-    await clockHlsPage.getByRole('button', { name: '選択中の境界の前後3秒を再生' }).click()
-    const hlsPlaybackStarted = await clockHlsPage.waitForFunction(() => {
+    await tsBoundary.click()
+    await clockTsPage.getByRole('button', { name: '選択中の境界の前後3秒を再生' }).click()
+    const tsPlaybackStarted = await clockTsPage.waitForFunction(() => {
       const video = document.querySelector('video')
       return video && !video.paused && video.currentTime >= 27 && video.currentTime < 30
     }, undefined, { timeout: 10000 }).then(() => true).catch(() => false)
-    if (!hlsPlaybackStarted) {
-      const state = await clockHlsVideo.evaluate((v) => ({ currentTime: v.currentTime, paused: v.paused, readyState: v.readyState }))
-      ng.push(`⑫ LivePlayer の録画 HLS が 27 秒台から再生を始めない (${JSON.stringify(state)})`)
+    if (!tsPlaybackStarted) {
+      const state = await clockTsVideo.evaluate((v) => ({ currentTime: v.currentTime, paused: v.paused, readyState: v.readyState }))
+      ng.push(`⑫ 原本 TS の再生が 27 秒台から再生を始めない (${JSON.stringify(state)})`)
     } else {
-      await clockHlsVideo.evaluate((v) => v.pause())
-      const pausedAt = await clockHlsVideo.evaluate((v) => v.currentTime)
-      await clockRunFor(clockHlsPage, 9000, '⑫')
-      const state = await clockHlsVideo.evaluate((v) => ({ seconds: v.currentTime, paused: v.paused }))
+      await clockTsVideo.evaluate((v) => v.pause())
+      const pausedAt = await clockTsVideo.evaluate((v) => v.currentTime)
+      await clockRunFor(clockTsPage, 9000, '⑫')
+      const state = await clockTsVideo.evaluate((v) => ({ seconds: v.currentTime, paused: v.paused }))
       if (!state.paused || Math.abs(state.seconds - pausedAt) > 0.2) {
-        ng.push(`⑫ LivePlayer の録画 HLS 一時停止中に再生位置が動いた（${pausedAt.toFixed(2)} 秒 → ${state.seconds.toFixed(2)} 秒）`)
+        ng.push(`⑫ 原本 TS の再生を一時停止中に再生位置が動いた（${pausedAt.toFixed(2)} 秒 → ${state.seconds.toFixed(2)} 秒）`)
       }
-      const resumedInEdit = await resumeAndRead(clockHlsVideo, '⑫ 再開')
+      const resumedInEdit = await resumeAndRead(clockTsVideo, '⑫ 再開')
       log(`  ⑫ 一時停止 ${pausedAt.toFixed(2)} 秒 → 編集中の再生 ${resumedInEdit.seconds.toFixed(2)} 秒 paused=${resumedInEdit.paused}`)
       if (!resumedInEdit.timedOut && resumedInEdit.paused) {
-        ng.push(`⑫ 停止保険の後、編集中の LivePlayer の録画 HLS が 33 秒を越えて再生を続けない（${JSON.stringify(resumedInEdit)}）`)
-      }
-    }
-    // 再生開始の成否にかかわらず、編集モードが開いていれば閉じる（次の ⑬ は通常表示から入り直す）。
-    if (await clockHlsPage.locator('[data-testid="chapter-edit-layout"]').isVisible()) {
-      // 編集モードには設定歯車が無い。やめるは同じ video の再生・境界タイマーを保つ。
-      await clockHlsPage.getByRole('button', { name: 'やめる', exact: true }).click()
-      await clockHlsPage.waitForSelector('[data-testid="chapter-edit-layout"]', { state: 'detached' })
-    }
-  }
-}
-
-if (!clockHlsReady) {
-  log('\n=== ⑬ skip: 録画 HLS fixture が再生できないため（⑫ で報告済み） ===')
-} else {
-log('\n=== ⑬ タイムアウト後の録画 HLS ソース再読込で canplay が再生を復活させない ===')
-await clockHlsPage.getByRole('button', { name: '再生設定' }).click()
-await clockHlsPage.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click()
-await clockHlsPage.waitForSelector('[data-testid="chapter-edit-layout"]', { timeout: 5000 })
-const recoveryBoundary = clockHlsPage.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="70000"]')
-if ((await recoveryBoundary.count()) !== 1) {
-  ng.push('⑬ 遅延再読込判定に使う 70 秒境界が無い --- 判定の前提が崩れている')
-} else {
-  await recoveryBoundary.click()
-  await clockHlsPage.getByRole('button', { name: '選択中の境界の前後3秒を再生' }).click()
-  const recoveryPlaybackStarted = await clockHlsPage.waitForFunction(() => {
-    const video = document.querySelector('video')
-    return video && !video.paused && video.currentTime >= 67 && video.currentTime < 70
-  }, undefined, { timeout: 10000 }).then(() => true).catch(() => false)
-  if (!recoveryPlaybackStarted) {
-    const state = await clockHlsVideo.evaluate((v) => ({ currentTime: v.currentTime, paused: v.paused, readyState: v.readyState }))
-    ng.push(`⑬ 録画 HLS の境界再生が再読込前に始まらない (${JSON.stringify(state)})`)
-  } else {
-    // 編集モードには設定歯車が無い。やめるは同じ video の再生・境界タイマーを保つ。
-    await clockHlsPage.getByRole('button', { name: 'やめる', exact: true }).click()
-    await clockHlsPage.waitForSelector('[data-testid="chapter-edit-layout"]', { state: 'detached' })
-    delayRecordingHlsSdMaster = true
-    const sdMasterRequest = clockHlsPage.waitForRequest(
-      (request) => new URL(request.url()).pathname === RECORDING_HLS_SD_MASTER_URL,
-      { timeout: 10000 },
-    ).then(() => true).catch(() => false)
-    await clockHlsPage.mouse.move(640, 300)
-    await clockHlsPage.getByRole('button', { name: '再生設定' }).click()
-    await clockHlsPage.getByRole('menuitem', { name: '画質' }).click()
-    await clockHlsPage.getByRole('menuitemradio', { name: 'sd', exact: true }).click()
-    if (!(await sdMasterRequest)) {
-      delayRecordingHlsSdMaster = false
-      log(`⑬ profile 変更後の URL=${clockHlsPage.url()} / HLS requests=${JSON.stringify(recordingHlsRequests)}`)
-      ng.push('⑬ sd master のリクエストが発生しない --- 判定の前提が崩れている')
-    } else {
-      const sourcePaused = await clockHlsPage.waitForFunction(() => {
-        const video = document.querySelector('video')
-        return video && video.paused && video.readyState === HTMLMediaElement.HAVE_NOTHING
-      }, undefined, { timeout: 5000 }).then(() => true).catch(() => false)
-      if (!sourcePaused) ng.push('⑬ 画質変更後の録画 HLS が新しい source の待機状態にならない')
-
-      // 遅延させた master の応答より先に、OP 境界での停止タイマー（残り 6 秒 + 2 秒）が仮想時間で発火する。
-      await clockRunFor(clockHlsPage, 9500, '⑬')
-      const afterTimeout = await clockHlsVideo.evaluate((v) => ({ seconds: v.currentTime, paused: v.paused }))
-      if (!afterTimeout.paused) ng.push(`⑬ 遅延 source の待機中に境界再生のタイマーが止めない (${JSON.stringify(afterTimeout)})`)
-
-      // 解放の前から video の play の呼び出しを数え、canplay が届いたら印を立てる。
-      // 印が見えた後に仮想時間を 1 秒進め、その間の再開も数える。
-      await clockHlsVideo.evaluate((v) => {
-        window.__rkPlayCalls = 0
-        window.__rkCanPlay = false
-        v.addEventListener('canplay', () => { window.__rkCanPlay = true })
-        Object.defineProperty(v, 'play', {
-          configurable: true,
-          value: function play(...args) {
-            window.__rkPlayCalls += 1
-            return HTMLMediaElement.prototype.play.apply(this, args)
-          },
-        })
-      })
-      releaseRecordingHlsSdMaster?.()
-      releaseRecordingHlsSdMaster = undefined
-      const canPlayAfterReload = await clockHlsPage.waitForFunction(
-        () => window.__rkCanPlay === true,
-        undefined,
-        { timeout: 20000 },
-      ).then(() => true).catch(() => false)
-      if (canPlayAfterReload) await clockRunFor(clockHlsPage, 1000, '⑬')
-      const afterCanPlay = await clockHlsVideo.evaluate((v) => {
-        const state = { seconds: v.currentTime, paused: v.paused, playCalls: window.__rkPlayCalls }
-        delete v.play
-        return state
-      })
-      if (!canPlayAfterReload) {
-        ng.push('⑬ 遅延 source の解放後に録画 HLS が canplay まで復旧しない')
-      } else if (afterCanPlay.playCalls !== 0 || !afterCanPlay.paused) {
-        ng.push(`⑬ 停止タイマー後の canplay が録画 HLS の再生を復活させた (${JSON.stringify(afterCanPlay)})`)
+        ng.push(`⑫ 停止保険の後、編集中の原本 TS の再生が 33 秒を越えて再生を続けない（${JSON.stringify(resumedInEdit)}）`)
       }
     }
   }
 }
-}
-await clockHlsPage.close()
+
+await clockTsPage.close()
 await clockContext.close()
 activeRecording = recording
 
