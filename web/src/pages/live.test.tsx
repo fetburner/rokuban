@@ -961,7 +961,7 @@ describe('LivePage', () => {
 })
 
 describe('LivePage / 録画時間軸', () => {
-  it('番組軸の位置を録画 HLS の開始位置に変換する', async () => {
+  it('番組軸の位置を録画の開始位置に変換する', async () => {
     const user = userEvent.setup()
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()

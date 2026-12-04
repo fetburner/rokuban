@@ -30,7 +30,7 @@ describe('playbackStrategy', () => {
     expect(strategy.errorMessages.capacity.title).toContain('チューナー不足')
   })
 
-  it('recording HLS uses recording time and clamps seeks to both duration and playlist end', () => {
+  it('recording TS uses recording time and clamps seeks to both duration and seekable end', () => {
     const strategy = playbackStrategy({ mode: 'recording-ts', recordingDurationMs: 45_000 })
 
     expect(strategy.axis(null)).toEqual({

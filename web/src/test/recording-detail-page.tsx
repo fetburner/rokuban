@@ -1,4 +1,4 @@
-// 詳細ページの責務別テストは、この共有 API/React fixture と HLS mock を使う。
+// 詳細ページの責務別テストは、この共有 API/React fixture と録画 TS の偽 player を使う。
 // cleanup と mock の復元もここで登録し、各テストファイルが同じ境界を保つ。
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'

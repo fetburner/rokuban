@@ -36,7 +36,7 @@ type CarryoverPosition = {
   seconds: number | null
 }
 
-/** usePlaybackPosition は録画 HLS の位置、復元待ち、保存条件を所有する。 */
+/** usePlaybackPosition は録画の位置、復元待ち、保存条件を所有する。 */
 export function usePlaybackPosition(options: {
   onWatched?: () => void
 }) {

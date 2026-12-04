@@ -755,7 +755,7 @@ describe('RecordingPlayer の終端カードの自動遷移', () => {
 })
 
 describe('RecordingPlayer の selectedProfile 導出', () => {
-  it('preferredProfile が資産にあれば録画 HLS と同じ既定値を選ぶ', () => {
+  it('preferredProfile が資産にあれば、それを既定値に選ぶ', () => {
     const { container } = render(
       <RecordingPlayer
         recordingId={39}

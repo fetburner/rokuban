@@ -125,18 +125,14 @@ type LivePlayerCommonProps = {
    * live playlist の画質（`live.profiles` の名前）。省略時は
    * streamer の先頭プロファイル（既定）。
    *
-   * 再開位置とは独立している。画質切替でも同じ再生位置を引き継ぐ。
-   *
-   * ライブの切替はセッションを共有したまま playlist URL だけを替える。録画 HLS は
-   * 選んだ generation の profile URL を読み直し、現在位置を持ち越す。
+   * ライブの切替はセッションを共有したまま playlist URL だけを替える。
    */
   profile?: string
   /**
    * 音声（二重音声の主 / 副）。省略時は標準トラック。
    *
-   * **`profile` と違って HLS playlist の URL を変えない。** streamer が live と
-   * recording HLS に 3 本の音声レンディションを出すので、切替はプレイヤーが取る
-   * トラックを替えるだけで、playlist の取り直しもセッションの作り直しも起きない。
+   * **`profile` と違って再生の URL を変えない。** ライブは HLS の音声レンディションを、
+   * 録画の TS は player の音声選択を替えるだけで、セッションの作り直しも起きない。
    */
   audio?: LiveAudioChoice
   /** 各モードの画質メニュー。1 件以下ならセレクタを隠す。 */
@@ -146,7 +142,7 @@ type LivePlayerCommonProps = {
   /**
    * 最初の読み込みが終わったら再生を始める（ポスターの ▶ や再生元を替えて続きを
    * 見る、など利用者が再生を求めた後に作られるプレイヤー用）。最初のセッションにだけ効き、
-   * その後の画質切替では利用者が止めた状態を保つ。
+   * その後の URL の切替では利用者が止めた状態を保つ。
    */
   autoPlay?: boolean
   /** 詳細ページで再生元の種類が変わっても残る、共有の全画面コンテナ。 */
@@ -185,7 +181,7 @@ type LivePlayerCommonProps = {
 }
 
 type RecordingPlaybackProps = {
-  /** recordings.id。録画 HLS の録画。 */
+  /** recordings.id。 */
   recordingId: number
   /** true のあいだ、チャプター編集用の再生速度で再生する。 */
   chapterEditing?: boolean
@@ -204,7 +200,7 @@ type RecordingPlaybackProps = {
   ) => boolean | Promise<boolean>
   recordingDurationMs: number
   chapters?: ChapterSpan[]
-  /** 録画 HLS のチャプター状態と編集操作。 */
+  /** 録画のチャプター状態と編集操作。 */
   chapterSource?: RecordingChaptersSource
   chapterVersion?: string
   chapterReview?: RecordingChapterReview | 'error'
@@ -228,19 +224,19 @@ type RecordingTSProps = {
   recordingTsUrl: string
   /** 録画中、または取り込みの pending / transferring の間 true。player の follow に写す。 */
   recordingInputGrowing: boolean
-  /** 初回再生位置。profile 切替後は現在の currentTime を優先する。 */
+  /** 初回の再生位置。 */
   recordingStartPositionSeconds: number
   /** `Recording.media.seekTilesUrl`。シークタイルの URL をここから組み立てない。 */
   recordingSeekTilesUrl: string
   /** 録画中は視聴済み操作を出さない。 */
   showWatched?: boolean
   /**
-   * ライブ画面が録画 HLS を再生しているときだけ渡す。軸が番組基準（左端が番組開始）になり、
+   * ライブ画面が録画を再生しているときだけ渡す。軸が番組基準（左端が番組開始）になり、
    * 軸上の位置は録画ファイル先頭の位置（headSeconds）に media の秒を足したものになる。
    */
   liveRecording?: LiveRecordingSource
   /**
-   * ライブ画面から録画 HLS へ切り替えているときに、ライブへ戻る操作を出す。渡すと軸の
+   * ライブ画面から録画へ切り替えているときに、ライブへ戻る操作を出す。渡すと軸の
    * ライブ位置の印が「ライブへ戻る」になり、操作バーに「● 録画から再生中」を出す。
    * 録画詳細は渡さないので、どちらも出ない。
    */
@@ -399,10 +395,9 @@ export function LivePlayer(props: LivePlayerProps) {
     set: boolean
     value: LiveAudioChoice | undefined
   }>({ set: false, value: undefined })
-  const playbackProfile = profile
   const sessionUrl = mode === 'recording-ts'
     ? recordingTsUrl ?? ''
-    : livePlaylistURL(site, props.networkId, props.serviceId, playbackProfile)
+    : livePlaylistURL(site, props.networkId, props.serviceId, profile)
   const sessionKey = createPlaybackSessionKey({
     mode,
     site,
@@ -415,7 +410,7 @@ export function LivePlayer(props: LivePlayerProps) {
   })
   const position = usePlaybackPosition({ onWatched })
   const recovery = usePlaybackRecovery({ autoPlay, onStalled, onRecordingPlaybackError })
-  const displayedFrameVideoKey = `${recordingId}:${playbackProfile ?? ''}`
+  const displayedFrameVideoKey = `${recordingId}:${profile ?? ''}`
   const getDisplayedFrameSeconds = useDisplayedFrameSeconds(
     videoRef,
     chapterEditing && isRecordingTS,
@@ -494,8 +489,7 @@ export function LivePlayer(props: LivePlayerProps) {
     isRecordingTS && chapterEditing && chapterVersion !== undefined &&
     onSaveChapters !== undefined && onResetChapters !== undefined
 
-  // Shared frame behavior lives here. The playback source supplies its own seek semantics and
-  // HLS subtitle-track classification; live has no recording seek callbacks.
+  // 共通の frame 操作はここにある。録画だけが、シークの意味（onSeekBy / onSeekToFraction）を渡す。
   const frame = usePlayerFrame(videoRef, frameRef, undefined, {
     fullscreenContainerRef,
     suppressArrowSeek: editorOpen,
@@ -526,7 +520,7 @@ export function LivePlayer(props: LivePlayerProps) {
   }, [
     mode,
     recordingId,
-    // `profile` は依存に含めない。画質切替で復元をやり直すと保存位置まで巻き戻る。
+    // URL は依存に含めない。世代が替わっても同じ録画の章の再生状態を続ける。
     // セッション間の位置は `usePlaybackPosition` が録画 ID ごとに持ち越す。
     site,
     networkId,
@@ -638,7 +632,7 @@ export function LivePlayer(props: LivePlayerProps) {
     updatePlaybackAxisState({ hoverSeconds: null })
     onLiveProgramSeek?.(seconds)
   }
-  /** seekRecording は軸上の秒を録画先頭からの秒へ直し、HLS の seekable 範囲へ丸めて移る。 */
+  /** seekRecording は軸上の秒を録画先頭からの秒へ直し、seekable 範囲へ丸めて移る。 */
   const seekRecording = (seconds: number) => {
     const video = videoRef.current
     const playlistEndSeconds = video ? mediaSeekableEndSeconds(video) : undefined
@@ -671,7 +665,7 @@ export function LivePlayer(props: LivePlayerProps) {
     const target = chapterJumpTarget(chapters ?? [], playbackAxisForRender.positionSeconds, direction)
     if (target !== undefined) seekRecording(chapterBoundaryMsToSeekSeconds(Math.round(target * 1000)))
   }
-  // 再開位置は録画時間軸で API に保存する。`profile` は映像品質の選択だけに使う。
+  // 再開位置は録画時間軸で API に保存する。
   const video = (
     <video
       ref={videoRef}
@@ -685,7 +679,7 @@ export function LivePlayer(props: LivePlayerProps) {
       )}
       onLoadedMetadata={(event) => {
         frame.onVolumeChange(event.currentTarget)
-        // 録画 HLS は保存位置へ戻す前の位置を報告しない（再試行の上限が効かなくなる）。
+        // 録画は保存位置へ戻す前の位置を報告しない（再試行の上限が効かなくなる）。
         if (isRecordingTS) {
           updateRecordingPosition(event.currentTarget)
         }
@@ -722,8 +716,7 @@ export function LivePlayer(props: LivePlayerProps) {
             return
           }
         }
-        // EVENT duration is only the current conversion edge. Auto-watch is valid
-        // only after ENDLIST or `ended` finalizes the VOD.
+        // 追従中の duration は今の入力の長さにすぎない。視聴済みにしてよいのは確定（finalized）の後だけ。
         const finalLength = recordingDuration || media.duration
         if (
           position.isFinalized(sessionKey) &&
@@ -744,7 +737,7 @@ export function LivePlayer(props: LivePlayerProps) {
       onEnded={(event) => {
         if (!isRecordingTS || !recordingShowWatched) return
         chapterPlayback.finishIfActive(event.currentTarget)
-        // ended は ENDLIST 済みの終端でだけ発火する前提で位置を消す。
+        // ended は終端として確定させ、位置を消す。追従中の録画 TS で ended が届くかは未検証。
         position.markFinalized(sessionKey)
         saveCurrentPosition(event.currentTarget)
       }}
@@ -770,7 +763,7 @@ export function LivePlayer(props: LivePlayerProps) {
         </div>
       )}
       {error && (
-        // 録画 HLS では操作の幕（z-10）より上に出す。幕の下だと 400px で「再読み込み」を押せない。
+        // 録画では操作の幕（z-10）より上に出す。幕の下だと 400px で「再読み込み」を押せない。
         <div
           className={cn(
             'absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center',
@@ -785,7 +778,7 @@ export function LivePlayer(props: LivePlayerProps) {
             }}
             className={cn(
               'rounded-md border px-3 py-1.5 text-sm transition-colors',
-              // 録画 HLS は黒い枠の上に出すので、テーマに依らず映像の上の配色にする。
+              // 録画は黒い枠の上に出すので、テーマに依らず映像の上の配色にする。
               isRecordingTS
                 ? 'border-white/40 text-white hover:bg-white/15'
                 : 'border-border text-foreground hover:bg-muted',
@@ -798,7 +791,7 @@ export function LivePlayer(props: LivePlayerProps) {
     </>
   )
 
-  const menuProfile = playbackProfile ?? availableProfiles?.[0]?.name ?? ''
+  const menuProfile = profile ?? availableProfiles?.[0]?.name ?? ''
   const profileOptions = availableProfiles?.map(({ name, height, label }) => ({
     name,
     label: label ?? (height !== undefined && height > 0 ? `${name}（${height}p）` : name),
@@ -948,9 +941,9 @@ export function LivePlayer(props: LivePlayerProps) {
       }}
     />
   )
-  // 元 HLS の編集では保存時刻は録画先頭からの ms、編集画面の終端も recordingDurationMs
-  // に固定する。変換中に <video>.duration が伸びても、既存境界や編集可能範囲は動かない。
-  // controls と video は常に同じ木の位置に置き、編集開始で HLS セッションを張り直さない。
+  // 元の録画の編集では保存時刻は録画先頭からの ms、編集画面の終端も recordingDurationMs
+  // に固定する。追従中に <video>.duration が伸びても、既存境界や編集可能範囲は動かない。
+  // controls と video は常に同じ木の位置に置き、編集開始で TS セッションを張り直さない。
   return (
     <section
       className={editorOpen ? 'min-w-0' : 'contents'}

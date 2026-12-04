@@ -102,7 +102,7 @@ export function RecordingDetailPage() {
     if (navigationBlocker.status === 'blocked') navigationBlocker.proceed()
   }
 
-  // 録画 HLS の音声は `/live` と同じ `?audio=main|sub` に置き、標準は URL から省く。
+  // 録画の音声は `/live` と同じ `?audio=main|sub` に置き、標準は URL から省く。
   const selectAudio = (choice: LiveAudioChoice | undefined) => {
     void navigate({ search: { ...search, audio: choice }, replace: true })
   }

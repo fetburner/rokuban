@@ -146,7 +146,7 @@ export function RecordingDetail({
   onEnterChapterEditing?: () => void
   chapterEditorCommandsRef?: MutableRefObject<ChapterEditorCommands | null>
   onChapterEditorStatusChange?: (status: ChapterEditorStatus) => void
-  /** 録画 HLS の音声（`?audio=`。省略時は標準）。 */
+  /** 録画の音声（`?audio=`。省略時は標準）。 */
   audio?: LiveAudioChoice
   onSelectAudio?: (choice: LiveAudioChoice | undefined) => void
   onNavigateToRecording: (id: number) => void
@@ -215,7 +215,7 @@ export function RecordingDetail({
   } else {
     // 録画を切り替えたレンダーでは上の初期化が選び直すので、前の録画の state で上書きしない（else にする理由）。
     // プレイヤーを載せる前の選択は録画 API の更新に追従する。接続後は版削除と
-    // エラー回復だけが再生元を替える。HLS の一時 gap 中は最後の URL を別に保つ。
+    // エラー回復だけが再生元を替える。録画の世代を作り直す間（playbackUrl が省略される間）は最後の URL を別に保つ。
     const next = reconcilePlaybackState(playbackState, playbackSelection, {
       startAtBeginning,
       resumePositionMs: recording.resumePositionMs,
@@ -261,7 +261,7 @@ export function RecordingDetail({
       recording.resumePositionMs,
     ))
   }
-  // 録画中の HLS 時間軸を 1 秒ごとに進める。
+  // 録画中の時間軸を 1 秒ごとに進める。
   const now = useNow({ intervalMs: 1000, active: showRecordingTS && recording.status === 'recording' })
   const ingestNow = useNow({ intervalMs: 10_000, active: recording.ingest?.state === 'transferring' })
   const timeline = recordingTimeline(recording, recording.status === 'recording' ? { nowMs: now } : {})
@@ -342,12 +342,11 @@ export function RecordingDetail({
   // チャプター（CM とユーザー区間）。**ごみ箱では取らない** --- ごみ箱では
   // プレイヤーを出さず、配信経路も 404 になる（配信 3 クエリと同じ契約）。
   //
-  // 編集 UI は、cut でない encoded があるか録画 HLS を使える
-  // ときに出す。cut だけの encoded と原本の両方があるときは再生元選択で原本 HLS を
+  // 編集 UI は、cut でない encoded があるか原本を再生できる（playbackUrl がある）
+  // ときに出す。cut だけの encoded と原本の両方があるときは再生元選択で原本を
   // 優先する。cut でない encoded がある場合はこれまでどおり encoded を優先し、実際に
   // cut 版を選んだときはプレイヤーが `playingCut` で編集を止める。
-  // 録画 HLS は再生開始前に chapters を読んでも変換を要求しない。配信は再生
-  // ボタンを押してから始める。
+  // 録画の TS の配信は再生ボタンを押してから始める。chapters は再生開始前に読んでも配信を要求しない。
   const canEditChapters = !trash && (hasNonCutEncoded || (recording.media.playbackUrl !== undefined && hasOriginal))
   const chaptersQuery = useGetRecordingChapters(recording.id, {
     query: { enabled: canEditChapters || showRecordingTS },

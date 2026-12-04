@@ -45,7 +45,7 @@ describe('RecordingPlaybackPoster', () => {
     expect(container.querySelector('img')).toBeNull()
   })
 
-  it('原本 HLS のポスターは視聴済みの操作を枠の中に持つ', () => {
+  it('原本 TS のポスターは視聴済みの操作を枠の中に持つ', () => {
     const onToggle = vi.fn()
     render(
       <RecordingPlaybackPoster

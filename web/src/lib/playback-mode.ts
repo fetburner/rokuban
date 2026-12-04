@@ -28,7 +28,7 @@ export type PlaybackStrategyInput =
       mode: 'recording-ts'
       recordingDurationMs: number
       /**
-       * ライブ画面が録画 HLS を再生しているときだけ渡す。軸は番組基準（左端が番組開始）になり、
+       * ライブ画面が録画を再生しているときだけ渡す。軸は番組基準（左端が番組開始）になり、
        * 軸上の秒は録画ファイル先頭からの秒に headSeconds を足したものになる。
        * 渡さない録画詳細の軸は、録画ファイル先頭を 0 とする固定尺の軸である。
        */
@@ -45,7 +45,7 @@ export type PlaybackErrorMessages = {
   capacity: { title: string; guidance: string }
   otherTitle: string
   fatalTitle: string
-  /** HLS を再生できないブラウザ。 */
+  /** 再生の方式に対応していないブラウザ。 */
   unsupported: string
 }
 
@@ -55,7 +55,7 @@ export type PlaybackStrategy = {
   classifyLoadError: LiveLoadErrorClassifier
   errorMessages: PlaybackErrorMessages
   /**
-   * 録画 HLS の strategy だけが持つ。axisSeconds は軸上の秒で、返す値は media の秒（録画先頭からの秒）。
+   * 録画の strategy だけが持つ。axisSeconds は軸上の秒で、返す値は media の秒（録画先頭からの秒）。
    * シークできないとき undefined を返す。
    */
   recording?: {

@@ -23,7 +23,7 @@ type PlayerFrameOptions = {
 
 /**
  * usePlayerFrame は自前の操作バーを持つプレイヤー枠（`RecordingPlaybackControls`）の状態と
- * 共通操作をまとめる。encoded の `RecordingPlayer` と HLS の `LivePlayer` が同じ実装を使い、
+ * 共通操作をまとめる。encoded の `RecordingPlayer` と `LivePlayer` が同じ実装を使い、
  * バーの自動非表示・フォーカス・映像のタップ・キー・全画面・字幕 cue の位置・PiP・位置保存の
  * pagehide/定期処理を揃える。
  *

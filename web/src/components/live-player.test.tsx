@@ -240,12 +240,10 @@ describe('LivePlayer playback routes', () => {
     expect(mockHls.instances[0]?.destroy).toHaveBeenCalledOnce()
   })
 
-  it('録画エラーのコールバック更新ではプレイリストを再取得しない', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
+  it('録画エラーのコールバックが更新されても、player を作り直さない', async () => {
     const firstCallback = vi.fn(() => false)
     const latestCallback = vi.fn(() => false)
-    const url = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
+    const url = '/api/media/stores/media/recordings/42/ts/v1'
     const props = {
       mode: 'recording-ts' as const,
       site: 'default',
@@ -297,10 +295,8 @@ describe('LivePlayer playback routes', () => {
     expect(screen.getByTestId('live-source-label')).toHaveTextContent('ライブ')
   })
 
-  it('recording HLS uses the API master URL and the requested recording position', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
-    const url = '/api/media/stores/media/recordings/42/hls/v3/hd/master.m3u8'
+  it('録画は API の playbackUrl をそのまま player に読ませる', async () => {
+    const url = '/api/media/stores/media/recordings/42/ts/v3'
 
     render(
       <LivePlayer
@@ -317,13 +313,10 @@ describe('LivePlayer playback routes', () => {
 
     await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(url))
     // 録画詳細（onReturnLive なし）は再生元の表示を出さない。
-    expect(screen.queryByText('● 録画 HLS')).not.toBeInTheDocument()
     expect(screen.queryByText('● 録画から再生中')).not.toBeInTheDocument()
   })
 
-  it('profile URL changes reload the selected recording HLS generation URL', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
+  it('録画の URL が替わると、新しい世代の URL を読み直す', async () => {
     const common = {
       mode: 'recording-ts' as const,
       site: 'default',
@@ -333,8 +326,8 @@ describe('LivePlayer playback routes', () => {
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
     }
-    const first = '/api/media/stores/media/recordings/42/hls/v3/hd/master.m3u8'
-    const second = '/api/media/stores/media/recordings/42/hls/v3/sd/master.m3u8'
+    const first = '/api/media/stores/media/recordings/42/ts/v1'
+    const second = '/api/media/stores/media/recordings/42/ts/v2'
     const { rerender } = render(<LivePlayer {...common} recordingTsUrl={first} />)
     await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(first))
 
@@ -343,8 +336,7 @@ describe('LivePlayer playback routes', () => {
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
   })
 
-  it('profile 切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+  it('世代の切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す', async () => {
     const common = {
       mode: 'recording-ts' as const,
       site: 'default',
@@ -353,9 +345,9 @@ describe('LivePlayer playback routes', () => {
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
     }
-    const first = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
-    const second = '/api/media/stores/media/recordings/42/hls/v1/sd/master.m3u8'
-    const third = '/api/media/stores/media/recordings/42/hls/v2/hd/master.m3u8'
+    const first = '/api/media/stores/media/recordings/42/ts/v1'
+    const second = '/api/media/stores/media/recordings/42/ts/v2'
+    const third = '/api/media/stores/media/recordings/42/ts/v3'
     let currentTime = 0
     let paused = true
     const { rerender } = render(
@@ -392,7 +384,7 @@ describe('LivePlayer playback routes', () => {
 
     // A different recording must start from its own requested position even while the previous
     // recording still has an unpersisted in-memory carryover value.
-    const otherRecording = '/api/media/stores/media/recordings/43/hls/v1/hd/master.m3u8'
+    const otherRecording = '/api/media/stores/media/recordings/43/ts/v1'
     rerender(
       <LivePlayer
         {...common}
@@ -404,8 +396,7 @@ describe('LivePlayer playback routes', () => {
     await waitFor(() => expect(tsPlayerInstances()[3]?.load).toHaveBeenCalledWith(otherRecording))
   })
 
-  it('paused の録画 HLS を profile 切替しても canplay では再開しない', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+  it('停止中の録画は世代が替わっても、canplay では再開しない', async () => {
     const common = {
       mode: 'recording-ts' as const,
       site: 'default',
@@ -414,8 +405,8 @@ describe('LivePlayer playback routes', () => {
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
     }
-    const first = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
-    const second = '/api/media/stores/media/recordings/42/hls/v1/sd/master.m3u8'
+    const first = '/api/media/stores/media/recordings/42/ts/v1'
+    const second = '/api/media/stores/media/recordings/42/ts/v2'
     let currentTime = 0
     let paused = true
     const play = vi.fn(() => Promise.resolve())
@@ -450,11 +441,9 @@ describe('LivePlayer playback routes', () => {
     expect(screen.getByRole('button', { name: '再生' })).toBeInTheDocument()
   })
 
-  it('keeps the playing position and intent when a 410 handoff changes HLS generation', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
-    const first = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
-    const second = '/api/media/stores/media/recordings/42/hls/v2/hd/master.m3u8'
+  it('再生中の録画は、error の回復で世代が替わっても位置と再生の意図を保つ', async () => {
+    const first = '/api/media/stores/media/recordings/42/ts/v1'
+    const second = '/api/media/stores/media/recordings/42/ts/v2'
     let currentTime = 0
     let paused = true
     let recovery: { positionSeconds: number | undefined; wasPlaying: boolean } | null = null
@@ -515,8 +504,7 @@ describe('LivePlayer playback routes', () => {
   })
 
   it('error 後の再読み込みは、報告を止めた時点の録画位置から再開する', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
-    const url = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
+    const url = '/api/media/stores/media/recordings/42/ts/v1'
     let currentTime = 0
     render(
       <LivePlayer
@@ -537,19 +525,19 @@ describe('LivePlayer playback routes', () => {
       set: (value: number) => { currentTime = value },
     })
     await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(url))
-    const hls = tsPlayerInstances()[0]!
-    // 実 hls.js の destroy は media を detach して src を外すので、currentTime は 0 に戻る。
-    hls.destroy.mockImplementation(() => { currentTime = 0 })
+    const player = tsPlayerInstances()[0]!
+    // error の後に currentTime が 0 に戻る要素（Chrome の MEDIA_ERR_DECODE）を、destroy で 0 に戻して再現する。
+    player.destroy.mockImplementation(() => { currentTime = 0 })
 
     fireEvent(video, new Event('loadedmetadata'))
     fireEvent(video, new Event('canplay'))
     currentTime = 1200
     await act(async () => {
-      hls.emit('error', { error: new Error('recording playback failed') })
+      player.emit('error', { error: new Error('recording playback failed') })
       await Promise.resolve()
       await Promise.resolve()
     })
-    expect(hls.destroy).toHaveBeenCalledOnce()
+    expect(player.destroy).toHaveBeenCalledOnce()
     expect(currentTime).toBe(0)
 
     fireEvent.click(screen.getByRole('button', { name: '再読み込み' }))
@@ -562,11 +550,11 @@ describe('LivePlayer playback routes', () => {
       if (init?.method === 'PUT') {
         return new Promise<Response>((resolve) => { resolveWatched = resolve })
       }
-      return Promise.resolve(okPlaylist('#EXTM3U\n#EXT-X-ENDLIST\n'))
+      return Promise.resolve(new Response(null, { status: 204 }))
     })
     vi.stubGlobal('fetch', fetchMock)
     const onWatched = vi.fn()
-    const url = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
+    const url = '/api/media/stores/media/recordings/42/ts/v1'
     const { unmount } = render(
       <LivePlayer
         mode="recording-ts"
@@ -595,10 +583,8 @@ describe('LivePlayer playback routes', () => {
   })
 
   it('coalesces concurrent errors before the parent accepts a generation change', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
-    const first = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
-    const second = '/api/media/stores/media/recordings/42/hls/v2/hd/master.m3u8'
+    const first = '/api/media/stores/media/recordings/42/ts/v1'
+    const second = '/api/media/stores/media/recordings/42/ts/v2'
     let currentTime = 0
     let paused = true
     let resolveRecovery: ((handled: boolean) => void) | undefined
@@ -646,7 +632,7 @@ describe('LivePlayer playback routes', () => {
     expect(paused).toBe(false)
   })
 
-  it('does not destroy live playback for a non-fatal error that is not a recording HLS 410', async () => {
+  it('ライブの再生は、410 を伴う致命的でないエラーでは player を破棄しない', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
     const url = livePlaylistURL('default', 1, 2)
     render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
@@ -670,7 +656,7 @@ describe('LivePlayer playback routes', () => {
       site: 'default',
       recordingId: 42,
       recordingDurationMs: 60_000,
-      recordingTsUrl: '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8',
+      recordingTsUrl: '/api/media/stores/media/recordings/42/ts/v1',
       recordingStartPositionSeconds: 0,
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
@@ -708,7 +694,6 @@ describe('LivePlayer playback routes', () => {
   })
 
   it('old session の play() 拒否は新しい録画の再生状態を止めない', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
     const props = {
       mode: 'recording-ts' as const,
       site: 'default',
@@ -716,9 +701,9 @@ describe('LivePlayer playback routes', () => {
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
     }
-    const first = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
-    const second = '/api/media/stores/media/recordings/42/hls/v2/hd/master.m3u8'
-    const third = '/api/media/stores/media/recordings/43/hls/v1/hd/master.m3u8'
+    const first = '/api/media/stores/media/recordings/42/ts/v1'
+    const second = '/api/media/stores/media/recordings/42/ts/v2'
+    const third = '/api/media/stores/media/recordings/43/ts/v1'
     let currentTime = 0
     let paused = true
     let rejectOldResume: ((reason?: unknown) => void) | undefined
@@ -767,7 +752,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
   // 録画ファイルの先頭は番組開始の 20 分後（head 1200 秒）。録画済みは 25 分で、先端は番組開始から 45 分。
   // 軸は番組の予定 60 分（0〜3600 秒）。
   const liveRecording: LiveRecordingSource = { recordingHeadSeconds: 1200, plannedSeconds: 3600, recordedSeconds: 1500 }
-  const url = '/api/media/stores/media/recordings/42/hls/v3/hd/master.m3u8'
+  const url = '/api/media/stores/media/recordings/42/ts/v3'
   const rect600 = () => ({ x: 0, y: 0, left: 0, top: 0, right: 600, bottom: 24, width: 600, height: 24, toJSON: () => ({}) })
 
   async function renderLiveRecording(
@@ -777,7 +762,6 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
       onRecordingPlaybackError?: (positionSeconds: number | undefined, wasPlaying: boolean) => boolean
     } = {},
   ) {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
     render(
       <LivePlayer
         mode="recording-ts"
@@ -890,15 +874,14 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
   })
 
   it('録画 A で再生した印を、別の録画 B への切替に引き継がない', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(okPlaylist())))
     const onRecordingPlaybackError = vi.fn((_positionSeconds: number | undefined, _wasPlaying: boolean) => true)
-    const urlB = '/api/media/stores/media/recordings/43/hls/v3/hd/master.m3u8'
-    const propsFor = (recordingId: number, hlsUrl: string) => ({
+    const urlB = '/api/media/stores/media/recordings/43/ts/v3'
+    const propsFor = (recordingId: number, tsUrl: string) => ({
       mode: 'recording-ts' as const,
       site: 'default',
       recordingId,
       recordingDurationMs: 1_500_000,
-      recordingTsUrl: hlsUrl,
+      recordingTsUrl: tsUrl,
       recordingStartPositionSeconds: 0,
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
@@ -985,7 +968,6 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
   it('「録画から再生中」はライブ画面（onReturnLive あり）だけに出す', async () => {
     await renderLiveRecording({ onReturnLive: () => {} })
     expect(screen.getByTestId('live-recording-source-label')).toHaveTextContent('● 録画から再生中')
-    expect(screen.queryByText('● 録画 HLS')).not.toBeInTheDocument()
   })
 })
 

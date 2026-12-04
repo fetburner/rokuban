@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { formatPlaybackTime } from '@/lib/format'
 
 /**
- * RecordingPlaybackPoster は録画 HLSの再生前の面である。
+ * RecordingPlaybackPoster は録画の再生前の面である。
  * セッションは ▶ を押して初めて始める。
  *
  * **枠の寸法は再生後のプレイヤー枠（`aspect-video w-full`）と同じにする。** 時間軸は枠の外に
@@ -25,7 +25,7 @@ export function RecordingPlaybackPoster({
   onStart: () => void
   /** 渡すと「先頭から見る」を出す。 */
   onStartFromBeginning?: () => void
-  /** 原本 HLS の完了録画の視聴済み操作。枠の中に置く（枠の外に出すと押した後に消えて跳ぶ）。 */
+  /** 原本の完了録画の視聴済み操作。枠の中に置く（枠の外に出すと押した後に消えて跳ぶ）。 */
   watched?: { value: boolean; pending: boolean; onToggle: () => void }
 }) {
   // 録画中はサムネイルが未生成のことが普通。壊れた画像のアイコンを出さず、地のまま見せる。

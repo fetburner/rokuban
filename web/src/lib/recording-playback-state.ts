@@ -17,7 +17,7 @@ type PlaybackStateBase = {
   generation: number
 }
 
-/** PlaybackFixedTarget は録画 HLS の player の開始位置。読み込み時に固定するので resume を持たない。 */
+/** PlaybackFixedTarget は録画の player の開始位置。読み込み時に固定するので resume を持たない。 */
 export type PlaybackFixedTarget = Exclude<PlaybackStartTarget, { kind: 'resume' }>
 
 type RecordingTsPlayerState = Extract<PlaybackState, { kind: 'player'; source: 'recording-ts' }>
@@ -31,12 +31,12 @@ export type PlaybackState =
       autoPlay: boolean
     })
   | (PlaybackStateBase & {
-      /** HLS の開始ポスターを表示し、利用者の開始操作を待つ。 */
+      /** 開始ポスターを表示し、利用者の開始操作を待つ。 */
       kind: 'poster'
       source: 'recording-ts'
     })
   | (PlaybackStateBase & {
-      /** HLS player の開始位置は固定し、進捗の更新で変えない。 */
+      /** 録画の player の開始位置は固定し、進捗の更新で変えない。 */
       kind: 'player'
       source: 'recording-ts'
       target: PlaybackFixedTarget
@@ -168,7 +168,7 @@ export function reconcilePlaybackState(
   }
 }
 
-/** startPlayback は HLS ポスターから、保存位置または既存の目標位置で再生を始める。 */
+/** startPlayback はポスターから、保存位置または既存の目標位置で再生を始める。 */
 export function startPlayback(
   current: Extract<PlaybackState, { kind: 'poster' }>,
   resumePositionMs: number | undefined,
@@ -179,7 +179,7 @@ export function startPlayback(
   return recordingTsPlayerState(target, true, current.generation)
 }
 
-/** startPlaybackFromBeginning は HLS ポスターから先頭を再生する。 */
+/** startPlaybackFromBeginning はポスターから先頭を再生する。 */
 export function startPlaybackFromBeginning(
   current: Extract<PlaybackState, { kind: 'poster' }>,
 ): RecordingTsPlayerState {
@@ -225,7 +225,7 @@ export function playbackResumePositionMs(
   return savedPositionMs
 }
 
-/** recordingStartPositionSeconds は録画 HLS player の開始目標を録画 HLS の時間軸へ変換する。 */
+/** recordingStartPositionSeconds は録画の player の開始目標を録画の時間軸へ変換する。 */
 export function recordingStartPositionSeconds(target: PlaybackFixedTarget): number {
   return target.kind === 'beginning' ? 0 : target.seconds
 }

@@ -69,7 +69,7 @@ describe('recording playback state transitions', () => {
 
   it.each([
     ['encoded', availability({ hasEncoded: true, hasNonCutEncoded: true }), 'encoded', { kind: 'resume' }],
-    ['HLS', availability({ hasPlaybackUrl: true }), 'recording-ts', { kind: 'offset', seconds: 18 }],
+    ['原本 TS', availability({ hasPlaybackUrl: true }), 'recording-ts', { kind: 'offset', seconds: 18 }],
   ] as const)('keeps an auto-advance request while no source is available, then starts %s', (_name, nextAvailability, source, target) => {
     const waiting = createPlaybackState(availability(), {
       autoPlay: true,
@@ -85,7 +85,7 @@ describe('recording playback state transitions', () => {
   })
 
   it.each([
-    ['HLS poster', availability({ hasPlaybackUrl: true }), 'poster'],
+    ['原本 TS のポスター', availability({ hasPlaybackUrl: true }), 'poster'],
     ['no source', availability(), 'unavailable'],
   ] as const)('clears autoplay after the last encoded version disappears and retains its start target (%s)', (_name, nextAvailability, expectedKind) => {
     const initial = createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true }), {
@@ -119,7 +119,7 @@ describe('recording playback state transitions', () => {
     expect(next).toMatchObject({ kind: 'player', source: 'recording-ts', target: { kind: 'offset', seconds: 35 } })
   })
 
-  it('keeps a generation-gap HLS selection and retries from the latest playback position', () => {
+  it('keeps a generation-gap TS selection and retries from the latest playback position', () => {
     const current = autoStart(createPlaybackState(availability({ hasPlaybackUrl: true }), {
       autoPlay: true,
       startAtBeginning: false,
@@ -166,7 +166,7 @@ describe('recording playback state transitions', () => {
     expect(permanentEmpty.retry).toBeUndefined()
   })
 
-  it('stops same-source HLS retries at the existing two-attempt limit', () => {
+  it('stops same-source TS retries at the existing two-attempt limit', () => {
     const selection = availability({ hasPlaybackUrl: true })
     let current = autoStart(createPlaybackState(selection, {
       autoPlay: true,
@@ -198,13 +198,13 @@ describe('recording playback state transitions', () => {
     expect(exhausted.retry).toBeUndefined()
   })
 
-  it('separates the HLS start target from the player start command', () => {
+  it('separates the TS start target from the player start command', () => {
     const poster = createPlaybackState(availability({ hasPlaybackUrl: true }), {
       autoPlay: false,
       startAtBeginning: false,
       resumePositionMs: 12_500,
     })
-    if (poster.kind !== 'poster') throw new Error('expected the HLS poster')
+    if (poster.kind !== 'poster') throw new Error('expected the TS poster')
     const resume = startPlayback(poster, 12_500)
     const beginning = startPlaybackFromBeginning(poster)
 
@@ -216,7 +216,7 @@ describe('recording playback state transitions', () => {
 
   it.each([
     {
-      name: '録画 HLS の再生中に encoded へ替え、再生中なら自動再生を続ける',
+      name: '録画の原本 TS の再生中に encoded へ替え、再生中なら自動再生を続ける',
       current: () => autoStart(createPlaybackState(availability({ hasPlaybackUrl: true }), {
         autoPlay: true,
         startAtBeginning: false,
@@ -234,7 +234,7 @@ describe('recording playback state transitions', () => {
       },
     },
     {
-      name: '録画 HLS の再生中に encoded へ替え、停止中なら自動再生を続けない',
+      name: '録画の原本 TS の再生中に encoded へ替え、停止中なら自動再生を続けない',
       current: () => autoStart(createPlaybackState(availability({ hasPlaybackUrl: true }), {
         autoPlay: true,
         startAtBeginning: false,
@@ -252,7 +252,7 @@ describe('recording playback state transitions', () => {
       },
     },
     {
-      name: '一度も再生していない encoded から HLS へ替えても、保存位置を target に固定する',
+      name: '一度も再生していない encoded から原本 TS へ替えても、保存位置を target に固定する',
       current: () => autoStart(createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true }), {
         autoPlay: false,
         startAtBeginning: false,
@@ -307,7 +307,7 @@ describe('recording playback state transitions', () => {
 
   const expectPoster = (state: PlaybackState): Extract<PlaybackState, { kind: 'poster' }> => {
     expect(state.kind).toBe('poster')
-    if (state.kind !== 'poster') throw new Error('expected the HLS poster')
+    if (state.kind !== 'poster') throw new Error('expected the TS poster')
     return state
   }
 
@@ -347,7 +347,7 @@ describe('recording playback state transitions', () => {
       resumePositionMs: 90_000,
       target: { kind: 'offset', seconds: 43.25 },
     },
-  ])('starts the HLS poster from its retained target: $name', ({ poster, resumePositionMs, target }) => {
+  ])('starts the TS poster from its retained target: $name', ({ poster, resumePositionMs, target }) => {
     const started = startPlayback(poster(), resumePositionMs)
 
     expect(started).toMatchObject({ kind: 'player', source: 'recording-ts', autoPlay: true, target })
@@ -355,13 +355,13 @@ describe('recording playback state transitions', () => {
 
   it.each([
     {
-      name: '保持した開始位置の録画 HLS は、現在位置が無くても開始位置を保つ',
+      name: '保持した開始位置の原本 TS は、現在位置が無くても開始位置を保つ',
       current: offsetPoster,
       source: 'recording-ts',
       target: { kind: 'offset', seconds: 43.25 },
     },
     {
-      name: '先頭指定の録画 HLS は、現在位置が無くても先頭のまま',
+      name: '先頭指定の原本 TS は、現在位置が無くても先頭のまま',
       current: beginningPoster,
       source: 'recording-ts',
       target: { kind: 'beginning' },

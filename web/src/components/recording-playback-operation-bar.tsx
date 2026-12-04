@@ -100,7 +100,6 @@ export function PlaybackOperationBar({
   } = transport
   const { muted, volume: volumeLevel, onToggleMute, onVolumeChange } = volume
   const { nextEpisode, onNavigate: onNextEpisodeNavigate } = episode
-  const subtitleControl = subtitles
   const {
     visible: showWatched,
     value: watchedValue,
@@ -221,7 +220,7 @@ export function PlaybackOperationBar({
           <span className="hidden md:inline">次: {formatDate(nextEpisode.startAt)}</span>
         </Link>
       )}
-      {subtitleControl && (
+      {subtitles && (
         <Button
           type="button"
           variant="ghost"
@@ -231,12 +230,12 @@ export function PlaybackOperationBar({
             mobileActionsPlacement === 'row'
               ? 'shrink-0'
               : 'absolute top-1.5 right-11 pointer-coarse:right-14 md:relative md:top-auto md:right-auto',
-            subtitleControl.enabled &&
+            subtitles.enabled &&
               'after:absolute after:inset-x-2 after:bottom-1 after:h-0.5 after:rounded-full after:bg-orange-400',
           )}
           aria-label="字幕"
-          aria-pressed={subtitleControl.enabled}
-          onClick={subtitleControl.onToggle}
+          aria-pressed={subtitles.enabled}
+          onClick={subtitles.onToggle}
         >
           <Captions />
         </Button>

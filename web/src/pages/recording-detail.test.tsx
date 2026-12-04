@@ -358,11 +358,11 @@ describe('RecordingDetailPage', () => {
       { encodedAssets: [{ profile: 'web', sizeBytes: 500_000 }], sizeBytes: 1_000_000 },
       barToggle,
     ],
-    ['録画 HLS のみ（プレイヤー内）', {
+    ['原本 TS のみ（プレイヤー内）', {
       sizeBytes: 1_000_000,
       playbackUrl: '/api/media/stores/media/recordings/3/ts/v1',
     }, barToggle],
-    ['HLS URL が無い原本 TS（プレイヤー外）', { sizeBytes: 1_000_000 }, outsideButton],
+    ['playbackUrl が無い原本 TS（プレイヤー外）', { sizeBytes: 1_000_000 }, outsideButton],
     ['資産なし（プレイヤー外）', {}, outsideButton],
   ] as [string, Partial<Recording>, (watched: boolean) => { name: string; pressed?: boolean }][])(
     '視聴済みボタン: %s',
@@ -374,7 +374,7 @@ describe('RecordingDetailPage', () => {
         const user = userEvent.setup()
         await renderAt('/recordings/3')
 
-        if (_name === '録画 HLS のみ（プレイヤー内）') {
+        if (_name === '原本 TS のみ（プレイヤー内）') {
           await user.click(await screen.findByTestId('recording-playback-start'))
           await screen.findByRole('button', { name: '再生設定' })
           expect(screen.queryByRole('button', { name: '視聴済みにする' })).not.toBeInTheDocument()
@@ -653,7 +653,7 @@ describe('RecordingDetailPage', () => {
     expect(router.state.location.pathname).toBe('/recordings/4')
   })
 
-  it('録画 HLS の次の回も自動再生し、再生元を替えても全画面コンテナを保つ', async () => {
+  it('原本 TS の次の回も自動再生し、再生元を替えても全画面コンテナを保つ', async () => {
     const user = userEvent.setup()
     const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
     vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe')
@@ -2232,10 +2232,10 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
     expect(screen.queryByRole('button', { name: 'このまま確認' })).not.toBeInTheDocument()
   })
 
-  it('cut-only asset がある録画も録画 HLS から編集でき、編集開始で player を作り直さない', async () => {
+  it('cut-only asset がある録画も原本 TS から編集でき、編集開始で player を作り直さない', async () => {
     const user = userEvent.setup()
     const chapters: RecordingChapters = {
-      version: 'recording-hls-v1',
+      version: 'recording-ts-v1',
       detectionPending: false,
       source: 'auto',
       spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
@@ -2263,7 +2263,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
     expect(video.getAttribute('data-ts-source')).toBe(masterUrl)
   })
 
-  it('録画 HLS の reset API が失敗したら編集画面と下書きを保つ', async () => {
+  it('原本 TS の reset API が失敗したら編集画面と下書きを保つ', async () => {
     const user = userEvent.setup()
     const { fetchMock } = createFakeServer({
       recording: sampleRecording({
@@ -2297,7 +2297,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
     expect(within(screen.getByTestId('chapter-edit-layout')).getByLabelText('ラベル')).toHaveValue('直した')
   })
 
-  it('版タブからカット版と録画 HLS を切り替え、再生中表示を追従させる', async () => {
+  it('版タブからカット版と原本 TS を切り替え、再生中表示を追従させる', async () => {
     const user = userEvent.setup()
     createFakeServer({
       recording: sampleRecording({
@@ -2422,7 +2422,7 @@ describe('RecordingDetailPage メニューと版タブの細部 (#1018)', () => 
   })
 })
 
-// 世代付き録画 HLS の選択と世代切替を固定する。
+// 録画の原本 TS の選択と世代切替を固定する。
 describe('RecordingDetailPage 録画の原本 TS', () => {
   const tsUrlFor = (generation: number) => `/api/media/stores/media/recordings/3/ts/v${generation}`
 
@@ -2462,7 +2462,6 @@ describe('RecordingDetailPage 録画の原本 TS', () => {
     await user.click(screen.getByTestId('recording-playback-start'))
     await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-ts-source')).toBe(url))
     // 録画詳細は再生元のラベル（「● 録画から再生中」はライブ画面だけ）を出さない。
-    expect(screen.queryByText('● 録画 HLS')).not.toBeInTheDocument()
     expect(screen.queryByText('● 録画から再生中')).not.toBeInTheDocument()
   })
 
@@ -2685,7 +2684,7 @@ describe('RecordingDetailPage 再生状態遷移', () => {
       encodedAssets: [{ profile: 'h264', sizeBytes: 900_000 }],
       startAt: '2026-01-08T12:00:00Z',
     })
-    // 適用されれば録画 HLS を選ぶ応答（録画 3 の単体取得への古い応答）。
+    // 適用されれば原本 TS を選ぶ応答（録画 3 の単体取得への古い応答）。
     const staleLatest = sampleRecording({
       ...origin,
       ingest: { state: 'transferring', writtenBytes: 100, observedAt: '2026-01-01T12:01:00Z' },

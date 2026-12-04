@@ -35,13 +35,13 @@ export function livePlaylistURL(
 }
 
 /**
- * LiveAudioChoice は HLS 再生の音声（ISDB の二重音声の主 / 副）。`undefined` は標準
+ * LiveAudioChoice は再生の音声（ISDB の二重音声の主 / 副）。`undefined` は標準
  * （二重音声なら主と副が左右に分かれて聞こえる、今までと同じ音声）。
  *
- * **選択はプレイヤーの中だけで効き、サーバーには送らない。** streamer は標準 / 主 /
- * 副の 3 本を HLS の代替音声レンディションとして常に出しており、プレイヤーが
- * そのどれを取るかを選ぶ（docs/api/media.md §音声）。二重音声でない番組で主 / 副を
- * 選ぶと片側のチャンネルだけになる。
+ * **選択はプレイヤーの中だけで効き、サーバーには送らない。** ライブでは streamer が標準 /
+ * 主 / 副の 3 本を HLS の代替音声レンディションとして常に出しており、プレイヤーが
+ * そのどれを取るかを選ぶ（docs/api/media.md §音声）。録画の TS は player の音声選択で替える。
+ * 二重音声でない番組で主 / 副を選ぶと片側のチャンネルだけになる。
  */
 export type LiveAudioChoice = 'main' | 'sub'
 
