@@ -2252,15 +2252,15 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
     await renderAt('/recordings/3')
     await user.click(await screen.findByTestId('recording-playback-start'))
     const video = (await screen.findByLabelText('録画映像')) as HTMLVideoElement
-    const masterUrl = '/api/media/stores/media/recordings/3/ts/v1'
-    await waitFor(() => expect(video.getAttribute('data-ts-source')).toBe(masterUrl))
+    const tsUrl = '/api/media/stores/media/recordings/3/ts/v1'
+    await waitFor(() => expect(video.getAttribute('data-ts-source')).toBe(tsUrl))
 
     await user.click(screen.getByRole('button', { name: '再生設定' }))
     await user.click(await screen.findByRole('menuitem', { name: 'チャプターを直す' }))
     await screen.findByTestId('chapter-edit-layout')
 
     expect(screen.getByLabelText('録画映像')).toBe(video)
-    expect(video.getAttribute('data-ts-source')).toBe(masterUrl)
+    expect(video.getAttribute('data-ts-source')).toBe(tsUrl)
   })
 
   it('原本 TS の reset API が失敗したら編集画面と下書きを保つ', async () => {

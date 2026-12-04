@@ -59,7 +59,7 @@ export type PlaybackStrategy = {
    * シークできないとき undefined を返す。
    */
   recording?: {
-    seekTarget: (axisSeconds: number, playlistEndSeconds?: number) => number | undefined
+    seekTarget: (axisSeconds: number, seekableEndSeconds?: number) => number | undefined
   }
 }
 
@@ -107,12 +107,12 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
       classifyLoadError: classifyLiveLoadError,
       errorMessages,
       recording: {
-        seekTarget: (axisSeconds, playlistEndSeconds) => {
+        seekTarget: (axisSeconds, seekableEndSeconds) => {
           const { headSeconds, liveEdgeSeconds } = liveRecordingPlaybackTimeline(liveRecording, null)
           const requested = Number.isFinite(axisSeconds) ? axisSeconds : 0
           const target = Math.round(Math.max(0, Math.min(liveEdgeSeconds, requested) - headSeconds))
-          return playlistEndSeconds !== undefined && Number.isFinite(playlistEndSeconds)
-            ? Math.min(target, Math.max(0, playlistEndSeconds))
+          return seekableEndSeconds !== undefined && Number.isFinite(seekableEndSeconds)
+            ? Math.min(target, Math.max(0, seekableEndSeconds))
             : target
         },
       },
@@ -123,11 +123,11 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
     classifyLoadError: classifyLiveLoadError,
     errorMessages,
     recording: {
-      seekTarget: (axisSeconds, playlistEndSeconds) => {
+      seekTarget: (axisSeconds, seekableEndSeconds) => {
         if (durationSeconds <= 0) return undefined
         const requested = Number.isFinite(axisSeconds) ? Math.max(0, axisSeconds) : 0
-        const recordingEnd = playlistEndSeconds !== undefined && Number.isFinite(playlistEndSeconds)
-          ? Math.min(durationSeconds, Math.max(0, playlistEndSeconds))
+        const recordingEnd = seekableEndSeconds !== undefined && Number.isFinite(seekableEndSeconds)
+          ? Math.min(durationSeconds, Math.max(0, seekableEndSeconds))
           : durationSeconds
         return Math.min(requested, recordingEnd)
       },

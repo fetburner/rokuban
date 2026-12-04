@@ -635,9 +635,9 @@ export function LivePlayer(props: LivePlayerProps) {
   /** seekRecording は軸上の秒を録画先頭からの秒へ直し、seekable 範囲へ丸めて移る。 */
   const seekRecording = (seconds: number) => {
     const video = videoRef.current
-    const playlistEndSeconds = video ? mediaSeekableEndSeconds(video) : undefined
-    if (playlistEndSeconds === undefined) return
-    const target = strategy.recording?.seekTarget(seconds, playlistEndSeconds)
+    const seekableEndSeconds = video ? mediaSeekableEndSeconds(video) : undefined
+    if (seekableEndSeconds === undefined) return
+    const target = strategy.recording?.seekTarget(seconds, seekableEndSeconds)
     if (target === undefined) return
     pendingBoundarySeekMsRef.current = null
     previousRecordingSecondsRef.current = target
