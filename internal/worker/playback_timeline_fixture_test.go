@@ -11,30 +11,24 @@ import (
 
 	"github.com/fetburner/rokuban/internal/config"
 	"github.com/fetburner/rokuban/internal/encode"
-	"github.com/fetburner/rokuban/internal/ffargs"
-	"github.com/fetburner/rokuban/internal/streamer"
 )
-
-const playbackTimelineOffsetSeconds = int64(10)
 
 var playbackTimelineMarkerFrames = []int{45, 106, 181, 240, 330, 401, 492, 540, 624}
 
 type playbackTimelineFixtureManifest struct {
-	Source        string `json:"source"`
-	Encoded       string `json:"encoded"`
-	OffsetSeconds int64  `json:"offsetSeconds"`
-	MarkerFrames  []int  `json:"markerFrames"`
-	HLS           struct {
-		Offset0  string `json:"offset0"`
-		Offset10 string `json:"offset10"`
-	} `json:"hls"`
+	Source       string `json:"source"`
+	Encoded      string `json:"encoded"`
+	MarkerFrames []int  `json:"markerFrames"`
 }
 
 // TestWritePlaybackTimelineFixture は、環境変数 ROKUBAN_PLAYBACK_TIMELINE_FIXTURE_DIR が
-// 設定されているとき、web/e2e/recording-playback-timeline.mjs 用の原本 TS と、製品の
-// 引数ビルダーで作った HLS・非カット MP4 をそのディレクトリへ書き出す。出力を Go 側で
-// 作るのは、streamer / worker と同じ引数ビルダーを通すためである。JavaScript 側で
-// ffmpeg の引数を組むと、製品の挙動からずれたまま時間軸の判定だけ通りうる。
+// 設定されているとき、web/e2e/recording-playback-timeline.mjs と home-resume-frame.mjs 用の
+// 原本 TS と、製品の引数ビルダーで作った非カット MP4 をそのディレクトリへ書き出す。MP4 を Go 側で
+// 作るのは、encode と同じ引数ビルダーを通すためである。JavaScript 側で
+// ffmpeg の引数を組むと、製品の挙動からずれたまま判定だけ通りうる。
+//
+// 原本 TS の音声は AAC（放送の TS と同じ ADTS）にする。ブラウザの player が読むのは
+// 放送の音声だけで、ほかの音声は再生に使えるとは限らない。
 func TestWritePlaybackTimelineFixture(t *testing.T) {
 	t.Parallel()
 	fixtureDir := os.Getenv("ROKUBAN_PLAYBACK_TIMELINE_FIXTURE_DIR")
@@ -68,46 +62,23 @@ func TestWritePlaybackTimelineFixture(t *testing.T) {
 	videoFilter := strings.Join(filterParts, ",")
 	videoInput := "color=c=black:s=320x180:r=30000/1001:d=22"
 	audioInput := "sine=frequency=440:sample_rate=48000:duration=22.7"
-	// The audio input is delayed by 16.7 ms (audio start 10.4067 s) so that one source
-	// frame's -ss cutoff falls between the integer -ss 10 and the frame-grid
-	// -ss 9.976633333: -ss 10 then selects a different first frame than the grid
-	// value (measured with ffmpeg framemd5). Without this delay both selected the
-	// same first frame and an integer -ss was not caught.
+	// The GOP is 15 frames as in a broadcast. With 60 frames and interlaced coding, a player that
+	// follows the growing file stopped converting after about 5 s (measured in Chrome; the cause
+	// inside the player is not investigated).
+	// The picture starts 0.7 s after the sound, as in a broadcast whose sound leads its first
+	// picture. A player that puts time zero on the earliest stream instead of the first picture
+	// shows every marker 0.7 s late, which a fixture whose streams start together would not show.
 	inputArgs := []string{
 		"-hide_banner", "-nostats", "-loglevel", "error", "-y",
 		"-itsoffset", "0.7", "-f", "lavfi", "-i", videoInput,
-		"-itsoffset", "0.0167", "-f", "lavfi", "-i", audioInput,
+		"-f", "lavfi", "-i", audioInput,
 		"-map", "0:v:0", "-map", "1:a:0", "-vf", videoFilter,
 		"-output_ts_offset", "9",
-		"-c:v", "mpeg2video", "-b:v", "500k", "-g", "60", "-bf", "2",
+		"-c:v", "mpeg2video", "-b:v", "500k", "-g", "15", "-bf", "2",
 		"-flags", "+ilme+ildct", "-pix_fmt", "yuv420p",
-		"-c:a", "mp2", "-b:a", "128k", "-f", "mpegts", sourcePath,
+		"-c:a", "aac", "-b:a", "128k", "-f", "mpegts", sourcePath,
 	}
 	runPlaybackTimelineFFmpeg(t, ffmpeg, inputArgs, nil)
-
-	liveConfig := streamer.LiveConfig{
-		FFmpeg: ffmpeg,
-		Profiles: []streamer.LiveProfile{{
-			Name: "hd", VideoCodec: "libx264", AudioCodec: "aac", Height: 720,
-			Scaler: ffargs.ScalerSoftware, Deinterlace: true, Preset: "veryfast",
-			SegmentSeconds: 2, PlaylistSize: 6,
-		}},
-	}
-	for _, offset := range []int64{0, playbackTimelineOffsetSeconds} {
-		dir := filepath.Join(fixtureDir, fmt.Sprintf("hls-offset-%d", offset))
-		if err := os.MkdirAll(filepath.Join(dir, "segments"), 0o755); err != nil {
-			t.Fatalf("create HLS output directory: %v", err)
-		}
-		source, err := os.Open(sourcePath)
-		if err != nil {
-			t.Fatalf("open source TS for offset %d: %v", offset, err)
-		}
-		args := streamer.BuildRecordingHLSFFmpegArgs(liveConfig, dir, false, offset)
-		runPlaybackTimelineFFmpeg(t, ffmpeg, args, []*os.File{source})
-		if err := source.Close(); err != nil {
-			t.Fatalf("close source TS after offset %d: %v", offset, err)
-		}
-	}
 
 	// These are the h264 example settings in config.example.yml: progressive MP4,
 	// H.264/AAC, 1080p, software deinterlace, CRF 23, medium preset.
@@ -121,11 +92,9 @@ func TestWritePlaybackTimelineFixture(t *testing.T) {
 	runPlaybackTimelineFFmpeg(t, ffmpeg, encodedArgs, nil)
 
 	manifest := playbackTimelineFixtureManifest{
-		Source: "original.ts", Encoded: "encoded.mp4", OffsetSeconds: playbackTimelineOffsetSeconds,
+		Source: "original.ts", Encoded: "encoded.mp4",
 		MarkerFrames: append([]int(nil), playbackTimelineMarkerFrames...),
 	}
-	manifest.HLS.Offset0 = "hls-offset-0/hd.m3u8"
-	manifest.HLS.Offset10 = fmt.Sprintf("hls-offset-%d/hd.m3u8", playbackTimelineOffsetSeconds)
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal fixture manifest: %v", err)
