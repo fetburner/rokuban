@@ -13,10 +13,7 @@ import (
 	"github.com/fetburner/rokuban/internal/streamer"
 )
 
-// TestLiveSites_DispatchesByURLSite は issue #532 の受け入れ基準 5 を固定する。
-// 検査は playlist.m3u8 と中継の stream の両方に掛ける（同じ配線を通るため）。
-//
-// 以下の検査内容:
+// TestLiveSites_DispatchesByURLSite は issue #532 の受け入れ基準 5 を固定する:
 // 2 site 束縛かつ live.enabled のとき、
 // `/api/sites/{site}/networks/.../live/...` が URL の site の mirakc から
 // 引くこと。
@@ -37,6 +34,8 @@ import (
 // 全 site 分登録する（重複 Mount に戻す）、または dispatch が
 // chi.URLParam(r, "site") を見ずに固定の 1 site を返す。いずれも
 // takamatsuRequests（または tokyoRequests）が意図せず増える形で検出できる。
+//
+// 検査は playlist.m3u8 と中継の stream の両方に掛ける。どちらも liveSites.dispatch を通る。
 func TestLiveSites_DispatchesByURLSite(t *testing.T) {
 	for _, leaf := range []string{"playlist.m3u8", "stream"} {
 		t.Run(leaf, func(t *testing.T) {
@@ -83,7 +82,7 @@ func TestLiveSites_DispatchesByURLSite(t *testing.T) {
 				t.Errorf("tokyo request status = %d, want it to reach the tokyo LiveStreamer (not 404)", status)
 			}
 			if tokyoRequests.Load() == 0 {
-				t.Error("tokyo mirakc stub received 0 requests, want >=1 (the playlist request should reach it)")
+				t.Error("tokyo mirakc stub received 0 requests, want >=1 (the request should reach it)")
 			}
 			if got := takamatsuRequests.Load(); got != 0 {
 				t.Errorf("takamatsu mirakc stub received %d requests, want 0 (a tokyo request must not leak to it)", got)

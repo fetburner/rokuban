@@ -232,7 +232,7 @@ test "$(grep -c ': ping' "$TMP/events.txt")" -ge 4
 
 ### ライブの放送 TS 中継
 
-認証付きの中継が TS を返し続け、188 バイトごとに 0x47 が並ぶことを確認する。種類が video/MP2T で、長さの表示が無いことも見る。
+認証付きの中継が TS を返し続け、188 バイトごとに 0x47 が並ぶことを確認する。応答の種類が video/MP2T で、長さのヘッダーが無いことも見る。
 
 ```sh
 curl -sk --max-time 5 -u "$AUTH" -D "$TMP/stream.h" \

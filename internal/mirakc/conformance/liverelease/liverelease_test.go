@@ -4,7 +4,6 @@ package liverelease
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -125,30 +124,6 @@ func TestLiveStreamReleaseUnderRecording(t *testing.T) {
 		time.Since(closedAt), attempts)
 }
 
-// logTunerUsers は GET /api/tuners の利用者を t.Log に残す（観測用。判定には使わない）。
-func logTunerUsers(t *testing.T, baseURL, label string) {
-	t.Helper()
-	resp, err := http.Get(baseURL + "/api/tuners")
-	if err != nil {
-		t.Logf("%s: GET /api/tuners: %v", label, err)
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var tuners []struct {
-		Index   int  `json:"index"`
-		IsUsing bool `json:"isUsing"`
-		Users   []struct {
-			ID       string `json:"id"`
-			Priority int    `json:"priority"`
-		} `json:"users"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&tuners); err != nil {
-		t.Logf("%s: decode /api/tuners: %v", label, err)
-		return
-	}
-	t.Logf("%s: %+v", label, tuners)
-}
-
 // TestLiveStreamSameServiceSharesTuner は、同じサービスを 2 本開いたときに mirakc が
 // チューナーを 1 本で共有するかを測る。
 //
@@ -156,10 +131,8 @@ func logTunerUsers(t *testing.T, baseURL, label string) {
 // 確かめる。最後に 101（3 つ目の波）を要求し、2 台とも使用中で拒まれることを確かめる。
 // 拒まれれば、102 の 2 本は 1 台に収まっており、2 台が埋まっている。
 //
-// 観測値（この構成・この mirakc 版）: 102 の 2 本の後に 103 が開いた。3 つ目の波（101）は、
-// conformance の harness では 2 回とも開いた（判定が失敗する）。同じ手順を手元の
-// 偽チューナーの mirakc に当てた 1 回では 404 で拒まれた。この差は未解明である。
-// docs/api/media/live.md の「チューナーの共有」は、確定している 102 の 2 本の共有だけを書く。
+// 観測値（この構成・この mirakc 版）: 102 の 2 本の後に 103 が開き、3 つ目の波（101）は 404 で拒まれた。
+// docs/api/media/live.md の「チューナーの共有」は、この手順で確かめた 2 本の共有を書く。
 func TestLiveStreamSameServiceSharesTuner(t *testing.T) {
 	dir := harness.TestDir(t)
 	tunerBin := harness.BuildFixtureTuner(t, dir)
@@ -190,26 +163,22 @@ func TestLiveStreamSameServiceSharesTuner(t *testing.T) {
 		t.Fatalf("StreamService(second, same service): %v", err)
 	}
 	defer func() { _ = second.Close() }()
-	logTunerUsers(t, container.BaseURL, "after 102 x2")
 
 	// 102 の 2 本の後も 103 が開く。開かなければ 102 の 2 本は 2 台を使っている。
-	otherCtx, cancelOther := context.WithTimeout(ctx, 10*time.Second)
-	other, err := client.StreamService(otherCtx, serviceID(otherWaveService), 1)
-	cancelOther()
+	// 103 は最後まで開いたままにする。閉じると 2 台目が空いて、後段の検査が成り立たない。
+	other, err := client.StreamService(ctx, serviceID(otherWaveService), 1)
 	if err != nil {
 		t.Fatalf("StreamService(other wave) after two streams of service %d: %v; the two streams must share one tuner", sharedLiveService, err)
 	}
 	defer func() { _ = other.Close() }()
-	logTunerUsers(t, container.BaseURL, "after 103")
 
 	// 2 台とも使用中（102 と 103）なので、3 つ目の波 101 は拒まれる。
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 10*time.Second)
 	probe, err := client.StreamService(probeCtx, serviceID(thirdWaveService), 1)
 	cancelProbe()
-	logTunerUsers(t, container.BaseURL, "after 101 probe")
 	if err == nil {
 		_ = probe.Close()
-		t.Fatalf("StreamService(third wave, service %d) opened while service %d (two streams) and service %d occupied both tuners; the tuner count is not what the test assumed",
+		t.Fatalf("StreamService(third wave, service %d) opened while service %d (two streams) and service %d occupied both tuners",
 			thirdWaveService, sharedLiveService, otherWaveService)
 	}
 	var apiErr *mirakc.APIError
