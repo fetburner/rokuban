@@ -28,7 +28,7 @@ const STREAMER_PORT = 4176
 const S3_PROXY_PORT = 4175
 const PAGE_PORT = 4174
 // 一時停止からの再開は 2 つの状態で見る。(a) すぐ再開し、開いたままの同じ応答を読み続ける。
-// (b) ブラウザが一時停止中の応答を手放した（streamer と proxy で観測する）後に再開し、新しい接続で途中位置から取り直す。
+// (b) ブラウザが一時停止中の応答を手放した（streamer と proxy で観測する）後に再開し、途中位置の Range GET が新しい proxy 側の接続で RustFS まで届くことを見る。
 // (b) を固定の時間待ちにしない理由・測定値・見ないものは web/e2e/checks/playback.md の「S3 の中継」にある。
 // RELEASE_TIMEOUT_MS までに手放されなければ (b) を作れていないので落とす。
 const RELEASE_TIMEOUT_MS = 60000
@@ -60,7 +60,7 @@ function rangeStart(range) {
   return match ? Number(match[1]) : null
 }
 
-// video の大きさを固定する。ビューポートの大半を占める video では Chrome が応答を手放さず、(b) を作れない。
+// video を 640×360 に固定する。全面（960×640）に広げた測定では Chrome が応答を打ち切らず、(b) を作れなかった。間の大きさは未測定。
 function pageHTML() {
   return `<!doctype html><meta charset="utf-8"><title>S3 proxy playback</title>
 <button id="play">Play / Resume</button><video id="player" muted playsinline preload="metadata" style="width:640px;height:360px"></video>
@@ -117,7 +117,8 @@ async function pauseAndResume(browser, label, waitWhilePaused = async () => ({})
   const playUntil = Math.max(resumeFrom + 0.5, (held.bufferedEnd ?? 0) + 1)
   await browser.evaluate(() => window.markResume())
   await browser.click('#play')
-  await waitFor(async () => browser.evaluate((until) => window.__state?.mediaError || (window.__state?.playing && window.__state.currentTime > until), playUntil), label + ': playback after resume past ' + playUntil.toFixed(2) + 's', 30000)
+  // 再生は実時間で resumeFrom から playUntil まで進む必要がある。その時間に 30 秒の余裕を足す。
+  await waitFor(async () => browser.evaluate((until) => window.__state?.mediaError || (window.__state?.playing && window.__state.currentTime > until), playUntil), label + ': playback after resume past ' + playUntil.toFixed(2) + 's', 30000 + (playUntil - resumeFrom) * 1000)
   const after = await browser.evaluate(() => ({ currentTime: document.querySelector('#player').currentTime, minTimeSinceResume: window.__state.minTimeSinceResume, mediaError: window.__state.mediaError, playError: window.__state.playError ?? null }))
   if (after.mediaError || after.playError) throw new Error(label + ': media element error after resume: ' + JSON.stringify(after))
   if (after.minTimeSinceResume < resumeFrom - 0.1) {
@@ -254,7 +255,7 @@ async function main() {
         console.log('(b) Browser released the paused response after ' + ackMs + ' ms: ' + JSON.stringify({ released: openAtPause.map((record) => ({ range: record.range, socket: record.socket })), bufferedEnd }))
         return { bufferedEnd, requestsAtAck: statsAtAck.mediaRangeGetRequests, proxyIndexAtAck: proxyRequests.length, socketSeqAtAck: socketSeq }
       })
-      // 再開がキャッシュだけで済んでいないこと: 新しい接続で途中位置の Range GET が streamer と RustFS まで届き、206 が返る。
+      // 再開がキャッシュだけで済んでいないこと: 途中位置の Range GET が streamer まで届き、同じ開始位置の GET が手放し後に開いた proxy 側の接続で RustFS から 206 を受けることを見る。
       const statsAfter = await getStreamerStats()
       const streamerRanges = statsAfter.mediaRanges.slice(released.held.requestsAtAck)
       const newGets = proxyRequests.slice(released.held.proxyIndexAtAck).filter((record) => record.media && record.method === 'GET')

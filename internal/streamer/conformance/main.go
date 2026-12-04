@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -144,7 +145,7 @@ func run(ctx context.Context) error {
 			statsMu.Lock()
 			stats := map[string]any{
 				"mediaRangeGetRequests": len(mediaRanges),
-				"mediaRanges":           append([]string(nil), mediaRanges...),
+				"mediaRanges":           slices.Clone(mediaRanges),
 				"activeMediaResponses":  activeMedia,
 			}
 			statsMu.Unlock()
