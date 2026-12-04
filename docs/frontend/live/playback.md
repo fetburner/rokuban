@@ -6,7 +6,7 @@
 
 ## 再生セッションの所有
 
-画面の操作、HLS 資源、再生意図、録画位置は別々の担当が所有する。担当と責務は下の表で示す。
+画面の操作、再生の資源（ライブの hls.js、録画の TS player）、再生意図、録画位置は別々の担当が所有する。担当と責務は下の表で示す。
 
 ```mermaid
 flowchart TD
@@ -21,26 +21,29 @@ flowchart TD
 | `LivePlayer` | 操作 UI、セッション鍵と画面に渡すエラー分類を組み立てる |
 | `LiveErrorMessage` | unreachable / capacity / other の案内と本文を表示する |
 | `useHlsSession` | probe の AbortController、hls.js、media / HLS listener、診断 interval を作成し破棄する |
-| `usePlaybackRecovery` | 再生中の意図、字幕状態、停滞判定、録画 HLS の 410 引き継ぎを保持する |
-| `usePlaybackPosition` | 録画 HLS の開始位置、世代・画質切替時の持ち越し、位置保存条件を保持する |
+| `useTsSession` | 録画の原本 TS の player（`@mpeg2toh264/player`）の生成・load・音声・follow・破棄を所有する。ライブでは使わない（[録画再生](../recordings/playback.md)） |
+| `usePlaybackRecovery` | 再生中の意図、字幕状態、停滞判定、録画の原本 TS の error 引き継ぎを保持する |
+| `usePlaybackPosition` | 録画の開始位置、世代切替時の持ち越し、位置保存条件を保持する |
 
-`sessionKey` は mode、site、network / service / recording id、source URL、retry generation、録画 HLS の開始位置から作る。同じ source の画質切替でも URL が変われば新しい HLS 資源を作る。
+`sessionKey` は mode、site、network / service / recording id、source URL、retry generation、録画の開始位置から作る。同じ source の画質切替でも URL が変われば、新しい資源（ライブは hls.js、録画は player）を作る。
 
 setup では sessionKey と一致する回復・位置セッションを始め、AbortController で probe を行い、成功したら hls.js を作って listener と interval を登録する。cleanup は probe を abort し、media listener と interval を外し、hls.js を一度だけ破棄して video source を解放する。イベント、遅延した promise、fatal destroy 後の通知は、sessionKey と生存状態を確かめてから適用する。
 
-字幕表示と再生意図は切替前の値を recovery が渡す。録画 HLS の位置持ち越しと世代切替は [録画再生](../recordings/playback.md) に記す。
+字幕表示と再生意図は切替前の値を recovery が渡す。録画の位置持ち越しと世代切替は [録画再生](../recordings/playback.md) に記す。
 
 <details><summary>根拠</summary>
 
 - `sessionKey` の構成: `createPlaybackSessionKey`（`lib/playback-session.ts`）
 - HLS 資源と event cleanup: `useHlsSession`（`lib/use-hls-session.ts`）
 - 再生意図と stall tracker: `usePlaybackRecovery`（`lib/use-playback-recovery.ts`）
-- 録画 HLS の位置と保存条件: `usePlaybackPosition`（`lib/use-playback-position.ts`）
-- StrictMode cleanup: `live-player.test.tsx` の「StrictMode の probe は初回 cleanup で abort され」
+- 録画の player の生存期間: `useTsSession`（`lib/use-ts-session.ts`）
+- 録画の位置と保存条件: `usePlaybackPosition`（`lib/use-playback-position.ts`）
+- ライブの StrictMode: `live-player.test.tsx` の「StrictMode の probe は初回 cleanup で abort され、active HLS は cleanup で一度だけ破棄する」
+- 録画の StrictMode: `use-ts-session.test.tsx` の「StrictMode の二重 effect では、初回に作った player を load せず破棄し、残る 1 つだけに load する」
 - interval cleanup: 同テストの「診断 callback が無くても session cleanup は HLS の interval を clear する」
-- 古い通知: 同テストの「fatal teardown 後に遅れて届いた LEVEL_LOADED は録画位置を確定しない」と「old session の play() 拒否は新しい録画の再生状態を止めない」
-- 位置持ち越し: `live-player.test.tsx` の「profile 切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」
-- 停止中の切替: 同テストの「paused の録画 HLS を profile 切替しても canplay では再開しない」と `playback-session.test.ts`
+- 古い通知: 同テストの「old session の play() 拒否は新しい録画の再生状態を止めない」
+- 位置持ち越し: `live-player.test.tsx` の「世代の切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」
+- 停止中の切替: 同テストの「停止中の録画は世代が替わっても、canplay では再開しない」と `playback-session.test.ts`
 - エラー案内: `live-error-message.test.tsx` の unreachable / capacity の表示検証
 
 </details>
@@ -60,7 +63,7 @@ hls.js は再生画面だけが動的に import する。他の画面の初期�
 - 動的 import と方式別の非対応表示: `lib/use-hls-session.ts`
 - 独立チャンクの読み込み: `web/e2e/live.mjs`
 - hls.js の型宣言から導出した型: `lib/hls-player.ts`
-- `canPlayType()` が `maybe` でも hls.js を使う: `pages/recording-detail.test.tsx`
+- `maybe` でも hls.js を使う: `live-player.test.tsx` の「canPlayType が maybe を返しても、ライブは hls.js で再生し、video に URL を直接渡さない」
 
 </details>
 
@@ -80,9 +83,9 @@ probe はセグメント要求と同じアプリ配信を通るので、idle GC 
 
 ## HTTP エラーの分類
 
-ネットワーク到達不能は中立の文言、503 は再試行を案内する容量エラー、その他の status は本文を含めて表示する。録画 HLS も同じ分類関数を使い、録画向けの見出しと案内文を出す。再読み込みは probe からやり直す。
+ネットワーク到達不能は中立の文言、503 は再試行を案内する容量エラー、その他の status は本文を含めて表示する。再読み込みは probe からやり直す。録画の原本 TS は probe しないので、この分類を通さない。player の error は文言も status も運ばないため、回復できなかった失敗は status で分けず、録画向けの見出しだけを出す。
 
-503 はライブではセッション上限・チューナー枯渇・シャットダウン中などを表す。録画 HLS では変換待ちの上限到達などを表す。原因の違いは応答本文で伝え、配信方式ごとの例外分類は置かない。
+503 はライブではセッション上限・チューナー枯渇・シャットダウン中などを表す。原因の違いは応答本文で伝え、配信方式ごとの例外分類は置かない。
 
 <details><summary>根拠</summary>
 
@@ -96,7 +99,7 @@ probe はセグメント要求と同じアプリ配信を通るので、idle GC 
 
 hls.js の致命的エラーは再生を止め、方式に応じたエラー表示を出す。表示後も裏でセグメント要求が続かないよう、インスタンスを破棄する。
 
-ライブ映像の停滞は `currentTime` を 1 秒ごとに観測し、12 秒進まないときに画質の自動降格を試す。`stalled` / `waiting` は MSE で正常時にも発生するため、失敗判定には使わない。録画 HLS ではライブ向けの自動降格をしない。詳細は [画質選択と自動降格](quality.md) を参照する。
+ライブ映像の停滞は `currentTime` を 1 秒ごとに観測し、12 秒進まないときに画質の自動降格を試す。`stalled` / `waiting` は MSE で正常時にも発生するため、失敗判定には使わない。録画の再生ではライブ向けの自動降格をしない。詳細は [画質選択と自動降格](quality.md) を参照する。
 
 <details><summary>根拠</summary>
 

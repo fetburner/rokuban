@@ -44,11 +44,13 @@
 
 録画 API は、原本 TS の URL（`media.playbackUrl`）を返す。原本が無い録画では省略する。録画中は ingest temp、commit 後は原本を同じ世代の URL で読む。詳細は [API の録画配信](../../api/media/playback.md) を参照する。
 
-原本 TS の player（`@mpeg2toh264/player` の Mpeg2TsPlayer）は `useTsSession` が生成から破棄まで所有する。録画中や取り込み中は入力がまだ伸びるため `follow` を立て、止まった時点で録画の終端として確定する。`follow` は player を作り直さず代入で切り替える。`usePlaybackPosition` は位置の持ち越しと保存条件を持ち、同じ録画の URL 切替だけに位置を渡す。別録画には現在の開始位置を使う。回復に渡す位置は、その録画で再生を始めたか、シーク（利用者の操作・チャプター移動・自動スキップ）で位置を移した後の位置だけである。再生もシークもしていない録画では `undefined` を渡す。
+原本 TS の player（`@mpeg2toh264/player` の Mpeg2TsPlayer）は `useTsSession` が生成から破棄まで所有する。録画中や取り込み中は入力がまだ伸びるため `follow` を立て、止まった時点で録画の終端として確定する。`follow` は player を作り直さず代入で切り替える。録画の完了や ingest の commit で作り直すと、位置がセッションの開始へ戻る。`usePlaybackPosition` は位置の持ち越しと保存条件を持ち、同じ録画の URL 切替だけに位置を渡す。別録画には現在の開始位置を使う。回復に渡す位置は、その録画で再生を始めたか、シーク（利用者の操作・チャプター移動・自動スキップ）で位置を移した後の位置だけである。再生もシークもしていない録画では `undefined` を渡す。
 
-player の error は文言を読まずに回復へ渡す。回復の位置は error の前に観測した位置を使う。error の後は要素の `currentTime` が 0 に戻るため、error を受けてから読むと先頭から再生し直す。回復できなかった失敗は、詳細の失敗表示を出す。
+player の error は文言を読まずに回復へ渡す。回復の位置は error の前に観測した位置を使う。Chrome が `MEDIA_ERR_DECODE` を出した後は要素の `currentTime` が 0 に戻る（測ったのはこの 1 種類だけで、他の error は未測定）。error を受けてから読むと先頭から再生し直すので、`timeupdate` と `seeking` で観測した位置をセッションごとに持つ。回復できなかった失敗は、詳細の失敗表示を出す。
 
-世代が切り替わると、同じ再生元の再試行の後に録画詳細を再取得し、新しい世代の URL で止まる直前の位置から再開する。世代切り替え中に `playbackUrl` が省略されても、再生中に最後に得た URL を保持する。新しい世代が届いたら同じ再生元を更新し、録画状態の通知だけでプレイヤーを作り直さない。
+error を受けたら、録画詳細を REST で再取得して再生元を選び直す（SSE の通知は使わない）。最新の `playbackUrl` で、観測した位置から player を作り直す。世代が替わっていれば新しい世代の URL で、替わっていなければ同じ URL で再開する。同じ URL での作り直しは 2 回までである。これは `recording-playback-state.test.ts` の「stops same-source TS retries at the existing two-attempt limit」で固定する。作り直した player は、error の時点で再生中だったときだけ操作なしで再生を続け、停止中だったときは再生を始めない。
+
+世代を作り直す間は `playbackUrl` が省略される。その間も再生中に最後に得た URL を保持し、プレイヤーを外さない。新しい世代の URL が届いたら、プレイヤーと video 要素は替えずに読み込む URL だけを替え、最後の位置から続ける。
 
 ## 再生位置と操作
 
@@ -58,7 +60,9 @@ player の error は文言を読まずに回復へ渡す。回復の位置は er
 
 録画中は時間軸の右端を録画済み時間に置き、原本 TS の seekable 末尾は実際のシーク上限として使う。原本 TS は世代の URL を維持して seek する。再生開始ボタンを押す前に配信の要求を送らない。
 
-画質・音声・字幕・再生速度・PiP は共有操作バーから操作する。原本 TS の速度は端末ごとの好みに保存し、ライブ視聴には適用しない。
+player の時刻 0 は、原本の最初の映像フレームに置く（player の生成時に `zeroAtFirstVideo` を渡す）。章・再生位置・シークタイルの秒は同じ点を 0 とするので、これらの秒と player の秒は換算なしで一致する。
+
+原本 TS の再生では、音声（標準・主・副）・再生速度・PiP を共有操作バーから操作する。原本は 1 本なので画質の操作は無く、字幕は描かないので字幕の操作も出さない。未解決: 原本 TS の字幕。encoded ファイルの再生は画質と字幕も操作できる。原本 TS の速度は端末ごとの好みに保存し、ライブ視聴には適用しない。
 
 `useChapterPlayback` は章境界の seek・停止タイマーを、encoded 再生の `RecordingPlayer` と原本 TS の `LivePlayer` が共有する。章は録画詳細だけが渡す。原本 TS の位置復元とは独立しており、encoded 再生の位置処理には TS セッションを使わない。
 
@@ -68,7 +72,13 @@ player の error は文言を読まずに回復へ渡す。回復の位置は er
 
 再生元の選択と `playbackUrl` が空のときのフォールバックは `recording-playback-source.test.ts` で固定する。世代切替の位置保持は `recording-detail.test.tsx` と `web/e2e/recording-playback-timeline.mjs` で固定する。録画 HLS の固定長 segment と変換再起動境界は `web/e2e/recording-segmented-vod.mjs` で測る。
 
-同じ録画の profile 切替と別録画の開始位置は、`live-player.test.tsx` の「profile 切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」で固定する。
+同じ録画で URL が替わるときの位置の持ち越しと別録画の開始位置は、`live-player.test.tsx` の「世代の切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」で固定する。
+
+player の生存期間は `use-ts-session.test.tsx` で固定する。
+
+- 「録画中は follow: true で生成し、完了すると false を代入する。player は作り直さない」
+- 「error の後の回復の位置は、error の前に観測した位置である（currentTime が 0 に戻っていても）」
+- 「StrictMode の二重 effect では、初回に作った player を load せず破棄し、残る 1 つだけに load する」
 
 世代切れで回復に渡す位置は、`live-player.test.tsx` の次のテストで固定する。
 
@@ -78,6 +88,12 @@ player の error は文言を読まずに回復へ渡す。回復の位置は er
 - 「ライブの再生は録画の位置を確定しない。ライブから原本 TS へ切り替えて停止のまま世代切れしても、位置を回復に渡さない」
 - 「録画 A で再生した印を、別の録画 B への切替に引き継がない」
 
-致命的なエラー後の再読み込み位置は、`live-player.test.tsx` の「fatal 後の再読み込みは、報告を止めた時点の録画位置から再開する」で固定する。
+回復できなかった失敗の後の再読み込み位置は、`live-player.test.tsx` の「error 後の再読み込みは、報告を止めた時点の録画位置から再開する」で固定する。
+
+`recording-detail.test.tsx` は次を固定する。
+
+- 「原本 TS はポスター操作後にのみ選択した世代の URL を player に渡す」: 再生開始の前に player を作らない。
+- 「世代の切り替え中（playbackUrl が一時的に無い）」の各テスト: 最後の URL を保って同じ要素のまま続け、error の後に v2 へ替わっても、再生中なら操作なしで再生を続け、停止中なら始めない。
+- 「原本 TS の再生は画質と字幕の操作を出さず、音声と再生速度は出す」
 
 再生状態の有効な段階と遷移は `recording-playback-state.test.ts` で固定する。最後のエンコード版を削除した後の表示と、遅れて届いた詳細応答の扱いは `recording-detail.test.tsx` で固定する。
