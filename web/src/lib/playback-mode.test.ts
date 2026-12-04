@@ -31,7 +31,7 @@ describe('playbackStrategy', () => {
   })
 
   it('recording HLS uses recording time and clamps seeks to both duration and playlist end', () => {
-    const strategy = playbackStrategy({ mode: 'recording-hls', recordingDurationMs: 45_000 })
+    const strategy = playbackStrategy({ mode: 'recording-ts', recordingDurationMs: 45_000 })
 
     expect(strategy.axis(null)).toEqual({
       kind: 'fixed',
@@ -49,7 +49,7 @@ describe('playbackStrategy', () => {
 
   it('ライブ画面の録画軸は番組基準で、軸上の秒から録画先頭の位置を引いて丸める', () => {
     const strategy = playbackStrategy({
-      mode: 'recording-hls',
+      mode: 'recording-ts',
       recordingDurationMs: 1_500_000,
       liveRecording: { recordingHeadSeconds: 1200, plannedSeconds: 3600, recordedSeconds: 1500 },
     })
@@ -69,7 +69,7 @@ describe('playbackStrategy', () => {
   })
 
   it('0 以下または不明の長さでは録画時間軸を作らない', () => {
-    expect(playbackStrategy({ mode: 'recording-hls', recordingDurationMs: 0 }).recording?.seekTarget(10)).toBeUndefined()
-    expect(playbackStrategy({ mode: 'recording-hls', recordingDurationMs: Number.NaN }).recording?.seekTarget(10)).toBeUndefined()
+    expect(playbackStrategy({ mode: 'recording-ts', recordingDurationMs: 0 }).recording?.seekTarget(10)).toBeUndefined()
+    expect(playbackStrategy({ mode: 'recording-ts', recordingDurationMs: Number.NaN }).recording?.seekTarget(10)).toBeUndefined()
   })
 })

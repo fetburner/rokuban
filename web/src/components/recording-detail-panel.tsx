@@ -52,7 +52,7 @@ import { cmDetectStageMessage, isStationFixableCMStage } from '@/lib/cm-detect-s
 import { ingestDisplay, type IngestDisplay } from '@/lib/ingest'
 import { useNow } from '@/lib/use-now'
 import { recordingDetailQueryKey, seedRecordingDetail } from '@/lib/recording-detail-cache'
-import { isRecordingHlsGenerationGap } from '@/lib/recording-playback-source'
+import { isRecordingTsGenerationGap } from '@/lib/recording-playback-source'
 import {
   createPlaybackState,
   playbackResumePositionMs,
@@ -173,7 +173,7 @@ export function RecordingDetail({
       ingestState: candidate.ingest?.state,
       hasEncoded: candidateEncodedAssets.length > 0,
       hasNonCutEncoded: candidateEncodedAssets.some((asset) => asset.cut !== true),
-      hasHlsPlayback: candidate.hlsPlayback.length > 0,
+      hasPlaybackUrl: candidate.hlsPlayback.length > 0,
       isTrashed,
     }
   }
@@ -235,9 +235,9 @@ export function RecordingDetail({
   ) {
     setLastRecordingHls({ recordingId: recording.id, entries: recording.hlsPlayback })
   }
-  const showRecordingHLS = playbackState.source === 'recording-hls'
+  const showRecordingTS = playbackState.source === 'recording-ts'
   const showEncoded = playbackState.source === 'encoded'
-  const showLiveSource = showRecordingHLS
+  const showLiveSource = showRecordingTS
   const playbackStarted = playbackState.kind === 'player'
   const updatePlaybackState = (next: PlaybackState) => {
     playbackStateRef.current = next
@@ -253,7 +253,7 @@ export function RecordingDetail({
     if (current.kind !== 'poster') return
     updatePlaybackState(startPlaybackFromBeginningTransition(current))
   }
-  const startPlaybackSource = (source: 'encoded' | 'recording-hls', profile?: string) => {
+  const startPlaybackSource = (source: 'encoded' | 'recording-ts', profile?: string) => {
     const current = playbackStateRef.current
     if (source === 'encoded' && profile !== undefined) setSelectedPlaybackProfile(profile)
     updatePlaybackState(selectPlaybackSource(
@@ -264,7 +264,7 @@ export function RecordingDetail({
     ))
   }
   // 録画中の HLS 時間軸を 1 秒ごとに進める。
-  const now = useNow({ intervalMs: 1000, active: showRecordingHLS && recording.status === 'recording' })
+  const now = useNow({ intervalMs: 1000, active: showRecordingTS && recording.status === 'recording' })
   const ingestNow = useNow({ intervalMs: 10_000, active: recording.ingest?.state === 'transferring' })
   const timeline = recordingTimeline(recording, recording.status === 'recording' ? { nowMs: now } : {})
   const recordingHlsDurationMs = recordingPlaybackDurationMs(recording, now)
@@ -336,7 +336,7 @@ export function RecordingDetail({
   // 空の間は最後の URL を持ち続ける。持たずに LivePlayer を外すと、次の世代で作り直したときに
   // 位置がセッション開始へ戻る（recording-detail.test.tsx の「世代の切り替え中」）。
   const recordingHlsPlayback = lastRecordingHls.recordingId === recording.id &&
-    isRecordingHlsGenerationGap(playbackSelection)
+    isRecordingTsGenerationGap(playbackSelection)
     ? lastRecordingHls.entries
     : recording.hlsPlayback
   const recordingHlsProfileOptions = recordingHlsPlayback.map(({ profile }) => ({ name: profile }))
@@ -357,7 +357,7 @@ export function RecordingDetail({
   // ボタンを押してから始める。
   const canEditChapters = !trash && (hasNonCutEncoded || (recording.hlsPlayback.length > 0 && hasOriginal))
   const chaptersQuery = useGetRecordingChapters(recording.id, {
-    query: { enabled: canEditChapters || showRecordingHLS },
+    query: { enabled: canEditChapters || showRecordingTS },
   })
   const chapters = unwrap(chaptersQuery.data)
   const putChapters = usePutRecordingChapterEdits()
@@ -564,8 +564,8 @@ export function RecordingDetail({
               thumbnailUrl={recording.media.thumbnailUrl}
               resumeSeconds={recording.resumePositionMs === undefined ? undefined : recording.resumePositionMs / 1000}
               onStart={startPlayback}
-              onStartFromBeginning={showRecordingHLS ? startPlaybackFromBeginning : undefined}
-              watched={showRecordingHLS && recording.status === 'finished'
+              onStartFromBeginning={showRecordingTS ? startPlaybackFromBeginning : undefined}
+              watched={showRecordingTS && recording.status === 'finished'
                 ? {
                     value: recording.watchedAt !== undefined,
                     pending: putWatchedMutation.isPending || deleteWatchedMutation.isPending,
@@ -575,13 +575,13 @@ export function RecordingDetail({
             />
           )}
 
-          {showRecordingHLS && playbackState.kind === 'player' && selectedRecordingHls && (
+          {showRecordingTS && playbackState.kind === 'player' && selectedRecordingHls && (
             <LivePlayer
               key={`${playbackState.source}:${playbackState.generation}`}
-              mode="recording-hls"
+              mode="recording-ts"
               site={recording.site}
               recordingId={recording.id}
-              recordingHlsUrl={selectedRecordingHls.masterUrl}
+              recordingTsUrl={selectedRecordingHls.masterUrl}
               recordingHlsStartSeconds={recordingHlsStartSeconds(playbackState.target)}
               recordingSeekTilesUrl={recording.media.seekTilesUrl}
               chapters={chapters?.spans}
@@ -684,7 +684,7 @@ export function RecordingDetail({
           {/* 操作バーを持つプレイヤー以外では、視聴済みの操作をここに残す。
               再生できない原本のみ・資産なしでも完了録画の操作口になる。 */}
           {!trash && recording.status === 'finished' && !showEncoded &&
-            !showRecordingHLS && (
+            !showRecordingTS && (
             <Button
               type="button"
               variant="outline"
@@ -898,7 +898,7 @@ export function RecordingDetail({
                     {hasOriginal ? (
                       <div role="listitem" data-testid="recording-original-row" className="flex min-h-14 flex-wrap items-center gap-3 py-2 text-sm">
                         <span className="font-medium">原本 TS</span>
-                        {showRecordingHLS && playbackStarted && <span className="rounded bg-foreground px-1.5 py-0.5 text-xs text-background">再生中</span>}
+                        {showRecordingTS && playbackStarted && <span className="rounded bg-foreground px-1.5 py-0.5 text-xs text-background">再生中</span>}
                         <span className="ml-auto text-muted-foreground">{formatBytes(recording.sizeBytes!)}</span>
                         {recording.hlsPlayback.length > 0 && (
                           <Button
@@ -906,8 +906,8 @@ export function RecordingDetail({
                             size="sm"
                             variant="outline"
                             aria-label="録画 HLS を再生"
-                            disabled={showRecordingHLS}
-                            onClick={() => startPlaybackSource('recording-hls')}
+                            disabled={showRecordingTS}
+                            onClick={() => startPlaybackSource('recording-ts')}
                           >
                             HLS で再生
                           </Button>

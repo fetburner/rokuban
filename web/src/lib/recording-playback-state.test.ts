@@ -20,7 +20,7 @@ const availability = (
   status: 'finished',
   hasEncoded: false,
   hasNonCutEncoded: false,
-  hasHlsPlayback: false,
+  hasPlaybackUrl: false,
   ...overrides,
 })
 
@@ -32,7 +32,7 @@ const autoStart = (state: PlaybackState): Extract<PlaybackState, { kind: 'player
 
 describe('recording playback state transitions', () => {
   it('keeps exclusive source and player phases in the state type', () => {
-    const poster = createPlaybackState(availability({ hasHlsPlayback: true }), {
+    const poster = createPlaybackState(availability({ hasPlaybackUrl: true }), {
       autoPlay: false,
       startAtBeginning: false,
     })
@@ -47,7 +47,7 @@ describe('recording playback state transitions', () => {
 
     expect(poster).toEqual({
       kind: 'poster',
-      source: 'recording-hls',
+      source: 'recording-ts',
       target: { kind: 'resume' },
       generation: 0,
     })
@@ -69,7 +69,7 @@ describe('recording playback state transitions', () => {
 
   it.each([
     ['encoded', availability({ hasEncoded: true, hasNonCutEncoded: true }), 'encoded', { kind: 'resume' }],
-    ['HLS', availability({ hasHlsPlayback: true }), 'recording-hls', { kind: 'offset', seconds: 18 }],
+    ['HLS', availability({ hasPlaybackUrl: true }), 'recording-ts', { kind: 'offset', seconds: 18 }],
   ] as const)('keeps an auto-advance request while no source is available, then starts %s', (_name, nextAvailability, source, target) => {
     const waiting = createPlaybackState(availability(), {
       autoPlay: true,
@@ -85,7 +85,7 @@ describe('recording playback state transitions', () => {
   })
 
   it.each([
-    ['HLS poster', availability({ hasHlsPlayback: true }), 'poster'],
+    ['HLS poster', availability({ hasPlaybackUrl: true }), 'poster'],
     ['no source', availability(), 'unavailable'],
   ] as const)('clears autoplay after the last encoded version disappears and retains its start target (%s)', (_name, nextAvailability, expectedKind) => {
     const initial = createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true }), {
@@ -105,22 +105,22 @@ describe('recording playback state transitions', () => {
   })
 
   it('does not replace an attached manual source when API availability changes', () => {
-    const initial = createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true, hasHlsPlayback: true }), {
+    const initial = createPlaybackState(availability({ hasEncoded: true, hasNonCutEncoded: true, hasPlaybackUrl: true }), {
       autoPlay: false,
       startAtBeginning: false,
     })
-    const manual = selectPlaybackSource(initial, 'recording-hls', 35, 12_500)
-    const next = reconcilePlaybackState(manual, availability({ hasEncoded: true, hasNonCutEncoded: true, hasHlsPlayback: true }), {
+    const manual = selectPlaybackSource(initial, 'recording-ts', 35, 12_500)
+    const next = reconcilePlaybackState(manual, availability({ hasEncoded: true, hasNonCutEncoded: true, hasPlaybackUrl: true }), {
       startAtBeginning: false,
       resumePositionMs: 12_500,
     })
 
     expect(next).toBe(manual)
-    expect(next).toMatchObject({ kind: 'player', source: 'recording-hls', target: { kind: 'offset', seconds: 35 } })
+    expect(next).toMatchObject({ kind: 'player', source: 'recording-ts', target: { kind: 'offset', seconds: 35 } })
   })
 
   it('keeps a generation-gap HLS selection and retries from the latest playback position', () => {
-    const current = autoStart(createPlaybackState(availability({ hasHlsPlayback: true }), {
+    const current = autoStart(createPlaybackState(availability({ hasPlaybackUrl: true }), {
       autoPlay: true,
       startAtBeginning: false,
       resumePositionMs: 12_500,
@@ -147,7 +147,7 @@ describe('recording playback state transitions', () => {
     expect(passiveUpdate).toBe(current)
     expect(recovered.state).toMatchObject({
       kind: 'player',
-      source: 'recording-hls',
+      source: 'recording-ts',
       target: { kind: 'offset', seconds: 40 },
       autoPlay: true,
       generation: current.generation + 1,
@@ -167,7 +167,7 @@ describe('recording playback state transitions', () => {
   })
 
   it('stops same-source HLS retries at the existing two-attempt limit', () => {
-    const selection = availability({ hasHlsPlayback: true })
+    const selection = availability({ hasPlaybackUrl: true })
     let current = autoStart(createPlaybackState(selection, {
       autoPlay: true,
       startAtBeginning: false,
@@ -199,7 +199,7 @@ describe('recording playback state transitions', () => {
   })
 
   it('separates the HLS start target from the player start command', () => {
-    const poster = createPlaybackState(availability({ hasHlsPlayback: true }), {
+    const poster = createPlaybackState(availability({ hasPlaybackUrl: true }), {
       autoPlay: false,
       startAtBeginning: false,
       resumePositionMs: 12_500,
@@ -217,7 +217,7 @@ describe('recording playback state transitions', () => {
   it.each([
     {
       name: '録画 HLS の再生中に encoded へ替え、再生中なら自動再生を続ける',
-      current: () => autoStart(createPlaybackState(availability({ hasHlsPlayback: true }), {
+      current: () => autoStart(createPlaybackState(availability({ hasPlaybackUrl: true }), {
         autoPlay: true,
         startAtBeginning: false,
         resumePositionMs: 12_500,
@@ -235,7 +235,7 @@ describe('recording playback state transitions', () => {
     },
     {
       name: '録画 HLS の再生中に encoded へ替え、停止中なら自動再生を続けない',
-      current: () => autoStart(createPlaybackState(availability({ hasHlsPlayback: true }), {
+      current: () => autoStart(createPlaybackState(availability({ hasPlaybackUrl: true }), {
         autoPlay: true,
         startAtBeginning: false,
         resumePositionMs: 12_500,
@@ -260,7 +260,7 @@ describe('recording playback state transitions', () => {
       latest: availability({
         status: 'finished',
         ingestState: 'transferring',
-        hasHlsPlayback: true,
+        hasPlaybackUrl: true,
         hasEncoded: true,
         hasNonCutEncoded: true,
       }),
@@ -268,7 +268,7 @@ describe('recording playback state transitions', () => {
       wasPlaying: false,
       expected: {
         kind: 'player',
-        source: 'recording-hls',
+        source: 'recording-ts',
         target: { kind: 'offset', seconds: 12.5 },
         autoPlay: false,
         generation: 1,
@@ -311,7 +311,7 @@ describe('recording playback state transitions', () => {
     return state
   }
 
-  const beginningPoster = () => expectPoster(createPlaybackState(availability({ hasHlsPlayback: true }), {
+  const beginningPoster = () => expectPoster(createPlaybackState(availability({ hasPlaybackUrl: true }), {
     autoPlay: false,
     startAtBeginning: true,
     resumePositionMs: 12_500,
@@ -328,7 +328,7 @@ describe('recording playback state transitions', () => {
       43.25,
       90_000,
     )
-    return expectPoster(reconcilePlaybackState(encoded, availability({ hasHlsPlayback: true }), {
+    return expectPoster(reconcilePlaybackState(encoded, availability({ hasPlaybackUrl: true }), {
       startAtBeginning: false,
       resumePositionMs: 90_000,
     }))
@@ -350,20 +350,20 @@ describe('recording playback state transitions', () => {
   ])('starts the HLS poster from its retained target: $name', ({ poster, resumePositionMs, target }) => {
     const started = startPlayback(poster(), resumePositionMs)
 
-    expect(started).toMatchObject({ kind: 'player', source: 'recording-hls', autoPlay: true, target })
+    expect(started).toMatchObject({ kind: 'player', source: 'recording-ts', autoPlay: true, target })
   })
 
   it.each([
     {
       name: '保持した開始位置の録画 HLS は、現在位置が無くても開始位置を保つ',
       current: offsetPoster,
-      source: 'recording-hls',
+      source: 'recording-ts',
       target: { kind: 'offset', seconds: 43.25 },
     },
     {
       name: '先頭指定の録画 HLS は、現在位置が無くても先頭のまま',
       current: beginningPoster,
-      source: 'recording-hls',
+      source: 'recording-ts',
       target: { kind: 'beginning' },
     },
     {

@@ -75,7 +75,7 @@ export function useHlsSession(options: {
     const sessionKey = renderedSessionKey
     const video = videoRef.current
     const session = beginSession(sessionKey)
-    const isRecordingHLS = mode === 'recording-hls'
+    const isRecordingTS = mode === 'recording-ts'
     const isCurrent = () =>
       !cancelled &&
       !hlsDestroyed &&
@@ -110,7 +110,7 @@ export function useHlsSession(options: {
     const markLoaded = () => {
       if (isCurrent()) position.markMetadataLoaded(sessionKey)
     }
-    if (video && isRecordingHLS) {
+    if (video && isRecordingTS) {
       video.addEventListener('loadedmetadata', markLoaded, { once: true })
       teardown.push(() => video.removeEventListener('loadedmetadata', markLoaded))
     }
@@ -137,7 +137,7 @@ export function useHlsSession(options: {
     let stopStallDiagnostics: (() => void) | null = null
 
     async function handOffRecordingError(media: HTMLVideoElement | null): Promise<boolean> {
-      if (!isRecordingHLS || !isCurrent()) return false
+      if (!isRecordingTS || !isCurrent()) return false
       const result = recovery.handoffRecordingError({
         key: sessionKey,
         recordingId: options.recordingId,
@@ -161,8 +161,8 @@ export function useHlsSession(options: {
       if (!probe.ok) {
         const handedOff = await handOffRecordingError(video)
         if (!isCurrent() || handedOff) return
-        if (!isRecordingHLS) recovery.clearResumePending(sessionKey)
-        if (isRecordingHLS) setMediaPlaying(false)
+        if (!isRecordingTS) recovery.clearResumePending(sessionKey)
+        if (isRecordingTS) setMediaPlaying(false)
         setError(probe.error)
         setLoading(false)
         return
@@ -185,14 +185,14 @@ export function useHlsSession(options: {
         const resume = () => {
           if (!isCurrent() || !recovery.consumeResumeOnCanPlay(sessionKey)) return
           void video.play().catch(() => {
-            if (isCurrent() && isRecordingHLS) setMediaPlaying(false)
+            if (isCurrent() && isRecordingTS) setMediaPlaying(false)
           })
         }
         video.addEventListener('canplay', resume, { once: true })
         teardown.push(() => video.removeEventListener('canplay', resume))
       }
 
-      hls = new Hls(isRecordingHLS
+      hls = new Hls(isRecordingTS
         ? { startPosition: session.positionSession.startAt ?? 0 }
         : undefined)
       hls.subtitleDisplay = true
@@ -208,7 +208,7 @@ export function useHlsSession(options: {
       })
       currentHlsRef.current = hls
 
-      const canDowngrade = !probe.bundlesProfiles && !isRecordingHLS
+      const canDowngrade = !probe.bundlesProfiles && !isRecordingTS
       const tick = () => {
         if (!isCurrent()) return
         reportDiagnostics(() => readHlsDiagnostics(hls!))
@@ -231,7 +231,7 @@ export function useHlsSession(options: {
       }
       teardown.push(() => stopStallDiagnostics?.())
 
-      if (isRecordingHLS) {
+      if (isRecordingTS) {
         hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
           if (isCurrent() && data.details?.live === false) position.markFinalized(sessionKey)
         })

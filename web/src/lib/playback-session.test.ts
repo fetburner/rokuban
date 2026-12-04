@@ -22,17 +22,17 @@ describe('playback session identity', () => {
 
   it('resumes a carried recording only for that recording and handles 410 only for recording HLS', () => {
     const preserved = { subtitles: false, playing: true, recordingId: 42 }
-    expect(shouldResumePlayback({ mode: 'recording-hls', recordingId: 42, preserved, autoPlay: false })).toBe(true)
-    expect(shouldResumePlayback({ mode: 'recording-hls', recordingId: 43, preserved, autoPlay: false })).toBe(false)
+    expect(shouldResumePlayback({ mode: 'recording-ts', recordingId: 42, preserved, autoPlay: false })).toBe(true)
+    expect(shouldResumePlayback({ mode: 'recording-ts', recordingId: 43, preserved, autoPlay: false })).toBe(false)
     expect(shouldResumePlayback({
-      mode: 'recording-hls',
+      mode: 'recording-ts',
       recordingId: 42,
       preserved: { ...preserved, playing: false },
       autoPlay: false,
     })).toBe(false)
-    expect(shouldResumePlayback({ mode: 'recording-hls', recordingId: 43, preserved: null, autoPlay: true })).toBe(true)
+    expect(shouldResumePlayback({ mode: 'recording-ts', recordingId: 43, preserved: null, autoPlay: true })).toBe(true)
     expect(shouldHandlePlaybackHlsError('live', false, 410)).toBe(false)
-    expect(shouldHandlePlaybackHlsError('recording-hls', false, 410)).toBe(true)
+    expect(shouldHandlePlaybackHlsError('recording-ts', false, 410)).toBe(true)
     expect(shouldHandlePlaybackHlsError('live', true, 503)).toBe(true)
   })
 })

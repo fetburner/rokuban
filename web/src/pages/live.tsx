@@ -41,7 +41,7 @@ import {
 } from '@/lib/live'
 import { recordingPlaybackDurationMs, recordingTimeline } from '@/lib/recording-timeline'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
-import { isRecordingHlsGenerationGap } from '@/lib/recording-playback-source'
+import { isRecordingTsGenerationGap } from '@/lib/recording-playback-source'
 import { upcomingInterruptingReservation } from '@/lib/live-interruption'
 import { channelTypeLabel, groupByChannelType, orderServices } from '@/lib/epg-grid'
 import { formatTime, formatTimeRange, isAiring } from '@/lib/format'
@@ -506,7 +506,7 @@ export function LivePage() {
   const [playback, setPlayback] = useState<
     | { source: 'live' }
     | {
-        source: 'recording-hls'
+        source: 'recording-ts'
         target: {
           site: string
           recordingId: number
@@ -530,7 +530,7 @@ export function LivePage() {
   if (playback.source !== 'live' && diagnostics !== null) {
     setDiagnostics(null)
   }
-  const recordingQueryId = playback.source === 'recording-hls'
+  const recordingQueryId = playback.source === 'recording-ts'
     ? playback.target.recordingId
     : selectedRecordingId
   const selectedRecordingQuery = useGetRecording(recordingQueryId ?? 0, {
@@ -543,30 +543,30 @@ export function LivePage() {
   // 録画中の世代切り替えでは hlsPlayback が一時的に空になる。詳細 API の最新値を使いつつ、
   // その間は開始時の録画と HLS URL を保持して、プレイヤーを外さない。
   const selectedRecording = queriedRecording ?? (
-    playback.source === 'recording-hls' ? playback.target.recording : undefined
+    playback.source === 'recording-ts' ? playback.target.recording : undefined
   )
-  const playbackRecording = playback.source === 'recording-hls'
+  const playbackRecording = playback.source === 'recording-ts'
     ? selectedRecording?.id === playback.target.recordingId
       ? selectedRecording
       : playback.target.recording
     : undefined
-  // 空の間は、次の世代が来る見込みのとき（isRecordingHlsGenerationGap）だけ開始時の URL を保つ。
+  // 空の間は、次の世代が来る見込みのとき（isRecordingTsGenerationGap）だけ開始時の URL を保つ。
   // 失敗・キャンセルなどで空なら URL を保たず、プレイヤーを外して選択状態に戻す。
-  const playbackHlsEntries = playback.source === 'recording-hls'
+  const playbackHlsEntries = playback.source === 'recording-ts'
     ? playbackRecording === undefined || playbackRecording.hlsPlayback.length > 0
-      || !isRecordingHlsGenerationGap({
+      || !isRecordingTsGenerationGap({
         status: playbackRecording.status,
         ingestState: playbackRecording.ingest?.state,
-        hasHlsPlayback: false,
+        hasPlaybackUrl: false,
         isTrashed: playbackRecording.deletedAt != null,
       })
       ? playbackRecording?.hlsPlayback ?? []
       : playback.target.recording.hlsPlayback
     : []
-  const selectedPlaybackHls = playback.source === 'recording-hls'
+  const selectedPlaybackHls = playback.source === 'recording-ts'
     ? playbackHlsEntries.find(({ profile }) => profile === playback.target.profile) ?? playbackHlsEntries[0]
     : undefined
-  const playbackProfile = playback.source === 'recording-hls'
+  const playbackProfile = playback.source === 'recording-ts'
     ? playbackHlsEntries.find(({ profile }) => profile === playback.target.profile)?.profile
       ?? playbackHlsEntries[0]?.profile
       ?? playback.target.profile
@@ -576,7 +576,7 @@ export function LivePage() {
       ?? selectedRecording?.hlsPlayback[0]
     if (!nowPlaying || selectedRecordingId === undefined || !selectedRecording?.startedAt || !selectedHls) return
     updatePlayback({
-      source: 'recording-hls',
+      source: 'recording-ts',
       target: {
         site: selectedService?.site ?? 'default',
         recordingId: selectedRecordingId,
@@ -607,7 +607,7 @@ export function LivePage() {
   }
   const onRecordingPlaybackError = useCallback(async (positionSeconds: number | undefined) => {
     const requestedPlayback = playbackRef.current
-    if (requestedPlayback.source !== 'recording-hls') return false
+    if (requestedPlayback.source !== 'recording-ts') return false
     const recordingId = requestedPlayback.target.recordingId
     try {
       // SSE はヒントなので、410 後は REST から世代の最新状態を取り直す。
@@ -644,20 +644,20 @@ export function LivePage() {
       // プレイヤーから外さず、次の recordings SSE で新世代が届くまで位置と再生意図を
       // LivePlayer に保持させる（ここで false を返すと error teardown が media を 0 秒へ戻す）。
       // 失敗・キャンセルなどで空なら次の世代は来ないので、false を返してエラーを表示する。
-      return isRecordingHlsGenerationGap({
+      return isRecordingTsGenerationGap({
         status: latest.status,
         ingestState: latest.ingest?.state,
-        hasHlsPlayback: latest.hlsPlayback.length > 0,
+        hasPlaybackUrl: latest.hlsPlayback.length > 0,
         isTrashed: latest.deletedAt != null,
       })
     } catch {
       return false
     }
   }, [queryClient, updatePlayback])
-  const livePlayerModeProps = playback.source === 'recording-hls'
+  const livePlayerModeProps = playback.source === 'recording-ts'
     ? playbackRecording && selectedPlaybackHls
       ? {
-        mode: 'recording-hls' as const,
+        mode: 'recording-ts' as const,
         site: playback.target.site,
         recordingId: playback.target.recordingId,
         recordingDurationMs: recordingPlaybackDurationMs(playbackRecording, nowMs),
@@ -666,7 +666,7 @@ export function LivePage() {
           programmeStartAt: playback.target.programmeStartAt,
           programmeEndAt: playback.target.programmeEndAt,
         }),
-        recordingHlsUrl: selectedPlaybackHls.masterUrl,
+        recordingTsUrl: selectedPlaybackHls.masterUrl,
         recordingHlsStartSeconds: playback.target.startSeconds,
         recordingSeekTilesUrl: playbackRecording.media.seekTilesUrl,
         onRecordingPlaybackError,
@@ -694,7 +694,7 @@ export function LivePage() {
       }
 
   const selectPlaybackProfile = (name: string) => {
-    if (playback.source === 'recording-hls') {
+    if (playback.source === 'recording-ts') {
       const selectedHls = playbackHlsEntries.find((entry) => entry.profile === name)
       if (!selectedHls) return
       updatePlayback({
@@ -785,9 +785,9 @@ export function LivePage() {
             {isPlaying && livePlayerModeProps !== null ? (
               <LivePlayer
                 {...livePlayerModeProps}
-                profile={playback.source === 'recording-hls' ? playbackProfile ?? effectiveProfile : effectiveProfile}
+                profile={playback.source === 'recording-ts' ? playbackProfile ?? effectiveProfile : effectiveProfile}
                 audio={routeSearch.audio}
-                availableProfiles={playback.source === 'recording-hls'
+                availableProfiles={playback.source === 'recording-ts'
                   ? playbackHlsEntries.map(({ profile }) => ({ name: profile }))
                   : liveProfiles.map((profile) => ({
                       ...profile,

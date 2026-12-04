@@ -55,7 +55,7 @@ export function usePlaybackRecovery(options: {
     recordingId?: number
   }) => {
     const preserved = preservedStateRef.current
-    const autoPlayNow = input.mode === 'recording-hls' && autoPlayPendingRef.current
+    const autoPlayNow = input.mode === 'recording-ts' && autoPlayPendingRef.current
     autoPlayPendingRef.current = false
     const resumePending = shouldResumePlayback({
       mode: input.mode,
@@ -142,7 +142,7 @@ export function usePlaybackRecovery(options: {
     allowSameSourceRetry?: boolean
   }): boolean | Promise<boolean> => {
     const current = activeSessionRef.current
-    if (!current || current.key !== input.key || current.mode !== 'recording-hls') return false
+    if (!current || current.key !== input.key || current.mode !== 'recording-ts') return false
     const existing = recordingHandoffRef.current
     if (
       existing?.key === input.key &&

@@ -8,7 +8,7 @@ import {
 import type { LiveRecordingSource, PlaybackTimeline } from '@/lib/playback-timeline'
 
 /** PlaybackMode は LivePlayer が切り替える再生経路を表す。 */
-export type PlaybackMode = 'live' | 'recording-hls'
+export type PlaybackMode = 'live' | 'recording-ts'
 
 type LiveProgramInput = Omit<Parameters<typeof liveProgramPlaybackTimeline>[0], 'hoverSeconds'>
 
@@ -25,7 +25,7 @@ export type PlaybackStrategyInput =
       liveProgram?: LiveProgramInput
     }
   | {
-      mode: 'recording-hls'
+      mode: 'recording-ts'
       recordingDurationMs: number
       /**
        * ライブ画面が録画 HLS を再生しているときだけ渡す。軸は番組基準（左端が番組開始）になり、
