@@ -606,7 +606,6 @@ export function LivePlayer(props: LivePlayerProps) {
     videoRef,
     position,
     recovery,
-    failureMessage: strategy.errorMessages.fatalTitle,
     audio: playbackAudio,
     follow: recordingInputGrowing === true,
     ...sessionCallbacks,
