@@ -16,9 +16,8 @@ RUN pnpm build
 # 依存のコンパイル結果は通常の layer に置き、runner をまたいで再利用する（docs/overview.md §Go の依存のコンパイル結果）。
 FROM --platform=$BUILDPLATFORM golang:1.27.1 AS gobase
 WORKDIR /build
-# コンパイルに効く設定はここに置き、依存の段（backend-deps）と本体の段（backend）に同じ値を継がせる。
-# 依存の action ID は設定から計算されるので、段ごとに書くと片方だけ変わって依存が全部コンパイルし直される。
-# 足すフラグ（-trimpath・-tags など）は GOFLAGS としてここに置く。
+# コンパイルに効く設定はここに置き、依存の段（backend-deps）と本体の段（backend）が継ぐ。
+# 足すフラグは GOFLAGS としてここに置く。理由は docs/overview.md §Go の依存のコンパイル結果。
 ARG TARGETARCH
 ENV CGO_ENABLED=0 GOARCH=${TARGETARCH}
 

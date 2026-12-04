@@ -33,22 +33,13 @@ func TestBackendContextMatchesBuildInputs(t *testing.T) {
 	t.Parallel()
 	const root = "../.."
 
-	sources, fromDests := goBuildContext(t, readFile(t, root+"/Dockerfile"))
+	backendSrc, allSrc, fromDests := goBuildContext(t, readFile(t, root+"/Dockerfile"))
 	m := ignoreMatcher(t, root+"/.dockerignore")
-
-	copied := map[string]bool{}
-	for _, f := range trackedFiles(t, root) {
-		if !underAny(f, sources) {
-			continue
-		}
-		ignored, err := m.MatchesOrParentMatches(f)
-		if err != nil {
-			t.Fatalf(".dockerignore を %s に当てられない: %v", f, err)
-		}
-		if !ignored {
-			copied[f] = true
-		}
-	}
+	files := trackedFiles(t, root)
+	// backend のツリーに入るのは鎖のステージがコピーしたものだけなので、欠けの検査はそれで数える。
+	// 余りは鎖の外のステージも含めて数える（鎖の外のコピーも docs やテストだけの変更で Go のビルド層を無効にする）。
+	copiedBackend := copiedFiles(t, files, m, backendSrc)
+	copiedAll := copiedFiles(t, files, m, allSrc)
 
 	inputs := buildInputs(t, root, fromDests)
 
@@ -70,11 +61,11 @@ func TestBackendContextMatchesBuildInputs(t *testing.T) {
 		}
 	}
 
-	missing := sortedDiff(inputs, copied)
-	extra := sortedDiff(copied, inputs)
+	missing := sortedDiff(inputs, copiedBackend)
+	extra := sortedDiff(copiedAll, inputs)
 	if len(missing) > 0 {
-		t.Errorf("本番バイナリのビルド入力が backend ステージに入らない（%d 件）。"+
-			"Go のビルド層のステージの COPY に足すか、.dockerignore から外す。"+
+		t.Errorf("本番バイナリのビルド入力が backend の FROM の鎖のステージに入らない（%d 件）。"+
+			"鎖のステージの COPY に足すか、.dockerignore から外す。"+
 			"外したままでも、go:embed のパターンが残りのファイルに一致すればコンパイルは通り、ファイルの欠けたイメージができる。\n%s",
 			len(missing), strings.Join(missing, "\n"))
 	}
@@ -87,12 +78,13 @@ func TestBackendContextMatchesBuildInputs(t *testing.T) {
 }
 
 // goBuildContext は Dockerfile の全文 src から、Go のビルド層のステージの COPY と RUN を読み、
-// ビルドコンテキストから取り込むパスと、他のステージからのコピー先を返す。
+// ビルドコンテキストから取り込むパスを、backend の FROM の鎖のステージ（backendSrc）と全 Go ステージ（allSrc）に分けて返す。
+// 他のステージからのコピー先は fromDests に返す。
 // Go のビルド層のステージは、backend の FROM の鎖に含まれるステージと、その鎖を通る名前付きステージである。
 // frontend や最終段は鎖が交わらないので入らない。
 // 読めない形（JSON 形式、グロブ、--from 以外のフラグ）と ADD、ビルドコンテキストの bind マウント（別ステージからでない bind）があれば失敗する。
 // 取り込む範囲を読み落としたまま通さないためである。
-func goBuildContext(t *testing.T, src string) (sources, fromDests []string) {
+func goBuildContext(t *testing.T, src string) (backendSrc, allSrc, fromDests []string) {
 	t.Helper()
 	stages := dockerStages(src)
 	if _, ok := stages["backend"]; !ok {
@@ -114,10 +106,32 @@ func goBuildContext(t *testing.T, src string) (sources, fromDests []string) {
 			continue
 		}
 		s, f := stageContext(t, stages[name].lines, backendChain[name])
-		sources = append(sources, s...)
+		allSrc = append(allSrc, s...)
+		if backendChain[name] {
+			backendSrc = append(backendSrc, s...)
+		}
 		fromDests = append(fromDests, f...)
 	}
-	return sources, fromDests
+	return backendSrc, allSrc, fromDests
+}
+
+// copiedFiles は追跡ファイルのうち、dirs のどれかの下にあり .dockerignore で外れないものを集める。
+func copiedFiles(t *testing.T, files []string, m *patternmatcher.PatternMatcher, dirs []string) map[string]bool {
+	t.Helper()
+	copied := map[string]bool{}
+	for _, f := range files {
+		if !underAny(f, dirs) {
+			continue
+		}
+		ignored, err := m.MatchesOrParentMatches(f)
+		if err != nil {
+			t.Fatalf(".dockerignore を %s に当てられない: %v", f, err)
+		}
+		if !ignored {
+			copied[f] = true
+		}
+	}
+	return copied
 }
 
 // stageContext は Go のビルド層のステージ 1 つの行から、取り込むパスと他のステージからのコピー先を返す。
@@ -127,7 +141,7 @@ func stageContext(t *testing.T, lines []string, inBackend bool) (sources, fromDe
 	t.Helper()
 	unreadable := func(line string) {
 		t.Helper()
-		t.Fatalf("Go のビルド層のステージ（backend の FROM の鎖と、その鎖を通る名前付きステージ）の %q を読めない。"+
+		t.Fatalf("Go のビルド層のステージの %q を読めない。"+
 			"この形を使うなら、取り込む範囲を読めるようにこのテストも直す。", line)
 	}
 	clean := func(p string) string {
