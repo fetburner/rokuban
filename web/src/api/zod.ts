@@ -1234,7 +1234,7 @@ export const ListRecordingsResponseItem = zod.object({
   "media": zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
-  "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本か進捗行が無ければ省略する。録画 HLS の設定とは独立して載る。\n'),
+  "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。録画 HLS の設定とは独立して載る。\n'),
   "thumbnailUrl": zod.string(),
   "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),
@@ -1410,7 +1410,7 @@ export const ListContinueWatchingResponseItem = zod.object({
   "media": zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
-  "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本か進捗行が無ければ省略する。録画 HLS の設定とは独立して載る。\n'),
+  "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。録画 HLS の設定とは独立して載る。\n'),
   "thumbnailUrl": zod.string(),
   "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),
@@ -1521,7 +1521,7 @@ export const GetRecordingResponse = zod.object({
   "media": zod.object({
   "originalUrl": zod.string().optional().describe('原本のファイル URL。active な原本のコピーが無ければ省略する。'),
   "frameUrl": zod.string().optional().describe('コマの切り出し URL。クライアントが `?at=<ms>` を足す。active な原本のコピーが無ければ省略する。\n'),
-  "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本か進捗行が無ければ省略する。録画 HLS の設定とは独立して載る。\n'),
+  "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。録画 HLS の設定とは独立して載る。\n'),
   "thumbnailUrl": zod.string(),
   "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),

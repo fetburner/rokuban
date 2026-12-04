@@ -12,15 +12,26 @@ type recordingPlaybackConfig struct {
 	profiles []LiveProfileSummary
 }
 
+// recordingHLSInput は録画の入力（原本か ingest temp）の置き場と世代を返す。
+// 取り消し・失敗で終わった録画は、残った進捗行の temp を入力として指さない。
+// hlsPlayback と media.playbackUrl はこの判定だけを使う。
+func recordingHLSInput(r store.RecordingQueryRow) (storeName string, generation int64, ok bool) {
+	if r.HasAbnormallyEndedRecord || r.HLSStore == nil || r.HLSGeneration == nil {
+		return "", 0, false
+	}
+	return *r.HLSStore, *r.HLSGeneration, true
+}
+
 func (c recordingPlaybackConfig) urls(r store.RecordingQueryRow) []RecordingHLSPlayback {
 	result := make([]RecordingHLSPlayback, 0)
-	if !c.enabled || r.HLSGeneration == nil || r.HLSStore == nil {
+	storeName, generation, ok := recordingHLSInput(r)
+	if !c.enabled || !ok {
 		return result
 	}
 	for _, profile := range c.profiles {
 		result = append(result, RecordingHLSPlayback{
 			Profile:   profile.Name,
-			MasterUrl: fmt.Sprintf("/api/media/stores/%s/recordings/%d/hls/v%d/%s/master.m3u8", *r.HLSStore, r.ID, *r.HLSGeneration, profile.Name),
+			MasterUrl: fmt.Sprintf("/api/media/stores/%s/recordings/%d/hls/v%d/%s/master.m3u8", storeName, r.ID, generation, profile.Name),
 		})
 	}
 	return result
@@ -55,16 +66,17 @@ func recordingMediaURLs(r store.RecordingQueryRow, encodedProfiles []string) Rec
 		ThumbnailSmallUrl: thumbnailSmallURL(r.ID),
 		SeekTilesUrl:      fmt.Sprintf("/api/media/recordings/%d/seek-tiles", r.ID),
 		Encoded:           encoded,
-		PlaybackUrl:       recordingTSPlaybackURL(r.HLSStore, r.HLSGeneration, r.ID),
+		PlaybackUrl:       recordingTSPlaybackURL(r),
 	}
 }
 
 // recordingTSPlaybackURL は DB 行が選んだ原本か ingest temp の世代付き URL を返す。
 // recording_hls.enabled は ffmpeg 変換だけを制御するため、この URL の有無には使わない。
-func recordingTSPlaybackURL(storeName *string, generation *int64, recordingID int64) *string {
-	if storeName == nil || generation == nil {
+func recordingTSPlaybackURL(r store.RecordingQueryRow) *string {
+	storeName, generation, ok := recordingHLSInput(r)
+	if !ok {
 		return nil
 	}
-	u := fmt.Sprintf("/api/media/stores/%s/recordings/%d/ts/v%d", *storeName, recordingID, *generation)
+	u := fmt.Sprintf("/api/media/stores/%s/recordings/%d/ts/v%d", storeName, r.ID, generation)
 	return &u
 }

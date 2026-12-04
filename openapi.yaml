@@ -3053,7 +3053,7 @@ components:
           type: string
           description: |
             原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。
-            原本か進捗行が無ければ省略する。録画 HLS の設定とは独立して載る。
+            原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。録画 HLS の設定とは独立して載る。
         thumbnailUrl:
           type: string
         thumbnailSmallUrl:

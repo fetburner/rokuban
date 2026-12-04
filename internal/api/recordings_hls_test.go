@@ -26,6 +26,7 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 				name, asset, status, removal string
 				generation                   *int64
 				progress                     bool
+				recordSync                   string
 				wantGen                      int64
 				playable                     bool
 			}{
@@ -45,6 +46,9 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 				{name: "trash temp", progress: true, removal: "deleted_at"},
 				{name: "purged", asset: "active", progress: true, removal: "purged_at"},
 				{name: "superseded", asset: "active", progress: true, removal: "superseded_at"},
+				// 進捗行は worker の後始末が失敗すると残る。取り消し・失敗の録画は入力として指さない。
+				{name: "canceled record with leftover temp", progress: true, recordSync: "canceled"},
+				{name: "failed record with leftover temp", progress: true, recordSync: "failed"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -60,6 +64,9 @@ func TestRecordingsHLSPlayback(t *testing.T) {
 						if _, err := pool.Exec(context.Background(), `UPDATE media_assets SET ingest_generation=$2 WHERE id=$1`, asset, tc.generation); err != nil {
 							t.Fatal(err)
 						}
+					}
+					if tc.recordSync != "" {
+						seedRecordSync(t, pool, id, fmt.Sprintf("rec-%d-%s", id, tc.recordSync), tc.recordSync, nil)
 					}
 					if tc.progress {
 						seedIngestProgress(t, pool, id, 123, nil, time.Now())
