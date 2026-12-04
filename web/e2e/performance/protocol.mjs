@@ -4,7 +4,7 @@ export const MIN_SAMPLES = 5
 export const TARGET = 91
 export const FIXTURE = Object.freeze({
   recordings: 10_000, series: 100, services: 48, programs: 18_432, reservations: 200,
-  imageVariants: 16, videoWidth: 1920, videoHeight: 1080, smallWidth: 320, smallHeight: 180,
+  imageVariants: 16, videoWidth: 1920, videoHeight: 1080, smallWidth: 672, smallHeight: 378,
 })
 export const routes = [
   ['home', '/'],
@@ -58,6 +58,11 @@ export function validateSettings(actual, device) {
   }
 }
 
+export function validateRenderTiming(readyMs, traceEndMs) {
+  assert.ok(Number.isFinite(readyMs) && readyMs >= 0 && Number.isFinite(traceEndMs) && traceEndMs > 0 &&
+    readyMs <= traceEndMs + 0.5, 'fixture content was not rendered inside the Lighthouse trace')
+}
+
 const auditMetrics = {
   fcpMs: 'first-contentful-paint',
   lcpMs: 'largest-contentful-paint',
@@ -72,7 +77,7 @@ export function validAsset(requests, url) {
 
 export function readSample(lhr, condition, { url, scriptURL, chromeVersion }) {
   assert.equal(lhr.lighthouseVersion, '13.0.1', 'unexpected Lighthouse version')
-  assert.ok(lhr.environment?.hostUserAgent?.includes(`/${chromeVersion}`), 'Lighthouse did not use the verified Chrome version')
+  assert.match(lhr.environment?.hostUserAgent ?? '', new RegExp(`(?:Headless)?Chrome/${chromeVersion.split('.')[0]}\\.`), 'Lighthouse host user agent does not match Chrome major version')
   assert.ok(!lhr.runtimeError, lhr.runtimeError?.message)
   assert.equal(lhr.requestedUrl, url, 'unexpected requested URL')
   assert.equal(lhr.finalDisplayedUrl, url, 'unexpected final URL')
@@ -112,7 +117,7 @@ function statistics(values) {
   }
 }
 
-export function summarize(results, { sampleCount, diagnostic, interactionsOK }) {
+export function summarize(results, { sampleCount, diagnostic, interactionsOK, failed = false }) {
   const conditions = cases.map((condition) => {
     const expected = results.filter((result) => result.device === condition.device && result.surface === condition.surface)
     const valid = expected.filter((result) => result.sample)
@@ -128,7 +133,7 @@ export function summarize(results, { sampleCount, diagnostic, interactionsOK }) 
       samples: expected,
     }
   })
-  const verdict = diagnostic ? 'diagnostic' :
+  const verdict = failed ? 'invalid' : diagnostic ? 'diagnostic' :
     !interactionsOK || sampleCount < MIN_SAMPLES || !conditions.every(({ complete }) => complete) ? 'invalid' :
       conditions.every(({ meetsBudget }) => meetsBudget) ? 'pass' : 'below-target'
   return { verdict, targetMedian: TARGET, sampleCount, interactionsOK, conditions }

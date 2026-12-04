@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { cases, FIXTURE, settings, summarize, validateFixture, validateSettings } from './protocol.mjs'
+import { cases, FIXTURE, readSample, settings, summarize, validateFixture, validateRenderTiming, validateSettings } from './protocol.mjs'
 
 test('the two Lighthouse emulations and all seven conditions are explicit', () => {
   assert.equal(cases.length, 7)
@@ -27,6 +27,9 @@ test('an incomplete seed cannot pass', () => {
   validateFixture(FIXTURE)
   for (const key of Object.keys(FIXTURE)) {
     assert.throws(() => validateFixture({ ...FIXTURE, [key]: 0 }), new RegExp(key))
+    const truncated = { ...FIXTURE }
+    delete truncated[key]
+    assert.throws(() => validateFixture(truncated), new RegExp(key))
   }
 })
 
@@ -43,6 +46,49 @@ test('a bad sample cannot be dropped and a diagnostic cannot pass', () => {
   assert.equal(summarize([...records.slice(1), records[1]], args).verdict, 'invalid')
   assert.equal(summarize(records, { ...args, interactionsOK: false }).verdict, 'invalid')
   assert.equal(summarize(records, { ...args, diagnostic: true }).verdict, 'diagnostic')
+  assert.equal(summarize(records, { ...args, failed: true }).verdict, 'invalid')
   records[1].sample.score = 90
   assert.equal(summarize(records, args).verdict, 'below-target')
+})
+
+test('only an actual scored production navigation with healthy assets and metrics counts', () => {
+  const url = 'http://127.0.0.1:4321/'
+  const scriptURL = url + 'assets/index-D3F.js'
+  const args = { url, scriptURL, chromeVersion: '158.0.1.2' }
+  const condition = cases[0]
+  const makeResult = () => ({
+    lighthouseVersion: '13.0.1',
+    environment: { hostUserAgent: 'Mozilla/5.0 Chrome/158.0.0.0' },
+    requestedUrl: url,
+    finalDisplayedUrl: url,
+    configSettings: settings(condition.device),
+    categories: { performance: { score: 0.91 } },
+    audits: {
+      'network-requests': { details: { items: [{ url, statusCode: 200 }, { url: scriptURL, statusCode: 200 }] } },
+      'first-contentful-paint': { numericValue: 1300 },
+      'largest-contentful-paint': { numericValue: 1600 },
+      'total-blocking-time': { numericValue: 40 },
+      'cumulative-layout-shift': { numericValue: 0.05 },
+      'total-byte-weight': { numericValue: 1000000 },
+    },
+  })
+  assert.equal(readSample(makeResult(), condition, args).score, 91)
+  const brokenAsset = makeResult()
+  brokenAsset.audits['network-requests'].details.items[1].statusCode = 404
+  assert.throws(() => readSample(brokenAsset, condition, args), /production document\/bundle/)
+  const failedAPI = makeResult()
+  failedAPI.audits['network-requests'].details.items.push({ url: url + 'api/recordings', statusCode: 500 })
+  assert.throws(() => readSample(failedAPI, condition, args), /failed production requests/)
+  const missingMetric = makeResult()
+  delete missingMetric.audits['largest-contentful-paint']
+  assert.throws(() => readSample(missingMetric, condition, args), /largest-contentful-paint/)
+  assert.throws(() => readSample({ ...makeResult(), runtimeError: { message: 'NO_FCP' } }, condition, args), /NO_FCP/)
+  assert.throws(() => readSample({ ...makeResult(), finalDisplayedUrl: url + 'elsewhere' }, condition, args), /final URL/)
+})
+
+test('content becoming ready after collection cannot pass as a real scored render', () => {
+  validateRenderTiming(1200.4, 1200)
+  assert.throws(() => validateRenderTiming(1201, 1200), /inside the Lighthouse trace/)
+  assert.throws(() => validateRenderTiming(undefined, 1200), /inside the Lighthouse trace/)
+  assert.throws(() => validateRenderTiming(1200, undefined), /inside the Lighthouse trace/)
 })
