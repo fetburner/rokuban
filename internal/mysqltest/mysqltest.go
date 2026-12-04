@@ -26,6 +26,7 @@ var databaseSequence atomic.Uint64
 // テストごとに DB を分けるので、呼び出し元の t.Parallel と両立する。
 func SetupDB(t *testing.T) *sql.DB {
 	t.Helper()
+	// #2412 の CI 計測の基準。この行だけの差分で MySQL 契約テストを起動する。マージしない。
 	dsn := TestDSN(t)
 	db, name, err := newDatabase(context.Background(), dsn)
 	if err != nil {
