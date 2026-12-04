@@ -104,26 +104,32 @@ jobs:
           xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure -- \
             --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" \
             2>&1 | tee "$RUNNER_TEMP/lighthouse-console.log"
-          status=${PIPESTATUS[0]}
+          statuses=("${PIPESTATUS[@]}")
           set -e
+          status=${statuses[0]}
+          log_status=${statuses[1]}
 
           summary="$reports/summary.json"
           verdict=invalid
-          if [[ -f "$summary" ]]; then
-            verdict=$(jq -r '.verdict // "invalid"' "$summary")
+          table=
+          if [[ -f "$summary" ]] &&
+             parsed_verdict=$(jq -er '.verdict | strings' "$summary") &&
+             parsed_table=$(jq -er '.conditions[] | "| \(.device) | \(.surface) | \([.samples[] | select(.sample)] | length) / \(.samples | length) | \(.stats.score.min // "–") | \(.stats.score.median // "–") |"' "$summary"); then
+            verdict=$parsed_verdict
+            table=$parsed_table
           fi
 
-          case "$status:$verdict" in
-            0:pass) outcome=pass; exit_status=0 ;;
-            1:below-target) outcome=below-target; exit_status=1 ;;
+          case "$status:$log_status:$verdict" in
+            0:0:pass) outcome=pass; exit_status=0 ;;
+            1:0:below-target) outcome=below-target; exit_status=1 ;;
             *) outcome=invalid; exit_status=2 ;;
           esac
           {
             printf '## Lighthouse: %s\n\n' "$outcome"
-            printf 'Runner exit: %d. See the artifact for raw HTML/JSON and failure details.\n\n' "$status"
-            if [[ -f "$summary" ]]; then
+            printf 'Runner exit: %d; log exit: %d. See the artifact for evidence.\n\n' "$status" "$log_status"
+            if [[ -n "$table" ]]; then
               printf '| Device | Surface | Valid / attempted | Minimum | Median |\n| --- | --- | --- | --- | --- |\n'
-              jq -r '.conditions[] | "| \(.device) | \(.surface) | \([.samples[] | select(.sample)] | length) / \(.samples | length) | \(.stats.score.min // "–") | \(.stats.score.median // "–") |"' "$summary"
+              printf '%s\n' "$table"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$exit_status"
