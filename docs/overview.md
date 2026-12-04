@@ -332,7 +332,7 @@ CGO_ENABLED と GOARCH は gobase の ENV に 1 か所で置き、依存の段�
 
 cache mount の中身を actions/cache で出し入れする案（buildkit-cache-dance）は採らない。本体のパッケージまで再利用できるが、注入・取り出し・保存に、短縮した時間とほぼ同じだけかかる。
 
-依存の layer の入力が変わった最初のビルドは、依存の layer を作る分だけ遅くなる。gha への書き出しは、main への push（CI の docker ジョブと publish）とタグの release だけが行う。PR と main 以外のブランチは書き出さない。依存の layer は arch ごとに gzip 後でおよそ 90 MiB あり、入力が変わるたびに書き出す経路では新しい layer として gha に書かれる。古い layer は gha の追い出しで消える。そのため go.sum を変える PR（Dependabot など）は、main に入るまで push のたびに依存の layer を作り直す。
+依存の layer の入力が変わった最初のビルドは、依存の layer を作る分だけ遅くなる。gha への書き出しは、main への push（CI の docker ジョブと publish）とタグの release だけが行う。PR と main 以外のブランチは書き出さない。そのため go.sum を変える PR（Dependabot など）は、main に入るまで push のたびに依存の layer を作り直す。依存の layer は arch ごとに gzip 後でおよそ 90 MiB あり、入力が変わるたびに書き出す経路では新しい layer として gha に書かれる。古い layer は gha の追い出しで消える。
 
 手元で `docker buildx bake` を回すときも、ソースを変えるたびに本体のパッケージをすべてコンパイルし直す。本体のコンパイル結果は bind への書き込みとして捨てられ、次のビルドに残らないためである。
 
