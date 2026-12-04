@@ -252,7 +252,7 @@ describe('LivePlayer playback routes', () => {
       recordingId: 42,
       recordingDurationMs: 60_000,
       recordingTsUrl: url,
-      recordingHlsStartSeconds: 0,
+      recordingStartPositionSeconds: 0,
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
     }
@@ -310,7 +310,7 @@ describe('LivePlayer playback routes', () => {
         recordingId={42}
         recordingDurationMs={60_000}
         recordingTsUrl={url}
-        recordingHlsStartSeconds={18}
+        recordingStartPositionSeconds={18}
         recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
       />,
     )
@@ -329,7 +329,7 @@ describe('LivePlayer playback routes', () => {
       site: 'default',
       recordingId: 42,
       recordingDurationMs: 60_000,
-      recordingHlsStartSeconds: 0,
+      recordingStartPositionSeconds: 0,
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
     }
@@ -359,7 +359,7 @@ describe('LivePlayer playback routes', () => {
     let currentTime = 0
     let paused = true
     const { rerender } = render(
-      <LivePlayer {...common} recordingTsUrl={first} recordingHlsStartSeconds={10} />,
+      <LivePlayer {...common} recordingTsUrl={first} recordingStartPositionSeconds={10} />,
     )
     const video = screen.getByLabelText('録画映像') as HTMLVideoElement
     Object.defineProperty(video, 'currentTime', {
@@ -378,12 +378,12 @@ describe('LivePlayer playback routes', () => {
     fireEvent.play(video)
     fireEvent.playing(video)
 
-    rerender(<LivePlayer {...common} recordingTsUrl={second} recordingHlsStartSeconds={3} />)
+    rerender(<LivePlayer {...common} recordingTsUrl={second} recordingStartPositionSeconds={3} />)
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
 
     // 2 回目の読み込みが loadedmetadata / canplay に届く前に、要素は一時的に 0 秒へ戻る。
     currentTime = 0
-    rerender(<LivePlayer {...common} recordingTsUrl={third} recordingHlsStartSeconds={4} />)
+    rerender(<LivePlayer {...common} recordingTsUrl={third} recordingStartPositionSeconds={4} />)
     await waitFor(() => expect(tsPlayerInstances()[2]?.load).toHaveBeenCalledWith(third))
 
     fireEvent(video, new Event('loadedmetadata'))
@@ -398,7 +398,7 @@ describe('LivePlayer playback routes', () => {
         {...common}
         recordingId={43}
         recordingTsUrl={otherRecording}
-        recordingHlsStartSeconds={7}
+        recordingStartPositionSeconds={7}
       />,
     )
     await waitFor(() => expect(tsPlayerInstances()[3]?.load).toHaveBeenCalledWith(otherRecording))
@@ -420,7 +420,7 @@ describe('LivePlayer playback routes', () => {
     let paused = true
     const play = vi.fn(() => Promise.resolve())
     const { rerender } = render(
-      <LivePlayer {...common} recordingTsUrl={first} recordingHlsStartSeconds={0} />,
+      <LivePlayer {...common} recordingTsUrl={first} recordingStartPositionSeconds={0} />,
     )
     const video = screen.getByLabelText('録画映像') as HTMLVideoElement
     Object.defineProperty(video, 'currentTime', {
@@ -442,7 +442,7 @@ describe('LivePlayer playback routes', () => {
     fireEvent.pause(video)
     expect(screen.getByRole('button', { name: '再生' })).toBeInTheDocument()
 
-    rerender(<LivePlayer {...common} recordingTsUrl={second} recordingHlsStartSeconds={0} />)
+    rerender(<LivePlayer {...common} recordingTsUrl={second} recordingStartPositionSeconds={0} />)
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
     fireEvent(video, new Event('canplay'))
 
@@ -479,7 +479,7 @@ describe('LivePlayer playback routes', () => {
           recordingId={42}
           recordingDurationMs={60_000}
           recordingTsUrl={source}
-          recordingHlsStartSeconds={startSeconds}
+          recordingStartPositionSeconds={startSeconds}
           recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
           onRecordingPlaybackError={onRecordingPlaybackError}
         />
@@ -526,7 +526,7 @@ describe('LivePlayer playback routes', () => {
         recordingId={42}
         recordingDurationMs={1_800_000}
         recordingTsUrl={url}
-        recordingHlsStartSeconds={0}
+        recordingStartPositionSeconds={0}
         recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
       />,
     )
@@ -575,7 +575,7 @@ describe('LivePlayer playback routes', () => {
         recordingId={42}
         recordingDurationMs={60_000}
         recordingTsUrl={url}
-        recordingHlsStartSeconds={0}
+        recordingStartPositionSeconds={0}
         recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
         onWatched={onWatched}
       />,
@@ -618,7 +618,7 @@ describe('LivePlayer playback routes', () => {
       recordingInputGrowing: false,
       onRecordingPlaybackError,
     }
-    const { rerender } = render(<LivePlayer {...props} recordingTsUrl={first} recordingHlsStartSeconds={0} />)
+    const { rerender } = render(<LivePlayer {...props} recordingTsUrl={first} recordingStartPositionSeconds={0} />)
     const video = screen.getByLabelText('録画映像') as HTMLVideoElement
     Object.defineProperty(video, 'currentTime', {
       configurable: true,
@@ -639,7 +639,7 @@ describe('LivePlayer playback routes', () => {
     expect(onRecordingPlaybackError).toHaveBeenCalledTimes(1)
     expect(onRecordingPlaybackError).toHaveBeenCalledWith(9.8, true, true)
     resolveRecovery!(true)
-    rerender(<LivePlayer {...props} recordingTsUrl={second} recordingHlsStartSeconds={9.8} />)
+    rerender(<LivePlayer {...props} recordingTsUrl={second} recordingStartPositionSeconds={9.8} />)
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
     fireEvent(video, new Event('canplay'))
     await waitFor(() => expect(play).toHaveBeenCalledOnce())
@@ -671,7 +671,7 @@ describe('LivePlayer playback routes', () => {
       recordingId: 42,
       recordingDurationMs: 60_000,
       recordingTsUrl: '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8',
-      recordingHlsStartSeconds: 0,
+      recordingStartPositionSeconds: 0,
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
     }
@@ -724,7 +724,7 @@ describe('LivePlayer playback routes', () => {
     let rejectOldResume: ((reason?: unknown) => void) | undefined
     const play = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectOldResume = reject }))
     const { rerender } = render(
-      <LivePlayer {...props} recordingId={42} recordingTsUrl={first} recordingHlsStartSeconds={0} />,
+      <LivePlayer {...props} recordingId={42} recordingTsUrl={first} recordingStartPositionSeconds={0} />,
     )
     const video = screen.getByLabelText('録画映像') as HTMLVideoElement
     Object.defineProperty(video, 'currentTime', {
@@ -740,7 +740,7 @@ describe('LivePlayer playback routes', () => {
     paused = false
     fireEvent.playing(video)
     currentTime = 18.5
-    rerender(<LivePlayer {...props} recordingId={42} recordingTsUrl={second} recordingHlsStartSeconds={0} />)
+    rerender(<LivePlayer {...props} recordingId={42} recordingTsUrl={second} recordingStartPositionSeconds={0} />)
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
 
     paused = true
@@ -748,7 +748,7 @@ describe('LivePlayer playback routes', () => {
     await waitFor(() => expect(play).toHaveBeenCalledOnce())
     expect(rejectOldResume).toBeDefined()
 
-    rerender(<LivePlayer {...props} recordingId={43} recordingTsUrl={third} recordingHlsStartSeconds={0} />)
+    rerender(<LivePlayer {...props} recordingId={43} recordingTsUrl={third} recordingStartPositionSeconds={0} />)
     await waitFor(() => expect(tsPlayerInstances()[2]?.load).toHaveBeenCalledWith(third))
     fireEvent.play(video)
     paused = false
@@ -786,7 +786,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
         recordingId={42}
         recordingDurationMs={1_500_000}
         recordingTsUrl={url}
-        recordingHlsStartSeconds={extra.startSeconds ?? 0}
+        recordingStartPositionSeconds={extra.startSeconds ?? 0}
         recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
         liveRecording={liveRecording}
         onReturnLive={extra.onReturnLive}
@@ -875,7 +875,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
         recordingId={42}
         recordingDurationMs={1_500_000}
         recordingTsUrl={url}
-        recordingHlsStartSeconds={0}
+        recordingStartPositionSeconds={0}
         recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
         liveRecording={liveRecording}
         onRecordingPlaybackError={onRecordingPlaybackError}
@@ -899,7 +899,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
       recordingId,
       recordingDurationMs: 1_500_000,
       recordingTsUrl: hlsUrl,
-      recordingHlsStartSeconds: 0,
+      recordingStartPositionSeconds: 0,
       recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
       recordingInputGrowing: false,
       liveRecording,
@@ -935,7 +935,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
         recordingId={42}
         recordingDurationMs={1_500_000}
         recordingTsUrl={url}
-        recordingHlsStartSeconds={0}
+        recordingStartPositionSeconds={0}
         recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
         liveRecording={liveRecording}
         onRecordingPlaybackError={onRecordingPlaybackError}

@@ -4,7 +4,7 @@ import {
   createPlaybackState,
   playbackResumePositionMs,
   reconcilePlaybackState,
-  recordingHlsStartSeconds,
+  recordingStartPositionSeconds,
   selectPlaybackSource,
   startPlayback,
   startPlaybackFromBeginning,
@@ -211,7 +211,7 @@ describe('recording playback state transitions', () => {
     expect(resume).toMatchObject({ kind: 'player', autoPlay: true, target: { kind: 'offset', seconds: 12.5 } })
     expect(beginning).toMatchObject({ kind: 'player', autoPlay: true, target: { kind: 'beginning' } })
     expect(playbackResumePositionMs(beginning.target, 12_500)).toBeUndefined()
-    expect(recordingHlsStartSeconds(beginning.target)).toBe(0)
+    expect(recordingStartPositionSeconds(beginning.target)).toBe(0)
   })
 
   it.each([

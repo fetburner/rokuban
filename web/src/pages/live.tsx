@@ -657,7 +657,7 @@ export function LivePage() {
           status: playbackRecording.status,
           ingestState: playbackRecording.ingest?.state,
         }),
-        recordingHlsStartSeconds: playback.target.startSeconds,
+        recordingStartPositionSeconds: playback.target.startSeconds,
         recordingSeekTilesUrl: playbackRecording.media.seekTilesUrl,
         onRecordingPlaybackError,
         onReturnLive: () => updatePlayback({ source: 'live' }),

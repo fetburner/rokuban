@@ -229,7 +229,7 @@ type RecordingTSProps = {
   /** 録画中、または取り込みの pending / transferring の間 true。player の follow に写す。 */
   recordingInputGrowing: boolean
   /** 初回再生位置。profile 切替後は現在の currentTime を優先する。 */
-  recordingHlsStartSeconds: number
+  recordingStartPositionSeconds: number
   /** `Recording.media.seekTilesUrl`。シークタイルの URL をここから組み立てない。 */
   recordingSeekTilesUrl: string
   /** 録画中は視聴済み操作を出さない。 */
@@ -270,7 +270,7 @@ type LivePlayerProps =
       recordingId?: never
       recordingTsUrl?: never
       recordingInputGrowing?: never
-      recordingHlsStartSeconds?: never
+      recordingStartPositionSeconds?: never
       recordingSeekTilesUrl?: never
       recordingDurationMs?: never
       onRecordingPositionChange?: never
@@ -365,9 +365,9 @@ export function LivePlayer(props: LivePlayerProps) {
     onWatched,
     recordingTsUrl,
     recordingInputGrowing,
-    recordingHlsStartSeconds,
+    recordingStartPositionSeconds,
     recordingSeekTilesUrl,
-    showWatched: recordingHlsShowWatched,
+    showWatched: recordingShowWatched,
   } = props
   const isRecordingTS = mode === 'recording-ts'
   const isLive = mode === 'live'
@@ -376,7 +376,7 @@ export function LivePlayer(props: LivePlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const frameRef = useRef<HTMLDivElement>(null)
   const isRecordingScrubbingRef = useRef(false)
-  const initialRecordingPositionSeconds = recordingHlsStartSeconds ?? 0
+  const initialRecordingPositionSeconds = recordingStartPositionSeconds ?? 0
   usePlaybackLeave(mode === 'live' ? liveLeaveURL(site, props.networkId, props.serviceId) : null)
   const [manualRetryGeneration, setManualRetryGeneration] = useState(0)
   const [playbackRate, setPlaybackRate] = useState(loadPlaybackRate)
@@ -387,13 +387,13 @@ export function LivePlayer(props: LivePlayerProps) {
   const playbackRateRef = useRef(playbackRate)
   const saveActivePlaybackRateRef = useRef(saveActivePlaybackRate)
   const setActivePlaybackRateRef = useRef(setActivePlaybackRate)
-  const [recordingHLSAudioOverrideState, setRecordingHLSAudioOverrideState] = useState<{
+  const [recordingAudioOverrideState, setRecordingAudioOverrideState] = useState<{
     recordingId: number | undefined
     set: boolean
     value: LiveAudioChoice | undefined
   }>({ recordingId, set: false, value: undefined })
-  const recordingHLSAudioOverride = recordingHLSAudioOverrideState.recordingId === recordingId
-    ? recordingHLSAudioOverrideState
+  const recordingAudioOverride = recordingAudioOverrideState.recordingId === recordingId
+    ? recordingAudioOverrideState
     : { recordingId, set: false, value: undefined }
   const [liveAudioOverrideState, setLiveAudioOverrideState] = useState<{
     set: boolean
@@ -425,8 +425,8 @@ export function LivePlayer(props: LivePlayerProps) {
   const [editorBoundaryNavigation, setEditorBoundaryNavigation] = useState<ChapterBoundaryNavigation>({})
   const localChapterEditorCommandsRef = useRef<ChapterEditorCommands | null>(null)
   const resolvedChapterEditorCommandsRef = chapterEditorCommandsRef ?? localChapterEditorCommandsRef
-  const playbackAudio = isRecordingTS && !onAudioChange && recordingHLSAudioOverride.set
-    ? recordingHLSAudioOverride.value
+  const playbackAudio = isRecordingTS && !onAudioChange && recordingAudioOverride.set
+    ? recordingAudioOverride.value
     : isLive && !onAudioChange && liveAudioOverrideState.set
       ? liveAudioOverrideState.value
       : audio
@@ -743,7 +743,7 @@ export function LivePlayer(props: LivePlayerProps) {
       }}
       onVolumeChange={(event) => frame.onVolumeChange(event.currentTarget)}
       onEnded={(event) => {
-        if (!isRecordingTS || !recordingHlsShowWatched) return
+        if (!isRecordingTS || !recordingShowWatched) return
         chapterPlayback.finishIfActive(event.currentTarget)
         // ended は ENDLIST 済みの終端でだけ発火する前提で位置を消す。
         position.markFinalized(sessionKey)
@@ -868,7 +868,7 @@ export function LivePlayer(props: LivePlayerProps) {
       onSelectAudio={(choice) => {
         if (onAudioChange) onAudioChange(choice)
         else if (isLive) setLiveAudioOverrideState({ set: true, value: choice })
-        else if (isRecordingTS) setRecordingHLSAudioOverrideState({ recordingId, set: true, value: choice })
+        else if (isRecordingTS) setRecordingAudioOverrideState({ recordingId, set: true, value: choice })
       }}
       {...frame.controls}
       video={<>{video}{playerOverlay}</>}
@@ -924,7 +924,7 @@ export function LivePlayer(props: LivePlayerProps) {
       playbackRate={activePlaybackRate}
       subtitlesEnabled={recordingSubtitlesEnabled}
       skipEnabled={chapterSkipEnabled}
-      showWatched={isRecordingTS && recordingHlsShowWatched === true}
+      showWatched={isRecordingTS && recordingShowWatched === true}
       watched={watched}
       watchedPending={watchedPending}
       onPutWatched={onPutWatched}

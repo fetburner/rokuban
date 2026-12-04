@@ -57,7 +57,7 @@ import {
   createPlaybackState,
   playbackResumePositionMs,
   reconcilePlaybackState,
-  recordingHlsStartSeconds,
+  recordingStartPositionSeconds,
   selectPlaybackSource,
   startPlayback as startPlaybackTransition,
   startPlaybackFromBeginning as startPlaybackFromBeginningTransition,
@@ -265,7 +265,7 @@ export function RecordingDetail({
   const now = useNow({ intervalMs: 1000, active: showRecordingTS && recording.status === 'recording' })
   const ingestNow = useNow({ intervalMs: 10_000, active: recording.ingest?.state === 'transferring' })
   const timeline = recordingTimeline(recording, recording.status === 'recording' ? { nowMs: now } : {})
-  const recordingHlsDurationMs = recordingPlaybackDurationMs(recording, now)
+  const recordingDisplayDurationMs = recordingPlaybackDurationMs(recording, now)
   /**
    * source-error の REST 応答からだけ再生元を切り替える。video の実際の再生状態は
    * 各プレイヤー（LivePlayer / RecordingPlayer）が持ち、この遷移にはエラー時点の `wasPlaying` を入力する。
@@ -576,7 +576,7 @@ export function RecordingDetail({
               recordingId={recording.id}
               recordingTsUrl={recordingTsUrl}
               recordingInputGrowing={isRecordingInputGrowing(playbackSelection)}
-              recordingHlsStartSeconds={recordingHlsStartSeconds(playbackState.target)}
+              recordingStartPositionSeconds={recordingStartPositionSeconds(playbackState.target)}
               recordingSeekTilesUrl={recording.media.seekTilesUrl}
               chapters={chapters?.spans}
               chapterSource={chapters?.source}
@@ -598,7 +598,7 @@ export function RecordingDetail({
               onWatched={() => void queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] })}
               autoPlay={playbackState.autoPlay}
               fullscreenContainerRef={playbackFullscreenContainerRef}
-              recordingDurationMs={recordingHlsDurationMs}
+              recordingDurationMs={recordingDisplayDurationMs}
               showWatched={recording.status === 'finished'}
               audio={audio}
               onAudioChange={onSelectAudio}
