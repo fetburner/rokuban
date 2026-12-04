@@ -112,9 +112,9 @@ GET  /api/media/stores/{store}/recordings/{id}/ts/v{gen}
 HEAD /api/media/stores/{store}/recordings/{id}/ts/v{gen}
 ```
 
-GET と HEAD は Range に対応し、`video/MP2T` を返す。temp は開いた時点のサイズまでを返し、その時点の末尾から先の Range は 416 になる。まだ temp が空でも有効な byte Range には 416 を返す。開いた後に書き足された分は、前の末尾からの Range で返る。
+GET と HEAD は Range に対応し、`video/MP2T` を返す。temp は開いた時点のサイズまでを返し、その時点の末尾から先の Range は 416 になる。まだ temp が空でも有効な byte Range には 416 を返す。開いた後に書き足された分は、次の要求で前の末尾からの Range を指定すると返る。
 
-commit をまたぐ要求は 404 にしない。ingest は原本の行を commit してから temp を unlink するので、temp を開いた後に commit が起きると、開いた fd は原本と同じファイルを指す。同じ世代の原本の canonical パスがその fd と同じファイルなら、temp として返す。開く前に temp の名前が消えていれば、入力を 1 回だけ引き直して開き直す。録画の末尾では `bytes=N-` の要求が繰り返されるので、commit の瞬間に要求が重なりうる。
+commit をまたぐ要求も 404 にしない。ingest は temp を原本の canonical パスへ hard link してから原本の行を commit し、その後で temp を unlink する。このため、temp を開いた後に commit が起きても、開いた fd は原本と同じファイルを指す。引き直しで同じ世代の原本が返り、その canonical パスが開いた fd と同じファイルなら、temp として返す。開く前に unlink で temp が消えていれば、入力を 1 回だけ引き直して開き直す。追従するクライアントが末尾を繰り返し要求すると、commit の瞬間に要求が重なりうる。
 
 | 条件 | 応答 |
 |---|---|

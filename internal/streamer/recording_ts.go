@@ -60,7 +60,7 @@ func (h *RecordingTS) Mount(r chi.Router) {
 // Serve は録画の入力を返す。原本は http.ServeContent で、temp は開いた時点のサイズに
 // 固定して返す。temp の末尾より先の Range には 416 を返す。
 //
-// temp は commit と unlink の間に名前を失うので、開けなかったときだけ 1 回引き直す。
+// temp は commit の後に unlink されて名前を失うので、開けなかったときだけ 1 回引き直す。
 func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
 	storeName := chi.URLParam(r, "store")
 	mount, ok := h.mounts[storeName]
@@ -303,8 +303,8 @@ func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName stri
 }
 
 // sameRecordingTSInput は、開いたファイル opened が引き直した入力 current と同じものかを判定する。
-// 例外は temp で開いたファイルが原本の canonical パスと同じ inode の場合である。ingest は原本の行を
-// commit してから temp を unlink するので、commit をまたいで開いた fd は原本と同じファイルを指す。
+// 例外は temp で開いたファイルが原本の canonical パスと同じ inode の場合である。ingest は temp を
+// canonical パスへ hard link してから原本の行を commit するので、commit をまたいで開いた fd は原本と同じファイルを指す。
 // 引き直しの世代は URL の世代と照合済みなので、ここでは比べない。
 func sameRecordingTSInput(root string, opened os.FileInfo, target, current store.RecordingHLSInputTarget) bool {
 	if target.Kind == store.RecordingHLSInputTemp && current.Kind == store.RecordingHLSInputOriginal {

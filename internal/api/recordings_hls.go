@@ -13,7 +13,7 @@ type recordingPlaybackConfig struct {
 }
 
 // recordingHLSInput は録画の入力（原本か ingest temp）の置き場と世代を返す。
-// 取り消し・失敗で終わった録画は、残った進捗行の temp を入力として指さない。
+// 取り消し・失敗で終わった録画は入力を指さない。worker の後始末が失敗すると進捗行が残り、その temp を指してしまうためである。
 // hlsPlayback と media.playbackUrl はこの判定だけを使う。
 func recordingHLSInput(r store.RecordingQueryRow) (storeName string, generation int64, ok bool) {
 	if r.HasAbnormallyEndedRecord || r.HLSStore == nil || r.HLSGeneration == nil {
