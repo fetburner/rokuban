@@ -195,7 +195,7 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
   const pg = process.env.PG_BIN_DIR
   const pgBin = (name) => pg ? join(pg, name) : name
   const pgVersion = await command(pgBin('postgres'), ['--version'])
-  assert.match(pgVersion, /\b17\.12\b/, 'use PostgreSQL 17.12')
+  assert.match(pgVersion, /\(PostgreSQL\) 17\.\d+\b/, 'use PostgreSQL 17')
   const ffmpegVersion = (await command('ffmpeg', ['-version'])).split('\n')[0]
   const { binary, dist, goVersion } = await build(root, work, commit)
 

@@ -98,8 +98,10 @@ function surfaceReady(surface, selectors, fixture, marker, requireVideo) {
     !document.querySelector(selectors.gridCell)
 }
 
-// Passive DOM/load observation in the measured navigation; it neither starts
-// requests nor waits during trace collection. Detach as soon as content is ready.
+// Runs inside the measured page. It issues no requests and does not wait during trace
+// collection, but until content is ready (or 15 s have passed) it does main-thread work: a
+// MutationObserver, a 125 ms re-check, and layout reads (checkVisibility / getBoundingClientRect).
+// Its effect on TBT/LCP is unverified; it detaches when content is ready or after 15 s.
 function observeReadiness(check, args, expectedURL, mark) {
   if (location.href !== expectedURL || window.top !== window) return
   let scheduled = false

@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test *.test.mjs",
     "measure": "node run.mjs"
   },
   "devDependencies": {

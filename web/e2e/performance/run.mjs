@@ -19,7 +19,7 @@ const help = `Usage: npm run measure -- --chrome /path/to/GoogleChrome --chrome-
   --fixture-only              verify production Go/PostgreSQL/media without Chrome (no scores)
   --help                      display this text
 
-Environment: PG_BIN_DIR optionally selects the PostgreSQL 17.12 executables.
+Environment: PG_BIN_DIR optionally selects the PostgreSQL 17 executables.
 `
 
 function options() {

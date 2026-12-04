@@ -24,7 +24,8 @@ export function settings(device) {
     throttlingMethod: 'simulate',
     throttling: {
       rttMs: mobile ? 150 : 40,
-      throughputKbps: mobile ? 1_600 : 10_000,
+      // Same values as Lighthouse 13's standard mobileSlow4G / desktopDense4G (comparable with stock Lighthouse).
+      throughputKbps: mobile ? 1638.4 : 10240,
       cpuSlowdownMultiplier: mobile ? 4 : 1,
       // DevTools throttling fields: explicitly unused for Lantern simulation.
       requestLatencyMs: 0,

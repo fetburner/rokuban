@@ -8,17 +8,18 @@
 
 作業用のツールと専用ブラウザを揃え、計測専用の環境を起動する。
 
-Node.js と Go はリポジトリ指定の版を使う。Corepack、PostgreSQL 17.12、`libx264` が有効な ffmpeg、ffprobe、Google Chrome の実行ファイルを用意する。PostgreSQL は `btree_gist` を含む通常の配布物を用意する。ロケールは Linux では C.UTF-8、macOS では en_US.UTF-8 を使う。
+Node.js と Go はリポジトリ指定の版を使う。Corepack、PostgreSQL 17、`libx264` が有効な ffmpeg、ffprobe、Google Chrome の実行ファイルを用意する。PostgreSQL は `btree_gist` を含む通常の配布物を用意する。パッチ版は問わず、実際の版は `summary.json` に残る。ロケールは Linux では C.UTF-8、macOS では en_US.UTF-8 を使う。
 
-PostgreSQL のコマンドが PATH にない場合は `PG_BIN_DIR` に同じ版の bin ディレクトリを指定する。管理者ではなく通常ユーザーで実行する。別のベンチマークやビルドは、同じホストで並行させない。
+PostgreSQL のコマンドが PATH にない場合は `PG_BIN_DIR` にメジャー版 17 の bin ディレクトリを指定する。管理者ではなく通常ユーザーで実行する。別のベンチマークやビルドは、同じホストで並行させない。
 
 ```sh
 # リポジトリのルートから。Chrome の場所と期待する完全な版を指定する。
 npm --prefix web/e2e/performance ci
-npm --prefix web/e2e/performance test
 npm --prefix web/e2e/performance run measure -- \
   --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION"
 ```
+
+ハーネスの判定ロジックのテストは web の `pnpm test` に含まれる。
 
 実行するコミットは変更のない状態にする。ハーネスはそのコミットから本番ビルドを作る。専用クラスタにマイグレーションと seed を適用し、終了時にプロセスと作業領域を片付ける。ログと計測成果物は開始時に表示したディレクトリに残る。`--out` でも未作成の出力先を指定できる。
 
@@ -30,7 +31,7 @@ npm --prefix web/e2e/performance run measure -- \
 
 ホーム、番組リスト、録画一覧のモバイルとデスクトップを測る。デスクトップでは番組グリッドも測る。各条件を 5 回ずつ逐次実行する。計測前に本番 API を通して呼び出し、DB やファイルを暖める。Lighthouse の標本ごとに Chrome の専用プロファイルを作り直す。
 
-モバイルは 412×823、1.6 Mbps、150 ms RTT、CPU 4 倍の遅さを指定する。デスクトップは 1350×940、10 Mbps、40 ms RTT、CPU 1 倍である。Lighthouse の時間は、これらの条件への推計であり、localhost の実経過時間ではない。
+モバイルは 412×823、1,638.4 Kbps、150 ms RTT、CPU 4 倍の遅さを指定する。デスクトップは 1350×940、10,240 Kbps、40 ms RTT、CPU 1 倍である。いずれも Lighthouse 13 の標準と同じ値で、通信と CPU の値は `mobileSlow4G`・`desktopDense4G` に当たる。Lighthouse の時間は、これらの条件への推計であり、localhost の実経過時間ではない。
 
 生の HTML と JSON、全標本、最低・中央値・最高を出力する。失敗した標本も記録し、成功分だけに絞った合格判定はしない。設定、bundle、実画面の検証を通り、各条件のスコア中央値が 91 以上なら合格とする。終了コード非 0 は実行失敗または未達であり、`summary.json` で区別する。
 

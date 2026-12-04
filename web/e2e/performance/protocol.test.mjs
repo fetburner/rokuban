@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import { test } from 'vitest'
 import { cases, FIXTURE, readSample, settings, summarize, validateFixture, validateRenderTiming, validateSettings } from './protocol.mjs'
 
 test('the two Lighthouse emulations and all seven conditions are explicit', () => {
@@ -11,7 +11,9 @@ test('the two Lighthouse emulations and all seven conditions are explicit', () =
   assert.equal(settings('desktop').formFactor, 'desktop')
   assert.equal(settings('desktop').screenEmulation.width, 1350)
   assert.equal(settings('desktop').throttling.rttMs, 40)
-  assert.equal(settings('desktop').throttling.throughputKbps, 10_000)
+  assert.equal(settings('desktop').throttling.throughputKbps, 10240)
+  assert.equal(settings('mobile').throttling.throughputKbps, 1638.4)
+  assert.equal(settings('mobile').throttling.rttMs, 150)
 })
 
 test('wrong device, throttling, viewport or storage reset are rejected', () => {
@@ -47,6 +49,9 @@ test('a bad sample cannot be dropped and a diagnostic cannot pass', () => {
   assert.equal(summarize(records, { ...args, interactionsOK: false }).verdict, 'invalid')
   assert.equal(summarize(records, { ...args, diagnostic: true }).verdict, 'diagnostic')
   assert.equal(summarize(records, { ...args, failed: true }).verdict, 'invalid')
+  const { device, surface, iteration } = records[0]
+  const withFailedSample = [{ device, surface, iteration, error: 'NO_FCP' }, ...records.slice(1)]
+  assert.equal(summarize(withFailedSample, args).verdict, 'invalid')
   records[1].sample.score = 90
   assert.equal(summarize(records, args).verdict, 'below-target')
 })
