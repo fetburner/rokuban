@@ -5,7 +5,7 @@
  * Cloud-native recording server API
  * OpenAPI spec version: 0.0.1
  */
-import * as zod from 'zod';
+import * as zod from 'zod/mini';
 
 /**
  * 指定した時間窓に**一部でも重なる**番組を start_at 昇順で返す
@@ -26,8 +26,8 @@ export const listProgramsQueryServiceItemMax = 6553565535;
 
 
 
-export const ListProgramsQueryParams = zod.object({
-  "start": zod.iso.datetime({"offset":true}).describe('時間窓の開始（この時刻より後に終わる番組が対象）'),
-  "end": zod.iso.datetime({"offset":true}).describe('時間窓の終了（この時刻より前に始まる番組が対象）。start からの幅は最大 7 日'),
-  "service": zod.array(zod.int().min(listProgramsQueryServiceItemMin).max(listProgramsQueryServiceItemMax)).optional().describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\n')
+export const ListProgramsQueryParams = /*#__PURE__*/ zod.object({
+  "start": /*#__PURE__*/ zod.iso.datetime({"offset":true}).check(/*#__PURE__*/ zod.describe('時間窓の開始（この時刻より後に終わる番組が対象）')),
+  "end": /*#__PURE__*/ zod.iso.datetime({"offset":true}).check(/*#__PURE__*/ zod.describe('時間窓の終了（この時刻より前に始まる番組が対象）。start からの幅は最大 7 日')),
+  "service": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(listProgramsQueryServiceItemMin)).check(/*#__PURE__*/ zod.lte(listProgramsQueryServiceItemMax)))).check(/*#__PURE__*/ zod.describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\n'))
 })

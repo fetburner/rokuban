@@ -31,7 +31,15 @@
  * `parseRecordingsSearch` はキーを省略しない。
  */
 
-import type { ZodTypeAny } from 'zod'
+import type { ZodMiniArray, ZodMiniOptional, ZodMiniType } from 'zod/mini'
+
+/**
+ * 配列全体でなく、OpenAPI 由来の要素だけを URL の値ごとに検証する。
+ * Mini は Classic の unwrap/element を備えないため、公開型の def を辿る。
+ */
+export function optionalArrayItem<T extends ZodMiniType>(schema: ZodMiniOptional<ZodMiniArray<T>>): T {
+  return schema.def.innerType.def.element
+}
 
 /** toValues は URL の生の値（単一値 / 配列 / 欠落）を配列に正規化する。 */
 function toValues(raw: unknown): unknown[] {
@@ -83,7 +91,7 @@ type Options<T> = {
  * 結果が空なら `undefined`（「すべて」を空配列という意味を持たない値で
  * 表現しない。不変条件 10 の精神）。
  */
-export function validArray<T>(item: ZodTypeAny, raw: unknown, opts: Options<T> = {}): T[] | undefined {
+export function validArray<T>(item: ZodMiniType, raw: unknown, opts: Options<T> = {}): T[] | undefined {
   const values: T[] = []
   for (const value of toValues(raw)) {
     const parsed = item.safeParse(opts.coerce ? opts.coerce(value) : value)
@@ -95,7 +103,7 @@ export function validArray<T>(item: ZodTypeAny, raw: unknown, opts: Options<T> =
 }
 
 /** validValue は単一値にスキーマを適用する。通らなければ `undefined`。 */
-export function validValue<T>(item: ZodTypeAny, raw: unknown, opts: Options<T> = {}): T | undefined {
+export function validValue<T>(item: ZodMiniType, raw: unknown, opts: Options<T> = {}): T | undefined {
   const first = Array.isArray(raw) ? raw[0] : raw
   const parsed = item.safeParse(opts.coerce ? opts.coerce(first) : first)
   return parsed.success ? (parsed.data as T) : undefined

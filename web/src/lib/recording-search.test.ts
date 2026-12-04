@@ -447,7 +447,7 @@ describe('describeRecordingsFilters', () => {
 describe('生成された zod スキーマ', () => {
   it('type: integer の軸は非整数を落とす', () => {
     const limit = ListRecordingsQueryParams.shape.limit
-    const service = ListRecordingsQueryParams.shape.service.unwrap().element
+    const service = ListRecordingsQueryParams.shape.service.def.innerType.def.element
     expect(limit.safeParse(1.5).success).toBe(false)
     expect(limit.safeParse(50).success).toBe(true)
     expect(service.safeParse(1.5).success).toBe(false)
