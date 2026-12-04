@@ -3,7 +3,7 @@ web/node_modules
 web/dist
 .git
 
-# Go のビルド入力ではないもの。backend ステージのコピーから外す（docs/overview.md §Go のビルド層の入力）。
+# Go のビルド入力ではないもの。Go のビルド層のステージのコピーから外す（docs/overview.md §Go のビルド層の入力）。
 # 本番バイナリが import しないテスト専用パッケージは、ディレクトリごと外す。
 **/*_test.go
 **/testdata
