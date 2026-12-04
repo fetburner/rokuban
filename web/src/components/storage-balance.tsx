@@ -7,6 +7,7 @@ import {
   type StorageRoot,
 } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
+import { isFirstRequestPending } from '@/lib/first-request'
 import { formatBytes, formatDate, formatDateTime } from '@/lib/format'
 import { useNow } from '@/lib/use-now'
 import {
@@ -65,7 +66,8 @@ function StorageRootCapacity({ root, nowMs }: { root: StorageRoot; nowMs: number
  * `GET /api/reservations`）の取得と、4 種類の沈黙の出し分けだけを持つ:
  *
  * 1. **ストレージ観測が無い**（`media` root が無い。初回観測前や statfs 失敗の継続で
- *    起きうる。openapi.yaml `getStorage` の説明参照）ときは何も描かない
+ *    起きうる。openapi.yaml `getStorage` の説明参照）ときは何も描かない。ただし初回の
+ *    要求中だけは、呼び出し側が渡した `initialLoadingFallback`（高さの予約）を描く
  * 2. **直近の録画実績が 0 件、または予約の取得が未解決/失敗**のときは見込み
  *    （「+Y GB」「満杯見込み」）を出さず、残高（「空き X GB」）だけ出す ---
  *    どちらも `estimateStorageForecast` の `hasEstimate: false` に落ちる
@@ -108,8 +110,7 @@ export function StorageBalance({
   // 観測なしで黙る（罠「観測時刻が古いときの表示を決める」の前段 --- 行そのものが
   // 無いときは古さの判定すら成立しない）。
   if (mediaRoots.length === 0) {
-    const firstRequest = storageQuery.isLoading && !storageQuery.isFetched && storageQuery.failureCount === 0
-    return firstRequest ? initialLoadingFallback ?? null : null
+    return isFirstRequestPending(storageQuery) ? initialLoadingFallback ?? null : null
   }
 
   // 警告は置き場のどれかが古ければ出す。要約の観測時刻は最も古いものを出す。

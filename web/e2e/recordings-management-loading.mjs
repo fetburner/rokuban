@@ -150,4 +150,12 @@ for (const [queueIn, storageIn, storageError] of [[true, false], [false, true], 
   await run({ width: 412, order: ['rows', 'queue', 'storage'], queueIn, storageIn, storageError })
 }
 
+// 片方だけ欠けると、帯の中身はチップの行か残容量の行の片方になる。マウス操作では残容量の行が
+// チップの行より低いので、帯の min-h が常に効いていないと録画行が上がる（412px で 2px、1350px で 6px）。
+for (const width of [412, 1350]) {
+  for (const [queueIn, storageIn] of [[true, false], [false, true]]) {
+    await run({ width, coarse: false, order: ['rows', 'queue', 'storage'], queueIn, storageIn })
+  }
+}
+
 await finish(ng, browser)

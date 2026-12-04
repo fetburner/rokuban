@@ -42,6 +42,7 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { shouldAutoLoadNextPage, shouldShowLoadMoreButton } from '@/lib/auto-load'
 import { recordingsQueryKeyPrefix } from '@/lib/events'
+import { isFirstRequestPending } from '@/lib/first-request'
 import { hasLiveIngestProgress, ingestRefetchIntervalMs } from '@/lib/ingest'
 import { domLayoutMeasurable } from '@/lib/list-virtualization'
 import {
@@ -58,7 +59,8 @@ import { useSearchShortcut } from '@/lib/use-search-shortcut'
 /** pageSize は 1 回のフェッチで取る件数（API の既定と同じ）。 */
 const pageSize = 50
 
-// 初回要求だけ高さを予約する目印。操作や読み上げの対象を作らず、横幅も取らない。
+// 初回要求中に帯を空にしない目印。empty:hidden で帯を消させず、帯の min-h を効かせる。
+// 操作や読み上げの対象を作らず、横幅も取らない。
 const managementPending = <span hidden data-recordings-management-pending />
 
 type RecordingsPageParam = { before?: string; beforeId?: number }
@@ -111,8 +113,7 @@ export function RecordingsPage() {
   const registeredSites = useMemo(() => unwrap(sitesQuery.data) ?? [], [sitesQuery.data])
   const encodeQueueQuery = useGetEncodeQueue()
   const encodeQueue = unwrap(encodeQueueQuery.data)
-  const encodeQueueFirstRequest =
-    encodeQueueQuery.isLoading && !encodeQueueQuery.isFetched && encodeQueueQuery.failureCount === 0
+  const encodeQueueFirstRequest = isFirstRequestPending(encodeQueueQuery)
   const updateSearch = (updater: (prev: RecordingsPageSearch) => RecordingsPageSearch) => {
     // debounce（キーワード）・チップの個別解除のどちらも history を汚さないよう
     // 常に replace で書く（docs/frontend.md「debounce と URL 同期で履歴を汚さない」）。
@@ -535,18 +536,21 @@ export function RecordingsPage() {
         {trash ? (
           <StorageBalance />
         ) : (
-          // 初回要求中だけ管理情報の通常の 1 行を予約し、録画行が先に表示されても
-          // 後から押し下げない。帯の高さはチップ（16px の行高・上下余白・境界）
-          // または 44px のタップ領域と、帯自体の上下余白・上の境界に合わせる。
-          // 両方とも何も出さない状態に確定したら、従来どおり空の帯を残さない。
+          // 帯の min-h は待機列のチップ 1 行（16px の行高・上下余白・境界、または
+          // 44px のタップ領域）に、帯自体の上下余白と上の境界を足した高さにする。
+          // 初回要求中は子が managementPending だけでもこの高さを取る。どちらも何も
+          // 描かないと確定したら子が 0 個になり、empty:hidden で帯ごと消える。この
+          // 判定を親で再実装しない（StorageBalance の沈黙条件が増えると親が取り残される）。
+          // 高さは e2e/recordings-management-loading.mjs が応答の前後で実測する。判断は
+          // docs/frontend/recordings/status.md「待機列と確認待ちは録画一覧に置く」にある。
           <div
             data-testid="recordings-management-summary"
             className={cn(
               'flex flex-wrap items-start gap-x-2 gap-y-1 border-t border-border px-4 py-0 text-xs text-muted-foreground empty:hidden sm:py-1',
-              'has-[[data-recordings-management-pending]]:min-h-[calc(1.5rem+3px)]',
-              'sm:has-[[data-recordings-management-pending]]:min-h-[calc(2.25rem+3px)]',
-              'pointer-coarse:has-[[data-recordings-management-pending]]:min-h-[calc(2.75rem+1px)]',
-              'sm:pointer-coarse:has-[[data-recordings-management-pending]]:min-h-[calc(3.25rem+1px)]',
+              'min-h-[calc(1.5rem+3px)]',
+              'sm:min-h-[calc(2.25rem+3px)]',
+              'pointer-coarse:min-h-[calc(2.75rem+1px)]',
+              'sm:pointer-coarse:min-h-[calc(3.25rem+1px)]',
             )}
           >
             {encodeQueue !== undefined ? (
