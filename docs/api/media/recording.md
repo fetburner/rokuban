@@ -112,7 +112,9 @@ GET  /api/media/stores/{store}/recordings/{id}/ts/v{gen}
 HEAD /api/media/stores/{store}/recordings/{id}/ts/v{gen}
 ```
 
-GET と HEAD は Range に対応し、`video/MP2T` を返す。temp は開いた時点のサイズまでを返し、その時点の末尾から先の Range は 416 になる。まだ temp が空でも有効な byte Range には 416 を返すので、追従再生は次の要求で書き足された範囲を読める。
+GET と HEAD は Range に対応し、`video/MP2T` を返す。temp は開いた時点のサイズまでを返し、その時点の末尾から先の Range は 416 になる。まだ temp が空でも有効な byte Range には 416 を返す。開いた後に書き足された分は、前の末尾からの Range で返る。
+
+commit をまたぐ要求は 404 にしない。ingest は原本の行を commit してから temp を unlink するので、temp を開いた後に commit が起きると、開いた fd は原本と同じファイルを指す。同じ世代の原本の canonical パスがその fd と同じファイルなら、temp として返す。開く前に temp の名前が消えていれば、入力を 1 回だけ引き直して開き直す。録画の末尾では `bytes=N-` の要求が繰り返されるので、commit の瞬間に要求が重なりうる。
 
 | 条件 | 応答 |
 |---|---|
@@ -121,13 +123,15 @@ GET と HEAD は Range に対応し、`video/MP2T` を返す。temp は開いた
 | URL の世代が現在の世代と違う | 410 |
 | DB に問い合わせられない | 503 と `Retry-After: 1` |
 
-原本のキャッシュ制御は `/file` と同じ `private, max-age=0, must-revalidate`、temp は `no-store` である。X-Accel-Redirect には委ねない。開いた fd と DB を再確認した後に同じ fd から返すためであり、パスを nginx に渡すと nginx が別の fd を開く。
+原本のキャッシュ制御は `/file` と同じ `private, max-age=0, must-revalidate`、temp は `no-store` である。X-Accel-Redirect には委ねない。開いた fd と DB を再確認した後に同じ fd から返すためであり、パスを nginx に渡すと nginx が別の fd を開く。本体を返す応答には `X-Accel-Buffering: no` を付け、nginx に先読みさせない（SSE と同じ理由で、nginx の設定に依存させないため）。
 
 <details><summary>根拠</summary>
 
 - 入力と世代の選択: [playback.md](playback.md#入力と世代)、`TestRecordingsHLSPlayback`
-- GET / Range / HEAD: `TestRecordingTSOriginal`、`TestRecordingTSTemp`
+- GET / Range / HEAD: `TestRecordingTSOriginal`、`TestRecordingTSTemp`（開いた後の追記分の Range を含む）
 - 空 temp の 416 と開いたサイズ: `TestRecordingTSEmptyTempRangeReturns416`、`TestRecordingTSTempSizeIsFrozenBeforeTargetRecheck`
+- commit をまたぐ要求: `TestRecordingTSTempPromotedToOriginal`、`TestRecordingTSRetriesTempRemovedAfterCommit`
+- 原本のサイズ照合: `TestRecordingTSOriginalSizeMismatchIsLoggedAndServed`
 - 状態応答と DB 引き直し: `TestRecordingTSRejects`、`TestRecordingTSRevalidatesOpenedTarget`、`TestRecordingTSDatabaseErrorsAreRetryable`
 - streamer のロール・置き場ごとの登録: `TestServerStreamerMountsRecordingTS`、`TestServerStreamerMountsRecordingHLS`
 

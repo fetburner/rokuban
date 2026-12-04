@@ -23,6 +23,8 @@ const recordingTSRoutePattern = "/api/media/stores/{store}/recordings/{id}/ts/{v
 var (
 	errRecordingTSStale       = errors.New("recording TS generation is stale")
 	errRecordingTSUnavailable = errors.New("recording TS database is unavailable")
+	// errRecordingTSMissing は開こうとした入力のファイルが無いことを表す。
+	errRecordingTSMissing = errors.New("recording TS file is missing")
 )
 
 type recordingTSTargets interface {
@@ -55,10 +57,10 @@ func (h *RecordingTS) Mount(r chi.Router) {
 	r.Head(recordingTSRoutePattern, h.Serve)
 }
 
-// Serve は録画の入力を http.ServeContent で返す。
+// Serve は録画の入力を返す。原本は http.ServeContent で、temp は開いた時点のサイズに
+// 固定して返す。temp の末尾より先の Range には 416 を返す。
 //
-// temp はファイルを開いた時点のサイズまでを返すので、末尾より先の Range には
-// 416 を返す。呼び出し側（ブラウザ）はそれを「まだ続きが無い」として待つ。
+// temp は commit と unlink の間に名前を失うので、開けなかったときだけ 1 回引き直す。
 func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
 	storeName := chi.URLParam(r, "store")
 	mount, ok := h.mounts[storeName]
@@ -82,35 +84,34 @@ func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	target, err := mount.Media.GetRecordingHLSTarget(r.Context(), recordingID)
-	if errors.Is(err, store.ErrNotFound) {
-		http.NotFound(w, r)
-		return
+	ctx := r.Context()
+	target, err := lookupRecordingTSTarget(ctx, mount.Media, storeName, recordingID, generation)
+	var file *os.File
+	var size int64
+	if err == nil {
+		file, size, err = openRecordingTS(ctx, mount, storeName, recordingID, generation, target)
 	}
-	if err != nil {
-		slog.Warn("streamer: checking recording TS target failed", "recording_id", recordingID, "generation", generation, "err", err)
-		writeRecordingTSUnavailable(w)
-		return
+	if errors.Is(err, errRecordingTSMissing) && target.Kind == store.RecordingHLSInputTemp {
+		// ingest は commit の後に temp を unlink する。開く前に temp の名前が消えたなら、
+		// 引き直した入力（通常は原本）を 1 回だけ開き直す。
+		target, err = lookupRecordingTSTarget(ctx, mount.Media, storeName, recordingID, generation)
+		if err == nil {
+			file, size, err = openRecordingTS(ctx, mount, storeName, recordingID, generation, target)
+		}
 	}
-	if !recordingTSStoreMatches(target, storeName) {
-		http.NotFound(w, r)
-		return
-	}
-	if target.IngestGeneration != generation {
-		writeRecordingTSStale(w)
-		return
-	}
-
-	file, size, err := openRecordingTS(r.Context(), mount, storeName, recordingID, target)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
+		return
+	case errors.Is(err, errRecordingTSMissing):
+		slog.Warn("streamer: recording TS target file is missing", "recording_id", recordingID, "rel_path", target.RelPath)
 		http.NotFound(w, r)
 		return
 	case errors.Is(err, errRecordingTSStale):
 		writeRecordingTSStale(w)
 		return
 	case errors.Is(err, errRecordingTSUnavailable):
-		slog.Warn("streamer: verifying recording TS failed", "recording_id", recordingID, "generation", generation, "err", err)
+		slog.Warn("streamer: checking recording TS target failed", "recording_id", recordingID, "generation", generation, "err", err)
 		writeRecordingTSUnavailable(w)
 		return
 	case err != nil:
@@ -124,14 +125,28 @@ func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	w.Header().Set("Content-Type", contentTypeOriginal)
+	// 本体を返す応答は nginx に先読みさせない。X-Accel-Redirect に委ねないため proxy を通る。
+	w.Header().Set("X-Accel-Buffering", "no")
 	if target.Kind == store.RecordingHLSInputTemp {
 		w.Header().Set("Cache-Control", "no-store")
-	} else {
-		w.Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
+		serveRecordingTempTS(w, r, file, size)
+		return
 	}
+	w.Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
+	if size != target.SizeBytes {
+		slog.Warn("streamer: file size differs from the committed size",
+			"recording_id", recordingID, "rel_path", target.RelPath,
+			"committed", target.SizeBytes, "actual", size)
+	}
+	http.ServeContent(w, r, "", time.Time{}, file)
+}
+
+// serveRecordingTempTS は temp の開いた時点のサイズまでを返す。
+// SectionReader が開いた後に伸びた分を隠し、末尾より先の Range には 416 を返す。
+func serveRecordingTempTS(w http.ResponseWriter, r *http.Request, file *os.File, size int64) {
 	// SectionReader keeps a growing ingest temp at the size observed immediately after open.
 	serveContent := recordingTSResponseWriter{ResponseWriter: w, cacheControl: w.Header().Get("Cache-Control")}
-	if target.Kind == store.RecordingHLSInputTemp && size == 0 && recordingTSValidByteRange(r.Header.Get("Range")) {
+	if size == 0 && recordingTSValidByteRange(r.Header.Get("Range")) {
 		// ServeContent deliberately ignores Range for a zero-length file. For an empty ingest temp,
 		// a syntactically valid byte range still means the reader is already at the growing EOF.
 		w.Header().Set("Accept-Ranges", "bytes")
@@ -229,10 +244,30 @@ func recordingTSStoreMatches(target store.RecordingHLSInputTarget, storeName str
 	}
 }
 
+// lookupRecordingTSTarget は録画の入力を DB から引き、URL の置き場と世代に合うかを確かめる。
+// 返すエラーは store.ErrNotFound（404）、errRecordingTSStale（410）、errRecordingTSUnavailable（503）のいずれか。
+func lookupRecordingTSTarget(ctx context.Context, media recordingTSTargets, storeName string, recordingID, generation int64) (store.RecordingHLSInputTarget, error) {
+	target, err := media.GetRecordingHLSTarget(ctx, recordingID)
+	if errors.Is(err, store.ErrNotFound) {
+		return target, store.ErrNotFound
+	}
+	if err != nil {
+		return target, fmt.Errorf("%w: %w", errRecordingTSUnavailable, err)
+	}
+	if !recordingTSStoreMatches(target, storeName) {
+		return target, store.ErrNotFound
+	}
+	if target.IngestGeneration != generation {
+		return target, errRecordingTSStale
+	}
+	return target, nil
+}
+
 // openRecordingTS は target の通常ファイルを開き、開いた後に DB を引き直して同じ入力であることを確かめる。
 // 開くまでの間に別の入力へ入れ替わったものを配らないためである。
-// 無い・通常ファイルでない・引き直しで別物になった場合は store.ErrNotFound、世代が変わった場合は errRecordingTSStale。
-func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName string, recordingID int64, target store.RecordingHLSInputTarget) (*os.File, int64, error) {
+// 無い（errRecordingTSMissing）・通常ファイルでない・引き直しで別物になった場合は store.ErrNotFound。
+// 他は lookupRecordingTSTarget のエラーをそのまま返す。
+func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName string, recordingID, generation int64, target store.RecordingHLSInputTarget) (*os.File, int64, error) {
 	path, err := mediapath.Resolve(mount.Root, target.RelPath)
 	if err != nil {
 		return nil, 0, store.ErrNotFound
@@ -240,8 +275,7 @@ func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName stri
 	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			slog.Warn("streamer: recording TS target file is missing", "recording_id", recordingID, "rel_path", target.RelPath)
-			return nil, 0, store.ErrNotFound
+			return nil, 0, errRecordingTSMissing
 		}
 		return nil, 0, fmt.Errorf("opening recording TS: %w", err)
 	}
@@ -256,33 +290,42 @@ func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName stri
 	}
 	openedSize := info.Size()
 
-	current, err := mount.Media.GetRecordingHLSTarget(ctx, recordingID)
+	current, err := lookupRecordingTSTarget(ctx, mount.Media, storeName, recordingID, generation)
 	if err != nil {
 		_ = file.Close()
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, 0, store.ErrNotFound
-		}
-		return nil, 0, fmt.Errorf("%w: verifying recording TS: %w", errRecordingTSUnavailable, err)
+		return nil, 0, err
 	}
-	if !recordingTSStoreMatches(current, storeName) {
-		_ = file.Close()
-		return nil, 0, store.ErrNotFound
-	}
-	if current.IngestGeneration != target.IngestGeneration {
-		_ = file.Close()
-		return nil, 0, errRecordingTSStale
-	}
-	if current.Kind != target.Kind || current.RelPath != target.RelPath {
-		_ = file.Close()
-		return nil, 0, store.ErrNotFound
-	}
-	if target.Kind == store.RecordingHLSInputOriginal && current.ID != target.ID {
-		_ = file.Close()
-		return nil, 0, store.ErrNotFound
-	}
-	if target.Kind == store.RecordingHLSInputTemp && current.StoreName != target.StoreName {
+	if !sameRecordingTSInput(mount.Root, info, target, current) {
 		_ = file.Close()
 		return nil, 0, store.ErrNotFound
 	}
 	return file, openedSize, nil
+}
+
+// sameRecordingTSInput は、開いたファイル opened が引き直した入力 current と同じものかを判定する。
+// 例外は temp で開いたファイルが原本の canonical パスと同じ inode の場合である。ingest は原本の行を
+// commit してから temp を unlink するので、commit をまたいで開いた fd は原本と同じファイルを指す。
+// 引き直しの世代は URL の世代と照合済みなので、ここでは比べない。
+func sameRecordingTSInput(root string, opened os.FileInfo, target, current store.RecordingHLSInputTarget) bool {
+	if target.Kind == store.RecordingHLSInputTemp && current.Kind == store.RecordingHLSInputOriginal {
+		path, err := mediapath.Resolve(root, current.RelPath)
+		if err != nil {
+			return false
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return false
+		}
+		return os.SameFile(opened, info)
+	}
+	if current.Kind != target.Kind || current.RelPath != target.RelPath {
+		return false
+	}
+	if target.Kind == store.RecordingHLSInputOriginal && current.ID != target.ID {
+		return false
+	}
+	if target.Kind == store.RecordingHLSInputTemp && current.StoreName != target.StoreName {
+		return false
+	}
+	return true
 }
