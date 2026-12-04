@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { ChevronRight, Copy, ExternalLink, FolderOpen, Trash2 } from 'lucide-react'
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import type { Recording } from '@/api/generated'
 import { DropBadges, EncodeStatusBadges, IngestBadge, RecordingVerdictBadge } from '@/components/recording-badges'
@@ -23,6 +23,30 @@ import { cn } from '@/lib/utils'
 /** RecordingRowView は録画一覧とシリーズページで共有する表示形式。`card` はサムネイルを大きく並べる。 */
 export type RecordingRowView = RecordingView
 
+const nearbyThumbnails = new Map<Element, () => void>()
+let thumbnailObserver: IntersectionObserver | undefined
+
+// Chrome の native lazy は通信条件次第で数画面先まで画像を取りに行く。
+// 狭い録画一覧では同じ寸法を保ったまま、画面の前後 192px から先読みする。
+// 行ごとに observer は作らず、初回交差後はその画像の観測を終える。
+function observeNearbyThumbnail(element: Element, show: () => void) {
+  thumbnailObserver ??= new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (isIntersecting) nearbyThumbnails.get(target)?.()
+    }
+  }, { rootMargin: '192px 0px' })
+  nearbyThumbnails.set(element, show)
+  thumbnailObserver.observe(element)
+  return () => {
+    nearbyThumbnails.delete(element)
+    thumbnailObserver?.unobserve(element)
+    if (nearbyThumbnails.size === 0) {
+      thumbnailObserver?.disconnect()
+      thumbnailObserver = undefined
+    }
+  }
+}
+
 /**
  * RecordingRow は録画一覧とシリーズページで共有する録画の 1 行。
  *
@@ -42,6 +66,7 @@ export function RecordingRow({
   showSite,
   view,
   eagerThumbnail = false,
+  deferThumbnail = false,
   selecting = false,
   selected = false,
   active = false,
@@ -62,6 +87,8 @@ export function RecordingRow({
   view: RecordingRowView
   /** 画面内の先頭の行だけ true にし、その画像を eager で読む。それ以外は lazy。 */
   eagerThumbnail?: boolean
+  /** 録画一覧の狭いリストだけ、近づいた行に画像の URL を渡す。 */
+  deferThumbnail?: boolean
   selecting?: boolean
   selected?: boolean
   /** 編集モードで Tab 位置を担う option かどうか。 */
@@ -75,7 +102,16 @@ export function RecordingRow({
   onOptionFocus?: () => void
 }) {
   const [thumbFailed, setThumbFailed] = useState(false)
+  const [nearViewport, setNearViewport] = useState(false)
+  const thumbnailRef = useRef<HTMLDivElement>(null)
   const card = view === 'card'
+  const waitForViewport = deferThumbnail && !card && !trash && !thumbFailed &&
+    !eagerThumbnail && !nearViewport && typeof IntersectionObserver === 'function'
+  useEffect(() => {
+    if (!waitForViewport || !thumbnailRef.current) return
+    return observeNearbyThumbnail(thumbnailRef.current, () => setNearViewport(true))
+  }, [waitForViewport])
+
   const rowRef = useRef<HTMLDivElement>(null)
   const finePointer = useMediaQuery('(pointer: fine)')
   const contextMenuEnabled = finePointer && !selecting
@@ -158,12 +194,13 @@ export function RecordingRow({
         （M3-18: 未生成と 404 で区別が付かない曖昧さもこれで消える）。
       */}
       <div
+        ref={thumbnailRef}
         className={cn(
           'aspect-video shrink-0 overflow-hidden rounded bg-muted',
           card ? 'w-full' : 'h-12',
         )}
       >
-        {!trash && !thumbFailed ? (
+        {!trash && !thumbFailed && !waitForViewport ? (
           <img
             src={recording.media.thumbnailSmallUrl}
             alt=""

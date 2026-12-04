@@ -82,14 +82,7 @@ function StorageRootCapacity({ root, nowMs }: { root: StorageRoot; nowMs: number
  *    `GET /api/reservations` からは決まらないので、残量と消費を対応づけられない。
  *    残高（「空き」）は置き場ごとに出す。
  */
-export function StorageBalance({
-  compact = false,
-  initialLoadingFallback,
-}: {
-  compact?: boolean
-  /** 観測の初回要求中だけ、呼び出し側のレイアウト予約を描く。 */
-  initialLoadingFallback?: React.ReactNode
-}) {
+export function StorageBalance({ compact = false }: { compact?: boolean }) {
   const storageQuery = useGetStorage()
   const recordingsQuery = useListRecordings({
     status: 'finished',
@@ -107,10 +100,7 @@ export function StorageBalance({
 
   // 観測なしで黙る（罠「観測時刻が古いときの表示を決める」の前段 --- 行そのものが
   // 無いときは古さの判定すら成立しない）。
-  if (mediaRoots.length === 0) {
-    const firstRequest = storageQuery.isLoading && !storageQuery.isFetched && storageQuery.failureCount === 0
-    return firstRequest ? initialLoadingFallback ?? null : null
-  }
+  if (mediaRoots.length === 0) return null
 
   // 警告は置き場のどれかが古ければ出す。要約の観測時刻は最も古いものを出す。
   const stale = mediaRoots.some((root) => isObservationStale(root.observedAt, nowMs))
