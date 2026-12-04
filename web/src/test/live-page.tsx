@@ -11,6 +11,7 @@ import type { LiveProfileSummary, ProgramListItem, Recording, Reservation, Servi
 import { ToastProvider } from '@/components/toaster'
 import type { HlsLike } from '@/lib/hls-player'
 import { createLoadedAppRouter } from '@/test/app-router'
+import { resetTsPlayerMock } from '@/test/ts-player'
 
 type HlsOptions = ConstructorParameters<typeof Hls>[0]
 type PageHlsRecord = { options: HlsOptions; sources: string[] }
@@ -283,6 +284,7 @@ export function stubFetch(options: {
 }
 
 afterEach(() => {
+  resetTsPlayerMock()
   vi.restoreAllMocks()
   liveProfilesHold.release = null
   pageHlsMockState.latency = 0

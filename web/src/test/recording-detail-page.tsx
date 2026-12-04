@@ -7,9 +7,11 @@ import { afterEach, vi, type Mock } from 'vitest'
 import { requireValue } from '@/test/require-value'
 import { Events, type ErrorData, type HlsListeners } from 'hls.js'
 import { recordingMedia } from '@/test/recording-media'
+import { resetTsPlayerMock } from '@/test/ts-player'
 import type {
   EncodeProfileSummary,
   Recording,
+  RecordingMedia,
   RecordingChapterReview,
   RecordingChapters,
   DropStat,
@@ -90,10 +92,16 @@ afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
     recordingHlsMockState.instances.length = 0
+    resetTsPlayerMock()
   }
 })
 
-export function sampleRecording(overrides: Partial<Recording> = {}): Recording {
+/**
+ * sampleRecording は詳細ページの既定の録画を作る。`playbackUrl` を渡すと、原本 TS の再生元を付ける
+ * （`media.playbackUrl` は原本があるときだけ API が返すので、既定では付けない）。
+ */
+export function sampleRecording(overrides: Partial<Recording> & { playbackUrl?: string } = {}): Recording {
+  const { playbackUrl, ...recordingOverrides } = overrides
   return {
     id: 3,
     site: 'default',
@@ -110,11 +118,15 @@ export function sampleRecording(overrides: Partial<Recording> = {}): Recording {
     status: 'finished',
     keepOriginal: 'always',
     hlsPlayback: [],
-    media: recordingMedia(overrides.id ?? 3, overrides.encodedAssets),
+    media: withPlaybackUrl(recordingMedia(recordingOverrides.id ?? 3, recordingOverrides.encodedAssets), playbackUrl),
     cmDetection: { state: 'disabled' },
     createdAt: '2026-01-01T12:30:00Z',
-    ...overrides,
+    ...recordingOverrides,
   }
+}
+
+function withPlaybackUrl(media: RecordingMedia, playbackUrl: string | undefined): RecordingMedia {
+  return playbackUrl === undefined ? media : { ...media, playbackUrl }
 }
 
 export function jsonResponse(body: unknown, status = 200): Response {
