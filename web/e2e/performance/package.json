@@ -1,0 +1,14 @@
+{
+  "name": "rokuban-performance",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test *.test.mjs",
+    "measure": "node run.mjs"
+  },
+  "devDependencies": {
+    "chrome-launcher": "1.2.1",
+    "lighthouse": "13.0.1",
+    "puppeteer-core": "24.43.1"
+  }
+}
