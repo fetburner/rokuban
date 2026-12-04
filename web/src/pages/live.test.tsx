@@ -16,7 +16,6 @@ function withPlaybackUrl(target: Recording, playbackUrl: string | undefined): Re
   return { ...target, media: { ...target.media, playbackUrl } }
 }
 
-/** recording は録画の既定値を作る。`playbackUrl` は原本 TS の再生元（録画の原本があるときだけ API が返す）。 */
 /** controllableCurrentTime は jsdom の video に再生位置を持たせ、読み出し関数を返す。 */
 function controllableCurrentTime(video: HTMLVideoElement): () => number {
   let seconds = 0
@@ -28,6 +27,7 @@ function controllableCurrentTime(video: HTMLVideoElement): () => number {
   return () => seconds
 }
 
+/** recording は録画の既定値を作る。`playbackUrl` は原本 TS の再生元（録画の原本があるときだけ API が返す）。 */
 function recording(overrides: Partial<Recording> & { playbackUrl?: string } = {}): Recording {
   const { playbackUrl, ...recordingOverrides } = overrides
   const media = recordingMedia(recordingOverrides.id ?? 501, recordingOverrides.encodedAssets)
@@ -1014,6 +1014,41 @@ describe('LivePage / 録画時間軸', () => {
     await user.click(screen.getByRole('button', { name: 'ライブへ戻る' }))
     await waitFor(() => expect(screen.queryByTestId('live-recording-source-label')).not.toBeInTheDocument())
     expect(screen.getByTestId('live-source-label')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['playbackUrl がある録画は「最初から」で再生できる', '/api/media/stores/media/recordings/501/ts/v1'],
+    ['playbackUrl が無い録画は、hlsPlayback があっても「最初から」を出さない', undefined],
+  ])('%s', async (_label, playbackUrl) => {
+    const user = userEvent.setup()
+    const now = Date.now()
+    const startAt = new Date(now - 30 * 60_000).toISOString()
+    const endAt = new Date(now + 30 * 60_000).toISOString()
+    const airing = program({ serviceId: 10, startAt, endAt, durationMs: 60 * 60_000, recordingId: 501 })
+    const base = recording({ startAt, durationMs: 60 * 60_000, status: 'recording', startedAt: startAt, playbackUrl })
+    stubFetch({
+      services: [service({ serviceId: 10, name: 'チャンネル A' })],
+      programsByServiceId: { 10: [airing] },
+      recording: {
+        ...base,
+        hlsPlayback: playbackUrl === undefined
+          ? [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8' }]
+          : [],
+      },
+    })
+    const { queryClient } = await renderLive('/live?service=100010')
+
+    await startLivePlayback(user)
+    await screen.findByText(/接続できません/)
+    // 録画の応答が届いてから判定する（待たないと「出ない」が空虚に通る）。
+    await waitFor(() => expect(queryClient.getQueryData(recordingDetailQueryKey(501))).toBeDefined())
+
+    if (playbackUrl === undefined) {
+      expect(screen.queryByRole('button', { name: '最初から' })).not.toBeInTheDocument()
+      return
+    }
+    await user.click(await screen.findByRole('button', { name: '最初から' }))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(playbackUrl))
   })
 
   it('原本 TS のエラー後に録画詳細を再取得し、新しい世代と実際の録画済み尺を使う', async () => {
