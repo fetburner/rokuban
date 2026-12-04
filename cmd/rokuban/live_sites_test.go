@@ -3,8 +3,6 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
-	"slices"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,7 +13,10 @@ import (
 	"github.com/fetburner/rokuban/internal/streamer"
 )
 
-// TestLiveSites_DispatchesByURLSite は issue #532 の受け入れ基準 5 を固定する:
+// TestLiveSites_DispatchesByURLSite は issue #532 の受け入れ基準 5 を固定する。
+// 検査は playlist.m3u8 と中継の stream の両方に掛ける（同じ配線を通るため）。
+//
+// 以下の検査内容:
 // 2 site 束縛かつ live.enabled のとき、
 // `/api/sites/{site}/networks/.../live/...` が URL の site の mirakc から
 // 引くこと。
@@ -37,67 +38,71 @@ import (
 // chi.URLParam(r, "site") を見ずに固定の 1 site を返す。いずれも
 // takamatsuRequests（または tokyoRequests）が意図せず増える形で検出できる。
 func TestLiveSites_DispatchesByURLSite(t *testing.T) {
-	var tokyoRequests, takamatsuRequests atomic.Int32
-	newStub := func(counter *atomic.Int32) *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			counter.Add(1)
-			http.Error(w, "no tuner in this test", http.StatusServiceUnavailable)
-		}))
-	}
-	tokyoSrv := newStub(&tokyoRequests)
-	defer tokyoSrv.Close()
-	takamatsuSrv := newStub(&takamatsuRequests)
-	defer takamatsuSrv.Close()
+	for _, leaf := range []string{"playlist.m3u8", "stream"} {
+		t.Run(leaf, func(t *testing.T) {
+			var tokyoRequests, takamatsuRequests atomic.Int32
+			newStub := func(counter *atomic.Int32) *httptest.Server {
+				return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					counter.Add(1)
+					http.Error(w, "no tuner in this test", http.StatusServiceUnavailable)
+				}))
+			}
+			tokyoSrv := newStub(&tokyoRequests)
+			defer tokyoSrv.Close()
+			takamatsuSrv := newStub(&takamatsuRequests)
+			defer takamatsuSrv.Close()
 
-	cfg := streamer.LiveConfig{
-		Enabled:     true,
-		SegmentDir:  t.TempDir(),
-		MaxSessions: 4,
-		IdleTimeout: time.Minute,
-		Profiles:    []streamer.LiveProfile{{Name: "default"}},
-	}
-	sites := newLiveStreamersBySite([]config.MirakcSite{
-		{Site: "tokyo", URL: tokyoSrv.URL},
-		{Site: "takamatsu", URL: takamatsuSrv.URL},
-	}, cfg)
+			cfg := streamer.LiveConfig{
+				Enabled:     true,
+				SegmentDir:  t.TempDir(),
+				MaxSessions: 4,
+				IdleTimeout: time.Minute,
+				Profiles:    []streamer.LiveProfile{{Name: "default"}},
+			}
+			sites := newLiveStreamersBySite([]config.MirakcSite{
+				{Site: "tokyo", URL: tokyoSrv.URL},
+				{Site: "takamatsu", URL: takamatsuSrv.URL},
+			}, cfg)
 
-	r := chi.NewRouter()
-	sites.Mount(r)
-	ts := httptest.NewServer(r)
-	defer ts.Close()
+			r := chi.NewRouter()
+			sites.Mount(r)
+			ts := httptest.NewServer(r)
+			defer ts.Close()
 
-	get := func(t *testing.T, site string) int {
-		t.Helper()
-		resp, err := http.Get(ts.URL + "/api/sites/" + site + "/networks/1/services/2/live/playlist.m3u8")
-		if err != nil {
-			t.Fatalf("GET (site=%s): %v", site, err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		return resp.StatusCode
-	}
+			get := func(t *testing.T, site string) int {
+				t.Helper()
+				resp, err := http.Get(ts.URL + "/api/sites/" + site + "/networks/1/services/2/live/" + leaf)
+				if err != nil {
+					t.Fatalf("GET (site=%s): %v", site, err)
+				}
+				defer func() { _ = resp.Body.Close() }()
+				return resp.StatusCode
+			}
 
-	if status := get(t, "tokyo"); status == http.StatusNotFound {
-		t.Errorf("tokyo request status = %d, want it to reach the tokyo LiveStreamer (not 404)", status)
-	}
-	if tokyoRequests.Load() == 0 {
-		t.Error("tokyo mirakc stub received 0 requests, want >=1 (the playlist request should reach it)")
-	}
-	if got := takamatsuRequests.Load(); got != 0 {
-		t.Errorf("takamatsu mirakc stub received %d requests, want 0 (a tokyo request must not leak to it)", got)
-	}
+			if status := get(t, "tokyo"); status == http.StatusNotFound {
+				t.Errorf("tokyo request status = %d, want it to reach the tokyo LiveStreamer (not 404)", status)
+			}
+			if tokyoRequests.Load() == 0 {
+				t.Error("tokyo mirakc stub received 0 requests, want >=1 (the playlist request should reach it)")
+			}
+			if got := takamatsuRequests.Load(); got != 0 {
+				t.Errorf("takamatsu mirakc stub received %d requests, want 0 (a tokyo request must not leak to it)", got)
+			}
 
-	if status := get(t, "takamatsu"); status == http.StatusNotFound {
-		t.Errorf("takamatsu request status = %d, want it to reach the takamatsu LiveStreamer (not 404)", status)
-	}
-	if takamatsuRequests.Load() == 0 {
-		t.Error("takamatsu mirakc stub received 0 requests, want >=1")
-	}
-	if got := tokyoRequests.Load(); got != 1 {
-		t.Errorf("tokyo mirakc stub received %d requests after the takamatsu call, want 1 (unchanged)", got)
-	}
+			if status := get(t, "takamatsu"); status == http.StatusNotFound {
+				t.Errorf("takamatsu request status = %d, want it to reach the takamatsu LiveStreamer (not 404)", status)
+			}
+			if takamatsuRequests.Load() == 0 {
+				t.Error("takamatsu mirakc stub received 0 requests, want >=1")
+			}
+			if got := tokyoRequests.Load(); got != 1 {
+				t.Errorf("tokyo mirakc stub received %d requests after the takamatsu call, want 1 (unchanged)", got)
+			}
 
-	if status := get(t, "osaka"); status != http.StatusNotFound {
-		t.Errorf("unbound site status = %d, want 404", status)
+			if status := get(t, "osaka"); status != http.StatusNotFound {
+				t.Errorf("unbound site status = %d, want 404", status)
+			}
+		})
 	}
 }
 
@@ -123,55 +128,5 @@ func TestLiveSites_MountRegistersNothingWhenUnbound(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("status = %d, want 404 (no live routes registered for an unbound process)", resp.StatusCode)
-	}
-}
-
-// TestLiveSites_StreamDispatchesByURLSite は中継 `/live/stream` が本番の配線
-// （liveSites.Mount）で URL の site の mirakc に届くことを固定する（罠 2: 本番は
-// LiveStreamer.Mount を通らない）。届いたことは mirakc スタブが受けた
-// `/api/services/{合成 id}/stream` で確かめる。スタブは 503 を返すので、応答は
-// 404（ルート無し）でも 400（id 不正）でもなく 503 になる。
-func TestLiveSites_StreamDispatchesByURLSite(t *testing.T) {
-	var mu sync.Mutex
-	var tokyoPaths []string
-	var takamatsuHits atomic.Int32
-	tokyoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		tokyoPaths = append(tokyoPaths, r.URL.Path)
-		mu.Unlock()
-		http.Error(w, "no tuner in this test", http.StatusServiceUnavailable)
-	}))
-	defer tokyoSrv.Close()
-	takamatsuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		takamatsuHits.Add(1)
-		http.Error(w, "no tuner in this test", http.StatusServiceUnavailable)
-	}))
-	defer takamatsuSrv.Close()
-
-	cfg := streamer.LiveConfig{Enabled: true, SegmentDir: t.TempDir(), MaxSessions: 4, IdleTimeout: time.Minute, Profiles: []streamer.LiveProfile{{Name: "default"}}}
-	sites := newLiveStreamersBySite([]config.MirakcSite{
-		{Site: "tokyo", URL: tokyoSrv.URL},
-		{Site: "takamatsu", URL: takamatsuSrv.URL},
-	}, cfg)
-	r := chi.NewRouter()
-	sites.Mount(r)
-	ts := httptest.NewServer(r)
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/api/sites/tokyo/networks/1/services/2/live/stream")
-	if err != nil {
-		t.Fatalf("GET: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want 503 (the tokyo mirakc stub refused the stream)", resp.StatusCode)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if want := []string{"/api/services/100002/stream"}; !slices.Equal(tokyoPaths, want) {
-		t.Errorf("tokyo mirakc received %v, want %v", tokyoPaths, want)
-	}
-	if got := takamatsuHits.Load(); got != 0 {
-		t.Errorf("takamatsu mirakc received %d requests, want 0", got)
 	}
 }

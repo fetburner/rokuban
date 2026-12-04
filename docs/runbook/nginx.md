@@ -232,7 +232,7 @@ test "$(grep -c ': ping' "$TMP/events.txt")" -ge 4
 
 ### ライブの放送 TS 中継
 
-認証付きの中継が TS を返し続け、188 バイトごとに 0x47 が並ぶことを確認する。種類の表示と、長さの無い応答であることも見る。
+認証付きの中継が TS を返し続け、188 バイトごとに 0x47 が並ぶことを確認する。種類が video/MP2T で、長さの表示が無いことも見る。
 
 ```sh
 curl -sk --max-time 5 -u "$AUTH" -D "$TMP/stream.h" \
@@ -243,6 +243,14 @@ python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); n = len(d) // 188
 ```
 
 `$SITE` と `$NID`・`$SID` は、束縛しているサイトと、そのサイトに実在するネットワーク・サービスの値にする。nginx は `X-Accel-Buffering` を消費するので、応答にはそのヘッダーが出ない。認証なしの要求は `401` になる。
+
+取得を止めたら、mirakc の `GET /api/tuners` を見て、そのストリームの利用者が消えたことを確認する。nginx が視聴者の切断を Rokuban へ伝えなければ、Rokuban は mirakc への接続を閉じず、チューナーは解放されない。
+
+```sh
+curl -s "$MIRAKC_URL/api/tuners" | jq '[.[] | {index, users}]'
+```
+
+`$MIRAKC_URL` は、Rokuban がそのサイトで使う mirakc の URL にする。
 
 ### 壊して確認する項目
 
@@ -258,6 +266,6 @@ python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); n = len(d) // 188
 
   nginx は不正なエスケープを捨てて名前を組み立てるので、error.log には `50OFF` のように不正な名前で `open() failed` が出る。その後に戻して同じ fixture が `200` / `206` で返ることを確認する。日本語・空白・括弧だけの fixture はエスケープを外しても `200` で通ることを実測済みで、この経路の検出には使えない。Go 側の unit test はヘッダーがエスケープ済みであることまでしか主張できない。
 
-- 入れ子の `location ~ ^/api/sites/.../live/stream$` を外す。`location ^~ /api/` の内側に入れ子が無いと、中継は外側の location だけで処理される。入れ子が選ばれていることは、一時的に `add_header X-Relay-Route nested always;` を入れ子の中へ足し、`/live/stream` の応答にその印が出ることで確かめる。同じ階層へ移したときに正規表現が評価されないことは nginx の location の文書の記述で、この構成では未実測である。
+- 入れ子の location を、印の `add_header X-Relay-Route nested always;` を足したうえで `location ^~ /api/` の外（`server` の直下）へ一時的に移す。`/live/stream` の応答に印が出ないことを確認する。`^~` の前方一致が選ばれると、同じ階層の正規表現は評価されないためである。その後に入れ子へ戻し、印が出ることを確認してから印を消す。`proxy_buffering off` だけを外しても、SSE と同じく、Rokuban が `X-Accel-Buffering: no` を返す限り差は出ない。
 
 設定を戻すたびに `nginx -t` を通し、reload 後に正常系を 1 回繰り返す。Go 側を戻したときは `go build` し直してから確認する。

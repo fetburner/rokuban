@@ -4,6 +4,7 @@ package liverelease
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -124,12 +125,41 @@ func TestLiveStreamReleaseUnderRecording(t *testing.T) {
 		time.Since(closedAt), attempts)
 }
 
+// logTunerUsers は GET /api/tuners の利用者を t.Log に残す（観測用。判定には使わない）。
+func logTunerUsers(t *testing.T, baseURL, label string) {
+	t.Helper()
+	resp, err := http.Get(baseURL + "/api/tuners")
+	if err != nil {
+		t.Logf("%s: GET /api/tuners: %v", label, err)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var tuners []struct {
+		Index   int  `json:"index"`
+		IsUsing bool `json:"isUsing"`
+		Users   []struct {
+			ID       string `json:"id"`
+			Priority int    `json:"priority"`
+		} `json:"users"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tuners); err != nil {
+		t.Logf("%s: decode /api/tuners: %v", label, err)
+		return
+	}
+	t.Logf("%s: %+v", label, tuners)
+}
+
 // TestLiveStreamSameServiceSharesTuner は、同じサービスを 2 本開いたときに mirakc が
-// チューナーを 1 本で共有するかを測る。2 本の後に別の波（別チャンネル）のサービスが
-// 開ければ共有しており、開けなければ 2 本が 2 台のチューナーを使っている。
+// チューナーを 1 本で共有するかを測る。
 //
-// 観測値（この構成・この mirakc 版）: 共有する。2 本目の後も別の波が開け、2 本は 1 台のチューナーを使う。
-// docs/api/media/live.md の「チューナーの共有」はこの結果に従う。
+// 手順: 102 を 2 本開く。その後に 103（別の波）が開くこと（2 本で 1 台しか使わない）を
+// 確かめる。最後に 101（3 つ目の波）を要求し、2 台とも使用中で拒まれることを確かめる。
+// 拒まれれば、102 の 2 本は 1 台に収まっており、2 台が埋まっている。
+//
+// 観測値（この構成・この mirakc 版）: 102 の 2 本の後に 103 が開いた。3 つ目の波（101）は、
+// conformance の harness では 2 回とも開いた（判定が失敗する）。同じ手順を手元の
+// 偽チューナーの mirakc に当てた 1 回では 404 で拒まれた。この差は未解明である。
+// docs/api/media/live.md の「チューナーの共有」は、確定している 102 の 2 本の共有だけを書く。
 func TestLiveStreamSameServiceSharesTuner(t *testing.T) {
 	dir := harness.TestDir(t)
 	tunerBin := harness.BuildFixtureTuner(t, dir)
@@ -144,8 +174,9 @@ func TestLiveStreamSameServiceSharesTuner(t *testing.T) {
 	const (
 		sharedLiveService = 102
 		otherWaveService  = 103
+		thirdWaveService  = 101
 	)
-	for _, siServiceID := range []int{sharedLiveService, otherWaveService} {
+	for _, siServiceID := range []int{sharedLiveService, otherWaveService, thirdWaveService} {
 		harness.WaitForService(t, ctx, client, serviceID(siServiceID))
 	}
 
@@ -159,22 +190,32 @@ func TestLiveStreamSameServiceSharesTuner(t *testing.T) {
 		t.Fatalf("StreamService(second, same service): %v", err)
 	}
 	defer func() { _ = second.Close() }()
+	logTunerUsers(t, container.BaseURL, "after 102 x2")
 
-	failedCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	other, err := client.StreamService(failedCtx, serviceID(otherWaveService), 1)
-	cancel()
-	shared := err == nil
-	if shared {
-		_ = other.Close()
-	} else {
-		var apiErr *mirakc.APIError
-		if !errors.As(err, &apiErr) || (apiErr.StatusCode != http.StatusNotFound && apiErr.StatusCode != http.StatusServiceUnavailable) {
-			t.Fatalf("StreamService(other wave) error = %v, want mirakc capacity response (404 or 503)", err)
-		}
+	// 102 の 2 本の後も 103 が開く。開かなければ 102 の 2 本は 2 台を使っている。
+	otherCtx, cancelOther := context.WithTimeout(ctx, 10*time.Second)
+	other, err := client.StreamService(otherCtx, serviceID(otherWaveService), 1)
+	cancelOther()
+	if err != nil {
+		t.Fatalf("StreamService(other wave) after two streams of service %d: %v; the two streams must share one tuner", sharedLiveService, err)
 	}
-	t.Logf("mirakc same-service tuner sharing: 2 streams on service %d, other wave opened = %v (err = %v)",
-		sharedLiveService, shared, err)
-	if !shared {
-		t.Fatalf("mirakc did not share a tuner across two streams of the same service (other wave err = %v); docs/api/media/live.md must be updated", err)
+	defer func() { _ = other.Close() }()
+	logTunerUsers(t, container.BaseURL, "after 103")
+
+	// 2 台とも使用中（102 と 103）なので、3 つ目の波 101 は拒まれる。
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 10*time.Second)
+	probe, err := client.StreamService(probeCtx, serviceID(thirdWaveService), 1)
+	cancelProbe()
+	logTunerUsers(t, container.BaseURL, "after 101 probe")
+	if err == nil {
+		_ = probe.Close()
+		t.Fatalf("StreamService(third wave, service %d) opened while service %d (two streams) and service %d occupied both tuners; the tuner count is not what the test assumed",
+			thirdWaveService, sharedLiveService, otherWaveService)
 	}
+	var apiErr *mirakc.APIError
+	if !errors.As(err, &apiErr) || (apiErr.StatusCode != http.StatusNotFound && apiErr.StatusCode != http.StatusServiceUnavailable) {
+		t.Fatalf("StreamService(third wave) error = %v, want mirakc capacity response (404 or 503)", err)
+	}
+	t.Logf("mirakc same-service tuner sharing: 2 streams on service %d; other wave (service %d) opened; third wave (service %d) rejected with HTTP %d",
+		sharedLiveService, otherWaveService, thirdWaveService, apiErr.StatusCode)
 }

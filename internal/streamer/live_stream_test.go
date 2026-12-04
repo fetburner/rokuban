@@ -84,6 +84,8 @@ func (b *ctxBlockingBody) Close() error {
 
 // 1 リクエスト = mirakc への 1 ストリーム。mirakc の body をそのまま返し、
 // 応答ヘッダは video/MP2T・no-store・X-Accel-Buffering: no で、Content-Length は付けない。
+// /stream は variant の `/{name}` と同じ階層にある。Segment に吸われると 404 になるので、
+// この検査が、Stream に届くことも固定する。
 func TestLiveStream_RelaysBytesWithHeaders(t *testing.T) {
 	t.Parallel()
 	payload := relayPayload(8)
@@ -266,19 +268,43 @@ func TestLiveStream_MirakcFailureIs503(t *testing.T) {
 	}
 }
 
-// 同じ階層の variant ルート `.../live/{name}` に吸われず、/stream は Stream に届く。
-// 変異の確認: /stream を変えると別ハンドラに届き、Content-Type や本文が変わる。
-func TestLiveStream_NotSwallowedByVariantRoute(t *testing.T) {
+// 停止（shutdown）で進行中の中継が切れ、mirakc の body が閉じる。切れないと
+// http.Server.Shutdown が中継の終わりを待ち、停止の猶予を使い切る。
+func TestLiveStream_ShutdownEndsRelay(t *testing.T) {
 	t.Parallel()
-	payload := relayPayload(1)
-	fake := &relayFakeMirakc{open: func(context.Context) (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(payload)), nil
+	closed := make(chan struct{})
+	release := make(chan struct{})
+	fake := &relayFakeMirakc{open: func(ctx context.Context) (io.ReadCloser, error) {
+		return &ctxBlockingBody{ctx: ctx, first: relayPayload(1), closed: closed, release: release}, nil
 	}}
-	_, srv := newTestLiveStreamerWithClient(t, fake, LiveConfig{Enabled: true, TunerPriority: 1})
+	ls, srv := newTestLiveStreamerWithClient(t, fake, LiveConfig{Enabled: true, TunerPriority: 1})
+	// Cleanup は LIFO。srv.Close より先に走らせ、ハンドラを解放する。
+	t.Cleanup(func() { close(release) })
 
-	resp, body := get(t, streamURL(srv.URL), nil)
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "video/MP2T" || !bytes.Equal(body, payload) {
-		t.Errorf("GET /stream = %d %q (%d bytes), want the relay (200 video/MP2T, the mirakc bytes)",
-			resp.StatusCode, resp.Header.Get("Content-Type"), len(body))
+	resp, err := http.Get(streamURL(srv.URL))
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if _, err := io.ReadFull(resp.Body, make([]byte, 188)); err != nil {
+		t.Fatalf("read first packet: %v", err)
+	}
+
+	ls.shutdown()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("mirakc body was not closed after shutdown; the relay would hold http.Server.Shutdown")
+	}
+	// 視聴者側の応答も終わる（EOF かエラー）。
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.ReadAll(resp.Body)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("viewer response did not end after shutdown")
 	}
 }

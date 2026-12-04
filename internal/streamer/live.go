@@ -184,6 +184,11 @@ type LiveStreamer struct {
 
 	closed bool
 
+	// relayCtx は shutdown で切れる。進行中の中継（Stream）の context をこれに連動させ、
+	// 停止時に mirakc への接続を閉じる。
+	relayCtx   context.Context
+	stopRelays context.CancelFunc
+
 	// evictMu は退避（takeIdleSessionForRetry → stop → 解放待ち）を直列化する。
 	// getOrCreateSession の doc コメント参照 --- 「1 つの圧力イベントに対して退避は
 	// 1 本」を、呼び出しごとの不変条件ではなく LiveStreamer 全体の不変条件にする
@@ -225,11 +230,14 @@ func newLiveStreamerForSite(client mirakcLiveClient, site string, cfg LiveConfig
 	if cfg.Enabled && cfg.SegmentDir != "" {
 		sweepStaleLiveSegments(cfg.SegmentDir)
 	}
+	relayCtx, stopRelays := context.WithCancel(context.Background())
 	return &LiveStreamer{
-		mirakc:   client,
-		site:     site,
-		cfg:      cfg,
-		sessions: make(map[int64]*liveSession),
+		mirakc:     client,
+		site:       site,
+		cfg:        cfg,
+		sessions:   make(map[int64]*liveSession),
+		relayCtx:   relayCtx,
+		stopRelays: stopRelays,
 	}
 }
 
@@ -310,9 +318,18 @@ func (ls *LiveStreamer) Stream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, err := ls.mirakc.StreamService(r.Context(), serviceID, ls.cfg.TunerPriority)
+	// 視聴者の切断（r.Context）か、停止（relayCtx）で中継を切る。停止で切らないと
+	// http.Server.Shutdown が中継の終わりを待ち、猶予を使い切ってしまう。
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(ls.relayCtx, cancel)()
+	body, err := ls.mirakc.StreamService(ctx, serviceID, ls.cfg.TunerPriority)
 	if err != nil {
-		slog.WarnContext(r.Context(), "live stream: mirakc did not open the stream", "service_id", serviceID, "err", err)
+		// 視聴者が先に去った失敗（cancel）は、運用上の異常ではないので WARN にしない。
+		// 応答は常に 503 を書く（何も書かずに返すと net/http が空の 200 にする）。
+		if r.Context().Err() == nil {
+			slog.WarnContext(r.Context(), "live stream: mirakc did not open the stream", "service_id", serviceID, "err", err)
+		}
 		http.Error(w, "live stream unavailable", http.StatusServiceUnavailable)
 		return
 	}

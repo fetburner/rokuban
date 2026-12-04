@@ -51,8 +51,8 @@ func (ls liveSites) Mount(r chi.Router) {
 	}
 	const base = streamer.LiveRoutePattern
 	// 中継は `/stream`。`/{name}`（variant）と同じ階層にある。chi の優先順位には
-	// 頼らず、TestLiveSites_StreamDispatchesByURLSite と
-	// internal/streamer の TestLiveStream_NotSwallowedByVariantRoute が固定する。
+	// 頼らず、TestLiveSites_DispatchesByURLSite と
+	// internal/streamer の TestLiveStream_RelaysBytesWithHeaders が固定する。
 	r.Get(base+"/stream", ls.dispatch((*streamer.LiveStreamer).Stream))
 	r.Get(base+"/playlist.m3u8", ls.dispatch((*streamer.LiveStreamer).Playlist))
 	r.Get(base+"/segments/{name}", ls.dispatch((*streamer.LiveStreamer).Segment))

@@ -1,55 +1,53 @@
-# ライブ視聴の中継（mirakc の放送 TS）
+> [media.md](../media.md) のライブの中継。索引から辿る
 
-### 1 リクエスト = mirakc への 1 ストリーム
+### ライブ視聴の中継
 
-ライブの放送 TS を mirakc のバイト列のまま返す。変換・セッション・画質プロファイルは持たない。LAN の中で見る前提のため、帯域を下げる変換は行わない。
+ライブの中継は、1 リクエストにつき mirakc のストリームを 1 本開き、放送 TS をそのまま返す。変換・セッション・画質プロファイルは持たない。LAN の中で見る前提なので、帯域を下げる変換もしない。
+
+id の検証と合成、チューナーの優先度、無効時の応答は HLS と同じである。それぞれ [live-hls.md](live-hls.md) の §id の合成と検証、§チューナーの調停、§無効時の応答 にある。
 
 #### 応答
 
-200 で返し、種類と配信の扱いを示すヘッダーを付ける。長さは付けず、Range は無視する。伸び続けるストリームに範囲は無いためである。
+応答は 200 で返す。伸び続けるストリームには長さも範囲も無いので、長さは付けず、Range は無視する。mirakc から読んだ分は、書き込むたびに flush する。
 
-ヘッダーは `Content-Type` が `video/MP2T`、`Cache-Control` が `no-store`、`X-Accel-Buffering` が `no` である。書き込みのたびに flush する。
+付けるヘッダーは `Content-Type: video/MP2T`・`Cache-Control: no-store`・`X-Accel-Buffering: no` の 3 つである。
 
-mirakc へは、パスの (networkId, serviceId) から合成した service id と `live.tuner_priority` を渡す。id の検証と合成は [live-hls.md](live-hls.md) §id の合成と検証 と同じ入口を通る。
+`X-Accel-Buffering: no` は、前段の nginx に応答を溜めさせないためのヘッダーである。参照構成では、中継の経路に `proxy_buffering off` も明示している。確認の手順は [runbook/nginx.md](../../runbook/nginx.md) §ライブの放送 TS 中継 にある。
 
-#### 切断とチューナーの解放
+#### 切断と停止
 
-視聴者が接続を切ると、要求の context が切れる。すると mirakc への接続が閉じ、チューナーが解放される。サーバーは視聴者の数を数えず、セッションも持たない。
+視聴者が接続を切ると要求の context が切れ、mirakc への接続が閉じてチューナーが解放される。プロセスを止めるときも、進行中の中継の context を切って mirakc への接続を閉じる。切らないと、HTTP サーバーの Shutdown が中継の終わりを待ち続け、停止の猶予を使い切る。
+
+<details><summary>根拠</summary>
+
+- 視聴者の切断: `TestLiveStream_ClientDisconnectReleasesMirakc`
+- プロセスの停止: `TestLiveStream_ShutdownEndsRelay`
+
+</details>
 
 #### 失敗
 
-mirakc がストリームを開けなければ 503 を返す。原因は問わず、チューナーの枯渇・404・503・接続不可のすべてを含む。mirakc の状態コードは返さない。枯渇が「ルートが無い」404 と見分けられなくなるためである。
+mirakc がストリームを開けなければ 503 を返し、mirakc の状態コードは返さない。mirakc 4.0.0-dev.0 はチューナーの枯渇を 404 で返すので、そのまま返すと、ライブが無効なときの 404 と見分けられない。
 
-サーバーは再試行しない。再要求はクライアントの責務である。200 を返した後に mirakc が閉じた場合は、応答をそのまま終える。
+サーバーは再試行しない。再要求はクライアントの責務である。200 を返した後に mirakc が閉じたときは、そのまま応答を終える。
 
-mirakc は閉じたチューナーを非同期に解放する。閉じた直後の次の要求は、解放が終わるまで 503 になりうる。
+mirakc は、閉じたストリームのチューナーを非同期に解放する。そのため、チャンネルを替えた直後の要求は、解放が終わるまで 503 になりうる。
 
 <details><summary>根拠</summary>
 
-- 解放にかかる時間は `TestLiveStreamReleaseUnderRecording` のログで測っている。
+- mirakc の 404・503・接続不可がすべて 503 になる: `TestLiveStream_MirakcFailureIs503`
+- 枯渇の状態コードと、閉じてから次の要求が通るまでの時間: `internal/mirakc/conformance/liverelease` の `TestLiveStreamReleaseUnderRecording`
 
 </details>
-
-#### 無効時の応答
-
-ライブが無効なら、この経路は登録されず、JSON の 404 を返す。SPA には落とさない。判断は [live-hls.md](live-hls.md) §無効時の応答 と同じである。
 
 #### チューナーの共有
 
-同じサービスを 2 本開くと、mirakc は 1 台のチューナーを共有する。中継は視聴者ごとにストリームを分けるが、共有するかは mirakc が決める。
+同じサービスを複数の視聴者が見るとき、mirakc はチューナーを 1 本で共有する。中継は視聴者ごとに mirakc へのストリームを開くので、共有するかどうかは mirakc が決める。
 
-確かめたのは、2 チューナー・3 波の構成で、同じサービスを 2 本開いた後に別の波のサービスを開く手順である。別の波は開けた。
+2 チューナー・3 波の構成で、同じサービスを 2 本開くと、mirakc の `/api/tuners` では 2 本の利用者が 1 本のチューナーに並んだ。別の波のサービスも、この状態で開けた。
 
 <details><summary>根拠</summary>
 
-- テストは `internal/mirakc/conformance/liverelease` の `TestLiveStreamSameServiceSharesTuner` である。`-tags conformance` で、実 mirakc の harness を使う。
+- `internal/mirakc/conformance/liverelease` の `TestLiveStreamSameServiceSharesTuner`。mirakc のイメージは conformance のハーネスが固定している
 
 </details>
-
-#### nginx
-
-nginx の参照構成では、中継の経路だけ応答を溜めずに流す。
-
-中継の location は `location ^~ /api/` の内側に入れ子で置き、`proxy_buffering off` を明示する。入れ子に置いた場合に選ばれることは、参照構成を nginx 1.29 のコンテナで通して実測した。
-
-確認の手順は [runbook/nginx.md](../../runbook/nginx.md) にある。

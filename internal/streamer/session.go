@@ -654,6 +654,8 @@ func (ls *LiveStreamer) reapIdleAt(now time.Time) {
 // reapIdle と同じ理由で並行に stop() する（1 本が詰まっても他のチューナー解放を
 // 遅らせない。SIGTERM の drain 猶予は有限）。
 func (ls *LiveStreamer) shutdown() {
+	// 進行中の中継を切り、mirakc への接続を閉じる（Stream の doc 参照）。
+	ls.stopRelays()
 	ls.mu.Lock()
 	ls.closed = true
 	sessions := make([]*liveSession, 0, len(ls.sessions))
