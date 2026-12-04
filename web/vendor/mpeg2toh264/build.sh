@@ -39,52 +39,13 @@ if ! git -C "$src" diff --quiet -- Cargo.lock; then
   exit 1
 fi
 
-# Construct the complete replacement away from checked-in output. Build, tests,
-# and inventory generation all finish before any existing artifact is moved.
-stage="$(mktemp -d "$here/player/.generated.XXXXXX")"
-backup=""
-swapping=0
-backed_up=()
-installed=()
-backed_up_count=0
-installed_count=0
-rollback() {
-  if [ "$swapping" -eq 1 ]; then
-    if [ "$installed_count" -gt 0 ]; then
-      for path in "${installed[@]}"; do
-        rm -rf "$here/player/$path"
-      done
-    fi
-    if [ "$backed_up_count" -gt 0 ]; then
-      for path in "${backed_up[@]}"; do
-        if [ -e "$backup/$path" ]; then mv "$backup/$path" "$here/player/$path"; fi
-      done
-    fi
-  fi
-  rm -rf "$stage"
-  if [ -n "$backup" ]; then rm -rf "$backup"; fi
-}
-trap rollback EXIT
-mkdir -p "$stage/dist"
-cp -a "$src/packages/player/dist/." "$stage/dist/"
+# Build the whole replacement first; player/ is only touched after every step succeeded.
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+cp -a "$src/packages/player/dist" "$stage/dist"
 find "$stage/dist" -type f -name '*.map' -delete
 cp "$src/LICENSE" "$stage/LICENSE"
 node "$here/write-rust-licenses.mjs" "$src" "$stage/rust-crates.json"
-
-# Swap all generated artifacts together; restore the previous set on any move failure.
-backup="$(mktemp -d "$here/player/.previous.XXXXXX")"
-swapping=1
-for path in dist LICENSE rust-crates.json; do
-  if [ -e "$here/player/$path" ]; then
-    mv "$here/player/$path" "$backup/$path"
-    backed_up+=("$path")
-    backed_up_count=$((backed_up_count + 1))
-  fi
-done
-for path in dist LICENSE rust-crates.json; do
-  mv "$stage/$path" "$here/player/$path"
-  installed+=("$path")
-  installed_count=$((installed_count + 1))
-done
-swapping=0
+rm -rf "$here/player/dist"
+mv "$stage/dist" "$stage/LICENSE" "$stage/rust-crates.json" "$here/player/"
 echo "vendored $commit into $here/player"
