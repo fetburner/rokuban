@@ -10,8 +10,6 @@ import (
 )
 
 const encodeProfileValidationYAML = `
-recording_hls:
-  enabled: false
 encode:
   profiles:
     - name: h264
@@ -31,12 +29,11 @@ encode:
 
 // TestServerEncodeProfiles_RoleIndependent は各ロールの HTTP ルートで encode
 // プロファイル名を config どおりに検証し、一覧を定義順で返すことを確認する。
-// config 順はアルファベット順と異なる。cut だけの選択は recording_hls が無効なら
-// 拒み、cut と通常プロファイルの組み合わせは受け付ける。
+// config 順はアルファベット順と異なる。cut だけの選択も、cut と通常プロファイルの組み合わせも受け付ける。
 //
 // 壊し方: buildHTTPServer で EncodeProfileNames または CutProfileNames の代入を
-// `if slices.Contains(roles, "api") {` に移す。それぞれ未知名または cut だけの
-// 選択の 400、または非 api の一覧順アサーションが失敗する。
+// `if slices.Contains(roles, "api") {` に移す。それぞれ未知名の 400、または非 api の
+// 一覧順アサーションが失敗する。
 func TestServerEncodeProfiles_RoleIndependent(t *testing.T) {
 	wantNames := []string{"h264", "cutp", "hevc"}
 	for _, roles := range []string{"api", "notifier"} {
@@ -88,23 +85,14 @@ func TestServerEncodeProfiles_RoleIndependent(t *testing.T) {
 				}
 			})
 
-			t.Run("cut_only_selection_is_rejected", func(t *testing.T) {
+			t.Run("cut_only_selection_is_accepted", func(t *testing.T) {
 				cutOnly, err := postRuleWithEncodeProfiles(base, "cut-only-profile", "cutp")
 				if err != nil {
 					t.Fatalf("POST /api/rules with cut-only profile: %v", err)
 				}
 				defer func() { _ = cutOnly.Body.Close() }()
-				if cutOnly.StatusCode != http.StatusBadRequest {
-					t.Fatalf("cut-only profile status = %d, want 400", cutOnly.StatusCode)
-				}
-				var cutErr struct {
-					Error string `json:"error"`
-				}
-				if err := json.NewDecoder(cutOnly.Body).Decode(&cutErr); err != nil {
-					t.Fatalf("decoding cut-only error: %v", err)
-				}
-				if !strings.Contains(cutErr.Error, "only cut profiles") {
-					t.Errorf("cut-only error = %q, want only cut profiles", cutErr.Error)
+				if cutOnly.StatusCode != http.StatusCreated {
+					t.Fatalf("cut-only profile status = %d, want 201", cutOnly.StatusCode)
 				}
 			})
 

@@ -232,19 +232,19 @@ func TestRecordingTSTempSizeIsFrozenBeforeTargetRecheck(t *testing.T) {
 	if err := os.WriteFile(path, first, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	target := store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputTemp, RelPath: recordingTSTempRel, StoreName: dbtest.StoreName, IngestGeneration: 12}
-	media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingHLSInputTarget, error) {
+	target := store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputTemp, RelPath: recordingTSTempRel, StoreName: dbtest.StoreName, IngestGeneration: 12}
+	media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingPlaybackInput, error) {
 		if call == 2 {
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 			if err != nil {
-				return store.RecordingHLSInputTarget{}, err
+				return store.RecordingPlaybackInput{}, err
 			}
 			if _, err := f.Write(appended); err != nil {
 				_ = f.Close()
-				return store.RecordingHLSInputTarget{}, err
+				return store.RecordingPlaybackInput{}, err
 			}
 			if err := f.Close(); err != nil {
-				return store.RecordingHLSInputTarget{}, err
+				return store.RecordingPlaybackInput{}, err
 			}
 		}
 		return target, nil
@@ -254,7 +254,7 @@ func TestRecordingTSTempSizeIsFrozenBeforeTargetRecheck(t *testing.T) {
 		t.Fatalf("range beyond opened size status = %d, want 416 (body %q)", resp.Code, resp.Body.String())
 	}
 	if media.calls != 2 {
-		t.Fatalf("GetRecordingHLSTarget calls = %d, want 2", media.calls)
+		t.Fatalf("GetRecordingPlaybackInput calls = %d, want 2", media.calls)
 	}
 }
 
@@ -267,8 +267,8 @@ func TestRecordingTSEmptyTempRangeReturns416(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	target := store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputTemp, RelPath: recordingTSTempRel, StoreName: dbtest.StoreName, IngestGeneration: 12}
-	media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingHLSInputTarget, error) { return target, nil }}
+	target := store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputTemp, RelPath: recordingTSTempRel, StoreName: dbtest.StoreName, IngestGeneration: 12}
+	media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingPlaybackInput, error) { return target, nil }}
 	resp := serveRecordingTS(root, media, http.MethodGet, recordingTSURL(dbtest.StoreName, 50, "v12"), map[string]string{"Range": "bytes=0-"})
 	if resp.Code != http.StatusRequestedRangeNotSatisfiable {
 		t.Fatalf("empty temp range status = %d, want 416", resp.Code)
@@ -346,75 +346,75 @@ func TestRecordingTSRevalidatesOpenedTarget(t *testing.T) {
 
 	for _, tc := range []struct {
 		name      string
-		first     store.RecordingHLSInputTarget
-		second    store.RecordingHLSInputTarget
+		first     store.RecordingPlaybackInput
+		second    store.RecordingPlaybackInput
 		secondErr error
 		status    int
 	}{
 		{
 			name: "generation changed after open returns 410",
-			first: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
+			first: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
 				IngestGeneration: 7,
 			},
-			second: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
+			second: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
 				IngestGeneration: 8,
 			},
 			status: http.StatusGone,
 		},
 		{
 			name: "different original asset with same generation returns 404",
-			first: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
+			first: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
 				IngestGeneration: 7,
 			},
-			second: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputOriginal, ID: 102, RelPath: recordingTSOriginalRel,
+			second: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputOriginal, ID: 102, RelPath: recordingTSOriginalRel,
 				IngestGeneration: 7,
 			},
 			status: http.StatusNotFound,
 		},
 		{
 			name: "original path changed after open returns 404",
-			first: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
+			first: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
 				IngestGeneration: 7,
 			},
-			second: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: "rec/replaced.ts",
+			second: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: "rec/replaced.ts",
 				IngestGeneration: 7,
 			},
 			status: http.StatusNotFound,
 		},
 		{
 			name: "original input changed to temp after open returns 404",
-			first: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
+			first: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
 				IngestGeneration: 7,
 			},
-			second: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputTemp, RelPath: recordingTSOriginalRel,
+			second: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputTemp, RelPath: recordingTSOriginalRel,
 				StoreName: dbtest.StoreName, IngestGeneration: 7,
 			},
 			status: http.StatusNotFound,
 		},
 		{
 			name: "temp store changed after open returns 404",
-			first: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputTemp, RelPath: recordingTSTempRel,
+			first: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputTemp, RelPath: recordingTSTempRel,
 				StoreName: dbtest.StoreName, IngestGeneration: 7,
 			},
-			second: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputTemp, RelPath: recordingTSTempRel,
+			second: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputTemp, RelPath: recordingTSTempRel,
 				StoreName: recordingTSOtherStore, IngestGeneration: 7,
 			},
 			status: http.StatusNotFound,
 		},
 		{
 			name: "target removed after open returns 404",
-			first: store.RecordingHLSInputTarget{
-				Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
+			first: store.RecordingPlaybackInput{
+				Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
 				IngestGeneration: 7,
 			},
 			secondErr: store.ErrNotFound,
@@ -422,7 +422,7 @@ func TestRecordingTSRevalidatesOpenedTarget(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingHLSInputTarget, error) {
+			media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingPlaybackInput, error) {
 				if call == 1 {
 					return tc.first, nil
 				}
@@ -430,7 +430,7 @@ func TestRecordingTSRevalidatesOpenedTarget(t *testing.T) {
 			}}
 			storeName := dbtest.StoreName
 			path := recordingTSURL(storeName, 50, "v7")
-			if tc.first.Kind == store.RecordingHLSInputTemp {
+			if tc.first.Kind == store.RecordingPlaybackInputTemp {
 				path = recordingTSURL(tc.first.StoreName, 50, "v7")
 			}
 			resp := serveRecordingTS(root, media, http.MethodGet, path, nil)
@@ -438,7 +438,7 @@ func TestRecordingTSRevalidatesOpenedTarget(t *testing.T) {
 				t.Errorf("status = %d, want %d: %s", resp.Code, tc.status, resp.Body.String())
 			}
 			if media.calls != 2 {
-				t.Errorf("GetRecordingHLSTarget calls = %d, want 2", media.calls)
+				t.Errorf("GetRecordingPlaybackInput calls = %d, want 2", media.calls)
 			}
 		})
 	}
@@ -451,8 +451,8 @@ func TestRecordingTSRejectsUnsafeRelativePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Remove(outside) })
-	media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingHLSInputTarget, error) {
-		return store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: "../recording-ts-outside.ts", IngestGeneration: 7}, nil
+	media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingPlaybackInput, error) {
+		return store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: "../recording-ts-outside.ts", IngestGeneration: 7}, nil
 	}}
 	resp := serveRecordingTS(root, media, http.MethodGet, recordingTSURL(dbtest.StoreName, 50, "v7"), nil)
 	if resp.Code != http.StatusNotFound {
@@ -472,13 +472,13 @@ func TestRecordingTSDatabaseErrorsAreRetryable(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("open target"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	target := store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel, IngestGeneration: 7}
+	target := store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel, IngestGeneration: 7}
 
 	for _, failureCall := range []int{1, 2} {
 		t.Run(fmt.Sprintf("lookup %d", failureCall), func(t *testing.T) {
-			media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingHLSInputTarget, error) {
+			media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingPlaybackInput, error) {
 				if call == failureCall {
-					return store.RecordingHLSInputTarget{}, errors.New("database unavailable")
+					return store.RecordingPlaybackInput{}, errors.New("database unavailable")
 				}
 				return target, nil
 			}}
@@ -495,10 +495,10 @@ func TestRecordingTSDatabaseErrorsAreRetryable(t *testing.T) {
 
 type recordingTSTargetStore struct {
 	calls  int
-	lookup func(context.Context, int64, int) (store.RecordingHLSInputTarget, error)
+	lookup func(context.Context, int64, int) (store.RecordingPlaybackInput, error)
 }
 
-func (s *recordingTSTargetStore) GetRecordingHLSTarget(ctx context.Context, recordingID int64) (store.RecordingHLSInputTarget, error) {
+func (s *recordingTSTargetStore) GetRecordingPlaybackInput(ctx context.Context, recordingID int64) (store.RecordingPlaybackInput, error) {
 	s.calls++
 	return s.lookup(ctx, recordingID, s.calls)
 }
@@ -531,8 +531,8 @@ func writeRecordingTSRootFile(t *testing.T, root, rel string, content []byte) {
 // 開いた fd が原本の canonical パスと同じ inode なら temp として 200 で返す。別ファイルなら 404 にする。
 // 壊し方: openRecordingTS の sameRecordingTSInput で SameFile の判定を外すと、hard link の行が 404 に落ちる。
 func TestRecordingTSTempPromotedToOriginal(t *testing.T) {
-	temp := store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputTemp, RelPath: recordingTSTempRel, StoreName: dbtest.StoreName, IngestGeneration: 7}
-	original := store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel, IngestGeneration: 7}
+	temp := store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputTemp, RelPath: recordingTSTempRel, StoreName: dbtest.StoreName, IngestGeneration: 7}
+	original := store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel, IngestGeneration: 7}
 	content := []byte("temp-bytes-then-committed")
 
 	t.Run("hard link of the opened temp is served as temp", func(t *testing.T) {
@@ -541,7 +541,7 @@ func TestRecordingTSTempPromotedToOriginal(t *testing.T) {
 		if err := os.Link(filepath.Join(root, filepath.FromSlash(recordingTSTempRel)), filepath.Join(root, filepath.FromSlash(recordingTSOriginalRel))); err != nil {
 			t.Fatal(err)
 		}
-		media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingHLSInputTarget, error) {
+		media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingPlaybackInput, error) {
 			if call == 1 {
 				return temp, nil
 			}
@@ -563,7 +563,7 @@ func TestRecordingTSTempPromotedToOriginal(t *testing.T) {
 		root := t.TempDir()
 		writeRecordingTSRootFile(t, root, recordingTSTempRel, content)
 		writeRecordingTSRootFile(t, root, recordingTSOriginalRel, content)
-		media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingHLSInputTarget, error) {
+		media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingPlaybackInput, error) {
 			if call == 1 {
 				return temp, nil
 			}
@@ -580,15 +580,15 @@ func TestRecordingTSTempPromotedToOriginal(t *testing.T) {
 // 1 回だけ引き直して原本を返す。引き直しても temp のままなら、本当の不整合として WARN を出して 404 にする。
 // 壊し方: Serve の errRecordingTSMissing の再試行を外すと、原本が残っていても 404 になる。
 func TestRecordingTSRetriesTempRemovedAfterCommit(t *testing.T) {
-	temp := store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputTemp, RelPath: recordingTSTempRel, StoreName: dbtest.StoreName, IngestGeneration: 7}
-	original := store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel, SizeBytes: 15, IngestGeneration: 7}
+	temp := store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputTemp, RelPath: recordingTSTempRel, StoreName: dbtest.StoreName, IngestGeneration: 7}
+	original := store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel, SizeBytes: 15, IngestGeneration: 7}
 	content := []byte("committed-bytes")
 
 	t.Run("re-lookup finds the committed original", func(t *testing.T) {
 		root := t.TempDir()
 		writeRecordingTSRootFile(t, root, recordingTSOriginalRel, content)
 		logs := captureSlog(t)
-		media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingHLSInputTarget, error) {
+		media := &recordingTSTargetStore{lookup: func(_ context.Context, _ int64, call int) (store.RecordingPlaybackInput, error) {
 			if call == 1 {
 				return temp, nil
 			}
@@ -608,14 +608,14 @@ func TestRecordingTSRetriesTempRemovedAfterCommit(t *testing.T) {
 			t.Errorf("log output = %q, want no missing-file WARN for a commit race", logs.String())
 		}
 		if media.calls != 3 {
-			t.Errorf("GetRecordingHLSTarget calls = %d, want 3 (first lookup, re-lookup, revalidation)", media.calls)
+			t.Errorf("GetRecordingPlaybackInput calls = %d, want 3 (first lookup, re-lookup, revalidation)", media.calls)
 		}
 	})
 
 	t.Run("temp still missing on re-lookup returns 404 with WARN", func(t *testing.T) {
 		root := t.TempDir()
 		logs := captureSlog(t)
-		media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingHLSInputTarget, error) { return temp, nil }}
+		media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingPlaybackInput, error) { return temp, nil }}
 		resp := serveRecordingTS(root, media, http.MethodGet, recordingTSURL(dbtest.StoreName, 50, "v7"), nil)
 		if resp.Code != http.StatusNotFound {
 			t.Errorf("status = %d, want 404: %s", resp.Code, resp.Body.String())
@@ -624,7 +624,7 @@ func TestRecordingTSRetriesTempRemovedAfterCommit(t *testing.T) {
 			t.Errorf("log output = %q, want the missing-file WARN", logs.String())
 		}
 		if media.calls != 2 {
-			t.Errorf("GetRecordingHLSTarget calls = %d, want 2 (no further retry)", media.calls)
+			t.Errorf("GetRecordingPlaybackInput calls = %d, want 2 (no further retry)", media.calls)
 		}
 	})
 }
@@ -637,8 +637,8 @@ func TestRecordingTSOriginalSizeMismatchIsLoggedAndServed(t *testing.T) {
 	content := []byte("actual-bytes-on-disk")
 	writeRecordingTSRootFile(t, root, recordingTSOriginalRel, content)
 	logs := captureSlog(t)
-	media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingHLSInputTarget, error) {
-		return store.RecordingHLSInputTarget{Kind: store.RecordingHLSInputOriginal, ID: 101, RelPath: recordingTSOriginalRel, SizeBytes: 999, IngestGeneration: 7}, nil
+	media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingPlaybackInput, error) {
+		return store.RecordingPlaybackInput{Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel, SizeBytes: 999, IngestGeneration: 7}, nil
 	}}
 	resp := serveRecordingTS(root, media, http.MethodGet, recordingTSURL(dbtest.StoreName, 50, "v7"), nil)
 	if resp.Code != http.StatusOK {

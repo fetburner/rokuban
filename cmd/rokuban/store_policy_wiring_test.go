@@ -128,10 +128,9 @@ func TestWorkerDepsFillRulerConfigAndStores(t *testing.T) {
 func TestWorkerDepsFillIngestConfigAndStores(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	cfg := &config.Config{
-		Mirakcs:      []config.MirakcSite{{Site: "home", URL: "http://127.0.0.1:1"}},
-		Storage:      policyWiringStorage(t, "tokyo", nil),
-		RecordingHLS: config.RecordingHLSConfig{Enabled: true},
-		Ingest:       config.IngestConfig{StallTimeout: 45 * time.Second},
+		Mirakcs: []config.MirakcSite{{Site: "home", URL: "http://127.0.0.1:1"}},
+		Storage: policyWiringStorage(t, "tokyo", nil),
+		Ingest:  config.IngestConfig{StallTimeout: 45 * time.Second},
 	}
 	policy, err := cfg.Storage.BuildStorePolicy()
 	testutil.RequireNoError(t, err, "building the storage policy")
@@ -139,7 +138,7 @@ func TestWorkerDepsFillIngestConfigAndStores(t *testing.T) {
 
 	deps, _, err := newWorkerDeps(context.Background(), cfg, policy, nil, mustTestMountSet(t, []string{"nagoya", "tokyo"}, roots), []string{"ingest"}, &dbHandle{pg: pool}, nil, false)
 	testutil.RequireNoError(t, err, "building worker deps")
-	want := ingest.Config{RecordingHLSEnabled: true, StallTimeout: 45 * time.Second}
+	want := ingest.Config{StallTimeout: 45 * time.Second}
 	if !reflect.DeepEqual(deps.Ingest, want) {
 		t.Errorf("RegistrationConfig.Ingest = %+v, want %+v", deps.Ingest, want)
 	}

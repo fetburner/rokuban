@@ -78,13 +78,13 @@ patches:
               port:
                 name: http
   # central streamer は派生物（`storage.derived` = `main`、FS）を配るので、その置き場を
-  # マウントする。base は置き場を持たない（`--stores=`）。argv の index 5 が `--stores`。
+  # マウントする。base は置き場を持たない（`--stores=`）。argv の index 4 が `--stores`。
   - target:
       kind: Deployment
       name: rokuban-streamer
     patch: |-
       - op: replace
-        path: /spec/template/spec/containers/0/args/5
+        path: /spec/template/spec/containers/0/args/4
         value: --stores=main
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts/-

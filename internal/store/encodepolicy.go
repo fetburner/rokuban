@@ -36,19 +36,15 @@ type EncodePolicy interface {
 	// 同じ録画の方針の行で RemoveEncodedAsset・他の AppendProfiles と直列化する。
 	// desired を読む側（RequestCutRebuild の desired 検査、エンコードの公開直前の desired 判定）は、
 	// AppendProfiles の commit 後の desired を見る。
-	// validate には方針の行を取った後の、追加を反映した desired を渡して 1 回呼ぶ。
-	// validate が返したエラーは包まずそのまま返す。
-	AppendProfiles(ctx context.Context, recordingID int64, names []string, validate func(desired []string) error) error
+	AppendProfiles(ctx context.Context, recordingID int64, names []string) error
 
 	// RemoveEncodedAsset は録画のエンコード版を 1 本外す。
 	// 録画の行を取る他の書き手すべて（同じ録画の別プロファイルの削除・RequestCutRebuild を含む）と直列化し、
 	// 続いて方針の行で AppendProfiles と直列化する。順序は録画の行、方針の行の順である。
-	// validate は profile がロック後の desired に含まれる場合だけ、profile を除いた desired で呼ぶ。
-	// validate が返したエラーは包まずそのまま返す。
 	// 残りのコピーの検査は要求を書いた後の状態で行うので、同じ録画の削除が競合しても最後のコピーを失わない。
 	// ごみ箱にある録画にも適用できる。
 	// 検査: `RunEncodePolicy` の「concurrent encoded removals preserve one viewable copy」「removal remains available for trashed recordings」。
-	RemoveEncodedAsset(ctx context.Context, recordingID int64, profile string, validate func(desired []string) error) error
+	RemoveEncodedAsset(ctx context.Context, recordingID int64, profile string) error
 
 	// RequestCutRebuild は現在の確認済みチャプターから keep を導出して作り直し要求を記録する。
 	// 録画の行を取る他の書き手すべてと直列化し、keep はチャプター編集の commit 後の確認済みチャプターから導く。

@@ -9,14 +9,14 @@ streamer は録画配信とライブ視聴を担い、置き場所もスケー�
 | | 置き場所 | レプリカ | 前段 | イメージ |
 |---|---|---|---|---|
 | 録画配信 / サムネイル | メディアストレージの隣 | 水平（N） | 素の round-robin | `Dockerfile.full`（共有 config が `live.enabled: true` で、起動時に ffmpeg を検査するため） |
-| 世代付き録画 HLS | メディアストレージの隣 | 既定 1 | 単一 Pod（増やすときは録画 id の consistent hash） | `Dockerfile.full` |
+| 原本の配信（ファイル・TS・コマ） | その置き場のメディアストレージの隣 | 既定 1 | 置き場の Prefix の後ろは素の round-robin | `Dockerfile.full`（コマの切り出しに ffmpeg を使うため） |
 | ライブ視聴 | mirakc に到達できる場所（WAN 越しの pull を許す） | 既定 1 | `(site, networkId, serviceId)` の consistent hash | `Dockerfile.full` |
 
-単一ホスト名の入口は、標準 Ingress の `Exact` / パス要素単位の `Prefix` だけで Service が一意に決まることを判定基準にする。派生物の配信は `/api/media/recordings`、原本のファイルと世代付き録画 HLS は `/api/media/stores/<store>` の Prefix で分ける。ライブは有限の site 名ごとに `/api/sites/<site>/networks` を Prefix 化して streamer Service へ振り分け、既存の URL を維持する。
+単一ホスト名の入口は、標準 Ingress の `Exact` / パス要素単位の `Prefix` だけで Service が一意に決まることを判定基準にする。派生物の配信は `/api/media/recordings`、原本のファイル・TS・コマは `/api/media/stores/<store>` の Prefix で分ける。ライブは有限の site 名ごとに `/api/sites/<site>/networks` を Prefix 化して streamer Service へ振り分け、既存の URL を維持する。
 
-世代付き録画 HLS の変換とキャッシュはプロセス内にある。同じ録画の master・playlist・セグメントの要求は同じ `rokuban-recording-hls` Pod に届く必要があるため、Deployment は 1 replica にする。置き場を追加するときは、その置き場の Prefix と専用 Pod / Service の組を追加する。replica を増やすときは、固定深さの URL から録画 id を取り、前段の consistent hash で同じ録画を同じ Pod に送る。cookie や ClientIP affinity は使わない。
+原本は、置き場ごとの Deployment `rokuban-recording-hls` が配る。置き場の media をマウントした Pod だけが原本を読めるので、置き場を追加するときは、その置き場の Prefix と Pod / Service の組を追加する。Pod は要求ごとに DB を引いてファイルを開き直し、要求をまたぐ状態を持たない。そのため replica を増やしても、前段は素の round-robin でよい。
 
-この経路を載せるかどうかは argv で決める。`recording_hls.enabled` は全 Pod が共有する config のキーなので、config では Pod ごとに切り替えられない。streamer ロールは `recording_hls.enabled` なら既定で載せ、`--no-recording-hls` で外す。中央 streamer と site ごとのライブ streamer はこの引数を付ける。専用の tmpfs とメモリ予算を持たない Pod にも、変換とキャッシュの状態が載ってしまうからである。ingress はこの経路を `rokuban-recording-hls` にしか送らない。単一ホストで `server --all` を使うときは何も付けず、API が返す URL をそのプロセスが応答する。
+Deployment と Service の名前 `rokuban-recording-hls` は変えない。Ingress・`storage.stores.*.internal_url`・`server.allowed_hosts`・運用者の設定が、この名前で参照するからである。
 
 streamer は 1 プロセスが N サイトを束縛できる。`live.enabled: true` に束縛サイト数の制約は無く、0 サイト束縛（中央の録画配信 Deployment）はライブのルートを持たないだけで他のロールは通常どおり動く。`deploy/k8s/` では中央 streamer と site ごとのライブ streamer を別 Pod として出荷し、overlay が単一 Ingress に site 名を具体化した Prefix を追加する。
 
@@ -87,7 +87,7 @@ Pod が落ちても、ハッシュの担当が移っても自己修復する。�
 
 エッジの録画バッファ（mirakc `recording.basedir`）は I/O が飽和するとドロップへ直結し、要求されるのはレイテンシで、絶対帯域は問われない（[§4](storage.md)）。Postgres datadir や encode scratch と分けるのと同じ規則である。
 
-ライブ streamer は `live.segment_dir`（Pod の `live-segments`）に、playlist と直近の segment を保持する。世代付き録画 HLS はこの tmpfs を使わず、専用 Pod の別 volume（`recording-hls-scratch`）に置く。その中身と容量は「世代付き録画 HLS の scratch」で扱う。
+ライブ streamer は `live.segment_dir`（Pod の `live-segments`）に、playlist と直近の segment を保持する。
 
 ##### ライブ scratch の容量
 
@@ -107,26 +107,10 @@ Kubernetes の [volumes 文書の emptyDir 節](https://kubernetes.io/docs/conce
 
 FFmpeg の実測 peak は 173Mi だったため、1 セッションに 512Mi を見積もる。memory limit は `sizeLimit + 512Mi × live.max_sessions` とし、tmpfs のページを limit の内側に含める。同梱の 4 セッションでは 128Mi + 4 × 512Mi = 2176Mi である。memory request は、普段は空の tmpfs を予約せず、実測 peak × 4 とアプリの 128Mi を足した約 1Gi にする。
 
-##### 世代付き録画 HLS の scratch
+##### 原本を配る Pod のメモリ
 
-キャッシュの下限は式で決まり、tmpfs の大きさは見積もりと未検証の余白で決めている。
+置き場ごとの streamer は tmpfs を持たない。原本と temp を開いて Range で返し、コマを切り出すときだけ ffmpeg を起動する。
 
-世代付き録画 HLS は専用 Pod の tmpfs（`recording_hls.segment_dir`、Pod の `recording-hls-scratch`）に 2 つを置く。バイト上限付きのセグメントキャッシュ（`recording_hls.cache_bytes`）と、変換ごとの作業 scratch（ffmpeg の出力がキャッシュへ公開されるまでの置き場）である。`live.segment_dir` とは別の volume で、ライブ scratch とは合算しない。
+Mac で実バイナリを `--roles streamer` と置き場 1 つで起動し、1440x1080・13 Mbps の MPEG-2 TS（約 100 MB）を配って RSS を 0.2 秒ごとに測った。待機時は 30〜36 MB だった。2 MiB の Range 読みを 8 本並べて 20 秒続けると最大 37 MB、全体の GET を 8 本並べると最大 38 MB だった。コマの切り出しを 4 本並べて 10 回ずつ行うと、子の ffmpeg を含めて最大 196 MB だった。1 本あたり約 40 MB である。
 
-キャッシュの下限は `max_concurrent × (先読み 5 + 要求 1) × 最大 5 rendition（映像・音声 3・字幕）× 16 MiB` である。`cache_bytes` はこの値より大きくし、起動時の検証が下回る設定を弾く。同梱設定は 3 × 6 × 5 × 16 MiB = 1440 MiB に対して 1536 MiB である。既定を 3 にしたのは、追従変換 2 本では 3 人目の視聴中に idle 変換を止めて起動し直す往復が起きると見込んだためである。この往復は測っていない（未検証）。16 MiB は下限を計算するための見積もりで、実セグメントの上限ではない。見積もりを超えるセグメントも配信は止めず、キャッシュ全体より大きい場合だけエラーにする。この式はここだけに置き、[playback.md](../api/media/playback.md) と `config.example.yml` はここを参照する。
-
-`cache_bytes` で抑える使用量には、配信中の記述子が開いているセグメントのバイトも含める。キャッシュから外れて unlink したセグメントも、最後の記述子が閉じるまで使用量に数える。
-
-読みを止めたクライアントの記述子でキャッシュが埋まると、新しいセグメントの公開は空きを待つ。待っている要求は `recording_hls.wait_timeout` を超えると 503 と `Retry-After` を受け取る。
-
-同梱の `sizeLimit: 2Gi` は、キャッシュの 1.5Gi に 512Mi の余白を足した値である。この余白に入るのは変換の作業 scratch だけである。作業 scratch の実測値は無い（未検証）ので、この余白は見積もりにとどまる。memory limit の `3584Mi` は、`sizeLimit` + 512Mi × 同時変換数（2Gi + 3 × 512Mi）で決めた。512Mi はライブの ffmpeg の実測 peak に由来し、この経路の ffmpeg の peak は未測定（未検証）である。tmpfs が満杯になったときにこの経路の変換とキャッシュがどう振る舞うかも未検証である。
-
-<details><summary>根拠</summary>
-
-- 配信中の記述子のバイトは Close まで数え、その間は新しいセグメントを公開できない: `TestSegmentCacheCountsOpenDeliveryBytesUntilClose`
-- unlink 済みで開いているバイトも Close まで数える: `TestSegmentCacheRemovedOpenFileStaysCountedUntilClose`
-- 空きが無い間は変換が一時停止し、空きができると実 ffmpeg の変換が再開して要求が完了する: `TestSegmentTransformWaitsForCacheSpaceThenResumes`
-- 変換が期限内にセグメントを出せないと 503 と `Retry-After: 1` を返す。ffmpeg の代わりに sleep を使い、キャッシュ満杯は経由しない: `TestRecordingHLSCacheMissTimesOutAs503`
-- 未検証: 読みを止めたクライアントの記述子でキャッシュが埋まり、待ちが `wait_timeout` を超えて 503 になる一連の流れは、1 本のテストでは確かめていない。公開できない・変換が待つ・期限で 503 になる、の 3 行のテストの組み合わせである
-
-</details>
+memory request は、常駐量に余裕を見て 128Mi にする。コマの切り出しには同時実行の上限が無い。そこで limit は、1 本が 100 MB まで膨らんでも 8 本並べられる 1Gi にする。Linux の Pod では、スレッド数とページキャッシュの勘定が Mac と違う。Pod での常駐量は測っていない（未検証）。

@@ -60,7 +60,7 @@ const detailRecording = {
   durationMs: HOUR,
   status: 'finished',
   keepOriginal: 'always',
-  media: recordingMedia(77, []), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  media: recordingMedia(77, []), cmDetection: { state: 'disabled' },
   startedAt: iso(baseMs),
   endedAt: iso(baseMs + HOUR),
   createdAt: iso(baseMs + HOUR),
@@ -83,7 +83,7 @@ const recordings = Array.from({ length: 24 }, (_, i) => ({
   durationMs: HOUR,
   status: i === 0 ? 'recording' : 'finished',
   keepOriginal: 'always',
-  media: recordingMedia(i + 1, []), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  media: recordingMedia(i + 1, []), cmDetection: { state: 'disabled' },
   createdAt: iso(baseMs + HOUR),
 }))
 

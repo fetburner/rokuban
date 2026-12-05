@@ -51,7 +51,6 @@ export function sampleRecording(overrides: Partial<Recording> & { playbackUrl?: 
     durationMs: 1_800_000,
     status: 'finished',
     keepOriginal: 'always',
-    hlsPlayback: [],
     media: withPlaybackUrl(recordingMedia(recordingOverrides.id ?? 3, recordingOverrides.encodedAssets), playbackUrl),
     cmDetection: { state: 'disabled' },
     createdAt: '2026-01-01T12:30:00Z',

@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fetburner/rokuban/internal/chapters"
 	"github.com/fetburner/rokuban/internal/ffargs"
 )
 
@@ -52,57 +51,17 @@ import (
 // （false なら字幕 map / rendition を完全に省き、字幕の無い番組でも映像・音声の
 // HLS を継続できる）。Captions=false のときは無視される。
 func BuildLiveFFmpegArgs(cfg LiveConfig, dir string, withSubtitles bool) []string {
-	return buildHLSFFmpegArgsForPlaylistType(cfg, dir, withSubtitles, hlsLivePlaylist, "pipe:0", 0, 1)
+	return buildHLSFFmpegArgs(cfg, dir, withSubtitles, 1)
 }
 
-// BuildRecordingHLSFFmpegArgs builds the EVENT playlist used by recording HLS
-// timeline fixtures. Production recording HLS uses the same lower-level builder
-// with a PTS-aligned seek derived from the current recording input.
-func BuildRecordingHLSFFmpegArgs(cfg LiveConfig, dir string, withSubtitles bool, offsetSeconds int64) []string {
-	return buildHLSFFmpegArgsForPlaylistType(
-		cfg, dir, withSubtitles, hlsRecordingEventPlaylist, recordingHLSFFmpegInputPath, offsetSeconds, 1,
-	)
+// appendMPEGTSInput は pipe の MPEG-TS 入力（`-f mpegts -i pipe:0`）を args に足す。
+func appendMPEGTSInput(args []string) []string {
+	return append(args, "-f", "mpegts", "-i", "pipe:0")
 }
 
-// appendMPEGTSInput は MPEG-TS 入力（`-f mpegts [-ss N] -i path`）を args に足す。
-// offsetSeconds > 0 のときだけ入力側シークを付ける。
-func appendMPEGTSInput(args []string, inputPath string, offsetSeconds int64) []string {
-	return appendMPEGTSInputWithSeek(args, inputPath, offsetSeconds, strconv.FormatInt(offsetSeconds, 10))
-}
-
-func appendFrameAlignedMPEGTSInput(args []string, inputPath string, offsetSeconds int64) []string {
-	if offsetSeconds <= 0 {
-		return appendMPEGTSInput(args, inputPath, 0)
-	}
-	frame := offsetSeconds * chapters.FrameNumerator / chapters.FrameDenominator
-	seekSeconds := float64(frame) * float64(chapters.FrameDenominator) / float64(chapters.FrameNumerator)
-	return appendMPEGTSInputWithSeek(args, inputPath, offsetSeconds, fmt.Sprintf("%.9f", seekSeconds))
-}
-
-func appendMPEGTSInputWithSeek(args []string, inputPath string, offsetSeconds int64, seek string) []string {
-	args = append(args, "-f", "mpegts")
-	if offsetSeconds > 0 {
-		args = append(args, "-ss", seek)
-	}
-	return append(args, "-i", inputPath)
-}
-
-type hlsPlaylistType uint8
-
-func buildHLSFFmpegArgsForPlaylistType(
-	cfg LiveConfig,
-	dir string,
-	withSubtitles bool,
-	playlistType hlsPlaylistType,
-	inputPath string,
-	offsetSeconds int64,
-	audioStreamCount int,
-) []string {
-	recordingHLS := playlistType == hlsRecordingEventPlaylist
+func buildHLSFFmpegArgs(cfg LiveConfig, dir string, withSubtitles bool, audioStreamCount int) []string {
 	if cfg.Captions {
-		return buildLiveCaptionFFmpegArgsForPlaylistType(
-			cfg, dir, withSubtitles, playlistType, inputPath, offsetSeconds, audioStreamCount,
-		)
+		return buildLiveCaptionFFmpegArgs(cfg, dir, withSubtitles, audioStreamCount)
 	}
 	args := []string{
 		"-hide_banner", "-nostats", "-loglevel", "error",
@@ -116,11 +75,7 @@ func buildHLSFFmpegArgsForPlaylistType(
 		"-analyzeduration", "3M",
 	)
 	args = append(args, cfg.InputExtraArgs...)
-	if recordingHLS {
-		args = appendFrameAlignedMPEGTSInput(args, inputPath, offsetSeconds)
-	} else {
-		args = appendMPEGTSInput(args, inputPath, offsetSeconds)
-	}
+	args = appendMPEGTSInput(args)
 	for _, p := range cfg.Profiles {
 		// 映像・音声だけ。字幕 / データ放送は捨てる（上記 arib_caption）。
 		// -map は output 単位のオプションなので、ループの前に 1 組だけ置くと
@@ -129,12 +84,6 @@ func buildHLSFFmpegArgsForPlaylistType(
 		args = appendAudioRenditionMaps(args, audioStreamCount)
 		args = append(args, "-c:v", p.VideoCodec, "-c:a", p.AudioCodec)
 		args = appendAudioRenditionFilters(args, 0, audioStreamCount)
-		if recordingHLS {
-			// With B frames, Chrome/hls.js showed frames 2 frames (66.73 ms) behind the
-			// original MP4 timeline on the synthetic fixture (e2e
-			// recording-playback-timeline, libx264). Unverified for hardware encoders.
-			args = append(args, "-bf", "0")
-		}
 		if filter, ok := ffargs.VideoFilterArgs(p.Scaler, p.Height, p.Deinterlace); ok {
 			args = append(args, "-vf", filter)
 		}
@@ -149,13 +98,6 @@ func buildHLSFFmpegArgsForPlaylistType(
 			args = append(args, p.ExtraArgs...)
 		}
 		playlistSize := strconv.Itoa(p.PlaylistSize)
-		playlistOptions := []string{}
-		if playlistType != hlsLivePlaylist {
-			// EVENT playlists grow from the head until ffmpeg sees EOF. list_size 0
-			// and the absence of delete_segments retain every segment for seeking.
-			playlistSize = "0"
-			playlistOptions = []string{"-hls_playlist_type", "event"}
-		}
 		// 出力ファイル名は master（NAME.m3u8）と variant（NAME.<n>.m3u8）。
 		// 字幕付きは playlist.m3u8 と playlist_<n>.m3u8。
 		variants := append([]string{"v:0,agroup:aud"}, audioRenditionEntries(0, "aud")...)
@@ -166,14 +108,12 @@ func buildHLSFFmpegArgsForPlaylistType(
 			"-hls_time", strconv.Itoa(p.SegmentSeconds),
 			"-hls_list_size", playlistSize,
 		)
-		args = append(args, playlistOptions...)
 		args = append(args,
 			// delete_segments: プレイリスト長を超えた古いセグメントを削除する
 			//（プロセスが落ちても残骸を溜め続けない。正常系の掃除）。
 			// temp_file: 一時ファイルに書いてから rename するので、配信側が
-			// 書き込み途中のファイルを読むことがない。録画 HLS は録画全体を
-			// seek できる EVENT playlist のため delete_segments を使わない。
-			"-hls_flags", hlsFlagsForPlaylistType(playlistType),
+			// 書き込み途中のファイルを読むことがない。
+			"-hls_flags", hlsFlags,
 			"-hls_segment_filename", filepath.Join(dir, "segments", segmentFile),
 			// hls_base_url: プレイリストの各セグメント行に付ける接頭辞。
 			// **これが無いと ffmpeg は basename だけを書く**（実機で確認済み）。
@@ -242,7 +182,7 @@ func audioRenditionEntries(first int, group string) []string {
 	}
 }
 
-// hlsFlags は `-hls_flags` の値を返す。
+// hlsFlags は `-hls_flags` の値。
 //
 // **ライブは program_date_time が要る。** 無いと hls.js（1.7.1 / 1.7.3 / canary）は、
 // 前に聴いた音声レンディションへ**ライブの窓（list_size × hls_time）より後で**戻ると
@@ -250,19 +190,10 @@ func audioRenditionEntries(first int, group string) []string {
 // playlist が今の窓と重ならず、PDT 無しでは揃えられない）。窓の内側ですぐ戻る分には
 // 止まらない。判定は `web/e2e/live-audio.mjs` の ①（各トラックを 15 秒聴いてから
 // 戻る。PDT を外すと標準へ戻る所で落ち、付けると通る。WebAudio で左右の周波数を
-// 測る）。録画 HLS は録画全体を seek できる固定格子の EVENT playlist を使う。
-func hlsFlags(eventPlaylist bool) string {
-	if eventPlaylist {
-		return "temp_file"
-	}
-	return "delete_segments+temp_file+program_date_time"
-}
+// 測る）。
+const hlsFlags = "delete_segments+temp_file+program_date_time"
 
-func hlsFlagsForPlaylistType(playlistType hlsPlaylistType) string {
-	return hlsFlags(playlistType != hlsLivePlaylist)
-}
-
-// buildLiveCaptionFFmpegArgsForPlaylistType は HLS を 1 つの master playlist として出力する。
+// buildLiveCaptionFFmpegArgs は HLS を 1 つの master playlist として出力する。
 // %v はプロファイルごとの video/audio variant を表す。withSubtitles は起動前の
 // ffprobe 判定結果で、false の場合は字幕 map / rendition を完全に省き、字幕なし
 // 番組でも映像・音声の HLS を継続できる。
@@ -283,16 +214,7 @@ func hlsFlagsForPlaylistType(playlistType hlsPlaylistType) string {
 // フィルタが両方の video ストリームに適用されて警告が出ることを実測で確認。
 // `-c:v:N` や `-preset:v:N` のような型を伴わない他オプションでの `:v:N` 付与は
 // 問題なく機能する --- `-vf`/`-filter:v` だけの挙動）。
-func buildLiveCaptionFFmpegArgsForPlaylistType(
-	cfg LiveConfig,
-	dir string,
-	withSubtitles bool,
-	playlistType hlsPlaylistType,
-	inputPath string,
-	offsetSeconds int64,
-	audioStreamCount int,
-) []string {
-	recordingHLS := playlistType == hlsRecordingEventPlaylist
+func buildLiveCaptionFFmpegArgs(cfg LiveConfig, dir string, withSubtitles bool, audioStreamCount int) []string {
 	args := []string{"-hide_banner", "-nostats", "-loglevel", "error"}
 	args = append(args, cfg.HWAccel.Args()...)
 	args = append(args, "-probesize", "5M", "-analyzeduration", "3M")
@@ -304,11 +226,7 @@ func buildLiveCaptionFFmpegArgsForPlaylistType(
 		// 入力側オプションなので -i より前に置く。
 		args = append(args, "-fix_sub_duration")
 	}
-	if recordingHLS {
-		args = appendFrameAlignedMPEGTSInput(args, inputPath, offsetSeconds)
-	} else {
-		args = appendMPEGTSInput(args, inputPath, offsetSeconds)
-	}
+	args = appendMPEGTSInput(args)
 
 	var variants, audioVariants []string
 	for i, p := range cfg.Profiles {
@@ -319,9 +237,6 @@ func buildLiveCaptionFFmpegArgsForPlaylistType(
 		}
 		a := 3 * i
 		args = append(args, "-c:v:"+strconv.Itoa(i), p.VideoCodec)
-		if recordingHLS {
-			args = append(args, "-bf:v:"+strconv.Itoa(i), "0")
-		}
 		for output := 0; output < 3; output++ {
 			stream := a + output
 			args = append(args, "-c:a:"+strconv.Itoa(stream), p.AudioCodec)
@@ -356,21 +271,15 @@ func buildLiveCaptionFFmpegArgsForPlaylistType(
 		variants = append(variants, mapping)
 	}
 	playlistSize := strconv.Itoa(cfg.Profiles[0].PlaylistSize)
-	playlistOptions := []string{}
-	if playlistType != hlsLivePlaylist {
-		playlistSize = "0"
-		playlistOptions = []string{"-hls_playlist_type", "event"}
-	}
 	args = append(args,
 		"-var_stream_map", strings.Join(append(variants, audioVariants...), " "),
 		"-master_pl_name", "playlist.m3u8",
 		"-f", "hls",
 		"-hls_time", strconv.Itoa(cfg.Profiles[0].SegmentSeconds),
 		"-hls_list_size", playlistSize,
+		"-hls_flags", hlsFlags,
 	)
-	args = append(args, playlistOptions...)
 	args = append(args,
-		"-hls_flags", hlsFlagsForPlaylistType(playlistType),
 		"-hls_base_url", "segments/",
 		"-hls_segment_filename", filepath.Join(dir, "segments", "%v_seg%05d.ts"),
 	)

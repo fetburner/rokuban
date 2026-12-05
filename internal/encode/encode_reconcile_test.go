@@ -996,7 +996,7 @@ func TestEncodeReconcileWorker_ExhaustedRebuildRequestReturnsAfterRetryRequest(t
 	if state, found := dbtest.EncodeAttemptState(t, pool, id, "cut"); !found || state != "failed" {
 		t.Fatalf("rebuild attempt before reset = %q (found %v), want the failed row", state, found)
 	}
-	testutil.RequireNoError(t, pgstoretest.Media(pool).AppendProfiles(ctx, id, []string{"cut"}, nil), "resetting failed rebuild attempt")
+	testutil.RequireNoError(t, pgstoretest.Media(pool).AppendProfiles(ctx, id, []string{"cut"}), "resetting failed rebuild attempt")
 	if _, found := dbtest.EncodeAttemptState(t, pool, id, "cut"); found {
 		t.Fatal("failed rebuild attempt survived the reset")
 	}
@@ -1124,7 +1124,7 @@ func TestEncodeReconcileWorker_ExhaustedAttemptReturnsAfterRetryRequest(t *testi
 	if state, found := dbtest.EncodeAttemptState(t, pool, id, "h265"); !found || state != "failed" {
 		t.Fatalf("encode attempt before reset = %q (found %v), want the failed row", state, found)
 	}
-	testutil.RequireNoError(t, pgstoretest.Media(pool).AppendProfiles(ctx, id, []string{"h265"}, nil), "resetting failed encode attempts")
+	testutil.RequireNoError(t, pgstoretest.Media(pool).AppendProfiles(ctx, id, []string{"h265"}), "resetting failed encode attempts")
 	if _, found := dbtest.EncodeAttemptState(t, pool, id, "h265"); found {
 		t.Fatal("failed encode attempt survived the reset")
 	}

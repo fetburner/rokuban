@@ -1,12 +1,8 @@
 package api
 
 import (
-	"context"
-	"reflect"
 	"strconv"
 	"testing"
-
-	"github.com/fetburner/rokuban/internal/store"
 )
 
 // intPtr は optional な height を組み立てるための小さなヘルパ。
@@ -42,7 +38,7 @@ func TestListLiveProfiles(t *testing.T) {
 }
 
 // TestListLiveProfiles_CopiedAtConstruction は RouterConfig.LiveProfiles を
-// NewRouter の後で書き換えても、一覧と録画 HLS URL が同じ設定時点の順序と名前を使うことを見る。
+// NewRouter の後で書き換えても、一覧が設定時点の順序と名前を使うことを見る。
 // Height はポインタ先の値もコピーし、設定側の書き換えから応答を独立させる。
 func TestListLiveProfiles_CopiedAtConstruction(t *testing.T) {
 	highHeight, lowHeight := 720, 480
@@ -52,8 +48,6 @@ func TestListLiveProfiles_CopiedAtConstruction(t *testing.T) {
 	}
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.LiveProfiles = profiles
-		c.RecordingHLSEnabled = true
-		c.RecordingQuery = liveProfileRecordingQuery{}
 	})
 
 	// NewRouter の後で、元のスライスの名前・順序・Height を書き換える。
@@ -75,18 +69,6 @@ func TestListLiveProfiles_CopiedAtConstruction(t *testing.T) {
 	if gotProfiles[1].Height == nil || *gotProfiles[1].Height != 480 {
 		t.Errorf("live profile height[1] = %s, want 480", heightText(gotProfiles[1].Height))
 	}
-
-	recordings := GetJSON[[]Recording](t, srv.URL+"/api/recordings")
-	if len(recordings) != 1 {
-		t.Fatalf("recordings = %d, want 1", len(recordings))
-	}
-	wantPlayback := []RecordingHLSPlayback{
-		{Profile: "high", MasterUrl: "/api/media/stores/archive/recordings/42/hls/v9/high/master.m3u8"},
-		{Profile: "low", MasterUrl: "/api/media/stores/archive/recordings/42/hls/v9/low/master.m3u8"},
-	}
-	if !reflect.DeepEqual(recordings[0].HlsPlayback, wantPlayback) {
-		t.Errorf("recording hlsPlayback = %#v, want %#v", recordings[0].HlsPlayback, wantPlayback)
-	}
 }
 
 // heightText は height を失敗メッセージに出す形にする。nil のときは nil と出す。
@@ -95,22 +77,6 @@ func heightText(h *int) string {
 		return "nil"
 	}
 	return strconv.Itoa(*h)
-}
-
-type liveProfileRecordingQuery struct{}
-
-func (liveProfileRecordingQuery) List(_ context.Context, _ store.RecordingFilter) ([]store.RecordingQueryRow, error) {
-	generation := int64(9)
-	storeName := "archive"
-	return []store.RecordingQueryRow{{ID: 42, HLSGeneration: &generation, HLSStore: &storeName}}, nil
-}
-
-func (liveProfileRecordingQuery) Get(_ context.Context, _ int64) (store.RecordingQueryRow, error) {
-	return store.RecordingQueryRow{}, nil
-}
-
-func (liveProfileRecordingQuery) Shelves(_ context.Context, _ store.RecordingFilter) ([]store.RecordingShelf, error) {
-	return nil, nil
 }
 
 // TestListLiveProfiles_EmptyWhenNotConfigured は未定義（`live.enabled: false` を含む）の

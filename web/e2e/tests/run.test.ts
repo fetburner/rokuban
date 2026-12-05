@@ -107,7 +107,6 @@ describe('e2e/run.mjs の CI 対象選別', () => {
       expect(productionGoChecks.map(({ name, goDeps }) => [name, goDeps])).toEqual([
         ['home-resume-frame.mjs', ['./internal/worker']],
         ['recording-playback-timeline.mjs', ['./internal/worker']],
-        ['recording-segmented-vod.mjs', ['./internal/streamer']],
       ])
     } finally {
       rmSync(directory, { recursive: true, force: true })

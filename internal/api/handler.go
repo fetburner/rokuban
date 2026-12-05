@@ -59,19 +59,15 @@ type Server struct {
 	encodeProfiles map[string]struct{}
 
 	// cutProfiles は ServerSettings.CutProfileNames から作る `cut: true` の名前の集合。
-	// cut だけの選択を拒否する判定（cutselect.ValidateCutSelection）、作り直し
-	// （ReencodeRecordingProfile）の cut 判定、`awaiting_review` の導出に使う。
+	// 作り直し（ReencodeRecordingProfile）の cut 判定、`awaiting_review` の導出に使う。
 	// nil と空 map の意味は ServerSettings.CutProfileNames に書く。
 	cutProfiles map[string]struct{}
 
 	// encodeProfileNames は定義順の名前一覧（GET /api/encode-profiles 用。issue #68）。
 	encodeProfileNames []string
 
-	// liveProfiles は定義順のライブプロファイル一覧。GET /api/live-profiles（issue #869）と recordingPlayback() が読む。
+	// liveProfiles は定義順のライブプロファイル一覧。GET /api/live-profiles（issue #869）が読む。
 	liveProfiles []LiveProfileSummary
-
-	// recordingHLSEnabled の意味は ServerSettings.RecordingHLSEnabled に書く。
-	recordingHLSEnabled bool
 
 	// capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities 用。
 	// issue #209）。ゼロ値は「すべて無効」で、config の既定（live.enabled: false）と
@@ -99,9 +95,6 @@ type ServerSettings struct {
 	// Height の値も含めて深くコピーする（順序は TestListLiveProfiles、コピーは
 	// TestListLiveProfiles_CopiedAtConstruction が検査する）。
 	LiveProfiles []LiveProfileSummary
-	// RecordingHLSEnabled は config.recording_hls.enabled。録画 HLS URL の公開と、
-	// cut だけのプロファイル選択を許すかの判定に使う。
-	RecordingHLSEnabled bool
 	// Capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities）。
 	// ゼロ値はすべて無効で、config の既定と一致する。
 	Capabilities Capabilities
@@ -160,10 +153,9 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 		encodePolicy: encodePolicy, dedupe: dedupe, mediaReader: mediaReader, storageObservation: storageObservation, enqueuer: enqueuer,
 		sites: siteSet, siteNames: siteNames,
 		encodeProfiles: profiles, encodeProfileNames: names,
-		cutProfiles:         cut,
-		liveProfiles:        liveProfiles,
-		recordingHLSEnabled: settings.RecordingHLSEnabled,
-		capabilities:        settings.Capabilities,
+		cutProfiles:  cut,
+		liveProfiles: liveProfiles,
+		capabilities: settings.Capabilities,
 	}
 }
 
@@ -171,12 +163,6 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 // 返す（profileSets 型の doc コメント参照）。
 func (h *Server) profileSets() profileSets {
 	return profileSets{known: h.encodeProfiles, cut: h.cutProfiles}
-}
-
-// recordingPlayback は録画 HLS の再生設定を、呼ぶたびに h.liveProfiles から組み立てる。
-// そのため録画 HLS URL は GET /api/live-profiles と同じ名前・順序を使う（TestListLiveProfiles_CopiedAtConstruction）。
-func (h *Server) recordingPlayback() recordingPlaybackConfig {
-	return recordingPlaybackConfig{enabled: h.recordingHLSEnabled, profiles: h.liveProfiles}
 }
 
 // knownSite は site がこのプロセスの応答対象レジストリに存在するかを返す。

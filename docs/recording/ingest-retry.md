@@ -71,7 +71,7 @@ SIGTERM による停止では Work context が `Canceled` になる。5 分の d
 
 再開時は temp が通常ファイルで、サイズが保存 offset と**ちょうど一致**し、hash state を復元できる場合だけ、hash state を戻してその offset から Range を続ける。checkpoint が無い・temp が無い・サイズが一致しない・state を復元できない場合は writer 世代を進め、別 temp へ Range 0 から書く。以前の temp を新しい writer が上書きしない。
 
-writer 世代はファイル名と lease fencing に使い、HLS の `temp_generation` には使わない。新しい temp の path は、前の表示中の `written_bytes` に新 writer が追いつくまで進捗表へ切り替えない。追いついた更新で path だけを切り替え、`temp_generation` は維持する。新 writer が追いつく前は、旧 path と旧 offset のまま、同じ HLS URL の playlist と配信済みのセグメントが同じ行と内容で返る。
+writer 世代はファイル名と lease fencing に使い、URL の `temp_generation` には使わない。新しい temp の path は、前の表示中の `written_bytes` に新 writer が追いつくまで進捗表へ切り替えない。追いついた更新で path だけを切り替え、`temp_generation` は維持する。新 writer が追いつく前は、同じ世代の TS の URL が旧 path を読む。
 
 この経路では、ingest の job-id advisory lock や `record_sweep` による River 行の生 SQL 回収を使わない。`record_sweep` は mirakc の record を定期取得し、欠けた ingest job の投入を補う。writer の直列化と zombie の fencing は DB lease が担い、公開時の採用は `(store, rel_path)` の全体一意索引が決める。
 
@@ -94,7 +94,6 @@ KEDA で 1 件ずつ動かす Job は、区切りごとに終了して次の Pod
 - clean handoff の lease fencing: `TestIngestCheckpointCleanHandoffResumesAndFencesZombie`
 - 通常ファイルの再開判定: `TestIngestWorker_RejectsSymlinkedCleanHandoff`
 - 表示中の path の追いつき: `TestIngestProgressKeepsVisibleWriterUntilNewWriterCatchesUp`
-- 追いつく前の HLS playlist と配信済み segment（path を切り替えないこと）: `TestRecordingHLSTempWriterSwitchKeepsPublishedSegmentsAndPlaylist`
 - 実ブラウザの再生継続: `recording-playback-timeline.mjs`
 
 </details>

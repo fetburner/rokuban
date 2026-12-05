@@ -50,10 +50,10 @@ type NewEncodePolicyFixture func(t *testing.T) EncodePolicyFixture
 // RunEncodePolicy はエンコード方針と作り直し要求の契約を実装に対して検査する。
 func RunEncodePolicy(t *testing.T, newFixture NewEncodePolicyFixture) {
 	t.Helper()
-	t.Run("append validates the locked desired and restores only failed attempts", func(t *testing.T) {
+	t.Run("append computes desired from the locked policy and restores only failed attempts", func(t *testing.T) {
 		runAppendProfiles(t, newFixture)
 	})
-	t.Run("append validates after a concurrent removal commits", func(t *testing.T) {
+	t.Run("append applies to the locked desired after a concurrent removal commits", func(t *testing.T) {
 		runAppendAfterRemoval(t, newFixture)
 	})
 	t.Run("concurrent encoded removals preserve one viewable copy", func(t *testing.T) {
@@ -61,12 +61,6 @@ func RunEncodePolicy(t *testing.T, newFixture NewEncodePolicyFixture) {
 	})
 	t.Run("removal takes the recording lock before the policy lock", func(t *testing.T) {
 		runRemovalLockOrder(t, newFixture)
-	})
-	t.Run("removal validates desired after taking the policy lock", func(t *testing.T) {
-		runRemovalValidatesLockedDesired(t, newFixture)
-	})
-	t.Run("removal skips validation for a profile outside desired", func(t *testing.T) {
-		runRemovalSkipsValidateWhenNotDesired(t, newFixture)
 	})
 	t.Run("removal remains available for trashed recordings", func(t *testing.T) {
 		runRemovalOnTrashedRecording(t, newFixture)
@@ -109,21 +103,9 @@ func runAppendProfiles(t *testing.T, newFixture NewEncodePolicyFixture) {
 	f.SetAttempt(t, id, "cut", "failed", 25)
 	f.SetAttempt(t, id, "h265", "running", 2)
 
-	var calls int
-	var validated []string
-	err := f.Policy.AppendProfiles(ctx, id, []string{"cut"}, func(desired []string) error {
-		calls++
-		validated = append([]string(nil), desired...)
-		return nil
-	})
+	err := f.Policy.AppendProfiles(ctx, id, []string{"cut"})
 	if err != nil {
 		t.Fatalf("AppendProfiles: %v", err)
-	}
-	if calls != 1 {
-		t.Fatalf("validate calls = %d, want 1", calls)
-	}
-	if !reflect.DeepEqual(validated, []string{"h264", "cut"}) {
-		t.Fatalf("validated desired = %v, want current desired followed by requested names", validated)
 	}
 	if got := encodePolicyRow(t, f, id).EncodeProfiles; !sameStrings(got, []string{"cut", "h264"}) {
 		t.Fatalf("RecordingQuery.Get(%d).EncodeProfiles = %v, want [cut h264]", id, got)
@@ -140,27 +122,19 @@ func runAppendProfiles(t *testing.T, newFixture NewEncodePolicyFixture) {
 
 	noPolicyID := f.NewRecording(t)
 	f.NewAsset(t, noPolicyID, "original", nil)
-	var unfreezedDesired []string
-	err = f.Policy.AppendProfiles(ctx, noPolicyID, []string{"h265"}, func(desired []string) error {
-		unfreezedDesired = append([]string(nil), desired...)
-		return nil
-	})
-	if err != nil {
+	if err := f.Policy.AppendProfiles(ctx, noPolicyID, []string{"h265"}); err != nil {
 		t.Fatalf("AppendProfiles without a policy row: %v", err)
-	}
-	if len(unfreezedDesired) != 1 || unfreezedDesired[0] != "h265" {
-		t.Fatalf("validation for an unfrozen policy = %v, want [h265]", unfreezedDesired)
 	}
 	row := encodePolicyRow(t, f, noPolicyID)
 	if row.KeepOriginal != "always" || !sameStrings(row.EncodeProfiles, []string{"h265"}) {
 		t.Fatalf("RecordingQuery.Get(%d).KeepOriginal/EncodeProfiles = (%q, %v), want always/[h265]", noPolicyID, row.KeepOriginal, row.EncodeProfiles)
 	}
 
-	if err := f.Policy.AppendProfiles(ctx, -1, []string{"h264"}, nil); !errors.Is(err, store.ErrNotFound) {
+	if err := f.Policy.AppendProfiles(ctx, -1, []string{"h264"}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("AppendProfiles(missing) error = %v, want ErrNotFound", err)
 	}
 	noOriginalID := f.NewRecording(t)
-	if err := f.Policy.AppendProfiles(ctx, noOriginalID, []string{"h264"}, nil); !errors.Is(err, store.ErrOriginalUnavailable) {
+	if err := f.Policy.AppendProfiles(ctx, noOriginalID, []string{"h264"}); !errors.Is(err, store.ErrOriginalUnavailable) {
 		t.Fatalf("AppendProfiles(without original) error = %v, want ErrOriginalUnavailable", err)
 	}
 }
@@ -176,30 +150,19 @@ func runAppendAfterRemoval(t *testing.T, newFixture NewEncodePolicyFixture) {
 	commitRemoval := f.BeginRemoval(t, id, profile)
 
 	finished := make(chan error, 1)
-	errRejected := errors.New("selection rejected")
-	var calls int
-	var validated []string
 	go func() {
-		finished <- f.Policy.AppendProfiles(ctx, id, []string{"cut"}, func(desired []string) error {
-			calls++
-			validated = append([]string(nil), desired...)
-			return errRejected
-		})
+		finished <- f.Policy.AppendProfiles(ctx, id, []string{"cut"})
 	}()
 	f.WaitPolicyLock(t)
 	commitRemoval()
-	err := <-finished
-	if !errors.Is(err, errRejected) {
-		t.Fatalf("AppendProfiles error = %v, want the validate result returned as is", err)
+	if err := <-finished; err != nil {
+		t.Fatalf("AppendProfiles error = %v, want nil after the removal commits", err)
 	}
-	if calls != 1 || !reflect.DeepEqual(validated, []string{"cut"}) {
-		t.Fatalf("validation calls/desired = %d/%v, want 1/[cut] after removal", calls, validated)
-	}
-	if got := encodePolicyRow(t, f, id).EncodeProfiles; len(got) != 0 {
-		t.Fatalf("RecordingQuery.Get(%d).EncodeProfiles after rejected append = %v, want empty", id, got)
+	if got := encodePolicyRow(t, f, id).EncodeProfiles; !sameStrings(got, []string{"cut"}) {
+		t.Fatalf("RecordingQuery.Get(%d).EncodeProfiles after append = %v, want [cut] (append applies to the locked desired)", id, got)
 	}
 	if !removedEncodedAssetListed(t, f, assetID) {
-		t.Fatal("rejected append cleared the committed removal request")
+		t.Fatal("append cleared the committed removal request")
 	}
 }
 
@@ -218,7 +181,7 @@ func runConcurrentRemovals(t *testing.T, newFixture NewEncodePolicyFixture) {
 		profile := profile
 		go func() {
 			<-start
-			results <- f.Policy.RemoveEncodedAsset(ctx, id, profile, nil)
+			results <- f.Policy.RemoveEncodedAsset(ctx, id, profile)
 		}()
 	}
 	close(start)
@@ -246,71 +209,6 @@ func runConcurrentRemovals(t *testing.T, newFixture NewEncodePolicyFixture) {
 	}
 }
 
-func runRemovalValidatesLockedDesired(t *testing.T, newFixture NewEncodePolicyFixture) {
-	f := newFixture(t)
-	ctx := context.Background()
-	id := f.NewRecording(t)
-	f.NewAsset(t, id, "original", nil)
-	profile := "h264"
-	f.NewAsset(t, id, "encoded", &profile)
-	f.SetDesired(t, id, []string{profile})
-	commitPolicyUpdate := f.BeginPolicyUpdate(t, id, []string{profile, "cut"})
-
-	finished := make(chan error, 1)
-	errRejected := errors.New("selection rejected")
-	var calls int
-	var validated []string
-	go func() {
-		finished <- f.Policy.RemoveEncodedAsset(ctx, id, profile, func(desired []string) error {
-			calls++
-			validated = append([]string(nil), desired...)
-			if len(desired) == 1 && desired[0] == "cut" {
-				return errRejected
-			}
-			return nil
-		})
-	}()
-	f.WaitPolicyLock(t)
-	commitPolicyUpdate()
-	if err := <-finished; !errors.Is(err, errRejected) {
-		t.Fatalf("RemoveEncodedAsset error = %v, want the validate result returned as is", err)
-	}
-	if calls != 1 || !reflect.DeepEqual(validated, []string{"cut"}) {
-		t.Fatalf("validation calls/desired = %d/%v, want 1/[cut]", calls, validated)
-	}
-	if got := encodePolicyRow(t, f, id).EncodeProfiles; !sameStrings(got, []string{profile, "cut"}) {
-		t.Fatalf("RecordingQuery.Get(%d).EncodeProfiles after rejected removal = %v, want [h264 cut]", id, got)
-	}
-	if f.HasRemovalRequest(t, id, profile) {
-		t.Fatal("rejected removal left a removal request")
-	}
-}
-
-func runRemovalSkipsValidateWhenNotDesired(t *testing.T, newFixture NewEncodePolicyFixture) {
-	f := newFixture(t)
-	ctx := context.Background()
-	id := f.NewRecording(t)
-	f.NewAsset(t, id, "original", nil)
-	profile := "h264"
-	assetID := f.NewAsset(t, id, "encoded", &profile)
-	f.SetDesired(t, id, []string{"cut"})
-
-	var calls int
-	err := f.Policy.RemoveEncodedAsset(ctx, id, profile, func([]string) error {
-		calls++
-		return errors.New("selection rejected")
-	})
-	if err != nil || calls != 0 {
-		t.Fatalf("RemoveEncodedAsset error/validate calls = %v/%d, want nil/0 for a profile outside desired", err, calls)
-	}
-	if got := encodePolicyRow(t, f, id).EncodeProfiles; !sameStrings(got, []string{"cut"}) {
-		t.Fatalf("RecordingQuery.Get(%d).EncodeProfiles after removing an undesired profile = %v, want [cut]", id, got)
-	}
-	if !removedEncodedAssetListed(t, f, assetID) {
-		t.Fatal("removal request missing for the undesired profile")
-	}
-}
-
 func runRemovalLockOrder(t *testing.T, newFixture NewEncodePolicyFixture) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -321,7 +219,7 @@ func runRemovalLockOrder(t *testing.T, newFixture NewEncodePolicyFixture) {
 	commitRecordingLock := f.BeginRecordingLock(t, id)
 
 	finished := make(chan error, 1)
-	go func() { finished <- f.Policy.RemoveEncodedAsset(ctx, id, profile, nil) }()
+	go func() { finished <- f.Policy.RemoveEncodedAsset(ctx, id, profile) }()
 	f.WaitRecordingLock(t)
 	f.TryPolicyLock(t, id)
 	commitRecordingLock()
@@ -346,7 +244,7 @@ func runRemovalOnTrashedRecording(t *testing.T, newFixture NewEncodePolicyFixtur
 	f.SetDesired(t, id, []string{profile})
 	f.SetRecordingTrashed(t, id)
 
-	if err := f.Policy.RemoveEncodedAsset(ctx, id, profile, nil); err != nil {
+	if err := f.Policy.RemoveEncodedAsset(ctx, id, profile); err != nil {
 		t.Fatalf("RemoveEncodedAsset for trashed recording: %v", err)
 	}
 	if got := encodePolicyRow(t, f, id).EncodeProfiles; len(got) != 0 {

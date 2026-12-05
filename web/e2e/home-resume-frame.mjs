@@ -65,7 +65,7 @@ const baseRecording = {
   durationMs: 22_000,
   status: 'finished',
   keepOriginal: 'always',
-  media: recordingMedia(RECORDING_ID, [PROFILE]), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  media: recordingMedia(RECORDING_ID, [PROFILE]), cmDetection: { state: 'disabled' },
   startedAt,
   endedAt: new Date(now - 8_000).toISOString(),
   createdAt: new Date(now - 60_000).toISOString(),

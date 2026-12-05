@@ -6,63 +6,31 @@
       "question": "録画詳細の再生枠は何個で、どんな録画に再生操作を出すか。",
       "points": [
         "プレイヤーは 1 つ。ごみ箱・失敗・キャンセルには出さない",
-        "録画 HLS または encoded ファイルが利用できる場合だけ再生でき、どちらも無ければ再生操作を出さない"
+        "原本 TS か encoded ファイルが利用できる場合だけ再生でき、どちらも無ければ再生操作を出さない"
       ]
     },
     {
       "heading": "再生元の選び方",
-      "question": "録画 HLS と encoded ファイルのどちらを選び、`hlsPlayback` が空ならどうするか。",
+      "question": "原本 TS と encoded ファイルのどちらを選び、原本 TS の URL が無ければどうするか。",
       "points": [
-        "API の `hlsPlayback` があれば録画 HLS を使う。完了済みの非 cut encoded がある場合は encoded ファイルを優先する",
-        "HLS が空なら encoded があればファイル再生、無ければ再生なしにする"
+        "完了済みで cut でない encoded があれば encoded ファイルを選び、それ以外は原本 TS を選ぶ",
+        "原本 TS の URL が無ければ、encoded があればファイル再生、無ければ再生なしにする"
       ]
     },
     {
-      "heading": "世代付き録画 HLS",
-      "question": "録画 HLS はどの API URL を使い、temp から原本への commit 後はどうなるか。",
+      "heading": "原本 TS の再生と世代",
+      "question": "原本 TS はどの URL で再生し、temp から原本への commit 後はどうなるか。",
       "points": [
-        "録画 API の `hlsPlayback` にある `/api/media/stores/{store}/recordings/{id}/hls/v{gen}/{profile}/master.m3u8` を使う",
-        "commit 後も同じ世代の URL を使い、世代が更新されたら最新 URL で再開する"
+        "録画 API が返す原本 TS の URL を使う",
+        "録画中から commit 後まで同じ URL で再生する"
       ]
     },
     {
-      "heading": "世代切り替え時の復旧",
-      "question": "再生中の URL が 410 になったとき、位置と最新情報をどう扱うか。",
+      "heading": "再生位置と操作",
+      "question": "原本 TS と encoded の再生位置はどの軸で扱い、profile ごとに分けるか。",
       "points": [
-        "録画詳細を再取得し、新しい世代の URL を使って直前の位置から再開する",
-        "切り替え中に `hlsPlayback` が空でも再生中の URL を保持し、新しい世代が届いたら同じプレイヤーを更新する"
-      ]
-    },
-    {
-      "heading": "再生位置の保存",
-      "question": "録画 HLS と encoded の再生位置はどの軸で保存し、profile ごとに分けるか。",
-      "points": [
-        "録画先頭からの時間をミリ秒で保存し、cut 版は keep 区間を通じて原本時間軸へ対応させる",
-        "両方の再生元で同じ録画行の値を共有し、profile ごとには分けない"
-      ]
-    },
-    {
-      "heading": "開始とシーク",
-      "question": "再生前の HLS 要求と、録画中のシーク可能範囲はどう扱うか。",
-      "points": [
-        "再生ボタンを押すまでは HLS 配信を要求しない",
-        "録画中の時間軸は録画済み時間までで、実際のシーク上限には playlist の seekable 末尾を使う"
-      ]
-    },
-    {
-      "heading": "ライブから録画 HLS への切り替え",
-      "question": "ライブ画面の「最初から」は何を再生元にし、録画 HLS が使えない場合はどうするか。",
-      "points": [
-        "録画 API が返した master URL を直接使う録画 HLS に切り替える",
-        "利用できない場合は切り替え操作を出さずライブを続ける。ライブへ戻ると通常のライブ HLS を選ぶ"
-      ]
-    },
-    {
-      "heading": "共有操作",
-      "question": "録画 HLS の画質・音声・字幕・再生速度はどこで扱うか。",
-      "points": [
-        "共有の操作バーから扱う",
-        "録画 HLS の速度は端末ごとの好みに保存し、ライブ視聴には適用しない"
+        "録画全体の時間軸で扱う",
+        "両方の再生元で同じ値を共有し、profile ごとには分けない"
       ]
     }
   ]

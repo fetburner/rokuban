@@ -15,19 +15,19 @@ type MediaAsset struct {
 	SizeBytes int64
 }
 
-// RecordingHLSInputKind は世代付き録画 HLS の入力種別を表す。
-type RecordingHLSInputKind uint8
+// RecordingPlaybackInputKind は録画の再生入力の種別を表す。
+type RecordingPlaybackInputKind uint8
 
 const (
-	// RecordingHLSInputOriginal は ingest が commit した原本を表す。
-	RecordingHLSInputOriginal RecordingHLSInputKind = iota
-	// RecordingHLSInputTemp は ingest が書き込み中の temp を表す。
-	RecordingHLSInputTemp
+	// RecordingPlaybackInputOriginal は ingest が commit した原本を表す。
+	RecordingPlaybackInputOriginal RecordingPlaybackInputKind = iota
+	// RecordingPlaybackInputTemp は ingest が書き込み中の temp を表す。
+	RecordingPlaybackInputTemp
 )
 
-// RecordingHLSInputTarget は世代付き録画 HLS が読む入力と DB 上の状態を表す。
-type RecordingHLSInputTarget struct {
-	Kind             RecordingHLSInputKind
+// RecordingPlaybackInput は録画の再生が読む入力と DB 上の状態を表す。
+type RecordingPlaybackInput struct {
+	Kind             RecordingPlaybackInputKind
 	ID               int64
 	RelPath          string
 	StoreName        string
@@ -36,7 +36,7 @@ type RecordingHLSInputTarget struct {
 	StartedAt        *time.Time
 }
 
-// RecordingRemovalState は継続中の録画 HLS セッションが確認する録画状態を表す。
+// RecordingRemovalState は継続中の録画の再生セッションが確認する録画状態を表す。
 type RecordingRemovalState struct {
 	DeletedAt    *time.Time
 	PurgedAt     *time.Time
@@ -66,12 +66,12 @@ type MediaServing interface {
 	// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さいサムネイルを返す。
 	// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound を返す。呼び出し側は本体へ戻す。
 	GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64) (MediaAsset, error)
-	// GetActiveOriginalMediaAsset は録画 HLS が使う active な原本を返す。対象が無ければ ErrNotFound を返す。
+	// GetActiveOriginalMediaAsset は録画の再生が使う active な原本を返す。対象が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「media jobs read active inputs through their contract」。
 	GetActiveOriginalMediaAsset(ctx context.Context, recordingID int64) (MediaAsset, error)
-	// GetRecordingHLSTarget は配信可能な原本か ingest temp と世代を返す。対象が無ければ ErrNotFound を返す。
-	// 検査: contracttest.RunMedia の「recording HLS target shares the committed-original visibility predicate」。
-	GetRecordingHLSTarget(ctx context.Context, recordingID int64) (RecordingHLSInputTarget, error)
+	// GetRecordingPlaybackInput は配信可能な原本か ingest temp と世代を返す。対象が無ければ ErrNotFound を返す。
+	// 検査: contracttest.RunMedia の「recording playback input shares the committed-original visibility predicate」。
+	GetRecordingPlaybackInput(ctx context.Context, recordingID int64) (RecordingPlaybackInput, error)
 	// GetRecordingRemovalState は録画の削除・purge・supersede の状態を返す。対象が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「recording removal state reports deleted, purged and superseded times」。
 	GetRecordingRemovalState(ctx context.Context, recordingID int64) (RecordingRemovalState, error)

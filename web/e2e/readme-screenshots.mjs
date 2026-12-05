@@ -223,7 +223,7 @@ const recordingBase = {
   source: 'rule',
   status: 'finished',
   keepOriginal: 'until_encoded',
-  hlsPlayback: [], cmDetection: { state: 'disabled' },
+  cmDetection: { state: 'disabled' },
   encodedAssets: [{ profile: 'h264-720p', sizeBytes: 812_000_000 }],
   sizeBytes: 3_420_000_000,
 }

@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 src="$root/.cache/mpeg2toh264-src"
 repo=https://github.com/fetburner/mpeg2toh264
-commit=00f9a118f106008721e66c689061d3703f0e37ee
+commit=e3fdf9c8bd4c83babfbcb61a409c8e23253b994c
 
 if [ ! -d "$src/.git" ]; then
   mkdir -p "$root/.cache"

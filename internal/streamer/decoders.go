@@ -9,7 +9,7 @@ import (
 )
 
 // ValidateFFmpegDecoders は streamer ロールの起動時に ffmpeg のデコーダを検査する。
-// ライブ視聴と録画 HLS は MPEG-2 TS の原本を読むので mpeg2video を常に要る。
+// ライブ視聴は MPEG-2 TS を読むので mpeg2video を常に要る。
 // captions が true なら、字幕のために libaribcaption も要る。
 // `ffmpeg -decoders` は 1 回だけ実行し、その出力で両方を判定する。
 // cmd/rokuban が cfg.Live.ValidateTools の後で呼ぶ（不変条件 4）。

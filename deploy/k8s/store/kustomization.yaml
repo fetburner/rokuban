@@ -14,7 +14,7 @@ kind: Kustomization
 # ディレクトリを作る）、`nameSuffix` と「置き場名・マウント先・トリガの URL を差し替える
 # patch」を当てる。実例は `overlays/e2e-two-stores/stores/`。
 #
-# 含むもの: PVC / `storage adopt` Job / 配信 streamer（録画 HLS と原本の file / frame）/
+# 含むもの: PVC / `storage adopt` Job / 配信 streamer（録画の原本の TS・file / frame）/
 # 置き場で修飾する 7 キュー（`transfer` `encode` `thumbnail` `cm_detect` `ts_scan`
 # `original` `storage`）の ScaledJob / 置き場束縛ジョブの CronJob。
 #

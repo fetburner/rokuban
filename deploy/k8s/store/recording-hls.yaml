@@ -1,18 +1,15 @@
-# 置き場 1 つぶんの配信 streamer（世代付き録画 HLS と原本の file / frame）。
+# 置き場 1 つぶんの配信 streamer（録画の原本の TS・file / frame）。
 #
-# **1 プロセスは 1 つの置き場だけを配る。** 録画 HLS は複数の置き場をマウントした
-# プロセスを起動時に拒む（cmd/rokuban/server.go）ので、置き場を増やすと
-# この Deployment と Service が 1 組増える。Ingress は
+# 置き場ごとに Deployment と Service が 1 組ある。Ingress は
 # `/api/media/stores/<置き場>` の Prefix で置き場ごとの Service へ送る
-# （`overlays/*` が行を足す）。原本の `file` / `frame` も同じ Prefix の下にあるので
+# （`overlays/*` が行を足す）。原本の `file` / `frame` と `ts` も同じ Prefix の下にあるので
 # 同じ Pod が答える。派生物（thumbnail / seek-tiles / encoded）は置き場を
 # 持たない `/api/media/recordings` で、central streamer が答える。
 #
 # **argv の 6 番目（index 5）が置き場名。** 置き場 overlay の patch が差し替える。
 #
-# 世代付き録画 HLS を配信する専用 streamer。
-# 録画ごとの変換状態とセグメントキャッシュはプロセス内にあるため replicas は 1。
-# 増やすときは録画 id で consistent hash する Ingress/controller が必要になる。
+# 配信は状態を持たない Range 読み出しである。memory の値の根拠は
+# docs/operations/k8s-streamer.md「原本を配る Pod のメモリ」。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -84,8 +81,6 @@ spec:
             - name: media
               mountPath: /mnt/media
               readOnly: true
-            - name: recording-hls-scratch
-              mountPath: /dev/shm
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -94,9 +89,9 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 1Gi
+              memory: 128Mi
             limits:
-              memory: 3584Mi
+              memory: 1Gi
       volumes:
         - name: config
           configMap:
@@ -104,10 +99,6 @@ spec:
         - name: media
           persistentVolumeClaim:
             claimName: rokuban-media
-        - name: recording-hls-scratch
-          emptyDir:
-            medium: Memory
-            sizeLimit: 2Gi
 ---
 apiVersion: v1
 kind: Service
