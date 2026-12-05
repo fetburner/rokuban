@@ -2,7 +2,7 @@
 
 # アセット配信 --- go:embed / S3+CDN 両対応
 
-同じビルド成果物を、バイナリへの同梱と S3 バケットへの同期の両方に使う。フロントのコードとビルドは両モードで完全に同一である。
+同じビルド成果物の公開ファイルを、バイナリへの同梱と S3 バケットへの同期の両方に使う。フロントのコードとビルドは両モードで同一である。
 
 <details><summary>根拠</summary>
 
@@ -69,19 +69,21 @@ UI と API のデプロイのタイミングはずれうるので、運用開始
 
 ## 配信経路の整理
 
-単一バイナリの Go 直接配信は、キャッシュヘッダーで再訪の転送を省き、リクエストごとの gzip で SPA の初回取得と API の JSON 応答の転送量を減らす。Go の直接配信の前に nginx のキャッシュを挟むと配信経路が 3 つになるため、挟まない（参照: [api.md](../api.md) のメディア配信）。
+単一バイナリの Go 直接配信は、キャッシュヘッダーで再訪の転送を省く。SPA の初回取得には事前圧縮を使い、API の JSON 応答はリクエストごとに gzip にする。Go の直接配信の前に nginx のキャッシュを挟むと配信経路が 3 つになるため、挟まない（参照: [api.md](../api.md) のメディア配信）。
 
 S3+CDN では、CDN のエッジで圧縮した配信を想定している。CDN の圧縮設定と、`Accept-Encoding` をキャッシュキーに含める設定は、どちらもリポジトリ外にあり、未検証である。
 
 ### 圧縮
 
-Go の直接配信は、テキスト系の応答をリクエストごとに gzip する。小さい応答は圧縮しない。対象と最小サイズは、圧縮の実装だけが決める。
+Go の直接配信では、一部の静的ファイルをビルド時に圧縮する。事前圧縮を使わない場合は従来の配信を保つ。
 
-圧縮の実装は `internal/api/compression.go` にある。SSE と動画・画像の範囲配信は、openapi.yaml から生成したハンドラのルートの外にあるので圧縮しない。
+ハッシュ付きの JS と CSS のうち、gzip より小さくなるものを Brotli にする。事前圧縮版は `dist/.brotli/` に置き、埋め込みにだけ使う。S3 への同期では `.brotli/*` を除外する。
 
-`Accept-Encoding` が無いとき、または `Accept-Encoding` が gzip を受け付けないとき（`gzip;q=0` など）は、圧縮していない応答を返す。Content-Range のある応答は圧縮しない。複数範囲の 206（multipart/byteranges）はトップレベルに Content-Range を持たないが、対象の型に入らないので圧縮されない。
+事前圧縮版は元と同じ URL で返す。クライアントが `br` を明示して優先する完全な GET に限る。同じ URL の圧縮形式は `Vary: Accept-Encoding` で区別する。圧縮版の専用 URL は公開しない。
 
-Brotli での圧縮には対応せず、事前圧縮ファイルも持たない。localhost 以外へ HTTP で繋ぐとき、測定したブラウザ（Chrome と Firefox）は `Accept-Encoding: gzip, deflate` だけを送るので、Brotli で圧縮した応答は使われない。Safari は未検証である。事前圧縮には、ビルドの Node スクリプトと、自前の `Accept-Encoding` 交渉と、バイナリに埋め込む圧縮済みファイルが要る。HTTPS での Brotli の効果は未検証である。
+`br` が使われない場合や事前圧縮版がない場合は、従来の gzip または identity に戻る。HTML と API の JSON は対象外である。小さい応答は圧縮しない。
+
+HEAD と Range があるリクエストも従来の経路を使う。Content-Range のある応答は圧縮しない。複数範囲の 206 は対象の型に入らない。SSE と動画・画像の範囲配信は圧縮しない。
 
 <details><summary>根拠</summary>
 
@@ -91,6 +93,9 @@ Brotli での圧縮には対応せず、事前圧縮ファイルも持たない�
 - 対象の型ごとの gzip・identity: `TestStaticCompressionByContentType`（SPA の配信物）
 - 複数範囲の 206 は対象の型に入らず identity: `TestSPAGzip`（`multi-range 206 stays identity`）
 - SPA の gzip と Range 応答（identity の 206）: `TestSPAGzip`
+- 事前圧縮版の生成と復元: `web/scripts/brotli-assets.ts`、`web/tests/brotli-assets.test.ts`
+- Brotli の交渉と条件付き配信: `TestSPABrotliNegotiation`、`TestSPABrotliLegacyAndConditionalResponses`
+- 圧縮済みファイルの非公開: `TestSPABrotliUsesOnlyPrivateHashedSidecars`
 - SSE・メディアの範囲配信は圧縮しない: `TestCompressionLeavesSSEAndMediaRangeAlone`（生成 API のルートの外にある JSON も identity）
 - 圧縮の内側で panic したとき、書き出し前は JSON の 500、書き出し後は接続を切る: `TestCompressionPanicHandling`
 - 圧縮の実装: `github.com/klauspost/compress/gzhttp`（`Accept-Encoding` の交渉・`Vary`・Content-Range のある応答の除外はライブラリが行う）

@@ -70,7 +70,7 @@ func writeBindError(w http.ResponseWriter, _ *http.Request, err error) {
 // - /assets/ のハッシュ付きファイル（assetContentHash）には immutable キャッシュヘッダーを付与
 // - それ以外は no-cache（デプロイ直後に最新を返すため）
 // - 存在しないパスはすべて index.html へフォールバック（SPA クライアントルーティング対応）
-// - テキスト系の応答は、小さいものを除いて Accept-Encoding に応じて gzip する（compressStatic。対象は compression.go が決める）
+// - ハッシュ付き JS/CSS は事前 Brotli 圧縮版があれば交渉で選ぶ。その他は従来の gzip / identity
 //
 // ハッシュを持たないのは index.html と public/ 由来のファイル（favicon.svg,
 // favicon.ico, apple-touch-icon.png）で、いずれも内容が変わってもパスが変わらない。
@@ -78,17 +78,22 @@ func writeBindError(w http.ResponseWriter, _ *http.Request, err error) {
 // ETag も出せず、Cache-Control がないとブラウザのヒューリスティックキャッシュに
 // 委ねることになる。差し替えたのに古いファビコンが出続ける形で効く。
 func NewSPAHandler(distFS fs.FS) http.Handler {
-	fileServer := http.FileServerFS(distFS)
+	fileServer := compressStatic(http.FileServerFS(distFS))
 
-	return compressStatic(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if privateAssetPath(r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
 		path := strings.TrimPrefix(r.URL.Path, "/")
 
 		// ファイルが実在すればそのまま配信（キャッシュヘッダー付き）
-		if f, err := distFS.Open(path); err == nil {
-			_ = f.Close()
-
+		if info, err := fs.Stat(distFS, path); err == nil {
 			if assetContentHash.MatchString(path) {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				if serveBrotliAsset(w, r, distFS, path, info) {
+					return
+				}
 			} else {
 				w.Header().Set("Cache-Control", "no-cache")
 			}
@@ -101,5 +106,5 @@ func NewSPAHandler(distFS fs.FS) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		r.URL.Path = "/"
 		fileServer.ServeHTTP(w, r)
-	}))
+	})
 }

@@ -184,7 +184,7 @@ tabular-nums（[design.md](design.md)「数字は tabular-nums」）が実際に
 
 <details><summary>根拠</summary>
 
-- 転送量の出典: `vite preview` が返す gzip 転送量。Go 配信も gzip に固定されている（`internal/api/compression.go`）。
+- 転送量の出典: `vite preview` が返す gzip 転送量。測定時点の Go 配信も gzip であった。
 - 字の範囲の分割: `@fontsource-variable/noto-sans-jp` の `unicode-range`
 - 判定の実装: `web/e2e/font-delivery.mjs`（① 任意字種の欠字、② `font-display`）。2 書体と tabular-nums は `web/e2e/checks/design.md` の `design-appearance.mjs`。
 
