@@ -1049,6 +1049,33 @@ async function seekPausedToFrame(page, frame) {
   }, { want: frame, range: presentedRange }, { timeout: 8000 })
 }
 
+// 診断（#2494）: 止めたままの I が落ちた回に、video で何が起きたかを NG に添える。判定には使わない。
+// currentTime は判定が差し替えるので、HTMLMediaElement の本来の getter で読む。
+async function startVideoEventLog(page) {
+  await page.locator('video').evaluate((v) => {
+    const realTime = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime').get
+    const ranges = (r) => Array.from({ length: r.length }, (_, i) => `${r.start(i).toFixed(3)}-${r.end(i).toFixed(3)}`).join(',')
+    const t0 = performance.now()
+    const log = []
+    window.__videoEventLog = log
+    const push = (type, extra) => log.push({
+      type, ms: Math.round(performance.now() - t0), t: Number(realTime.call(v).toFixed(3)),
+      rs: v.readyState, seeking: v.seeking, buf: ranges(v.buffered), ...extra,
+    })
+    for (const type of ['seeking', 'seeked', 'waiting', 'emptied', 'abort', 'loadstart', 'durationchange', 'pause', 'play', 'canplay', 'stalled']) {
+      v.addEventListener(type, () => push(type))
+    }
+    const onFrame = (_now, metadata) => {
+      push('frame', { mt: Number(metadata.mediaTime.toFixed(3)) })
+      v.requestVideoFrameCallback(onFrame)
+    }
+    v.requestVideoFrameCallback(onFrame)
+    window.__markVideoEvent = (type) => push(type)
+  })
+}
+
+const readVideoEventLog = (page) => page.evaluate(() => window.__videoEventLog?.slice(-40) ?? null).catch(() => null)
+
 const displayedState = (page) => page.evaluate(() => {
   const v = document.querySelector('video')
   return { frame: window.__displayedFrameNumber(), t: v?.currentTime, paused: v?.paused, seeking: v?.seeking }
@@ -1236,7 +1263,9 @@ async function runChapterInKeyCheck(label, state) {
 
     // 止めたままフレーム 110 へシークして I を押す。再生時刻は 1 つ前のフレームの区間に置く（画素で確認した
     // 表示フレームを保ち、currentTime だけをずらす。currentTime の floor に戻す変異を、ブラウザ差に依存せず検出する）。
+    await startVideoEventLog(page)
     await seekPausedToFrame(page, 110)
+    await page.evaluate(() => window.__markVideoEvent('wait-done'))
     const earlierSeconds = (110 - 0.5) * FRAME_SECONDS
     await video.evaluate((v, seconds) => {
       Object.defineProperty(v, 'currentTime', { configurable: true, get: () => seconds })
@@ -1248,6 +1277,7 @@ async function runChapterInKeyCheck(label, state) {
       return time && Number(time[1]) * 60000 + Number(time[2]) * 1000 + Number(time[3]) === ms
     }, Math.round(earlierSeconds * 1000), { timeout: 5000 })
     await video.focus()
+    await page.evaluate(() => window.__markVideoEvent('press-i'))
     await page.keyboard.press('i')
     await video.evaluate((v) => { delete v.currentTime })
     const [response] = await Promise.all([
@@ -1257,10 +1287,10 @@ async function runChapterInKeyCheck(label, state) {
     ])
     const spans = response.request().postDataJSON().spans
     if (!response.ok() || spans.length !== 1 || !spans[0].cut || spans[0].startMs !== 0 || spans[0].endMs !== frameMs(110)) {
-      ng.push(`${label}: 止めたまま I で保存した CM が表示中のフレームで終わらない (期待 0〜${frameMs(110)}ms / PUT=${JSON.stringify(spans)})`)
+      ng.push(`${label}: 止めたまま I で保存した CM が表示中のフレームで終わらない (期待 0〜${frameMs(110)}ms / PUT=${JSON.stringify(spans)} / video=${JSON.stringify(await readVideoEventLog(page))})`)
     }
   } catch (error) {
-    ng.push(`${label}: 止めたままの I または狭い画面の操作を確認できない: ${error.message}`)
+    ng.push(`${label}: 止めたままの I または狭い画面の操作を確認できない: ${error.message} / video=${JSON.stringify(await readVideoEventLog(page))}`)
   } finally {
     await page.close()
   }
