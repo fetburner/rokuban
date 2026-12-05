@@ -72,8 +72,8 @@ type Viewport = {
   height: number
 }
 
-/** 未計測の viewport。幅・高さが 0 のとき仮想化は「全部描く」に倒れる（lib/epg-grid.ts）。 */
-const unmeasuredViewport: Viewport = { top: 0, left: 0, width: 0, height: 0 }
+/** 初回計測までの間に使う viewport。この間は visibleServices を空にして、セルとサービス見出しを描かない。 */
+const emptyViewport: Viewport = { top: 0, left: 0, width: 0, height: 0 }
 
 /** フォーカス移動後に目的セルを DOM から探すための identity。 */
 function programCellIdentity(program: SiteProgram): string {
@@ -291,7 +291,9 @@ export function ProgramGrid({
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const pendingFocusRef = useRef<PlacedProgram<SiteProgram> | null>(null)
-  const [viewport, setViewport] = useState<Viewport>(unmeasuredViewport)
+  // null は初回計測の前だけを表し、計測結果の幅や高さが 0 の場合と区別する。
+  const [measuredViewport, setViewport] = useState<Viewport | null>(null)
+  const viewport = measuredViewport ?? emptyViewport
   const clock = useNow({ intervalMs: clockIntervalMs, active: now === undefined })
   const currentMs = now ?? Math.max(clock, nowSnapshot ?? clock)
 
@@ -299,6 +301,7 @@ export function ProgramGrid({
     const el = scrollerRef.current
     if (!el) return
     setViewport((prev) =>
+      prev !== null &&
       prev.top === el.scrollTop &&
       prev.left === el.scrollLeft &&
       prev.width === el.clientWidth &&
@@ -419,7 +422,10 @@ export function ProgramGrid({
     overscanColumns,
   )
   const timeWindow = visibleTimeWindow(axis, viewport.top, viewport.height, overscanPx)
-  const visibleServices = services.slice(columnRange.start, columnRange.end)
+  // 初期スクロール用に軸の幅と高さを保つ。描画前に領域を計測できるので、
+  // 初回だけ全列のセルを作って捨てる必要はない。
+  const visibleServices =
+    measuredViewport === null ? [] : services.slice(columnRange.start, columnRange.end)
   const nowTopPx =
     currentMs >= axis.startMs && currentMs < axis.endMs ? timeToPx(axis, currentMs) : null
 
