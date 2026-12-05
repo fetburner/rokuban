@@ -6,7 +6,7 @@
 //   pnpm preview --port 4173 --strictPort &
 //   E2E_URL=http://localhost:4173 node e2e/run.mjs recording-playback-timeline
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -16,6 +16,7 @@ import {
   ListServicesResponseItem,
 } from '../src/api/zod.ts'
 import {
+  ensureBroadcastTs,
   finish,
   fulfillRange,
   installApiStubs,
@@ -31,7 +32,6 @@ import {
 const URL_BASE = process.env.E2E_URL ?? 'http://localhost:4173'
 const SITE = 'default'
 const RECORDING_ID = 1067
-const LIVE_PROFILE = 'hd'
 const SOURCE_FRAME_RATE = 30_000 / 1_001
 // 目印の 3x3 の位置を、64x36 に縮めたフレームの画素で読む（fixture の drawbox と同じ並び）。
 const MARKER_PIXELS = [
@@ -312,23 +312,11 @@ let recordingTsGap = null
 let recordingTsStopPosition = null
 let liveGenerationRecovery = false
 let liveRecordingProgressBaseline = null
-const liveHlsDir = path.join(fixtureDir, 'live-hls')
-
-// ライブ画面の「最初から」の前に再生するライブの HLS（ライブは HLS のまま）。録画とは無関係な短い動画でよい。
-function ensureLiveHls() {
-  mkdirSync(liveHlsDir, { recursive: true })
-  execFileSync('ffmpeg', [
-    '-hide_banner', '-nostats', '-loglevel', 'error', '-y',
-    '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25:duration=20',
-    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20',
-    '-map', '0:v:0', '-map', '1:a:0',
-    '-c:v', 'libx264', '-profile:v', 'baseline', '-level', '3.0', '-pix_fmt', 'yuv420p',
-    '-preset', 'ultrafast', '-g', '25', '-sc_threshold', '0',
-    '-c:a', 'aac', '-b:a', '64k',
-    '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_flags', 'independent_segments',
-    '-hls_segment_filename', path.join(liveHlsDir, 'segment_%03d.ts'),
-    path.join(liveHlsDir, 'live.m3u8'),
-  ], { stdio: 'ignore' })
+// ライブ画面の「最初から」の前に再生するライブの中継（放送 TS）。録画とは無関係な映像でよく、
+// 判定の途中で末尾に着かないよう十分な長さ（120 秒）を一度に配る。
+let liveTsPath = null
+function ensureLiveTs() {
+  liveTsPath = ensureBroadcastTs(path.join(fixtureDir, 'live-broadcast.ts'), 120)
 }
 
 // newTimelineContext は、この e2e のページに必要な設定と計測用関数を揃える。
@@ -377,7 +365,6 @@ async function timelineHandler({ path: requestPath, json, route }) {
   if (liveGenerationRecovery && requestPath === `/api/sites/${SITE}/programs`) return json([liveProgram])
   if (requestPath === '/api/breakers' || requestPath === '/api/rules' || requestPath === '/api/encode-profiles') return json([])
   if (requestPath === '/api/events') return sseKeepAlive(route)
-  if (requestPath === '/api/live-profiles') return json([{ name: LIVE_PROFILE, height: 720 }])
   if (requestPath === '/api/encode-queue') return json({ queued: 0, running: 0, awaitingReview: 0 })
   if (requestPath === '/api/recordings' && method === 'GET') return json([activeRecording])
   if (requestPath === `/api/recordings/${RECORDING_ID}` && method === 'GET') {
@@ -405,17 +392,9 @@ async function timelineHandler({ path: requestPath, json, route }) {
   if (requestPath === `/api/media/recordings/${RECORDING_ID}/seek-tiles`) return route.fulfill({ status: 404 })
   if (/^\/api\/media\/recordings\/\d+\/thumbnail$/.test(requestPath)) return route.fulfill({ status: 404 })
 
-  const livePrefix = `/api/sites/${SITE}/networks/${LIVE_NETWORK_ID}/services/${LIVE_SERVICE_ID}/live/`
-  if (liveGenerationRecovery && requestPath.startsWith(livePrefix)) {
-    const resource = requestPath.slice(livePrefix.length)
-    const file = resource === 'playlist.m3u8' ? path.join(liveHlsDir, 'live.m3u8') : path.resolve(liveHlsDir, resource)
-    if (!file.startsWith(`${liveHlsDir}${path.sep}`)) return route.fulfill({ status: 404, body: 'invalid live fixture path' })
-    if (!existsSync(file)) return route.fulfill({ status: 404, body: `live fixture missing: ${resource}` })
-    return route.fulfill({
-      status: 200,
-      contentType: resource.endsWith('.ts') ? 'video/mp2t' : 'application/vnd.apple.mpegurl',
-      body: readFileSync(file),
-    })
+  const liveStreamPath = `/api/sites/${SITE}/networks/${LIVE_NETWORK_ID}/services/${LIVE_SERVICE_ID}/live/stream`
+  if (liveGenerationRecovery && requestPath === liveStreamPath) {
+    return route.fulfill({ status: 200, contentType: 'video/MP2T', body: readFileSync(liveTsPath) })
   }
 
   const tsMatch = new RegExp(`^/api/media/stores/media/recordings/${RECORDING_ID}/ts/v(\\d+)$`).exec(requestPath)
@@ -882,7 +861,7 @@ async function runLiveRecordingGenerationRecoveryCheck() {
   recordingTsStopPosition = null
   liveRecordingProgressBaseline = null
   liveGenerationRecovery = true
-  ensureLiveHls()
+  ensureLiveTs()
 
   const page = await context.newPage()
   activePage = page
@@ -892,7 +871,7 @@ async function runLiveRecordingGenerationRecoveryCheck() {
     return timelineHandler(request)
   })
   await stubRecordingEventSource(page)
-  await page.goto(`${URL_BASE}/live?site=${SITE}&service=${LIVE_SERVICE_KEY}&profile=${LIVE_PROFILE}`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`${URL_BASE}/live?site=${SITE}&service=${LIVE_SERVICE_KEY}`, { waitUntil: 'domcontentloaded' })
   log('\n=== ライブ画面: 最初から再生中の録画 TS が v1 → v2 へ位置と再生を保つ ===')
 
   const giveUp = async (message) => {

@@ -21,7 +21,6 @@ import path from 'node:path'
 import {
   GetRecordingResponse,
   ListContinueWatchingResponseItem,
-  ListLiveProfilesResponseItem,
   ListProgramsResponseItem,
   ListRecordingsResponseItem,
   ListRecordingUpcomingResponseItem,
@@ -293,7 +292,6 @@ const onAir = {
 const recordings = [onAir, ...dragonEpisodes, ...others]
 for (const r of [hero, ...recordings]) r.media = recordingMedia(r.id, (r.encodedAssets ?? []).map((a) => a.profile))
 const continueWatching = [hero, ...others]
-const liveProfiles = [{ name: '720p', height: 720 }]
 const upcoming = [{
   site: SITE,
   programId: reservations[0].programId,
@@ -313,7 +311,6 @@ await validateFixturesOrExit([
   ...continueWatching.map((r, i) => [`continueWatching[${i}]`, ListContinueWatchingResponseItem, r]),
   ['hero', GetRecordingResponse, hero],
   ['upcoming[0]', ListRecordingUpcomingResponseItem, upcoming[0]],
-  ['liveProfiles[0]', ListLiveProfilesResponseItem, liveProfiles[0]],
 ], ng)
 
 // --- 映像素材 -----------------------------------------------------------------
@@ -365,18 +362,16 @@ ffmpeg([
 ])
 const heroVideo = readFileSync(heroVideoPath)
 
-// ライブは「みなと教育」の世界のドキュメント（砂漠の隊商）。静止画の HLS を 12 秒ぶん作る。
-// 実配信と同じく映像と音声を持たせ（音声は無音）、ENDLIST を付けずライブの形にする。
+// ライブは「みなと教育」の世界のドキュメント（砂漠の隊商）。静止画から MPEG-2 + 無音 AAC の TS を
+// 60 秒ぶん作り、中継（/live/stream）で配る。player が H.264 にして MSE へ渡すので、このライブの 1 枚は実 Chrome で撮る。
 const LIVE_SERVICE = services[1]
-const LIVE_DIR = path.join(MEDIA_DIR, 'live')
-mkdirSync(path.join(LIVE_DIR, 'segments'), { recursive: true })
+const LIVE_TS = path.join(MEDIA_DIR, 'live.ts')
 const liveStill = await grab(...stills.find(([id]) => id === 22).slice(1), path.join(MEDIA_DIR, 'live.jpg'))
 ffmpeg([
   '-loop', '1', '-framerate', '30000/1001', '-i', liveStill,
-  '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '12',
-  '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
-  '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_flags', 'omit_endlist', '-hls_base_url', 'segments/',
-  '-hls_segment_filename', path.join(LIVE_DIR, 'segments', 'segment_%03d.ts'), path.join(LIVE_DIR, 'playlist.m3u8'),
+  '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '60',
+  '-c:v', 'mpeg2video', '-b:v', '4M', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+  '-f', 'mpegts', LIVE_TS,
 ])
 
 // --- スタブ -------------------------------------------------------------------
@@ -399,16 +394,7 @@ function serveRange(route, bytes) {
 
 async function handler({ path: p, url, json, route }) {
   if (p === '/api/events') return sseKeepAlive(route)
-  if (p === '/api/live-profiles') return json(liveProfiles)
-  if (p.endsWith('/live/playlist.m3u8')) {
-    return route.fulfill({ status: 200, contentType: 'application/vnd.apple.mpegurl', body: readFileSync(path.join(LIVE_DIR, 'playlist.m3u8')) })
-  }
-  const segment = /\/live\/segments\/(segment_\d+\.ts)$/.exec(p)
-  if (segment) {
-    const file = path.join(LIVE_DIR, 'segments', segment[1])
-    if (!existsSync(file)) return route.fulfill({ status: 404 })
-    return route.fulfill({ status: 200, contentType: 'video/mp2t', body: readFileSync(file) })
-  }
+  if (/\/live\/stream$/.test(p)) return route.fulfill({ status: 200, contentType: 'video/MP2T', body: readFileSync(LIVE_TS) })
   if (p === '/api/sites') return json([SITE])
   if (p === '/api/capabilities') return json({ live: true, cmDetect: false })
   if (p === '/api/encode-profiles') return json([{ name: 'h264-720p', container: 'mp4' }])
@@ -471,8 +457,25 @@ const context = await browser.newContext({
 })
 mkdirSync(OUT_DIR, { recursive: true })
 
-async function shoot(name, pathname, viewport, ready) {
-  const page = await context.newPage()
+// ライブの 1 枚は H.264 を MSE へ渡す実 Chrome で撮る（同梱 Chromium は H.264 を再生できない）。
+let chromeBrowser = null
+let chromeContext = null
+async function chromeContextFor() {
+  if (chromeContext === null) {
+    chromeBrowser = await launchBrowser('chromium', { channel: 'chrome' })
+    chromeContext = await chromeBrowser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 2,
+      colorScheme: 'dark',
+      locale: 'ja-JP',
+      timezoneId: 'Asia/Tokyo',
+    })
+  }
+  return chromeContext
+}
+
+async function shoot(name, pathname, viewport, ready, { chrome = false } = {}) {
+  const page = await (chrome ? await chromeContextFor() : context).newPage()
   await page.setViewportSize(viewport)
   await page.clock.setFixedTime(FIXED_NOW)
   await installApiStubs(page, handler)
@@ -529,7 +532,7 @@ await shoot('live', `/live?service=${LIVE_SERVICE.id}`, { width: 1440, height: 9
     const video = document.querySelector('video')
     return video && !video.paused && video.currentTime > 0.5
   }, undefined, { timeout: 15_000 })
-})
+}, { chrome: true })
 
 await shoot('home-mobile', '/?mode=watch', { width: 390, height: 844 }, async (page) => {
   await page.waitForFunction(() => {
@@ -549,4 +552,5 @@ await shoot('recording-mobile', `/recordings/${hero.id}`, { width: 390, height: 
   }, undefined, { timeout: 15_000 })
 })
 
+await chromeBrowser?.close()
 await finish(ng, browser)

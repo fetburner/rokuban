@@ -21,7 +21,6 @@ function controlProps(overrides: Partial<ControlsProps> = {}): ControlsProps {
     encodedAssets: [],
     timeline: fixedPlaybackTimeline(100),
     canChangePlaybackRate: true,
-    profileOptions: [{ name: 'hd' }, { name: 'sd' }],
     frameRef: createRef<HTMLDivElement>(),
     video: <video />,
     currentSeconds: 0,

@@ -9,7 +9,6 @@ import {
   getRecording,
   listPrograms,
   useGetRecording,
-  useListLiveProfiles,
   useListPrograms,
   useListReservations,
   type ListProgramsParams,
@@ -28,16 +27,12 @@ import {
   currentProgramWindow,
   formatLiveDiagnostics,
   isRecordedProgramOffset,
-  liveProfileLabel,
   nextProgramRefreshMs,
-  nextLowerProfile,
   pickInitialService,
   remainingProgramMinutes,
   scheduledProgramAt,
   validLiveAudio,
-  validLiveProfile,
   type LiveDiagnostics,
-  type StallHandling,
 } from '@/lib/live'
 import { recordingPlaybackDurationMs, recordingTimeline } from '@/lib/recording-timeline'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
@@ -165,10 +160,8 @@ function programWindowGcTime(queryClient: QueryClient, activationAtMs: number, n
  * 中断予測は M7-2）。
  *
  * 「チャンネル一覧から選んでブラウザ再生、画質切り替え程度で良い」
- * （docs/frontend.md §ライブ視聴）という方針どおり、機能は絞る。画質（プロファイル）
- * は `GET /api/live-profiles` の一覧から選ぶ（issue #869）。一覧が 0 件・1 件の
- * ときはセレクタを出さない --- 選ぶ余地が無いコントロールは「機能しない
- * コントロール」である（issue #209 と同じ規律）。
+ * （docs/frontend.md §ライブ視聴）という方針どおり、機能は絞る。画質の選択は無い
+ * （ライブは放送 TS をそのまま中継する。画質を変える処理が無いので、選ばせない）。
  *
  * 選択中のチャンネルは `?service=<Service.id>` に持つ（`/programs` /
  * `/recordings` の絞り込みと同じ id 空間。issue #438）。一覧に無い id は
@@ -200,7 +193,6 @@ export function LivePage() {
     isError: servicesError,
   } = useAllSitesServices()
   const routeSearch = useRouteSearch({ from: '/live' })
-  const liveProfilesQuery = useListLiveProfiles()
 
   const orderedServices = useMemo(() => orderServices(siteServices), [siteServices])
   const groups = useMemo(() => groupByChannelType(orderedServices), [orderedServices])
@@ -217,72 +209,7 @@ export function LivePage() {
       ? undefined
       : siteServiceKey(selectedService.site, selectedService.networkId, selectedService.serviceId)
 
-  // 画質（プロファイル）の一覧（issue #869）。**一覧は実行時に来るデータ**なので、
-  // `?profile=` の実在判定はここでしかできない（`routes.tsx` の `validateSearch` は
-  // 形だけを見る）。`explicitProfile` は URL が明示的に持っている「有効な」値で、
-  // 未知の名前は `undefined` に落ちる --- streamer は未知の名前を 400 で返すので
-  // （`internal/streamer/live.go` の `Playlist`）、旧ブックマーク・綴り違いの
-  // 共有リンクをエラー画面にしない。
-  //
-  // **既定はサーバー側の先頭**で、フロントで並びを変えない。
-  // URL には明示的に選んだ値だけを載せる（既定を URL に書き戻さない）。
-  //
-  // **`LivePlayer` に渡すのは `explicitProfile` であって、ここで導出した既定ではない
-  // （レビュー指摘）。** 既定を渡すと、一覧が「再生」を押した後に届いたときに
-  // `undefined → 'hd'` に変わって probe の effect が再実行され、`<video>` が
-  // 作り直される = **先頭から再生し直し**になる（実測: `/api/live-profiles` を
-  // 保留したまま再生を押すと playlist 要求が 2 件飛ぶ）。`?profile=` を省略した
-  // ときのサーバー側の既定も同じ先頭プロファイルなので、`undefined` のままで
-  // 挙動は変わらない（`docs/frontend/live.md`「既定は URL に書き戻さない」と同じ理由）。
-  const liveProfiles = useMemo(() => unwrap(liveProfilesQuery.data) ?? [], [liveProfilesQuery.data])
-  const explicitProfile = useMemo(
-    () => validLiveProfile(liveProfiles, routeSearch.profile),
-    [liveProfiles, routeSearch.profile],
-  )
-  // autoQuality は停滞時に自動で下げた先（issue #871）と、**それを下げた再生の
-  // 同定**（`playingKey`）である。**URL には書かない。** 書き戻すと「利用者が
-  // 明示的に選んだ」のと同じ形になり、その場の回線事情が共有リンクに焼き付く。
-  // さらに **`?profile=` の有無がそのまま「明示選択かどうか」の状態**になるので、
-  // 手で選び直したら自動が止まる、が追加コードなしで成立する（選び直すと
-  // `?profile=` が付く）。
-  //
-  // **画質そのものはチャンネルを切り替えても保つ**（既存の決定。画質は「この局」
-  // ではなく「この端末の回線」の性質である）。**通知は保たない** --- 再生の同定を
-  // 持つのはそのためで、切り替えた先のチャンネルで「映像が止まったため下げました」
-  // と言うのは事実と食い違う。
-  //
-  // **一覧に照合する**（`validLiveProfile`）。`GET /api/live-profiles` は実行時に
-  // 入れ替わりうるので、消えたプロファイルを `LivePlayer` に渡すと
-  // streamer が 400（`unknown live profile`）を返す。
-  const [autoQuality, setAutoQuality] = useState<{ name: string; key: string | null } | null>(null)
-  const autoProfile = validLiveProfile(liveProfiles, autoQuality?.name)
-  // **`LivePlayer` に渡すのは `explicitProfile ?? autoProfile`** である。どちらも
-  // `undefined` のときは `undefined` を渡す（= `?profile=` を付けない = サーバー側の
-  // 既定）。**導出した既定（先頭）をここで渡してはならない** --- 一覧が遅れて
-  // 届くと `undefined → 'hd'` に変わって probe の effect が再実行され、
-  // 再生が先頭からやり直しになる（`web/e2e/live.mjs` ⑨ が実ブラウザで見ている）。
-  const effectiveProfile = explicitProfile ?? autoProfile
-
-  // **URL が画質を名指ししているときだけ、一覧の到着を待ってから再生させる。**
-  // 上の理由と同じ窓を塞ぐためである --- 名指しされた値の実在は一覧が無いと
-  // 確かめられないので、待たずに再生を始めると `undefined → 'sd'` の変化で
-  // 再生がやり直しになる。**名指しが無いときは待たない** --- 一覧は再生の前提
-  // 条件ではない（取得に失敗しても既定のプロファイルで再生できる）。
-  const waitingForProfileList =
-    routeSearch.profile !== undefined && liveProfilesQuery.isPending
-
-  // 画質を変えるのは URL の更新だけにする（`LivePlayer` は key で作り直さない）。
-  // **切替はセッションを作り直さない** --- 1 サービスの ffmpeg 1 本が全プロファイルを
-  // 同時に出力しており、同じセッションの別プレイリストを取るだけである
-  // （docs/api/media.md §資源同定）。`playingKey` を触らないので、再生の同意を
-  // 取り直す操作にはならない（`replace` は画質を変えるたびに履歴を積まないため）。
   const navigate = useNavigate({ from: '/live' })
-  const selectProfile = (name: string) => {
-    void navigate({
-      search: { ...routeSearch, profile: name },
-      replace: true,
-    })
-  }
 
   // 音声（issue #870）。**選択はプレイヤーの中だけで効く** --- streamer は標準 /
   // 主 / 副の 3 本を常に出しているので、選んでもプレイリストの取り直しも
@@ -326,60 +253,8 @@ export function LivePage() {
   const [playingKey, setPlayingKey] = useState<string | null>(null)
   if (playingKey !== null && playingKey !== selectedKey) {
     setPlayingKey(null)
-    // 画質（autoQuality.name）は回線の性質として保つが、通知の同定だけは
-    // チャンネル切替で切る。元のチャンネルへ戻って再生したときに、過去の通知を
-    // 「この再生で下げた」と誤表示しないためである。
-    if (autoQuality !== null && autoQuality.key !== null) {
-      setAutoQuality({ name: autoQuality.name, key: null })
-    }
   }
   const isPlaying = playingKey !== null && playingKey === selectedKey
-
-  // 自動で下げた先の 1 件（**この再生で下げたときだけ**。下げた後で一覧から
-  // 消えていれば `undefined`）。通知に出す表示名（`sd（480p）`）のために高さも
-  // 要るので、名前ではなく一覧の 1 件を持つ。
-  const autoDowngradedProfile =
-    explicitProfile === undefined &&
-    autoQuality !== null &&
-    autoQuality.key === playingKey &&
-    autoProfile !== undefined
-      ? liveProfiles.find((p) => p.name === autoProfile)
-      : undefined
-  const [visibleDowngradeNotice, setVisibleDowngradeNotice] = useState<string | null>(null)
-  useEffect(() => {
-    if (visibleDowngradeNotice === null) return
-    const timer = window.setTimeout(() => setVisibleDowngradeNotice(null), 5_000)
-    return () => window.clearTimeout(timer)
-  }, [visibleDowngradeNotice])
-
-  // 停滞したときに 1 段下げる（issue #871）。`LivePlayer` から呼ばれ、
-  // `true` を返すと「引き取った」= エラー表示に落ちない。
-  //
-  // **明示選択のときは下げない。** 利用者が選んだ画質を勝手に変えない
-  // （`onStalled` はまだ渡す --- エラー表示に落ちるかどうかは `LivePlayer` 側の
-  // 「下げられたか」で決まる）。
-  //
-  // **一覧がまだ届いていないときは `'wait'`。** `liveProfiles` が空だと
-  // `nextLowerProfile` は「下げ先が無い」と同じ `undefined` を返すので、そのまま
-  // `false` にすると**その再生では二度と試さない**（hls.js 経路の観測は一度
-  // 判定すると止まる）。ここで区別して返すと、一覧の到着後の次の刻みで再判定される。
-  const handleStalled = (): StallHandling => {
-    if (explicitProfile !== undefined) return false
-    // **判断材料は「成功した一覧を持っているか」であって、クエリの状態ではない。**
-    // 未着（`isPending`）と初回の取得失敗（ネットワーク断・5xx。`api/client.ts` の
-    // `customInstance` は非 2xx を throw する）はどちらも一覧を持っていないので
-    // `'wait'` にする --- `false` を返すと観測が `done` になり、その再生では以後の
-    // 停滞で二度と試さない。**逆に、再取得が失敗しても前回の一覧は残る**
-    // （TanStack Query v5 は `data` を保ったまま `isError` を立てる）ので、
-    // `isError` を見て `'wait'` にすると、手元に一覧があるのに降格しなくなる
-    // （回線が不安定なままタブに戻ったとき = まさに停滞が起きる状況で起きる）。
-    if (unwrap(liveProfilesQuery.data) === undefined) return 'wait'
-    const next = nextLowerProfile(liveProfiles, effectiveProfile)
-    if (next === undefined) return false
-    setAutoQuality({ name: next, key: playingKey })
-    setVisibleDowngradeNotice(next)
-    return true
-  }
 
   // diagnostics は遅延・バッファの計器（issue #476）。値の取得は `LivePlayer`
   // が担うが、表示は再生操作バーのライブ表示の隣に置くのでこちらで持つ
@@ -678,9 +553,6 @@ export function LivePage() {
         onLiveProgramSeek: selectedRecordingHasTs ? onLiveProgramSeek : undefined,
         onStartOver: selectedRecordingHasTs ? onStartOver : undefined,
         liveDiagnostics: diagnostics ? formatLiveDiagnostics(diagnostics) : undefined,
-        liveNotice: visibleDowngradeNotice === autoDowngradedProfile?.name && autoDowngradedProfile
-          ? `映像が止まったため、画質を ${liveProfileLabel(autoDowngradedProfile)}に下げました`
-          : undefined,
       }
 
 
@@ -738,11 +610,6 @@ export function LivePage() {
         <ErrorState>チャンネル一覧の取得に失敗しました</ErrorState>
       ) : servicesPending ? (
         <ListSkeleton />
-      ) : waitingForProfileList ? (
-        // URL が画質を名指ししているときだけ、一覧の到着を待つ（上の
-        // `waitingForProfileList`）。ここで再生を許すと、一覧の到着で
-        // `LivePlayer` の `profile` が変わって再生が先頭からやり直しになる。
-        <ListSkeleton />
       ) : orderedServices.length === 0 ? (
         <EmptyState>チャンネルがありません</EmptyState>
       ) : selectedService === undefined ? (
@@ -763,22 +630,14 @@ export function LivePage() {
             {isPlaying && livePlayerModeProps !== null ? (
               <LivePlayer
                 {...livePlayerModeProps}
-                profile={effectiveProfile}
                 audio={routeSearch.audio}
-                availableProfiles={playback.source === 'recording-ts' ? undefined : liveProfiles.map((profile) => ({
-                  ...profile,
-                  label: `${liveProfileLabel(profile)}${autoDowngradedProfile?.name === profile.name ? ' · 自動で下げた' : ''}`,
-                }))}
-                onProfileChange={selectProfile}
                 onAudioChange={selectAudio}
-                onStalled={playback.source === 'live' ? handleStalled : undefined}
                 onDiagnostics={playback.source === 'live' ? setDiagnostics : undefined}
               />
             ) : (
               <LiveSelectionPreview
                 serviceName={selectedService.name}
                 onPlay={() => {
-                  setVisibleDowngradeNotice(null)
                   updatePlayback({ source: 'live' })
                   setPlayingKey(selectedKey ?? null)
                 }}
@@ -873,7 +732,6 @@ export function LivePage() {
                           search={{
                             service: s.id,
                             site: s.site,
-                            profile: explicitProfile,
                             audio: routeSearch.audio,
                           }}
                           replace

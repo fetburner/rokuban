@@ -204,7 +204,6 @@ function PlaybackSettingsMenu({
   const {
     profile,
     encodedAssets,
-    profileOptions,
     audioOptions,
     audioChoice,
     onSelectAudio,
@@ -278,13 +277,8 @@ function PlaybackSettingsMenu({
   }
 
   const selectedAsset = encodedAssets.find((asset) => asset.profile === profile)
-  const selectedLiveProfile = profileOptions?.find((option) => option.name === profile)
-  const selectedProfileLabel = profileOptions !== undefined
-    ? selectedLiveProfile?.label ?? profile
-    : selectedAsset ? assetLabel(selectedAsset) : profile
-  const showQuality = profileOptions !== undefined
-    ? (profileOptions?.length ?? 0) > 1
-    : encodedAssets.length > 0
+  const selectedProfileLabel = selectedAsset ? assetLabel(selectedAsset) : profile ?? ''
+  const showQuality = encodedAssets.length > 0
   const selectedAudioLabel = audioOptions?.find((option) => option.value === audioChoice)?.label ?? '標準'
   const rates = PLAYBACK_RATES.includes(playbackRate) ? PLAYBACK_RATES : [...PLAYBACK_RATES, playbackRate].sort((a, b) => a - b)
   const row =
@@ -476,20 +470,16 @@ function PlaybackSettingsMenu({
         {view === 'quality' && (
           <>
             {backRow('画質')}
-            {profileOptions !== undefined
-              ? profileOptions?.map((option) =>
-                  radioRow(option.name, option.label ?? option.name, option.name === profile, () => onSelectProfile(option.name)),
-                )
-              : encodedAssets.map((asset) =>
-                  radioRow(
-                    asset.profile,
-                    assetLabel(asset),
-                    asset.profile === profile,
-                    () => onSelectProfile(asset.profile),
-                    // サイズが取れない資産も選択肢は隠さず、サイズだけ省く（値札の規律）。
-                    asset.sizeBytes === undefined ? undefined : formatBytes(asset.sizeBytes),
-                  ),
-                )}
+            {encodedAssets.map((asset) =>
+              radioRow(
+                asset.profile,
+                assetLabel(asset),
+                asset.profile === profile,
+                () => onSelectProfile?.(asset.profile),
+                // サイズが取れない資産も選択肢は隠さず、サイズだけ省く（値札の規律）。
+                asset.sizeBytes === undefined ? undefined : formatBytes(asset.sizeBytes),
+              ),
+            )}
           </>
         )}
         {view === 'audio' && (

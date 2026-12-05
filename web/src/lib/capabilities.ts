@@ -34,7 +34,7 @@ export type LiveCapability = 'pending' | 'unknown' | 'enabled' | 'disabled'
  *
  * **これは「今すぐ見られる」ではなく「config で有効になっている」。**
  * streamer が動いていない / チューナーが埋まっている場合は `enabled` のまま、
- * プレイリスト取得の 404 / 503 として `LivePlayer` 側に出る
+ * 中継の 404 / 503 として `LivePlayer` 側に出る
  * （docs/frontend/live.md）。
  */
 export function useLiveCapability(): LiveCapability {

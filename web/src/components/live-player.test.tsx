@@ -1,245 +1,24 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StrictMode, useState } from 'react'
-import type Hls from 'hls.js'
-import { AttrList, ErrorDetails, ErrorTypes, Events, type ErrorData, type HlsListeners } from 'hls.js'
 
 import { LivePlayer } from '@/components/live-player'
 import { tsPlayerInstances, resetTsPlayerMock } from '@/test/ts-player'
-import type { HlsLike } from '@/lib/hls-player'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
-import { livePlaylistURL } from '@/lib/live'
-
-type HlsMockInstance = HlsLike & {
-  on: Mock<HlsLike['on']>
-  loadSource: Mock<HlsLike['loadSource']>
-  attachMedia: Mock<HlsLike['attachMedia']>
-  destroy: Mock<HlsLike['destroy']>
-}
-type HlsConstructorArgs = ConstructorParameters<typeof Hls>
-
-const mockHls = vi.hoisted(() => ({
-  instances: [] as HlsMockInstance[],
-  args: [] as HlsConstructorArgs[],
-  diagnosticReads: 0,
-}))
-
-vi.mock('hls.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('hls.js')>()
-  class FakeHls implements HlsLike {
-    static Events = original.Events
-    static isSupported = () => true
-    on = vi.fn<HlsLike['on']>()
-    loadSource = vi.fn<HlsLike['loadSource']>()
-    attachMedia = vi.fn<HlsLike['attachMedia']>()
-    destroy = vi.fn<HlsLike['destroy']>()
-    subtitleDisplay = true
-    audioTrack = 0
-    audioTracks: HlsLike['audioTracks'] = []
-    get latency(): number {
-      mockHls.diagnosticReads += 1
-      return 0
-    }
-
-    get mainForwardBufferInfo(): HlsLike['mainForwardBufferInfo'] {
-      mockHls.diagnosticReads += 1
-      return null
-    }
-
-    constructor(...args: HlsConstructorArgs) {
-      mockHls.instances.push(this)
-      mockHls.args.push(args)
-    }
-  }
-  return { ...original, default: FakeHls }
-})
-
-function hlsErrorListener(hls: HlsMockInstance): HlsListeners[Events.ERROR] {
-  const call = hls.on.mock.calls.find(([event]) => event === Events.ERROR)
-  if (!call) throw new Error('hls.js ERROR listener is not registered')
-  return call[1] as HlsListeners[Events.ERROR]
-}
+import { liveStreamURL } from '@/lib/live'
 
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-  mockHls.instances.length = 0
-  mockHls.args.length = 0
-  mockHls.diagnosticReads = 0
   resetTsPlayerMock()
 })
 
-function okPlaylist(body = '#EXTM3U\n#EXT-X-ENDLIST\n'): Response {
-  return new Response(body, { status: 200, headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } })
+function okStream(body = new Uint8Array()): Response {
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'video/MP2T' } })
 }
 
 describe('LivePlayer playback routes', () => {
-  it('計器: コールバック未設定時は値を読まず、追加や差し替え後は最新のコールバックに通知する', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
-    const onDiagnosticsFirst = vi.fn()
-    const onDiagnosticsLatest = vi.fn()
-    const props = {
-      mode: 'live' as const,
-      site: 'default',
-      networkId: 1,
-      serviceId: 2,
-    }
-    const { rerender } = render(<LivePlayer {...props} />)
-
-    const liveURL = livePlaylistURL('default', 1, 2)
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(liveURL))
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(mockHls.diagnosticReads).toBe(0)
-
-    // 購読開始後に診断コールバックを追加し、次の刻みに同じ HLS インスタンスから値を読む。
-    rerender(<LivePlayer {...props} onDiagnostics={onDiagnosticsFirst} />)
-    await act(async () => { vi.advanceTimersByTime(1_000) })
-    expect(onDiagnosticsFirst).toHaveBeenCalledWith({ latencySec: null, bufferSec: null })
-    expect(mockHls.diagnosticReads).toBeGreaterThan(0)
-
-    const firstCallbackCalls = onDiagnosticsFirst.mock.calls.length
-    rerender(<LivePlayer {...props} onDiagnostics={onDiagnosticsLatest} />)
-    expect(mockHls.instances).toHaveLength(1)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-
-    await act(async () => { vi.advanceTimersByTime(1_000) })
-    expect(onDiagnosticsFirst).toHaveBeenCalledTimes(firstCallbackCalls)
-    expect(onDiagnosticsLatest).toHaveBeenCalledWith({ latencySec: null, bufferSec: null })
-    expect(mockHls.instances).toHaveLength(1)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('fatal エラー後は診断 polling を停止する', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
-    const onDiagnostics = vi.fn()
-    const liveURL = livePlaylistURL('default', 1, 2)
-    render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} onDiagnostics={onDiagnostics} />)
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(liveURL))
-    expect(onDiagnostics).toHaveBeenLastCalledWith({ latencySec: null, bufferSec: null })
-    const callsBeforeFatal = onDiagnostics.mock.calls.length
-
-    const fatalError: ErrorData = {
-      type: ErrorTypes.NETWORK_ERROR,
-      details: ErrorDetails.FRAG_LOAD_ERROR,
-      error: new Error('live fragment load failed'),
-      fatal: true,
-      response: { url: liveURL, code: 503 },
-    }
-    await act(async () => {
-      hlsErrorListener(mockHls.instances[0]!)(Events.ERROR, fatalError)
-    })
-    expect(onDiagnostics).toHaveBeenCalledTimes(callsBeforeFatal + 1)
-    expect(onDiagnostics).toHaveBeenLastCalledWith(null)
-    const callsAfterFatal = onDiagnostics.mock.calls.length
-    const readsAfterFatal = mockHls.diagnosticReads
-
-    await act(async () => { vi.advanceTimersByTime(2_000) })
-    expect(onDiagnostics).toHaveBeenCalledTimes(callsAfterFatal)
-    expect(mockHls.diagnosticReads).toBe(readsAfterFatal)
-  })
-
-  it('再生の張り直しとアンマウントでは、その時点の onDiagnostics に null を届ける', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
-    const onDiagnostics = vi.fn()
-    const props = {
-      mode: 'live' as const,
-      site: 'default',
-      networkId: 1,
-      serviceId: 2,
-      availableProfiles: [
-        { name: 'hd', height: 720 },
-        { name: 'sd', height: 480 },
-      ],
-    }
-    const { rerender, unmount } = render(<LivePlayer {...props} onDiagnostics={onDiagnostics} />)
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalled())
-    expect(onDiagnostics).toHaveBeenCalledWith({ latencySec: null, bufferSec: null })
-    onDiagnostics.mockClear()
-
-    // 画質を替えると張り直す。cleanup と、次の再生の開始時の 2 回、null が届く。
-    rerender(<LivePlayer {...props} profile="sd" onDiagnostics={onDiagnostics} />)
-    expect(onDiagnostics.mock.calls).toEqual([[null], [null]])
-    await waitFor(() => expect(mockHls.instances[1]?.loadSource).toHaveBeenCalled())
-    await waitFor(() => expect(onDiagnostics).toHaveBeenCalledWith({ latencySec: null, bufferSec: null }))
-
-    onDiagnostics.mockClear()
-    unmount()
-    expect(onDiagnostics.mock.calls).toEqual([[null]])
-  })
-
-  it('停滞コールバックの差し替えは再取得せず、音声と画質の変更を区別する', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    let resolvePlaylist!: (response: Response) => void
-    const fetchMock = vi.fn()
-      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolvePlaylist = resolve }))
-      .mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
-    const onStalledFirst = vi.fn(() => false)
-    const onStalledLatest = vi.fn(() => false)
-    const props = {
-      mode: 'live' as const,
-      site: 'default',
-      networkId: 1,
-      serviceId: 2,
-      availableProfiles: [
-        { name: 'hd', height: 720 },
-        { name: 'sd', height: 480 },
-      ],
-    }
-    const { rerender } = render(<LivePlayer {...props} onStalled={onStalledFirst} />)
-    const video = document.querySelector('video')!
-    Object.defineProperty(video, 'paused', { configurable: true, get: () => false })
-    await waitFor(() => expect(resolvePlaylist).toBeDefined())
-    await act(async () => { resolvePlaylist(okPlaylist()) })
-
-    const liveURL = livePlaylistURL('default', 1, 2)
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(liveURL))
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-
-    rerender(<LivePlayer {...props} onStalled={onStalledLatest} />)
-    expect(mockHls.instances).toHaveLength(1)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    await act(async () => { vi.advanceTimersByTime(12_000) })
-    expect(onStalledFirst).not.toHaveBeenCalled()
-    expect(onStalledLatest).toHaveBeenCalledOnce()
-    expect(mockHls.instances).toHaveLength(1)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-
-    const audioTracks: HlsLike['audioTracks'] = Array.from({ length: 3 }, (_, id) => ({
-      attrs: Object.assign(
-        new AttrList({ 'GROUP-ID': 'audio', NAME: `track-${id}` }),
-        { 'GROUP-ID': 'audio', NAME: `track-${id}` },
-      ),
-      autoselect: false,
-      bitrate: 0,
-      default: false,
-      forced: false,
-      groupId: 'audio',
-      id,
-      name: `track-${id}`,
-      type: 'AUDIO' as const,
-      url: `/audio/${id}.m3u8`,
-    }))
-    Object.defineProperty(mockHls.instances[0]!, 'audioTracks', { configurable: true, value: audioTracks })
-    rerender(<LivePlayer {...props} audio="sub" onStalled={onStalledLatest} />)
-    expect(mockHls.instances[0]!.audioTrack).toBe(2)
-    expect(mockHls.instances).toHaveLength(1)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-
-    // 画質変更では probe をやり直し、ブラウザ側の HLS インスタンスを作り直す。
-    rerender(<LivePlayer {...props} audio="sub" profile="sd" onStalled={onStalledLatest} />)
-    await waitFor(() => expect(mockHls.instances[1]?.loadSource).toHaveBeenCalledWith(`${liveURL}?profile=sd`))
-    expect(mockHls.instances).toHaveLength(2)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(mockHls.instances[0]?.destroy).toHaveBeenCalledOnce()
-  })
-
   it('録画エラーのコールバックが更新されても、player を作り直さない', async () => {
     const firstCallback = vi.fn(() => false)
     const latestCallback = vi.fn(() => false)
@@ -274,25 +53,12 @@ describe('LivePlayer playback routes', () => {
     paused = false
     fireEvent.playing(video)
     await act(async () => {
-      tsPlayerInstances()[0]!.emit('error')
+      tsPlayerInstances().at(-1)!.emit('error')
     })
 
     expect(firstCallback).not.toHaveBeenCalled()
     expect(latestCallback).toHaveBeenCalledWith(18.5, true, true)
     expect(tsPlayerInstances()).toHaveLength(1)
-  })
-
-  it('live mode probes and loads the live playlist', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okPlaylist())
-    vi.stubGlobal('fetch', fetchMock)
-    const props = { mode: 'live' as const, site: 'default', networkId: 1, serviceId: 2 }
-
-    render(<LivePlayer {...props} />)
-
-    const url = livePlaylistURL('default', 1, 2)
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(url, expect.any(Object)))
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
-    expect(screen.getByTestId('live-source-label')).toHaveTextContent('ライブ')
   })
 
   it('録画は API の playbackUrl をそのまま player に読ませる', async () => {
@@ -498,7 +264,7 @@ describe('LivePlayer playback routes', () => {
     currentTime = 0
     paused = true
     readyState = 0
-    tsPlayerInstances()[0]!.emit('error')
+    tsPlayerInstances().at(-1)!.emit('error')
 
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
     expect(recovery).toEqual({ positionSeconds: 9.8, wasPlaying: true })
@@ -566,7 +332,7 @@ describe('LivePlayer playback routes', () => {
     // 実 Chrome では、error の時点で readyState と currentTime が 0 に戻っていた（観測）。
     currentTime = 0
     readyState = 0
-    tsPlayerInstances()[0]!.emit('error')
+    tsPlayerInstances().at(-1)!.emit('error')
 
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
     expect(recovery).toEqual({ positionSeconds: 9.8, wasPlaying: false })
@@ -643,7 +409,7 @@ describe('LivePlayer playback routes', () => {
     const video = screen.getByLabelText('録画映像') as HTMLVideoElement
     await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(url))
     // 入力の長さが分かり、取り込みも終わった（伸びない）ので、録画の終端として確定する。
-    await act(async () => { tsPlayerInstances()[0]!.emit('seekable', { duration: 60 }) })
+    await act(async () => { tsPlayerInstances().at(-1)!.emit('seekable', { duration: 60 }) })
     fireEvent(video, new Event('canplay'))
     Object.defineProperty(video, 'currentTime', { value: 58, configurable: true })
     fireEvent.pause(video)
@@ -691,8 +457,8 @@ describe('LivePlayer playback routes', () => {
     currentTime = 9.8
     paused = false
     fireEvent.playing(video)
-    tsPlayerInstances()[0]!.emit('error')
-    tsPlayerInstances()[0]!.emit('error')
+    tsPlayerInstances().at(-1)!.emit('error')
+    tsPlayerInstances().at(-1)!.emit('error')
 
     expect(onRecordingPlaybackError).toHaveBeenCalledTimes(1)
     expect(onRecordingPlaybackError).toHaveBeenCalledWith(9.8, true, true)
@@ -702,74 +468,6 @@ describe('LivePlayer playback routes', () => {
     fireEvent(video, new Event('canplay'))
     await waitFor(() => expect(play).toHaveBeenCalledOnce())
     expect(paused).toBe(false)
-  })
-
-  it('ライブの再生は、410 を伴う致命的でないエラーでは player を破棄しない', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
-    const url = livePlaylistURL('default', 1, 2)
-    render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
-
-    const error: ErrorData = {
-      type: ErrorTypes.NETWORK_ERROR,
-      details: ErrorDetails.LEVEL_LOAD_ERROR,
-      error: new Error('live playlist expired'),
-      fatal: false,
-      response: { url, code: 410 },
-    }
-    hlsErrorListener(mockHls.instances[0]!)(Events.ERROR, error)
-
-    expect(mockHls.instances[0]!.destroy).not.toHaveBeenCalled()
-  })
-
-  it('StrictMode の probe は初回 cleanup で abort され、active HLS は cleanup で一度だけ破棄する', async () => {
-    const url = livePlaylistURL('default', 1, 2)
-    const signals: AbortSignal[] = []
-    const fetchMock = vi.fn().mockImplementation((input: string, init: RequestInit) => {
-      // 離脱ヒントなど、playlist 以外の要求は数えない。
-      if (input === url) signals.push(init.signal as AbortSignal)
-      return Promise.resolve(okPlaylist())
-    })
-    vi.stubGlobal('fetch', fetchMock)
-
-    const { unmount } = render(<StrictMode><LivePlayer mode="live" site="default" networkId={1} serviceId={2} /></StrictMode>)
-    await waitFor(() => expect(mockHls.instances).toHaveLength(1))
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
-
-    expect(signals).toHaveLength(2)
-    expect(signals[0]?.aborted).toBe(true)
-    expect(signals[1]?.aborted).toBe(false)
-    unmount()
-    expect(mockHls.instances[0]?.destroy).toHaveBeenCalledOnce()
-  })
-
-  it('canPlayType が maybe を返しても、ライブは hls.js で再生し、video に URL を直接渡さない', async () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe')
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
-    const url = livePlaylistURL('default', 1, 2)
-
-    render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
-
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
-    expect(document.querySelector('video')?.getAttribute('src')).toBeNull()
-  })
-
-  it('診断 callback が無くても session cleanup は HLS の interval を clear する', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
-    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
-    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
-    const { unmount } = render(
-      <LivePlayer mode="live" site="default" networkId={1} serviceId={2} />,
-    )
-    const url = livePlaylistURL('default', 1, 2)
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
-
-    const intervalIndex = setIntervalSpy.mock.calls.findIndex(([, delay]) => delay === 1_000)
-    expect(intervalIndex).toBeGreaterThanOrEqual(0)
-    const ownedInterval = setIntervalSpy.mock.results[intervalIndex]?.value
-    unmount()
-    expect(clearIntervalSpy).toHaveBeenCalledWith(ownedInterval)
   })
 
   it('old session の play() 拒否は新しい録画の再生状態を止めない', async () => {
@@ -856,7 +554,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
         onRecordingPlaybackError={extra.onRecordingPlaybackError}
       />,
     )
-    await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(url))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(url))
     const video = document.querySelector('video')!
     const slider = screen.getByRole('slider', { name: 'シークバー' })
     Object.defineProperty(slider, 'getBoundingClientRect', { value: rect600 })
@@ -918,16 +616,16 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
     const { video } = await renderLiveRecording({ onRecordingPlaybackError })
     fireEvent.canPlay(video) // 復元待ちは解くが、位置は確定しない
 
-    tsPlayerInstances()[0]!.emit('error')
+    tsPlayerInstances().at(-1)!.emit('error')
     await waitFor(() => expect(onRecordingPlaybackError).toHaveBeenCalledOnce())
     expect(onRecordingPlaybackError.mock.calls[0]?.[0]).toBeUndefined()
   })
 
   it('ライブの再生は録画の位置を確定しない。ライブから原本 TS へ切り替えて停止のまま世代切れしても、位置を回復に渡さない', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(okPlaylist())))
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(okStream())))
     const onRecordingPlaybackError = vi.fn((_positionSeconds: number | undefined, _wasPlaying: boolean) => true)
     const { rerender } = render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(livePlaylistURL('default', 1, 2)))
+    await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(liveStreamURL('default', 1, 2)))
     fireEvent.playing(document.querySelector('video')!)
 
     rerender(
@@ -944,10 +642,10 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
         onRecordingPlaybackError={onRecordingPlaybackError}
       />,
     )
-    await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(url))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(url))
     fireEvent.canPlay(document.querySelector('video')!)
 
-    tsPlayerInstances()[0]!.emit('error')
+    tsPlayerInstances().at(-1)!.emit('error')
     await waitFor(() => expect(onRecordingPlaybackError).toHaveBeenCalledOnce())
     expect(onRecordingPlaybackError.mock.calls[0]?.[0]).toBeUndefined()
   })
@@ -983,10 +681,10 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
   })
 
   it('ライブで再生した後に原本 TS へ切り替えて停止のままシークしても、世代切れの回復にそのシーク位置を渡す', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okStream()))
     const onRecordingPlaybackError = vi.fn((_positionSeconds: number | undefined, _wasPlaying: boolean) => true)
     const { rerender } = render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(livePlaylistURL('default', 1, 2)))
+    await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(liveStreamURL('default', 1, 2)))
     fireEvent.playing(document.querySelector('video')!)
 
     rerender(
@@ -1003,7 +701,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
         onRecordingPlaybackError={onRecordingPlaybackError}
       />,
     )
-    await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(url))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(url))
     const video = document.querySelector('video')!
     const slider = screen.getByRole('slider', { name: 'シークバー' })
     Object.defineProperty(slider, 'getBoundingClientRect', { value: rect600 })
@@ -1014,7 +712,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
     expect(video.currentTime).toBe(900)
     expect(video.paused).toBe(true)
 
-    tsPlayerInstances()[0]!.emit('error')
+    tsPlayerInstances().at(-1)!.emit('error')
     await waitFor(() => expect(onRecordingPlaybackError).toHaveBeenCalledOnce())
     expect(onRecordingPlaybackError.mock.calls[0]?.[0]).toBe(900)
   })
@@ -1029,7 +727,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
     expect(video.currentTime).toBe(900)
     expect(video.paused).toBe(true)
 
-    tsPlayerInstances()[0]!.emit('error')
+    tsPlayerInstances().at(-1)!.emit('error')
     await waitFor(() => expect(onRecordingPlaybackError).toHaveBeenCalledOnce())
     expect(onRecordingPlaybackError.mock.calls[0]?.[0]).toBe(900)
   })
@@ -1135,5 +833,199 @@ describe('LivePlayer / 録画 TS のチャプター編集中の境界再生', ()
 
     fireEvent(video, new Event('canplay'))
     expect(play).toHaveBeenCalledOnce()
+  })
+})
+
+describe('LivePlayer / ライブの中継（放送 TS の 1 本）', () => {
+  const liveProps = { mode: 'live' as const, site: 'default', networkId: 1, serviceId: 2 }
+  const liveURL = liveStreamURL('default', 1, 2)
+  const capacityTitle = 'いま視聴できません（チューナー不足または同時視聴数の上限）。'
+  const otherTitle = 'ライブ視聴でエラーが発生しました。'
+
+  /** openStreamResponse は 200 の中継応答。本文は届かないまま開いている（実際の中継と同じ）。 */
+  function openStreamResponse(): Response {
+    return new Response(new ReadableStream<Uint8Array>({ pull() {} }), { status: 200 })
+  }
+
+  it('ライブは中継の URL 1 本を読み、follow を使わない（応答が終わったら失敗として扱うため）', async () => {
+    render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(liveURL))
+    expect(tsPlayerInstances()).toHaveLength(1)
+    expect(tsPlayerInstances()[0]!.options).toMatchObject({ follow: false, openGopRecovery: 'recovery-point' })
+  })
+
+  it('チャンネルを切り替えると、旧チャンネルの player を 1 回だけ破棄して新しい中継を読む', async () => {
+    const { rerender } = render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances()).toHaveLength(1))
+    const first = tsPlayerInstances()[0]!
+
+    rerender(<LivePlayer {...liveProps} serviceId={3} />)
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(liveStreamURL('default', 1, 3)))
+    expect(first.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('player の error の後に中継を 1 回だけ取り直し、503 なら容量のエラーと本文を出す', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('チューナーが空いていません', { status: 503 })))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+
+    await act(async () => { tsPlayerInstances()[0]!.emit('error', { error: new Error('x') }) })
+    // error の後に error と completed が続いても（同じ失敗の別経路）、取り直しは 1 回
+    await act(async () => { tsPlayerInstances()[0]!.emit('error', { error: new Error('y') }) })
+    await act(async () => { tsPlayerInstances()[0]!.emit('statechange', { state: 'completed' }) })
+    await screen.findByText(capacityTitle)
+    expect(screen.getByText('チューナーが空いていません')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledWith(liveURL, expect.any(Object))
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+  })
+
+  it('200 の取り直しは本文を読まずに中断し、中立のエラーにする', async () => {
+    let signal: AbortSignal | undefined
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      signal = init?.signal ?? undefined
+      return Promise.resolve(openStreamResponse())
+    }))
+    render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+
+    await act(async () => { tsPlayerInstances()[0]!.emit('error', { error: new Error('x') }) })
+    await screen.findByText(otherTitle)
+    expect(signal?.aborted).toBe(true)
+    expect(screen.getByRole('button', { name: '再読み込み' })).toBeInTheDocument()
+  })
+
+  it('中継の応答が終わると（completed）失敗として扱い、エラーを出す', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(openStreamResponse())))
+    render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+
+    await act(async () => { tsPlayerInstances()[0]!.emit('statechange', { state: 'completed' }) })
+    await screen.findByText(otherTitle)
+    expect(tsPlayerInstances()[0]!.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('取り直しの最中にチャンネルを切り替えると、結果を捨てる（エラーを出さない）', async () => {
+    let fetchSignal: AbortSignal | undefined
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => {
+      fetchSignal = init?.signal ?? undefined
+      return new Promise<Response>((_resolve, reject) => {
+        fetchSignal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+      })
+    }))
+    const { rerender } = render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+    await act(async () => { tsPlayerInstances()[0]!.emit('error', { error: new Error('x') }) })
+    await waitFor(() => expect(fetchSignal).toBeDefined())
+
+    rerender(<LivePlayer {...liveProps} serviceId={3} />)
+    expect(fetchSignal?.aborted).toBe(true)
+    expect(screen.queryByText(otherTitle)).not.toBeInTheDocument()
+  })
+
+  it('StrictMode でも player は effect の cleanup で 1 回だけ破棄される', async () => {
+    const { unmount } = render(
+      <StrictMode>
+        <LivePlayer {...liveProps} />
+      </StrictMode>,
+    )
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+    const destroyed = tsPlayerInstances().map((player) => player.destroy)
+    unmount()
+    for (const destroy of destroyed) expect(destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('再生中の計器は「先読み」の秒数を出し、失敗の後は止めて null を 1 回届ける', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('', { status: 503 }))))
+    const onDiagnostics = vi.fn()
+    render(<LivePlayer {...liveProps} onDiagnostics={onDiagnostics} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+    const video = document.querySelector('video')!
+    Object.defineProperty(video, 'buffered', {
+      configurable: true,
+      get: () => ({ length: 1, end: () => 12 }),
+    })
+    Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 5 })
+
+    await act(async () => { vi.advanceTimersByTime(1_000) })
+    expect(onDiagnostics).toHaveBeenLastCalledWith({ bufferSec: 7 })
+
+    await act(async () => { tsPlayerInstances()[0]!.emit('error', { error: new Error('x') }) })
+    await screen.findByText(capacityTitle)
+    expect(onDiagnostics).toHaveBeenLastCalledWith(null)
+    const calls = onDiagnostics.mock.calls.length
+    await act(async () => { vi.advanceTimersByTime(3_000) })
+    expect(onDiagnostics.mock.calls.length).toBe(calls)
+    vi.useRealTimers()
+  })
+
+  it('録画の再生中にライブへ戻った後、新しい中継が 200 のまま映像が進まないと、video が paused でも停滞として数える', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('', { status: 503 })))
+    vi.stubGlobal('fetch', fetchMock)
+    const recordingTs = '/api/media/stores/media/recordings/42/ts/v3'
+    // 録画の再生中（同じ LivePlayer のまま mode が recording-ts → live に替わる。「ライブへ戻る」の経路）
+    const { rerender } = render(
+      <LivePlayer
+        mode="recording-ts"
+        recordingInputGrowing={false}
+        site="default"
+        recordingId={42}
+        recordingDurationMs={1_500_000}
+        recordingTsUrl={recordingTs}
+        recordingStartPositionSeconds={0}
+        recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
+        liveRecording={{ recordingHeadSeconds: 1200, plannedSeconds: 3600, recordedSeconds: 1500 }}
+      />,
+    )
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(recordingTs))
+    const video = document.querySelector('video')!
+    let paused = false
+    Object.defineProperty(video, 'paused', { configurable: true, get: () => paused })
+
+    rerender(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(liveURL))
+    // 新しい読み込みは paused から始まる。canplay が来ないので resumePending のまま残る。
+    paused = true
+    await act(async () => { vi.advanceTimersByTime(11_000) })
+    expect(screen.queryByText(capacityTitle)).not.toBeInTheDocument()
+    // 停滞の基準は 1 秒の観測で始まるので、閾値 12 秒は 13 秒目の観測で満たされる。
+    await act(async () => { vi.advanceTimersByTime(2_000) })
+    await screen.findByText(capacityTitle)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
+  it('paused のまま 13 秒進めても停滞にせず、取り直しもしない（自動再生の無い開始）', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('', { status: 503 })))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+
+    await act(async () => { vi.advanceTimersByTime(13_000) })
+    expect(screen.queryByText(capacityTitle)).not.toBeInTheDocument()
+    expect(screen.queryByText(otherTitle)).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+    vi.useRealTimers()
+  })
+
+  it('非表示のタブでは 13 秒進めても停滞にしない', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('', { status: 503 })))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+    const video = document.querySelector('video')!
+    Object.defineProperty(video, 'paused', { configurable: true, get: () => false })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+
+    await act(async () => { vi.advanceTimersByTime(13_000) })
+    expect(screen.queryByText(capacityTitle)).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+    delete (document as unknown as Record<string, unknown>).hidden
+    vi.useRealTimers()
   })
 })

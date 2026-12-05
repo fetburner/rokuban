@@ -23,7 +23,6 @@ export type { PlaybackAudioOption } from '@/components/recording-playback-types'
  * RecordingPlaybackControls は props をそのまま 2 つの hook に渡す。
  */
 type RecordingPlaybackControlsProps = PlaybackSeekConfig & PlaybackMenusConfig & {
-  liveNotice?: string
   /** 呼び出し元が再生元固有の表示を操作列へ差し込む。 */
   toolbarSlot?: ReactNode
   showCenterControls?: boolean
@@ -80,7 +79,6 @@ export function RecordingPlaybackControls(props: RecordingPlaybackControlsProps)
     frameRef,
     timeline,
     durationSeconds,
-    liveNotice,
     toolbarSlot,
     showCenterControls = true,
     mobileActionsPlacement = 'overlay',
@@ -149,15 +147,6 @@ export function RecordingPlaybackControls(props: RecordingPlaybackControlsProps)
         onPointerMove={onControlsActivity}
       >
         {video}
-        {liveNotice && (
-          <div
-            data-testid="live-quality-downgraded"
-            aria-live="polite"
-            className="absolute top-3 left-3 z-20 max-w-[80%] rounded bg-black/75 px-3 py-2 text-sm text-white shadow"
-          >
-            {liveNotice}
-          </div>
-        )}
         {endCard}
         {chapterEditing ? (
           // 編集中は操作バーを簡素な 1 本に差し替える。**`<video>` は同じ場所に置いたままにする**

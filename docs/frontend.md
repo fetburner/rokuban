@@ -35,7 +35,6 @@ Vite + React + TypeScript の SPA である。go:embed で単一バイナリに�
 | ルール名の解決 / シリーズ一覧 / シリーズの入口 / 番組ハブの宛先 | [frontend/recordings/series.md](frontend/recordings/series.md) |
 | §ライブ視聴 | [frontend/live.md](frontend/live.md) |
 | §フロントエンド実装 | [frontend/live/ui.md](frontend/live/ui.md) |
-| 画質選択と自動降格 | [frontend/live/quality.md#画質選択と自動降格](frontend/live/quality.md#画質選択と自動降格) |
 | いま放送中は予定であって観測ではない / 録画予約による中断予測 | [frontend/live/planning.md](frontend/live/planning.md) |
 | 遅延・バッファの計器 | [frontend/live/metrics.md](frontend/live/metrics.md) |
 | §実機確認について | [frontend/live/verification.md](frontend/live/verification.md) |
@@ -47,7 +46,7 @@ Vite + React + TypeScript の SPA である。go:embed で単一バイナリに�
 - ホームを触る → [frontend/home.md](frontend/home.md)
 - 番組表・番組リストを触る → [frontend/programs.md](frontend/programs.md)（時間窓の継ぎ足しは [frontend/scroll.md](frontend/scroll.md)）
 - 録画一覧を触る → [frontend/recordings.md](frontend/recordings.md)
-- ライブ視聴を触る → [frontend/live.md](frontend/live.md)（資源同定は [api.md](api.md) §ライブ視聴の HLS が権威）
+- ライブ視聴を触る → [frontend/live.md](frontend/live.md)（中継の契約は [api/media/live.md](api/media/live.md) が権威）
 - 配信・キャッシュ・CDN を触る → [frontend/assets.md](frontend/assets.md)
 - 新しい画面・共通 UI を足す → [frontend/shell.md](frontend/shell.md) と [frontend/stack.md](frontend/stack.md)
 
