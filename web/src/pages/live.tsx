@@ -229,21 +229,14 @@ export function LivePage() {
   // 構造で同意を取る設計の要点。
   //
   // **この判定は effect ではなくレンダー中に行う（React の「レンダー中に state を
-  // 調整する」パターン）。** 当初は `useEffect(() => setIsPlaying(false),
-  // [selectedServiceId])` で「選択が変わったら false に戻す」を実装していたが、
-  // これは 1 コミットぶん透過的にバグる --- passive effect は子（LivePlayer）→親
-  // （LivePage）の順に走るため、チャンネルを A→B へ切り替えた直後のコミットでは
-  // 「`selectedServiceId` は B に変わっているが `isPlaying` はまだ前の値（true）」
-  // という状態で一度レンダーされ、その 1 回だけ `<LivePlayer serviceId={B}>` が
-  // マウントされて要求（チューナーの確保）を投げてしまう ---
-  // その直後に `LivePage` 側の reset effect が走って `isPlaying` を false に戻し
-  // `LivePlayer` は unmount されるが、**このコミットで実際に飛んだネットワーク要求
-  // 自体は取り消せない**（`internal/streamer/session.go` のセッションは
-  // `context.WithCancel(context.Background())` で回るため、クライアント側の
-  // `AbortController.abort()` はセッション自体を止めない）。押していないチャンネルの
-  // チューナー + ffmpeg が idle GC まで 30〜45 秒残る（レビューでの指摘。jsdom と
-  // 実ブラウザ（`rokuban server --roles api` の実バイナリ）の両方で実際に
-  // `/live/playlist.m3u8` への fetch が飛ぶことを確認された）。
+  // 調整する」パターン）。** `useEffect` で「選択が変わったら null に戻す」と、
+  // passive effect は子（LivePlayer）→親（LivePage）の順に走るため、A→B へ切り替えた
+  // 直後の 1 コミットだけ古い再生中フラグが残り、`<LivePlayer serviceId={B}>` が
+  // マウントされる。jsdom ではこの 1 回で B の player が作られる（`pages/live.test.tsx`
+  // の「再生中に別チャンネルへ切り替えると選択状態に戻る」が、effect に戻す変異で落ちる）。
+  // 実 Chrome では中継の要求は出なかった（`web/e2e/live.mjs` の ⓪' は同じ変異でも 0 件）。
+  // player の動的 import を待つ間に unmount され、`useTsSession` の `cancelled` で
+  // 作るのをやめるためで、読み込みの順序に頼った結果なので判定はこれに頼らない。
   //
   // レンダー中に判定すれば、`selectedServiceId` が変わった**その場のレンダーで**
   // 「再生中でない」が確定するので、`<LivePlayer>` が異なる serviceId で透過的に

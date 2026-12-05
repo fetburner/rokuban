@@ -18,7 +18,7 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 
 `go:embed` 経路（`rokuban server --roles api`）に `E2E_URL` を向けても動くはずだが**未検証**。API は全部差し替わるのでサーバーは静的配信しかしないという理屈だけで、実際に回してはいない。
 
-**mirakc も実チューナーも DB も要らない。** `/api/**` は `page.route` でブラウザ側から丸ごと差し替える（`live.mjs` が HLS でやっているのと同じ手）。時刻も `page.clock.setFixedTime` で固定してあるので、ショットの差分は実装の差分だけになる。
+**mirakc も実チューナーも DB も要らない。** `/api/**` は `page.route` でブラウザ側から丸ごと差し替える（`live-audio.mjs` と同じ手）。時刻も `page.clock.setFixedTime` で固定してあるので、ショットの差分は実装の差分だけになる。
 
 **フィクスチャは契約で検証される。**「唯一の視覚オラクル」が欠損データのまま撮れていても、契約（`openapi.yaml`）が動くたびに誰も気付かない、という失敗が実際にあった。
 

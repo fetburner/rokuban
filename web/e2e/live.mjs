@@ -207,7 +207,7 @@ async function mockLiveRoutes(page, mode) {
  * clickPlay は選択画面（issue #234 M7-1）の「再生」ボタンを押す。
  *
  * `pages/live.tsx` はチャンネルを選んだだけでは `LivePlayer` をマウントしない
- * （probe もセッションも起こさない。⓪ が直接見る）。①〜⑥は「再生」を押した
+ * （中継の要求を出さない。⓪ が直接見る）。①以降は「再生」を押した
  * 後の挙動を見るものなので、`page.goto` の直後にこれを呼んで初めて
  * `LivePlayer` が現れる。
  */
@@ -225,8 +225,8 @@ async function clickPlay(page) {
  * この assert より前に `resolveServiceId`（宣言部）がサービス一覧に見つからず
  * 落ちる。
  *
- * この判定が本来見たいのは「チャンネルを選ぶだけではプレイリスト/セグメント要求が飛ばない」
- * こと自体であり、実データ（H.264/AAC）や実再生は要らない --- ①〜⑥と違って
+ * この判定が本来見たいのは「チャンネルを選ぶだけでは中継の要求が飛ばない」
+ * こと自体であり、実データや実再生は要らない --- ①以降と違って
  * ffmpeg フィクスチャに依存せず、bundled Chromium だけで常に測れる。
  *
  * `web/e2e/README.md`「判定を足すときの規律」に沿って、要求件数の assert
@@ -358,14 +358,12 @@ async function runConsentCheck() {
     // --- ⓪' 再生中に別チャンネルへ切り替えても、押していない方の中継の
     // 要求が飛ばない ---
     //
-    // レビューで発見された穴（PR #259）: 再生状態のリセットを `useEffect` で
-    // 行うと、`selectedServiceId` が A→B に変わった直後の 1 コミットだけ古い
-    // 再生中フラグが残っていて `LivePlayer` が B の serviceId で透過的に
-    // マウントされ、その 1 回の probe が実際に飛ぶ（`AbortController.abort()`
-    // では取り消せない --- `internal/streamer/session.go` のセッションは
-    // `context.WithCancel(context.Background())` で回る）。「A を再生 → B の
-    // チャンネルリンクをクリック（再生は押さない）→ B 向け要求が 0 件」を
-    // 確認することで、この透過マウント自体が起きないことを実ブラウザで固定する
+    // 再生状態のリセットを `useEffect` で行うと、選択が変わった直後の 1 コミットだけ
+    // 古い再生中フラグが残り、`LivePlayer` が押していないチャンネルでマウントされる
+    // （`pages/live.tsx` の `playingKey`）。ここは「再生中に別チャンネルのリンクを
+    // 押す（再生は押さない）→ そのチャンネルへの中継の要求が 0 件」を実 Chrome で見る。
+    // effect に戻す変異でもここは 0 件のまま通った（player の動的 import を待つ間に
+    // unmount されるため）。中間マウントそのものはユニットテスト（`pages/live.test.tsx`）が守る
     if (fired) {
       requestLog.length = 0
       await page
