@@ -199,6 +199,32 @@ try {
 const manifest = JSON.parse(readFileSync(path.join(fixtureDir, 'manifest.json'), 'utf8'))
 const sourcePath = path.join(fixtureDir, manifest.source)
 const tsBytes = readFileSync(sourcePath)
+// 配る TS。既定は目印入りのインターレースの原本 TS で、編集モードの判定は連番の TS に差し替える。
+let servedTs = tsBytes
+const setServedTs = (bytes) => { servedTs = bytes }
+
+// 連番の TS は、映像の各フレームに自分の番号（12 bit）を白黒の箱で焼いた MPEG-2 と、0.7 秒先行する AAC 音声。
+// 表示中のフレームの番号を画素から読めるので、目印の 9 フレーム以外でも「いま見えているフレーム」を判定できる。
+// プログレッシブにしてある理由は、インターレースだと映像が止まるため（checks/playback.md の「未解決」）。
+function makeCounterTs(name) {
+  const file = path.join(fixtureDir, name)
+  const geq = "geq=lum='if(lt(Y\\,40)\\,255*mod(floor(N/pow(2\\,floor(X/20)))\\,2)\\,128)':cb=128:cr=128"
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-nostats', '-loglevel', 'error', '-y',
+    '-itsoffset', '0.7', '-f', 'lavfi', '-i', `color=c=black:s=320x180:r=30000/1001:d=22,${geq},format=yuv420p`,
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=22.7',
+    '-map', '0:v:0', '-map', '1:a:0', '-output_ts_offset', '9',
+    '-c:v', 'mpeg2video', '-b:v', '800k', '-g', '15', '-bf', '2', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '128k', '-f', 'mpegts', file,
+  ])
+  return readFileSync(file)
+}
+const counterTs = makeCounterTs('counter.ts')
+// フレーム k の境界（保存形式の整数 ms。`frameToBoundaryMs` と同じ式）と、1 フレームの秒。
+const frameMs = (frame) => Math.round(frame * 1001 / 30)
+const FRAME_SECONDS = 1001 / 30000
+// 編集モードの判定が使う、チャプターの区間（フレーム番号）。
+let chapterSpans = []
 
 function runFFprobe(args) {
   return JSON.parse(execFileSync('ffprobe', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
@@ -309,6 +335,23 @@ function ensureLiveHls() {
 // newTimelineContext は、この e2e のページに必要な設定と計測用関数を揃える。
 async function newTimelineContext() {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP' })
+  await context.addInitScript(() => {
+    // 連番の TS の、表示中のフレームの番号（左から 12 個の箱を 2 進数に読む）。何も映っていなければ 0。
+    window.__displayedFrameNumber = () => {
+      const video = document.querySelector('video')
+      const canvas = document.createElement('canvas')
+      canvas.width = 320
+      canvas.height = 180
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      if (!video || !ctx) return -2
+      ctx.drawImage(video, 0, 0, 320, 180)
+      let n = 0
+      for (let bit = 0; bit < 12; bit += 1) {
+        if (ctx.getImageData(bit * 20 + 10, 20, 1, 1).data[0] > 128) n += 2 ** bit
+      }
+      return n
+    }
+  })
   await context.addInitScript((markerPixels) => {
     window.__displayedMarkerSlot = () => {
       const video = document.querySelector('video')
@@ -355,7 +398,7 @@ async function timelineHandler({ path: requestPath, json, route }) {
     return json({ version: 'timeline-v2', detectionPending: false, source: 'user', spans: body.spans })
   }
   if (requestPath === `/api/recordings/${RECORDING_ID}/chapters`) {
-    return json({ version: 'timeline-v1', detectionPending: false, source: 'auto', spans: [] })
+    return json({ version: 'timeline-v1', detectionPending: false, source: chapterSpans.length > 0 ? 'user' : 'auto', spans: chapterSpans })
   }
   if (requestPath.startsWith(`/api/recordings/${RECORDING_ID}/`) && method !== 'GET') {
     return route.fulfill({ status: 204 })
@@ -392,7 +435,7 @@ async function timelineHandler({ path: requestPath, json, route }) {
     if (liveGenerationRecovery && generation === 1 && liveRecordingProgressBaseline === null) {
       liveRecordingProgressBaseline = await activePage?.evaluate(() => window.__progressedSeconds ?? 0).catch(() => 0) ?? 0
     }
-    const visible = tsBytes.subarray(0, Math.floor(tsBytes.length * visibleFractionOf(generation)))
+    const visible = servedTs.subarray(0, Math.floor(servedTs.length * visibleFractionOf(generation)))
     return fulfillRange(route, visible, 'video/MP2T')
   }
 
@@ -958,74 +1001,253 @@ async function runLiveRecordingGenerationRecoveryCheck() {
   await page.close()
 }
 
-async function runChapterInKeyCheck() {
-  log('\n=== チャプター編集: I で停止中の目印フレームを CM の終わりにする ===')
-  // 取り込み中（ingest が transferring）で測る。player は読み続ける（follow）状態になる。取り込みが済んだ録画（follow なし）では、
-  // 止めたままシークしても目印のフレームが表示されなかった（0.5〜3.0 秒を 0.02 秒刻みで、目印 0 が一度も出ない）。原因は調べていない。
-  activeRecording = { ...generationFinished, ingest: { state: 'transferring', writtenBytes: 1_000_000, observedAt: new Date().toISOString() } }
-  setTsVisible(TS_INITIAL_FRACTION)
+// 編集モードの判定が使う録画の状態。取り込み済み（follow なし）と取り込み中（follow あり）の両方で測る。
+// 取り込み中は、見えている長さを全体の半分（約 11 秒）にする。
+function useCounterRecording(state, spans) {
+  setServedTs(counterTs)
+  setTsVisible(state === 'finished' ? 1 : 0.5)
+  const startAtMs = now - 120_000
+  activeRecording = {
+    ...finishedRecording,
+    startAt: new Date(startAtMs).toISOString(),
+    startedAt: new Date(startAtMs).toISOString(),
+    endedAt: new Date(startAtMs + 22_000).toISOString(),
+    durationMs: 22_000,
+    resumePositionMs: 0,
+    ingest: state === 'finished'
+      ? { state: 'committed' }
+      : { state: 'transferring', writtenBytes: 1_000_000, observedAt: new Date().toISOString() },
+  }
+  chapterSpans = spans.map(([start, end]) => ({ startMs: frameMs(start), endMs: frameMs(end), cut: true, label: 'CM' }))
   // 前の判定が途中で落ちても、期限切れの状態と保存された再生位置を持ち越さない。
   expiredRecordingTsGeneration = null
   recordingTsGap = null
   liveGenerationRecovery = false
+}
+
+// 再生を始めて止め、設定メニューから編集モードへ入る（再生中は操作バーが隠れて設定メニューが閉じる）。
+async function openChapterEditor(page, viewport) {
+  await page.addInitScript(() => localStorage.clear())
+  await page.setViewportSize(viewport)
+  await installApiStubs(page, timelineHandler)
+  await page.goto(`${URL_BASE}/recordings/${RECORDING_ID}`, { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('recording-playback-start').click({ timeout: 10000 })
+  await page.locator('video').waitFor({ timeout: 15000 })
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video')
+    return v && !v.paused && v.currentTime > 0.8
+  }, undefined, { timeout: 20000 })
+  await page.locator('video').evaluate((v) => v.pause())
+  await page.getByRole('button', { name: '再生設定' }).click({ timeout: 10000 })
+  await page.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click({ timeout: 10000 })
+  await page.getByTestId('chapter-edit-layout').waitFor({ timeout: 10000 })
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video')
+    return v && v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && v.seekable.length > 0
+  }, undefined, { timeout: 20000 })
+}
+
+// 止めたまま currentTime を代入し、連番のフレーム `frame` が映って止まるのを待つ。
+async function seekPausedToFrame(page, frame) {
+  await page.locator('video').evaluate((v, seconds) => {
+    v.pause()
+    v.currentTime = seconds
+  }, (frame + 0.5) * FRAME_SECONDS)
+  await page.waitForFunction((want) => {
+    const v = document.querySelector('video')
+    return v && v.paused && !v.seeking && window.__displayedFrameNumber() === want
+  }, frame, { timeout: 8000 })
+}
+
+const displayedState = (page) => page.evaluate(() => {
+  const v = document.querySelector('video')
+  return { frame: window.__displayedFrameNumber(), t: v?.currentTime, paused: v?.paused, seeking: v?.seeking }
+})
+
+// 編集モードの境界操作を、連番のフレームの表示で判定する。境界の選択、±1 フレーム、長押し、
+// 「境界まで」「境界から」、400×800 の帯の配置を見る。
+async function runChapterBoundaryOpsCheck(label, state) {
+  log(`\n=== チャプター編集（${label}）: 境界の選択・±1 フレーム・長押し・境界まで / から ===`)
+  // 区間は [60, 150] と [200, 250]。境界のフレームは 60 / 150 / 200 / 250（約 2.0 / 5.0 / 6.7 / 8.3 秒）。
+  useCounterRecording(state, [[60, 150], [200, 250]])
   const page = await context.newPage()
   activePage = page
-  await page.addInitScript(() => localStorage.clear())
   try {
+    await openChapterEditor(page, { width: 1280, height: 900 })
+    const fail = (what, extra) => ng.push(`${label}: ${what}${extra === undefined ? '' : ` (${JSON.stringify(extra)})`}`)
+    const clickBoundary = (frame) => page
+      .locator(`[data-testid="chapter-filmstrip-boundary"][data-time-ms="${frameMs(frame)}"]`)
+      .evaluate((button) => button.click(), undefined, { timeout: 5000 })
+    const settledOn = async (frame, what) => {
+      try {
+        await page.waitForFunction((want) => {
+          const v = document.querySelector('video')
+          return v && v.paused && !v.seeking && window.__displayedFrameNumber() === want
+        }, frame, { timeout: 5000 })
+        return true
+      } catch {
+        fail(`${what}（フレーム ${frame} が映らない）`, await displayedState(page))
+        return false
+      }
+    }
+    const selectedText = () => page.getByTestId('chapter-selected-boundary').textContent()
+    const msOf = (text) => {
+      const m = /^(\d+):(\d\d)\.(\d{3})$/.exec((text ?? '').trim())
+      return m ? (Number(m[1]) * 60 + Number(m[2])) * 1000 + Number(m[3]) : Number.NaN
+    }
+
+    // 境界を選ぶと一時停止して、境界のフレームが映り、「境界の直後」の説明が出る。押す前は別のフレームに置く。
+    await seekPausedToFrame(page, 30)
+    await clickBoundary(60)
+    await settledOn(60, '境界を選んでも一時停止して境界のフレームが映らない')
+    if (!(await page.getByTestId('chapter-boundary-frame-note').isVisible())) fail('境界フレームの表示中に「境界の直後」の説明が出ない')
+
+    // ±1 フレームは区間の終端の境界（150）で測る。1 フレームの区間の開始境界を進めると区間が空になって消える。
+    await seekPausedToFrame(page, 120)
+    await clickBoundary(150)
+    await settledOn(150, '終端の境界を選んでも境界のフレームが映らない')
+    await page.getByRole('button', { name: '選択中の境界を 1 フレーム進める', exact: true }).click()
+    await settledOn(151, '+1 フレームの後に隣のフレームが映らない')
+    await page.getByRole('button', { name: '選択中の境界を1フレーム戻す', exact: true }).click()
+    await settledOn(150, '-1 フレームの後に元のフレームが映らない')
+
+    // 長押しの連続送り（初回遅延 450ms + 200ms 間隔）。押している間にシークが詰まらないか、離した後に最後の
+    // 境界のフレームへ着地するか、元に戻す 1 回で押す前へ戻るかを見る。
+    const beforeHold = await selectedText()
+    await page.locator('video').evaluate((v) => {
+      window.__seekLog = []
+      const mark = (type) => window.__seekLog.push({ type, at: performance.now() })
+      v.addEventListener('seeking', () => mark('seeking'))
+      v.addEventListener('seeked', () => mark('seeked'))
+    })
+    const holdBox = await page.getByRole('button', { name: '選択中の境界を 1 フレーム進める', exact: true }).boundingBox()
+    if (!holdBox) {
+      fail('長押しのボタンの位置を取れない')
+    } else {
+      await page.mouse.move(holdBox.x + holdBox.width / 2, holdBox.y + holdBox.height / 2)
+      await page.mouse.down()
+      await page.waitForTimeout(1500)
+      await page.mouse.up()
+      await page.waitForFunction(() => {
+        const v = document.querySelector('video')
+        return v && v.paused && !v.seeking
+      }, undefined, { timeout: 5000 })
+      await page.waitForTimeout(300)
+      const afterHold = await selectedText()
+      const seekLog = await page.evaluate(() => window.__seekLog)
+      let maxSeekMs = 0
+      seekLog.forEach((entry, i) => {
+        if (entry.type !== 'seeking') return
+        const done = seekLog.slice(i + 1).find((e) => e.type === 'seeked')
+        if (done) maxSeekMs = Math.max(maxSeekMs, done.at - entry.at)
+      })
+      const heldFrames = Math.round((msOf(afterHold) - msOf(beforeHold)) / (FRAME_SECONDS * 1000))
+      log(`  長押し 1.5 秒: 境界 ${beforeHold} -> ${afterHold} (${heldFrames} フレーム) seeking=${seekLog.filter((e) => e.type === 'seeking').length} 最大シーク時間=${maxSeekMs.toFixed(0)}ms`)
+      // 初回 1 回 + 450ms 後から 200ms ごと（1.5 秒で 6 回）で 7 回前後。クリック 1 回分や、間隔なしの連打ではない。
+      if (heldFrames < 5 || heldFrames > 8) fail('長押し 1.5 秒の送りが 5〜8 フレームでない', heldFrames)
+      await settledOn(150 + heldFrames, '長押しを離した後、最後の境界のフレームに着地しない')
+      await page.getByRole('button', { name: '元に戻す', exact: true }).click()
+      const stillThere = await page.locator(`[data-testid="chapter-filmstrip-boundary"][data-time-ms="${msOf(beforeHold)}"]`).count()
+      if (stillThere !== 1) fail('長押しを元に戻す 1 回で押す前の境界に戻らない', { beforeHold })
+    }
+
+    // 「境界まで」: 境界を選んだ後に再生を始め、境界のフレームで止まる。
+    await clickBoundary(250)
+    await settledOn(250, '境界を選んでも境界のフレームが映らない（境界まで）')
+    await page.locator('video').evaluate((v) => {
+      window.__boundaryModeStarted = false
+      v.addEventListener('playing', () => { window.__boundaryModeStarted = true }, { once: true })
+    })
+    await page.getByRole('button', { name: '選択中の境界まで再生' }).click()
+    const started = await page.waitForFunction(() => window.__boundaryModeStarted, undefined, { timeout: 5000 }).then(() => true).catch(() => false)
+    if (!started) fail('「境界まで」が再生を始めない')
+    await settledOn(250, '「境界まで」が境界のフレームで止まらない')
+
+    // 「境界から」: play() を呼んだ瞬間の currentTime が選んだフレームの中にあり、約 3 秒で止まる。
+    await clickBoundary(60)
+    await settledOn(60, '境界を選んでも境界のフレームが映らない（境界から）')
+    await page.locator('video').evaluate((v) => {
+      window.__playCalls = []
+      const original = v.play.bind(v)
+      v.play = () => {
+        window.__playCalls.push(v.currentTime)
+        return original()
+      }
+    })
+    await page.getByRole('button', { name: '選択中の境界から再生' }).click()
+    const playCalls = await page.evaluate(() => window.__playCalls)
+    await page.locator('video').evaluate((v) => { delete v.play })
+    const playStart = playCalls.at(-1) ?? Number.NaN
+    if (!(playStart >= 60 * FRAME_SECONDS && playStart < 61 * FRAME_SECONDS)) {
+      fail('「境界から」の再生開始が選択フレームの中でない', { playStart, frame: [60 * FRAME_SECONDS, 61 * FRAME_SECONDS] })
+    }
+    const stopped = await page.locator('video').evaluate((v, boundarySeconds) => new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 8000)
+      const check = () => {
+        if (v.paused && !v.seeking && v.currentTime >= boundarySeconds + 2.9) {
+          clearTimeout(timer)
+          resolve(true)
+          return
+        }
+        requestAnimationFrame(check)
+      }
+      check()
+    }), 60 * FRAME_SECONDS)
+    if (!stopped) fail('「境界から」が境界から約 3 秒で停止しない')
+
+    // 400 幅の帯: 再生ボタン・時刻・3 つのモードボタン・速度ボタンが映像の枠内に収まり、互いに重ならない。
     await page.setViewportSize({ width: 400, height: 800 })
-    await installApiStubs(page, timelineHandler)
-    await page.goto(`${URL_BASE}/recordings/${RECORDING_ID}`, { waitUntil: 'domcontentloaded' })
-    await page.getByTestId('recording-playback-start').click({ timeout: 10000 })
-    // 再生中は操作バーが隠れて設定メニューが閉じる。止めてから開く。
-    await page.locator('video').waitFor({ timeout: 15000 })
-    await page.waitForFunction(() => {
-      const v = document.querySelector('video')
-      return v && !v.paused && v.currentTime > 0.8
-    }, undefined, { timeout: 20000 })
-    await page.locator('video').evaluate((v) => v.pause())
-    await page.getByRole('button', { name: '再生設定' }).click({ timeout: 10000 })
-    await page.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click({ timeout: 10000 })
-    await page.getByTestId('chapter-edit-layout').waitFor({ timeout: 10000 })
+    const layout = await page.getByTestId('chapter-edit-playback-modes').evaluate((element) => {
+      const frame = element.closest('[data-testid="recording-player-frame"]')
+      if (!frame) return null
+      const frameRect = frame.getBoundingClientRect()
+      const items = Array.from(element.parentElement.querySelectorAll('button, [data-testid="chapter-edit-playhead"]'))
+        .map((node) => {
+          const rect = node.getBoundingClientRect()
+          return { name: node.getAttribute('aria-label') ?? node.textContent?.trim() ?? '', left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width }
+        })
+        .filter((item) => item.width > 0)
+      const overlaps = []
+      for (let i = 0; i < items.length; i += 1) {
+        for (let j = i + 1; j < items.length; j += 1) {
+          const a = items[i]
+          const b = items[j]
+          if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlaps.push(`${a.name} と ${b.name}`)
+        }
+      }
+      return { inside: items.every((item) => item.left >= frameRect.left - 1 && item.right <= frameRect.right + 1), overlaps, count: items.length }
+    })
+    if (layout === null || !layout.inside) fail('400×800 で再生型のボタンが映像下端の帯からはみ出す', layout)
+    else if (layout.overlaps.length > 0) fail('400×800 の帯の中で要素が重なる', layout.overlaps)
+    else if (layout.count < 6) fail('400×800 の帯の要素が 6 個（再生・時刻・3 ボタン・速度）に満たない', layout.count)
+  } catch (error) {
+    ng.push(`${label}: 編集モードの境界操作を確認できない: ${error.message}`)
+  } finally {
+    await page.close()
+  }
+}
+
+// I キーで保存される CM の終わりが、表示されているフレームの境界になることを見る。止めたままシークした後と、再生中の両方。
+async function runChapterInKeyCheck(label, state) {
+  log(`\n=== チャプター編集（${label}）: I で表示中のフレームを CM の終わりにする ===`)
+  useCounterRecording(state, [])
+  const page = await context.newPage()
+  activePage = page
+  try {
+    await openChapterEditor(page, { width: 400, height: 800 })
     for (const name of ['CM の終わりにする', 'CM の始まりにする', 'この CM を消す']) {
       const button = page.getByRole('button', { name, exact: true })
       await button.waitFor({ state: 'visible', timeout: 5000 })
       const box = await button.boundingBox()
-      if (!box || box.x < 0 || box.x + box.width > 400) ng.push(`400px 幅で「${name}」が横にはみ出す`)
+      if (!box || box.x < 0 || box.x + box.width > 400) ng.push(`${label}: 400px 幅で「${name}」が横にはみ出す`)
       await button.click({ trial: true, timeout: 5000 })
     }
-
     const video = page.locator('video')
-    await page.waitForFunction(() => {
-      const v = document.querySelector('video')
-      return v && v.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && v.seekable.length > 0
-    }, undefined, { timeout: 20000 })
-    // 目印 0 のフレームへ、止めたままシークして表示させる。再生しながら requestVideoFrameCallback で捕まえる方法は
-    // 使わない（実 Chrome で、player の video は再生中に通知が来なかった）。表示は画素で確認する。
-    const frameSeconds = 1 / SOURCE_FRAME_RATE
-    const marker = markerTimes[0]
-    await video.evaluate((v, seconds) => {
-      v.pause()
-      v.currentTime = seconds
-    }, marker.expectedSeconds + frameSeconds / 2)
-    const shown = await page.waitForFunction(({ slot, from, to }) => {
-      const v = document.querySelector('video')
-      return v && !v.seeking && v.currentTime >= from && v.currentTime < to && window.__displayedMarkerSlot() === slot
-    }, { slot: marker.markerSlot, from: marker.expectedSeconds, to: marker.expectedSeconds + frameSeconds }, { timeout: 8000 })
-      .then(() => true).catch(() => false)
-    const capture = await page.evaluate(() => ({
-      currentTime: document.querySelector('video').currentTime,
-      slot: window.__displayedMarkerSlot(),
-      paused: document.querySelector('video').paused,
-    }))
-    const expectedSeconds = marker.expectedSeconds
-    if (!shown || !capture.paused || capture.slot !== marker.markerSlot) {
-      throw new Error(`目印フレームで止まらない (${JSON.stringify(capture)}, want=${marker.markerSlot}@${expectedSeconds})`)
-    }
-    const expectedFrame = Math.round(expectedSeconds * SOURCE_FRAME_RATE)
-    const expectedMs = Math.round(expectedFrame * 1000 / SOURCE_FRAME_RATE)
-    // 画素で確認した表示フレームを保ち、再生時刻だけ 1 つ前のフレーム区間に置く。
-    // currentTime に戻す変異を、pause 直後のブラウザ差に依存せず検出する。
-    const earlierSeconds = (expectedFrame - 0.5) / SOURCE_FRAME_RATE
+
+    // 止めたままフレーム 110 へシークして I を押す。再生時刻は 1 つ前のフレームの区間に置く（画素で確認した
+    // 表示フレームを保ち、currentTime だけをずらす。currentTime の floor に戻す変異を、ブラウザ差に依存せず検出する）。
+    await seekPausedToFrame(page, 110)
+    const earlierSeconds = (110 - 0.5) * FRAME_SECONDS
     await video.evaluate((v, seconds) => {
       Object.defineProperty(v, 'currentTime', { configurable: true, get: () => seconds })
       v.dispatchEvent(new Event('timeupdate', { bubbles: true }))
@@ -1038,25 +1260,121 @@ async function runChapterInKeyCheck() {
     await video.focus()
     await page.keyboard.press('i')
     await video.evaluate((v) => { delete v.currentTime })
-
     const [response] = await Promise.all([
       page.waitForResponse((res) => res.request().method() === 'PUT' &&
         new URL(res.url()).pathname === `/api/recordings/${RECORDING_ID}/chapter-edits`, { timeout: 5000 }),
       page.getByRole('button', { name: /^(保存|このまま確認)$/ }).click({ timeout: 5000 }),
     ])
     const spans = response.request().postDataJSON().spans
-    if (!response.ok() || spans.length !== 1 || !spans[0].cut || spans[0].startMs !== 0 || spans[0].endMs !== expectedMs) {
-      ng.push(`I で保存した CM が目印フレームで終わらない (期待 0〜${expectedMs}ms / PUT=${JSON.stringify(spans)})`)
+    if (!response.ok() || spans.length !== 1 || !spans[0].cut || spans[0].startMs !== 0 || spans[0].endMs !== frameMs(110)) {
+      ng.push(`${label}: 止めたまま I で保存した CM が表示中のフレームで終わらない (期待 0〜${frameMs(110)}ms / PUT=${JSON.stringify(spans)})`)
     }
   } catch (error) {
-    ng.push(`I の表示フレーム境界または狭い画面の操作を確認できない: ${error.message}`)
+    ng.push(`${label}: 止めたままの I または狭い画面の操作を確認できない: ${error.message}`)
   } finally {
     await page.close()
+  }
+
+  // 再生中の I。映像の通知（requestVideoFrameCallback）の後の task でキーを送り、同じ task で表示中の
+  // フレームの番号を読む（アプリの通知は同じフレームの中で先に走り終わっている）。押すたびに CM の終わりが
+  // 動くので、選択中の境界の表示（ms）が、その時に表示されていたフレームの境界であることを見る。
+  const playing = await context.newPage()
+  activePage = playing
+  try {
+    useCounterRecording(state, [])
+    await openChapterEditor(playing, { width: 1280, height: 900 })
+    await seekPausedToFrame(playing, 40)
+    await playing.locator('video').evaluate((v) => { void v.play() })
+    await playing.waitForFunction(() => !document.querySelector('video').paused && window.__displayedFrameNumber() > 45, undefined, { timeout: 8000 })
+    const selectedMs = () => playing.getByTestId('chapter-selected-boundary').textContent().then((text) => {
+      const m = /^(\d+):(\d\d)\.(\d{3})$/.exec((text ?? '').trim())
+      return m ? (Number(m[1]) * 60 + Number(m[2])) * 1000 + Number(m[3]) : Number.NaN
+    })
+    const presses = []
+    for (let i = 0; i < 6; i += 1) {
+      const before = await playing.getByTestId('chapter-selected-boundary').textContent().catch(() => null)
+      const pressed = await playing.evaluate(() => new Promise((resolve) => {
+        const video = document.querySelector('video')
+        let skip = 6
+        const onFrame = () => {
+          if (skip-- > 0) { video.requestVideoFrameCallback(onFrame); return }
+          setTimeout(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))
+            resolve({ frame: window.__displayedFrameNumber(), paused: video.paused, currentTime: video.currentTime })
+          }, 0)
+        }
+        video.requestVideoFrameCallback(onFrame)
+      }))
+      await playing.waitForFunction((prev) => document.querySelector('[data-testid="chapter-selected-boundary"]')?.textContent !== prev, before, { timeout: 5000 })
+      presses.push({ ...pressed, savedMs: await selectedMs() })
+    }
+    const wrong = presses.filter((press) => press.paused || press.savedMs !== frameMs(press.frame))
+    log(`  再生中の I ${presses.length} 回: ${presses.map((p) => `${p.frame}→${p.savedMs}ms(期待 ${frameMs(p.frame)})`).join(' ')}`)
+    if (wrong.length > 0) ng.push(`${label}: 再生中に I で作った CM の終わりが、表示中のフレームの境界でない (${JSON.stringify(wrong)})`)
+  } catch (error) {
+    ng.push(`${label}: 再生中の I を確認できない: ${error.message}`)
+  } finally {
+    await playing.close()
   }
 }
 
 await runGrowingRecordingCheck()
 await runRecordingGenerationRecoveryCheck()
 await runLiveRecordingGenerationRecoveryCheck()
-await runChapterInKeyCheck()
+// インターレースの原本 TS（目印入り）を取り込み済みで読むと、実 Chrome では映像が止まり、一時停止のシークの後に
+// requestVideoFrameCallback が再生位置から 10 秒離れたフレームの mediaTime を返す（checks/playback.md の「未解決」）。
+// その状態で I を押しても、保存する CM の終わりは再生位置の近くになる（遠い境界を保存しない）。
+async function runChapterInKeyOnStalledVideoCheck() {
+  const label = 'インターレースの原本 TS・取り込み済み'
+  log(`\n=== チャプター編集（${label}）: 止めたままシークした後の I が再生位置の近くを保存する ===`)
+  useCounterRecording('finished', [])
+  setServedTs(tsBytes)
+  const page = await context.newPage()
+  activePage = page
+  try {
+    await openChapterEditor(page, { width: 1280, height: 900 })
+    // 診断（判定には使わない）: 連続再生で映像のフレームが進むか。
+    const frames = await page.locator('video').evaluate(async (v) => {
+      v.currentTime = 0
+      await new Promise((resolve) => v.addEventListener('seeked', resolve, { once: true }))
+      const before = v.getVideoPlaybackQuality().totalVideoFrames
+      await v.play()
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      v.pause()
+      return { before, after: v.getVideoPlaybackQuality().totalVideoFrames, currentTime: v.currentTime }
+    })
+    log(`  診断: 2 秒の再生で映像のフレームが ${frames.after - frames.before} 枚進んだ（正常なら約 60）。currentTime=${frames.currentTime.toFixed(2)}`)
+    const target = markerTimes[0].expectedSeconds + FRAME_SECONDS / 2
+    await page.locator('video').evaluate((v, seconds) => {
+      v.pause()
+      v.currentTime = seconds
+    }, target)
+    await page.waitForFunction((seconds) => {
+      const v = document.querySelector('video')
+      return v && v.paused && !v.seeking && Math.abs(v.currentTime - seconds) < 0.01
+    }, target, { timeout: 8000 })
+    // 通知が届くのを待つ（届かなければ、アプリは再生位置から読む）。
+    await page.waitForTimeout(800)
+    await page.locator('video').focus()
+    await page.keyboard.press('i')
+    await page.waitForFunction(() => /^\d+:\d\d\.\d{3}$/.test(document.querySelector('[data-testid="chapter-selected-boundary"]')?.textContent?.trim() ?? ''), undefined, { timeout: 5000 })
+    const text = await page.getByTestId('chapter-selected-boundary').textContent()
+    const m = /^(\d+):(\d\d)\.(\d{3})$/.exec(text.trim())
+    const savedMs = (Number(m[1]) * 60 + Number(m[2])) * 1000 + Number(m[3])
+    log(`  シーク先 ${(target * 1000).toFixed(0)}ms → I で ${savedMs}ms`)
+    if (Math.abs(savedMs - target * 1000) > 500) {
+      ng.push(`${label}: I で作った CM の終わりが再生位置から 0.5 秒を超えて離れた (position=${(target * 1000).toFixed(0)}ms, saved=${savedMs}ms)`)
+    }
+  } catch (error) {
+    ng.push(`${label}: 止めたままシークした後の I を確認できない: ${error.message}`)
+  } finally {
+    await page.close()
+  }
+}
+
+for (const [label, state] of [['取り込み済み', 'finished'], ['取り込み中', 'ingesting']]) {
+  await runChapterBoundaryOpsCheck(label, state)
+  await runChapterInKeyCheck(label, state)
+}
+await runChapterInKeyOnStalledVideoCheck()
 await finish(ng, browser)
