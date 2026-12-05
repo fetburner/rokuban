@@ -68,7 +68,7 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
         : undefined,
       errorMessages: {
         capacity: {
-          title: 'いま視聴できません（チューナー不足または同時視聴数の上限）。',
+          title: 'いま視聴できません（チューナー不足）。',
           // 待てば直ることが読めないと「壊れている」と誤解される。mirakc は閉じたストリームの
           // チューナーを非同期に解放するので、チャンネルを替えた直後は 503 になりうる
           // （docs/api/media/live.md §失敗）。30 秒は旧ライブ HLS のセッションの idle 期限（既定 30 秒）に合わせた目安で、中継の解放時間を測った値ではない。

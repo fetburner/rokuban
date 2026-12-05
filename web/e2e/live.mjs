@@ -47,7 +47,7 @@ const RELAY_PORT = Number(process.env.E2E_LIVE_RELAY_PORT ?? 18490)
 const ISSUE_1022_CAPTURE_DIR = process.env.E2E_LIVE_1022_CAPTURE_DIR
 const FIXTURE_DIR = path.join(os.tmpdir(), 'rokuban-e2e-live-fixture')
 
-const TITLE_CAPACITY = 'いま視聴できません（チューナー不足または同時視聴数の上限）。'
+const TITLE_CAPACITY = 'いま視聴できません（チューナー不足）。'
 const TITLE_OTHER = 'ライブ視聴でエラーが発生しました。'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 

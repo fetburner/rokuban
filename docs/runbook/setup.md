@@ -167,6 +167,8 @@ compose（`adopt-media` サービス）と k8s（`rokuban-migrate` Job の本体
 
 更新の前に、設定から `recording_hls:` の節を消す。録画は原本の TS をそのまま配るようになり、このキーは廃止した。設定は厳密に読むので、残したまま新しい版を起動すると、全ロールで設定の読み込みが失敗する。自前の manifest で streamer に `--no-recording-hls` を渡している場合も、同じく起動に失敗するので消す。
 
+ライブの設定キーも、`enabled` と `tuner_priority` を除いて廃止した。消し方は [live.md](live.md)「旧版からの更新」にある。
+
 1. 旧 worker をすべて停止する（k8s の止め方は「旧 worker の停止と再開（k8s）」の節）
 2. `rokuban migrate up` で DB を移行する
 3. `rokuban storage adopt <store-name>` を実行する。media root と設定ファイルは worker と同じ構成にし、DB にも接続できるようにする

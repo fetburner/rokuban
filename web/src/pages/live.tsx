@@ -237,12 +237,11 @@ export function LivePage() {
   // （LivePage）の順に走るため、チャンネルを A→B へ切り替えた直後のコミットでは
   // 「`selectedServiceId` は B に変わっているが `isPlaying` はまだ前の値（true）」
   // という状態で一度レンダーされ、その 1 回だけ `<LivePlayer serviceId={B}>` が
-  // マウントされて probe（チューナー確保 + ffmpeg 起動）を投げてしまう ---
-  // その直後に `LivePage` 側の reset effect が走って `isPlaying` を false に戻し
-  // `LivePlayer` は unmount されるが、**このコミットで実際に飛んだ中継への要求
-  // は取り消せない**。押していないチャンネルの mirakc への stream 要求が 1 本飛び、
-  // チューナーは視聴者の切断（要求の中断）で解放される（レビューでの指摘。jsdom で
-  // 中継への fetch 呼び出しが記録されることを live.test.tsx が見ている）。
+  // マウントされて中継を要求してしまう --- その直後に `LivePage` 側の reset effect が
+  // 走って `isPlaying` を false に戻し `LivePlayer` は unmount される。押していない
+  // チャンネルのチューナーを一時的に取るので、直後に押したチャンネルの要求が 503 に
+  // なりうる（mirakc はチューナーを非同期に解放する。docs/api/media/live.md §失敗）。
+  // 中継への要求が飛ぶことは、jsdom の fetch モックの記録で live.test.tsx が見ている。
   //
   // レンダー中に判定すれば、`selectedServiceId` が変わった**その場のレンダーで**
   // 「再生中でない」が確定するので、`<LivePlayer>` が異なる serviceId で透過的に

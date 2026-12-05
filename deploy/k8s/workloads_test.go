@@ -1128,11 +1128,11 @@ func TestLiveStreamerMemoryBudget(t *testing.T) {
 	if name, _, _ := strings.Cut(strAt(container, "image"), ":"); name != officialImage {
 		t.Errorf("%s image = %q, want %q（中継は ffmpeg を使わないので公式イメージで足りる）", deploymentID, strAt(container, "image"), officialImage)
 	}
-	if got := fmt.Sprint(mapAt(container, "resources", "requests")["memory"]); got != "1Gi" {
-		t.Errorf("%s memory request = %q, want %q", deploymentID, got, "1Gi")
+	if got := fmt.Sprint(mapAt(container, "resources", "requests")["memory"]); got != "64Mi" {
+		t.Errorf("%s memory request = %q, want %q", deploymentID, got, "64Mi")
 	}
-	if got := fmt.Sprint(mapAt(container, "resources", "limits")["memory"]); got != "2176Mi" {
-		t.Errorf("%s memory limit = %q, want %q", deploymentID, got, "2176Mi")
+	if got := fmt.Sprint(mapAt(container, "resources", "limits")["memory"]); got != "128Mi" {
+		t.Errorf("%s memory limit = %q, want %q", deploymentID, got, "128Mi")
 	}
 
 	spec := mapAt(podTemplate(streamer.object), "spec")

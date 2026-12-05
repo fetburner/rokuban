@@ -344,7 +344,7 @@ go test -tags s3conformance ./internal/objstore/conformance -count=1 -v
 
 `internal_url` は VPN かクラスタ内の網だけに通す。Ingress には載せない。アプリは認証を持たないので、`internal_url` に届く者は原本を読める。Host 検証は転送の要求にも掛かる。`server.allowed_hosts` が空でないときは、`internal_url` のホストを含める（[HTTP API のデプロイ](../api/deployment.md) §X-Forwarded-Host の扱い）。
 
-`storage.transfer.bandwidth` が絞るのは転送の読みだけである。ジョブキューに帯域の制御が無いので、アプリ内の reader で絞る。ライブ視聴と HLS は対象に入らない。転送ワーカーが S3 へ送る派生物は、転送の帯域の上限の下で流れる。回線全体を守るなら、網の層で絞る。
+`storage.transfer.bandwidth` が絞るのは転送の読みだけである。ジョブキューに帯域の制御が無いので、アプリ内の reader で絞る。ライブ視聴と録画の配信は対象に入らない。転送ワーカーが S3 へ送る派生物は、転送の帯域の上限の下で流れる。回線全体を守るなら、網の層で絞る。
 
 転送が遅れて転送待ちが溜まると、その置き場の原本を読む encode が止まる。その上限は `storage.transfer.backlog_limit` で置き場ごとに決める（[設定キー](../configuration/keys.md)）。止まっているかは `rokuban_encode_backpressure{store}` で見る（[監視](monitoring-transfer.md)）。
 
