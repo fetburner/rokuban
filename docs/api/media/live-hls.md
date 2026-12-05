@@ -428,7 +428,7 @@ master の `NAME` は ffmpeg が `audio_<n>` で固定し、n はプロファイ
 
 <details><summary>根拠</summary>
 
-- PDT によるライブ音声の切替・復帰（PDT を外すと落ちる。変異で確認済み）: `web/e2e/live-audio.mjs`
+- PDT によるライブ音声の切替・復帰: HLS を再生していたころの `web/e2e/live-audio.mjs` で実測した（PDT を外すと落ちた）。このスクリプトはライブの中継へ移したので、今は判定が無い
 </details>
 
 ##### 拒否する引数

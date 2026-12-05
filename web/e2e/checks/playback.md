@@ -93,22 +93,6 @@ pnpm preview --port 4391 --strictPort &
 E2E_URL=http://localhost:4391 node e2e/run.mjs ts-deinterlace
 ```
 
-### LivePlayer の 503 文言・離脱ヒント（`live-player-modes.mjs`）
-
-ライブの離脱ヒントと、ライブの 503 文言を、短い実メディアを再生する実ブラウザで測る。mirakc と実録画は要らない。
-
-`/api/**` と HLS は `page.route` で差し替える。fixture は ffmpeg が作った 20 秒の HLS で、Chromium の hls.js が再生する。jsdom には `navigator.sendBeacon` が無く fetch に落ちるため、離脱ヒントの実送信は実ブラウザでしか測れない。
-
-- `visibilityState` を `visible` にした `visibilitychange` は、leave を 1 件も増やさない。hidden の判定を外す変異（visible でも送る）を落とす
-- `visibilityState` を `hidden` にした `visibilitychange` と `pagehide` は、ライブの `/live/leave` へ POST を 1 件ずつ送る
-- playlist の 503 は、ライブがチューナー不足の見出し・本文・案内を表示する
-
-```sh
-E2E_URL=http://localhost:4173 node e2e/run.mjs live-player-modes
-E2E_VALIDATE_FIXTURES_ONLY=1 node e2e/run.mjs live-player-modes
-```
-
-`E2E_VALIDATE_FIXTURES_ONLY=1` は局と番組の fixture を Zod 契約で検査するだけでブラウザを起動しない。CI の `browser-e2e` ジョブが実ブラウザ判定を回す。
 
 ### S3 の署名付き URL への 302（`s3-302.mjs`）
 
