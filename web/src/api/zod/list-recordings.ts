@@ -5,7 +5,7 @@
  * Cloud-native recording server API
  * OpenAPI spec version: 0.0.1
  */
-import * as zod from 'zod';
+import * as zod from 'zod/mini';
 
 /**
  * 録画履歴。既定は program_start_at 降順（`order=asc` で昇順）。ドロップ統計は
@@ -74,23 +74,23 @@ export const listRecordingsQueryLimitMax = 200;
 
 
 
-export const ListRecordingsQueryParams = zod.object({
-  "q": zod.string().optional().describe('キーワード（部分一致）。qTarget が対象列を決める'),
-  "qTarget": zod.enum(['title', 'titleDescription']).default(listRecordingsQueryQTargetDefault),
-  "genre": zod.array(zod.int().min(listRecordingsQueryGenreItemMin).max(listRecordingsQueryGenreItemMax)).optional().describe('genre_lv1（ジャンル大分類）との重なり。複数指定可'),
-  "channelType": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
-  "site": zod.array(zod.string().regex(listRecordingsQuerySiteItemRegExp)).optional().describe('mirakc サイト名。複数指定は OR。site 名の構文は\n`config.mirakcs` レジストリと同じ（`internal/config` の\n`mirakcSiteNamePattern`）。レジストリに無い名前を渡してもエラーには\nせず 0 件になる --- 絞り込みは「あるものから選ぶ」操作なので、\n存在しない値の指定は空の結果として素直に読める。\n'),
-  "service": zod.array(zod.int().min(listRecordingsQueryServiceItemMin).max(listRecordingsQueryServiceItemMax)).optional().describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\n\n**site は含めない**（`site` パラメータが別軸）。他の絞り込み軸と\n同じく「軸内は OR、軸間は AND」で、`?site=tokyo&service=400101` は\n「tokyo の BS 101」を意味する。\n'),
-  "status": zod.enum(['recording', 'finished', 'canceled', 'failed']).optional().describe('recordings.status の CHECK と一致させた 4 値（\'canceled\' は issue #130 で\nCHECK に追加済み）。\n\n`status=failed` は通常一覧（`trash=false`）に限り supersede 済みの\nfailed 行を返さない。本物の record が観測されて置き換わった擬似\nfailed 行を「録画失敗」として返さないため（ホームの警告が偽陽性を\n出し続けるのを防ぐ）。無条件一覧・`trash=true` は履歴として両行を残す。\n'),
-  "encodeState": zod.enum(['queued', 'running', 'awaiting_review']).optional().describe('`queued` / `running` はエンコード待機列の状態。`queued` は現在の desired で\n未観測のプロファイルがあり実行中の試行が無い録画、`running` は実行中の試行が\nある録画で、`GET /api/encode-queue` と同じ行から導出する。1 本に両方の行が\nあれば両方の絞り込みに現れる。`awaiting_review` は、確認待ちの cut プロファイルが\nある録画で、待機列とは別の述語から録画単位で導出する。\n'),
-  "source": zod.enum(['rule', 'manual', 'unattributed']).optional(),
-  "ruleId": zod.int().optional().describe('特定ルール由来の録画に絞る'),
-  "seriesOf": zod.int().optional().describe('番組ハブ（`/recordings/$id/series`）の一覧。指定した録画 id の**実効\nシリーズ**と同じ実効シリーズの録画だけを返す（実効シリーズは分類\nルールが当たればその値、当たらなければ自動キー）。\n\n**行の同一性（1 行 = 1 録画）は変えない。** N 予約で同じ放送が 2 拠点\nから録れていれば 2 行並ぶ。同じ放送を 1 行にまとめるのは視聴画面の\n「次のエピソード」の表示だけである。\n\n起点の実効シリーズが NULL（自動キーを導出できず、どのルールも\n当たらない録画）なら 0 件を 200 で返す。そのため UI は\n`Recording.series` が null の録画にハブの導線を出さない。存在しない\nid も 0 件になる（起点は録画の行そのもので、行が無ければ値も無い）。\n完全削除（purge）済みの tombstone は行が残るので、そのシリーズを\n返す（`recording_series` は `purged_at` で絞らない）。\n\n`superseded_at` が立った行は外れる（本物の record に枠を譲った\n擬似 failed 行）。他の絞り込み軸とは AND で、`trash` とは直交する。\n\nキーセットページングは他の場合と同じ `(program_start_at, id)` の\n複合キーで動く（カーソル軸は `seriesOf` の有無で変わらない）。\nシリーズ内の並びは放送日時順で、話数は持たない。\n'),
-  "from": zod.iso.datetime({"offset":true}).optional().describe('program_start_at がこの時刻以上'),
-  "to": zod.iso.datetime({"offset":true}).optional().describe('program_start_at がこの時刻未満'),
-  "order": zod.enum(['desc', 'asc']).default(listRecordingsQueryOrderDefault),
-  "trash": zod.boolean().default(listRecordingsQueryTrashDefault).describe('true のときごみ箱（論理削除済み）を返す'),
-  "limit": zod.int().min(listRecordingsQueryLimitMin).max(listRecordingsQueryLimitMax).default(listRecordingsQueryLimitDefault),
-  "before": zod.iso.datetime({"offset":true}).optional().describe('キーセットカーソル。前ページ最後の要素の startAt。beforeId と対で使う'),
-  "beforeId": zod.int().optional().describe('キーセットカーソル。前ページ最後の要素の id。before と対で使う')
+export const ListRecordingsQueryParams = /*#__PURE__*/ zod.object({
+  "q": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.string()).check(/*#__PURE__*/ zod.describe('キーワード（部分一致）。qTarget が対象列を決める')),
+  "qTarget": /*#__PURE__*/ zod._default(/*#__PURE__*/ zod.enum(['title', 'titleDescription']), listRecordingsQueryQTargetDefault),
+  "genre": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(listRecordingsQueryGenreItemMin)).check(/*#__PURE__*/ zod.lte(listRecordingsQueryGenreItemMax)))).check(/*#__PURE__*/ zod.describe('genre_lv1（ジャンル大分類）との重なり。複数指定可')),
+  "channelType": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.enum(['GR', 'BS', 'CS', 'SKY']))),
+  "site": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.string().check(/*#__PURE__*/ zod.regex(listRecordingsQuerySiteItemRegExp)))).check(/*#__PURE__*/ zod.describe('mirakc サイト名。複数指定は OR。site 名の構文は\n`config.mirakcs` レジストリと同じ（`internal/config` の\n`mirakcSiteNamePattern`）。レジストリに無い名前を渡してもエラーには\nせず 0 件になる --- 絞り込みは「あるものから選ぶ」操作なので、\n存在しない値の指定は空の結果として素直に読める。\n')),
+  "service": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(listRecordingsQueryServiceItemMin)).check(/*#__PURE__*/ zod.lte(listRecordingsQueryServiceItemMax)))).check(/*#__PURE__*/ zod.describe('`Service.id`（`networkId * 100000 + serviceId`）。複数指定は OR。\n\n**site は含めない**（`site` パラメータが別軸）。他の絞り込み軸と\n同じく「軸内は OR、軸間は AND」で、`?site=tokyo&service=400101` は\n「tokyo の BS 101」を意味する。\n')),
+  "status": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.enum(['recording', 'finished', 'canceled', 'failed'])).check(/*#__PURE__*/ zod.describe('recordings.status の CHECK と一致させた 4 値（\'canceled\' は issue #130 で\nCHECK に追加済み）。\n\n`status=failed` は通常一覧（`trash=false`）に限り supersede 済みの\nfailed 行を返さない。本物の record が観測されて置き換わった擬似\nfailed 行を「録画失敗」として返さないため（ホームの警告が偽陽性を\n出し続けるのを防ぐ）。無条件一覧・`trash=true` は履歴として両行を残す。\n')),
+  "encodeState": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.enum(['queued', 'running', 'awaiting_review'])).check(/*#__PURE__*/ zod.describe('`queued` / `running` はエンコード待機列の状態。`queued` は現在の desired で\n未観測のプロファイルがあり実行中の試行が無い録画、`running` は実行中の試行が\nある録画で、`GET /api/encode-queue` と同じ行から導出する。1 本に両方の行が\nあれば両方の絞り込みに現れる。`awaiting_review` は、確認待ちの cut プロファイルが\nある録画で、待機列とは別の述語から録画単位で導出する。\n')),
+  "source": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.enum(['rule', 'manual', 'unattributed'])),
+  "ruleId": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.int()).check(/*#__PURE__*/ zod.describe('特定ルール由来の録画に絞る')),
+  "seriesOf": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.int()).check(/*#__PURE__*/ zod.describe('番組ハブ（`/recordings/$id/series`）の一覧。指定した録画 id の**実効\nシリーズ**と同じ実効シリーズの録画だけを返す（実効シリーズは分類\nルールが当たればその値、当たらなければ自動キー）。\n\n**行の同一性（1 行 = 1 録画）は変えない。** N 予約で同じ放送が 2 拠点\nから録れていれば 2 行並ぶ。同じ放送を 1 行にまとめるのは視聴画面の\n「次のエピソード」の表示だけである。\n\n起点の実効シリーズが NULL（自動キーを導出できず、どのルールも\n当たらない録画）なら 0 件を 200 で返す。そのため UI は\n`Recording.series` が null の録画にハブの導線を出さない。存在しない\nid も 0 件になる（起点は録画の行そのもので、行が無ければ値も無い）。\n完全削除（purge）済みの tombstone は行が残るので、そのシリーズを\n返す（`recording_series` は `purged_at` で絞らない）。\n\n`superseded_at` が立った行は外れる（本物の record に枠を譲った\n擬似 failed 行）。他の絞り込み軸とは AND で、`trash` とは直交する。\n\nキーセットページングは他の場合と同じ `(program_start_at, id)` の\n複合キーで動く（カーソル軸は `seriesOf` の有無で変わらない）。\nシリーズ内の並びは放送日時順で、話数は持たない。\n')),
+  "from": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.iso.datetime({"offset":true})).check(/*#__PURE__*/ zod.describe('program_start_at がこの時刻以上')),
+  "to": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.iso.datetime({"offset":true})).check(/*#__PURE__*/ zod.describe('program_start_at がこの時刻未満')),
+  "order": /*#__PURE__*/ zod._default(/*#__PURE__*/ zod.enum(['desc', 'asc']), listRecordingsQueryOrderDefault),
+  "trash": /*#__PURE__*/ zod._default(/*#__PURE__*/ zod.boolean(), listRecordingsQueryTrashDefault).check(/*#__PURE__*/ zod.describe('true のときごみ箱（論理削除済み）を返す')),
+  "limit": /*#__PURE__*/ zod._default(/*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(listRecordingsQueryLimitMin)).check(/*#__PURE__*/ zod.lte(listRecordingsQueryLimitMax)), listRecordingsQueryLimitDefault),
+  "before": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.iso.datetime({"offset":true})).check(/*#__PURE__*/ zod.describe('キーセットカーソル。前ページ最後の要素の startAt。beforeId と対で使う')),
+  "beforeId": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.int()).check(/*#__PURE__*/ zod.describe('キーセットカーソル。前ページ最後の要素の id。before と対で使う'))
 })

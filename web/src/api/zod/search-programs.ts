@@ -5,7 +5,7 @@
  * Cloud-native recording server API
  * OpenAPI spec version: 0.0.1
  */
-import * as zod from 'zod';
+import * as zod from 'zod/mini';
 
 /**
  * ルール条件と同じコンパイラ（internal/rulequery）で epg_programs を検索する。
@@ -41,29 +41,29 @@ export const searchProgramsBodyTimesItemEndSecMax = 86400;
 
 
 
-export const SearchProgramsBody = zod.object({
-  "isFree": zod.boolean().nullish(),
-  "durationMinMs": zod.int().nullish(),
-  "durationMaxMs": zod.int().nullish(),
-  "periodStartAt": zod.iso.datetime({"offset":true}).nullish(),
-  "periodEndAt": zod.iso.datetime({"offset":true}).nullish(),
-  "textMatches": zod.array(zod.object({
-  "target": zod.enum(['name', 'description', 'extended']),
-  "mode": zod.enum(['keyword', 'regex']).describe('keyword = 部分一致 / regex = POSIX ARE'),
-  "value": zod.string(),
-  "caseSensitive": zod.boolean().default(searchProgramsBodyTextMatchesItemCaseSensitiveDefault),
-  "negate": zod.boolean().default(searchProgramsBodyTextMatchesItemNegateDefault).describe('true なら除外条件')
-})).optional(),
-  "services": zod.array(zod.object({
-  "networkId": zod.int(),
-  "serviceId": zod.int()
-})).optional(),
-  "channelTypes": zod.array(zod.enum(['GR', 'BS', 'CS', 'SKY'])).optional(),
-  "genres": zod.array(zod.int().min(searchProgramsBodyGenresItemMin).max(searchProgramsBodyGenresItemMax)).optional(),
-  "times": zod.array(zod.object({
-  "weekdays": zod.int().min(searchProgramsBodyTimesItemWeekdaysMin).max(searchProgramsBodyTimesItemWeekdaysMax).describe('bit0=月 … bit6=日'),
-  "startSec": zod.int().min(searchProgramsBodyTimesItemStartSecMin).max(searchProgramsBodyTimesItemStartSecMax),
-  "endSec": zod.int().min(searchProgramsBodyTimesItemEndSecMin).max(searchProgramsBodyTimesItemEndSecMax).describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する')
-})).optional(),
-  "sites": zod.array(zod.string()).optional().describe('絞り込み条件。空または省略 = 全サイト（`GET /api/recordings` の `?site=` と 同じ軸の規約: 軸内は OR、他の絞り込み軸とは AND）。指定した site 名は レジストリに存在する必要がある。')
-}).describe('ルール条件の条件部分と同じ形。rulequery.Conditions に写像される。\n検索対象のサイトは `sites`（空または省略 = 全サイト）が決める。\n')
+export const SearchProgramsBody = /*#__PURE__*/ zod.object({
+  "isFree": /*#__PURE__*/ zod.nullish(/*#__PURE__*/ zod.boolean()),
+  "durationMinMs": /*#__PURE__*/ zod.nullish(/*#__PURE__*/ zod.int()),
+  "durationMaxMs": /*#__PURE__*/ zod.nullish(/*#__PURE__*/ zod.int()),
+  "periodStartAt": /*#__PURE__*/ zod.nullish(/*#__PURE__*/ zod.iso.datetime({"offset":true})),
+  "periodEndAt": /*#__PURE__*/ zod.nullish(/*#__PURE__*/ zod.iso.datetime({"offset":true})),
+  "textMatches": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.object({
+  "target": /*#__PURE__*/ zod.enum(['name', 'description', 'extended']),
+  "mode": /*#__PURE__*/ zod.enum(['keyword', 'regex']).check(/*#__PURE__*/ zod.describe('keyword = 部分一致 / regex = POSIX ARE')),
+  "value": /*#__PURE__*/ zod.string(),
+  "caseSensitive": /*#__PURE__*/ zod._default(/*#__PURE__*/ zod.boolean(), searchProgramsBodyTextMatchesItemCaseSensitiveDefault),
+  "negate": /*#__PURE__*/ zod._default(/*#__PURE__*/ zod.boolean(), searchProgramsBodyTextMatchesItemNegateDefault).check(/*#__PURE__*/ zod.describe('true なら除外条件'))
+}))),
+  "services": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.object({
+  "networkId": /*#__PURE__*/ zod.int(),
+  "serviceId": /*#__PURE__*/ zod.int()
+}))),
+  "channelTypes": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.enum(['GR', 'BS', 'CS', 'SKY']))),
+  "genres": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(searchProgramsBodyGenresItemMin)).check(/*#__PURE__*/ zod.lte(searchProgramsBodyGenresItemMax)))),
+  "times": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.object({
+  "weekdays": /*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(searchProgramsBodyTimesItemWeekdaysMin)).check(/*#__PURE__*/ zod.lte(searchProgramsBodyTimesItemWeekdaysMax)).check(/*#__PURE__*/ zod.describe('bit0=月 … bit6=日')),
+  "startSec": /*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(searchProgramsBodyTimesItemStartSecMin)).check(/*#__PURE__*/ zod.lte(searchProgramsBodyTimesItemStartSecMax)),
+  "endSec": /*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(searchProgramsBodyTimesItemEndSecMin)).check(/*#__PURE__*/ zod.lte(searchProgramsBodyTimesItemEndSecMax)).check(/*#__PURE__*/ zod.describe('start より小さい場合は、同じ曜日の [0, endSec) と [startSec, 86400) の 2 区間として扱う。曜日は番組開始時刻（JST）の曜日で判定する'))
+}))),
+  "sites": /*#__PURE__*/ zod.optional(/*#__PURE__*/ zod.array(/*#__PURE__*/ zod.string())).check(/*#__PURE__*/ zod.describe('絞り込み条件。空または省略 = 全サイト（`GET /api/recordings` の `?site=` と 同じ軸の規約: 軸内は OR、他の絞り込み軸とは AND）。指定した site 名は レジストリに存在する必要がある。'))
+}).check(/*#__PURE__*/ zod.describe('ルール条件の条件部分と同じ形。rulequery.Conditions に写像される。\n検索対象のサイトは `sites`（空または省略 = 全サイト）が決める。\n'))

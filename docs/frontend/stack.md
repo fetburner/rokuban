@@ -78,11 +78,16 @@ orval で型付きフックまで生成物にできる。例えば録画一覧�
 
 本番コードが使う Zod 検証スキーマは、OpenAPI の `operationId` ごとに生成先を分ける。全操作をまとめた生成物を import すると、使わない response schema の初期化まで初期 JS に入るためである。生成するのは本番コードが使う query / body だけにする。制約は `openapi.yaml` から生成し、手書きで複製しない。全操作の `src/api/zod.ts` は E2E の fixture 契約検査用に残す。
 
+本番用には Zod Mini を使う。検証する制約を変えずに、初期 JS に含まれるコードを減らすためである。E2E 用の完全版は Zod Classic のままにする。E2E は配信しないので軽くしても得るものが無く、Mini では fixture の契約違反の `message` が `Invalid input` になり、何に違反したかが報告から消えるためである。
+
 <details><summary>根拠</summary>
 
 - 操作ごとの生成設定: `web/orval.config.ts` の `operationZod`
-- 完全版を本番コードから import しない検査: `web/tests/zod-runtime-import-boundary.test.ts`
+- 完全版と Zod Classic を本番コードから import しない検査: `web/tests/zod-runtime-import-boundary.test.ts`
+- Mini と Classic の受理・拒否と出力の一致: `web/tests/zod-runtime-equivalence.test.ts`
 - 静的 entry 内の Zod 生成物の renderedLength: 分割前 108,308 B、分割後 6,042 B（orval 8.49.0。ルートを遅延 import にしたビルドのモジュールメタデータ）
+- 静的 entry（`index-*.js`）の転送量: Mini への切り替え前 216,617 B、切り替え後 199,040 B。Chrome for Testing 158 と Lighthouse 13.7.0 で 7 条件を各 5 回測り、全標本が同じ値だった（zod 4.6.7、orval 8.49.0）。
+- 契約違反の報告: `web/e2e/lib.mjs` の `validateFixturesOrExit` は issue ごとに `path` と `message` を並べる。範囲外の整数への `message` は、Classic が `Too big: expected number to be <=200`、Mini が `Invalid input`（zod 4.6.7 で実測）
 
 </details>
 

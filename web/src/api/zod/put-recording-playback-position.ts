@@ -5,7 +5,7 @@
  * Cloud-native recording server API
  * OpenAPI spec version: 0.0.1
  */
-import * as zod from 'zod';
+import * as zod from 'zod/mini';
 
 /**
  * 原本の時間軸上の位置をミリ秒で保存する。カット版の位置は
@@ -17,6 +17,6 @@ export const putRecordingPlaybackPositionBodyPositionMsMin = 2000;
 
 
 
-export const PutRecordingPlaybackPositionBody = zod.object({
-  "positionMs": zod.int().min(putRecordingPlaybackPositionBodyPositionMsMin).describe('原本先頭からのミリ秒')
+export const PutRecordingPlaybackPositionBody = /*#__PURE__*/ zod.object({
+  "positionMs": /*#__PURE__*/ zod.int().check(/*#__PURE__*/ zod.gte(putRecordingPlaybackPositionBodyPositionMsMin)).check(/*#__PURE__*/ zod.describe('原本先頭からのミリ秒'))
 })

@@ -22,7 +22,7 @@ const operationZod = (
   output: {
     ...zodOutput,
     target,
-    override: { ...zodOutput.override, zod: { ...zodOutput.override.zod, generate } },
+    override: { ...zodOutput.override, zod: { ...zodOutput.override.zod, variant: 'mini' as const, generate } },
   },
 })
 

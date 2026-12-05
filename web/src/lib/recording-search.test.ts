@@ -15,6 +15,7 @@ import {
   shouldShowRecordingSite,
   type RecordingsPageSearch,
 } from '@/lib/recording-search'
+import { optionalArrayItem } from '@/lib/url-search'
 
 describe('parseRecordingsSearch', () => {
   it('何も無ければ空の検索条件になる', () => {
@@ -447,7 +448,7 @@ describe('describeRecordingsFilters', () => {
 describe('生成された zod スキーマ', () => {
   it('type: integer の軸は非整数を落とす', () => {
     const limit = ListRecordingsQueryParams.shape.limit
-    const service = ListRecordingsQueryParams.shape.service.unwrap().element
+    const service = optionalArrayItem(ListRecordingsQueryParams.shape.service)
     expect(limit.safeParse(1.5).success).toBe(false)
     expect(limit.safeParse(50).success).toBe(true)
     expect(service.safeParse(1.5).success).toBe(false)
