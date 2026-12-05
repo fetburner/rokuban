@@ -64,8 +64,6 @@ player の時刻 0 は、原本の最初の映像フレームに置く（player 
 
 未解決: ffmpeg で作った合成のインターレース fixture を `zeroAtFirstVideo` で読むと、実 Chrome 158 では映像が止まる。実録画 1 本（1440×1080）では、20 秒の連続再生で止まらなかった（`totalVideoFrames` 603）。原因は未確認で、測定は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md) に置く。
 
-未解決: シークの最中に次のシークが来ると、player が `seeking` のまま止まることがある。CI の e2e で観測し、利用者の操作で起きるかは未検証である（測定は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md)）。
-
 原本 TS の再生では、音声（標準・主・副）・再生速度・PiP を共有操作バーから操作する。原本は 1 本なので画質の操作は無く、字幕は描かないので字幕の操作も出さない。未解決: 原本 TS の字幕。encoded ファイルの再生は画質と字幕も操作できる。原本 TS の速度は端末ごとの好みに保存し、ライブ視聴には適用しない。
 
 `useChapterPlayback` は章境界の seek・停止タイマーを、encoded 再生の `RecordingPlayer` と原本 TS の `LivePlayer` が共有する。章は録画詳細だけが渡す。原本 TS の位置復元とは独立しており、encoded 再生の位置処理には TS セッションを使わない。

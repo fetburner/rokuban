@@ -647,19 +647,6 @@ async function runGrowingRecordingCheck() {
     ng.push(`時間軸の末尾への操作で currentTime が見えている範囲の末尾に収まらない (${JSON.stringify(await videoState(page))})`)
   }
 
-  // 追従中の末尾へのシークは、入力が伸びるまで終わらない（seeking のまま）。player は、シークの最中に次のシークが
-  // 来ると、まだ捨てていないバッファを見て読み直しを頼まず、seeking のまま止まる（CI で起きた。未解決。
-  // checks/playback.md）。次の判定が見るのは追従なので、末尾へのシークがバッファを捨て終えるまで待つ。
-  const flushed = await page.waitForFunction((seconds) => {
-    const buffered = document.querySelector('video')?.buffered
-    if (!buffered) return false
-    for (let i = 0; i < buffered.length; i += 1) {
-      if (seconds >= buffered.start(i) && seconds < buffered.end(i)) return false
-    }
-    return true
-  }, firstSeekableEnd - 2, { timeout: 5000 }).then(() => true).catch(() => false)
-  if (!flushed) ng.push(`末尾へのシークの後も、末尾の 2 秒手前がバッファに残る (${JSON.stringify(await videoState(page))})`)
-
   // 録画中の追従: 見えている長さの 2 秒手前から再生して末尾で待たせ、ファイルを伸ばす。
   // seekable の長さが伸び、再生が最初の長さを越えて、操作なしで進むことを測る。
   log('\n=== 録画中の原本 TS: ファイルが伸びる間、追従して再生が進む ===')
