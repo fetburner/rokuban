@@ -42,17 +42,17 @@ const COMPOSITE_ID = NETWORK_ID * 100_000 + SERVICE_ID
 const ng = []
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-if (!CLIP || !existsSync(CLIP)) {
-  ng.push('CLIP に字幕のある録画の TS のパスを渡す（リポジトリには録画を置かない）')
-  await finish(ng)
-}
+// CI のフィクスチャの契約検証（e2e:fixtures）は CLIP を渡さずに回すので、CLIP が無くても
+// 検証までは進める。そのときの長さと大きさは、フィクスチャの形を作るためだけの仮の値である。
+const hasClip = Boolean(CLIP) && existsSync(CLIP)
 
 // 録画は著作物なので、中身は読むだけで、ログにもフィクスチャにも出さない。ファイル全体は読み込まない。
-const clipSize = statSync(CLIP).size
-const clipFd = openSync(CLIP, 'r')
-const clipDuration = Number(
-  execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', CLIP]).toString().trim(),
-)
+const clipSize = hasClip ? statSync(CLIP).size : 1
+const clipDuration = hasClip
+  ? Number(
+      execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', CLIP]).toString().trim(),
+    )
+  : 1
 // 実時間で配るときの速さ。実録画のビットレート（サイズ ÷ 長さ）に合わせる。
 const BYTES_PER_SECOND = clipSize / clipDuration
 const HEAD_BYTES = 4_000_000
@@ -119,6 +119,11 @@ await validateFixturesOrExit(
   ],
   ng,
 )
+if (!hasClip) {
+  ng.push('CLIP に字幕のある録画の TS のパスを渡す（リポジトリには録画を置かない）')
+  await finish(ng)
+}
+const clipFd = openSync(CLIP, 'r')
 await verifyBundleMatchesOrExit(URL_BASE, ng)
 
 // 録画中の録画: 開始からの経過に応じて、CLIP の先頭から実時間の速さで見える長さを増やす。
