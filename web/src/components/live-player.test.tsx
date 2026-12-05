@@ -1139,3 +1139,100 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
     expect(screen.queryByText('● 録画 HLS')).not.toBeInTheDocument()
   })
 })
+
+describe('LivePlayer / 録画 HLS のチャプター編集中の境界再生', () => {
+  const chapterEditProps = {
+    mode: 'recording-hls' as const,
+    site: 'default',
+    recordingId: 42,
+    recordingDurationMs: 120_000,
+    recordingHlsStartSeconds: 0,
+    recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
+    chapters: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
+    chapterVersion: 'v1',
+    chapterEditing: true,
+    onSaveChapters: () => Promise.resolve(),
+    onResetChapters: () => {},
+  }
+
+  // 編集画面の動的 import と、最初の master の読み込みが済むまで実時計で待つ。
+  async function renderEditingRecording(url: string) {
+    const view = render(<LivePlayer {...chapterEditProps} recordingHlsUrl={url} />)
+    await act(async () => {
+      await import('@/components/recording-chapter-editor')
+      await vi.dynamicImportSettled()
+    })
+    await view.findByTestId('chapter-span-list')
+    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
+    return view
+  }
+
+  // jsdom の video は再生しないので、currentTime と paused を状態として持たせる。
+  function controlVideo(video: HTMLVideoElement) {
+    const state = { currentTime: 0, paused: true }
+    // 録画の seek は seekable の末尾が無いと捨てられる。
+    Object.defineProperty(video, 'seekable', { value: { length: 1, start: () => 0, end: () => 120 }, configurable: true })
+    Object.defineProperty(video, 'currentTime', {
+      configurable: true,
+      get: () => state.currentTime,
+      set: (value: number) => { state.currentTime = value },
+    })
+    Object.defineProperty(video, 'paused', { configurable: true, get: () => state.paused })
+    const pause = vi.spyOn(video, 'pause').mockImplementation(() => { state.paused = true })
+    const play = vi.spyOn(video, 'play').mockImplementation(() => {
+      state.paused = false
+      return Promise.resolve()
+    })
+    return { state, pause, play }
+  }
+
+  it('前後再生が進まなくても保険タイマーで止め、止めた後は停止位置で止めない', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+    const url = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
+    await renderEditingRecording(url)
+    const video = screen.getByLabelText('録画映像') as HTMLVideoElement
+    const { state, pause } = controlVideo(video)
+    vi.useFakeTimers()
+
+    // 境界 10 秒の前後再生は、7 秒から始めて 13 秒で止める。
+    fireEvent.click(screen.getByRole('button', { name: /前後3秒を再生/ }))
+    expect(state.currentTime).toBe(7)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(pause).toHaveBeenCalledOnce()
+
+    state.paused = false
+    state.currentTime = 14
+    fireEvent.timeUpdate(video)
+    expect(pause).toHaveBeenCalledOnce()
+  })
+
+  it('画質切替の読み込み待ちの間に保険タイマーが止めると、遅れた canplay で再生を再開しない', async () => {
+    const first = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
+    const second = '/api/media/stores/media/recordings/42/hls/v1/sd/master.m3u8'
+    let resolveSecond: (response: Response) => void = () => {}
+    const fetchMock = vi.fn((requested: string) => requested === second
+      ? new Promise<Response>((resolve) => { resolveSecond = resolve })
+      : Promise.resolve(okPlaylist()))
+    vi.stubGlobal('fetch', fetchMock)
+    const { rerender } = await renderEditingRecording(first)
+    const video = screen.getByLabelText('録画映像') as HTMLVideoElement
+    const { pause, play } = controlVideo(video)
+    vi.useFakeTimers()
+
+    fireEvent.click(screen.getByRole('button', { name: /前後3秒を再生/ }))
+    fireEvent.playing(video)
+    // 「やめる → 画質 sd」に相当する。2 本目の master は読み込みが返らないまま。
+    rerender(<LivePlayer {...chapterEditProps} chapterEditing={false} recordingHlsUrl={second} />)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchMock).toHaveBeenCalledWith(second, expect.any(Object))
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(pause).toHaveBeenCalledOnce()
+
+    resolveSecond(okPlaylist())
+    vi.useRealTimers()
+    await waitFor(() => expect(mockHls.instances[1]?.loadSource).toHaveBeenCalledWith(second))
+    fireEvent(video, new Event('canplay'))
+    expect(play).toHaveBeenCalledOnce()
+  })
+})

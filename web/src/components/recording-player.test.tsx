@@ -1459,7 +1459,7 @@ describe('RecordingPlayer のチャプター編集中速度', () => {
     fireEvent.click(getByRole('button', { name: /前後3秒を再生/ }))
     expect(video.currentTime).toBe(7)
     expect(video.playbackRate).toBe(2)
-    return { video, pause, getByTestId }
+    return { video, pause, getByRole, getByTestId }
   }
 
   it('前後再生中に速度を下げると、保険タイマーを新しい速度で測り直す', async () => {
@@ -1477,7 +1477,23 @@ describe('RecordingPlayer のチャプター編集中速度', () => {
   })
 
   it('前後再生中に再生が進まなくても、残り時間 + 2 秒後の保険タイマーで止める', async () => {
-    const { pause } = await renderEditing()
+    const { video, pause } = await renderEditing()
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(pause).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2)
+    expect(pause).toHaveBeenCalledOnce()
+
+    // 保険タイマーで止めた後は停止位置を持たない。再生中に停止位置を過ぎても止めない。
+    setMediaProps(video, { currentTime: 14, paused: false })
+    fireEvent.timeUpdate(video)
+    expect(pause).toHaveBeenCalledOnce()
+  })
+
+  it('前後再生を押し直すと、前の保険タイマーを取り消して押し直しから測り直す', async () => {
+    const { getByRole, pause } = await renderEditing()
+    // 1 回目の保険タイマーは 5 秒後に来る。4 秒後に押し直すと、新しいタイマーは 9 秒後に来る。
+    await vi.advanceTimersByTimeAsync(4_000)
+    fireEvent.click(getByRole('button', { name: /前後3秒を再生/ }))
     await vi.advanceTimersByTimeAsync(4_999)
     expect(pause).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(2)

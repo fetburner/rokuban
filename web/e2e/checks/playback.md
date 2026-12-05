@@ -141,10 +141,11 @@ Chrome 155.0.8059.85 / hls.js 1.7.3 / ffmpeg 9.0.2 では、fMP4 の連続版・
 内蔵の `event/growing` は、`ts/restarted` のセグメントから伸びる playlist を作る。
 
 - 最初は境界の手前へシークできる行数を載せ、`E2E_EVENT_GROW_INTERVAL_MS`（既定は 1 秒）ごとに 1 行足す
-- `E2E_EVENT_SEGMENT_COUNT`（既定 30）行に達した応答で、最後の行の EXTINF を 1 秒にし、`#EXT-X-ENDLIST` を付ける。最後の TS も 1 秒に切り詰め、EXTINF と長さをそろえる
+- 遠距離シークの行き先を選ぶ前に、行き先の候補とその後ろ 2 行までを判定の側から一度に載せる。行が増えるのを実時間で待たない
+- 遠距離シークの判定が済んでから、最後の行の EXTINF を 1 秒にし、`#EXT-X-ENDLIST` を付ける。最後の TS も 1 秒に切り詰め、EXTINF と長さをそろえる。それまでに載せるのは `E2E_EVENT_SEGMENT_COUNT`（既定 30）から 1 を引いた行数までである
 - 行数の上限はフィクスチャの 30 本である。足りなければ起動時に必要な行数を出して止まる
 
-既定の間隔を 1 秒にしてよい理由: 判定が見ている性質（行が変わらないこと、ENDLIST、総尺、ended）は行が増える速さに依らない。伸びている最中は `[event-growth]` で確かめる。アプリと同じ `new Hls({ startPosition })` で、`liveMaxLatencyDuration` は設定していない（`web/src/components/live-player.tsx` の `new Hls(` で確認）。10 回続けて通った実行で、着地位置の判定が保たれた。
+既定の間隔を 1 秒にしてよい理由: 判定が見ている性質（行が変わらないこと、ENDLIST、総尺、ended）は行が増える速さに依らない。伸びている最中は `[event-growth]` で確かめる。アプリと同じ `new Hls({ startPosition })` で、`liveMaxLatencyDuration` は設定していない（`web/src/components/live-player.tsx` の `new Hls(` で確認）。
 
 判定は次の順に進む。
 
@@ -156,7 +157,7 @@ Chrome 155.0.8059.85 / hls.js 1.7.3 / ffmpeg 9.0.2 では、fMP4 の連続版・
 
 負例は 2 つある。`event/shrink` は、240 行の playlist を commit の応答で 182 行に縮める。commit の後に載せ済みの行が縮んだ実録画の不具合を再現する。`event/extinf-change` は、commit の応答で先頭の行の EXTINF を変える。どちらも通常の判定と同じ手順で回し、期待する名前が 1 つでも出れば期待どおりとする。
 
-Chrome 158.0.8127.38 / macOS の手元で、`event/growing` を既定の 1 秒の間隔で 10 回続けて回し、10 回とも通った（1 回 42〜44 秒）。負例 `event/shrink`・`event/extinf-change` は、同じ 1 秒の間隔で別に 1 回ずつ回し、期待した名前で落ちた。
+Chrome 159.0.8154.58 / macOS の手元で、`recording-segmented-vod` を 3 回続けて回し、3 回とも期待どおりだった。`event/growing` は 1 回 18.2〜18.3 秒だった。負例の `event/shrink`・`event/extinf-change` は期待した名前で落ち、1 回 8.2〜8.4 秒だった。
 
 ```sh
 E2E_BROWSER=chrome E2E_CASES=event/growing,event/shrink,event/extinf-change node e2e/run.mjs recording-segmented-vod
@@ -348,7 +349,18 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs seek-tiles
 
 ローカルの Chromium では、再生開始を 500ms 遅らせると固定待ちの速度判定が位置 16.41 秒で落ち、位置待ちと比の測定では通った。通常 3 回と CPU 4 倍スロットリング 2 回で、比は 1.99996〜2.00033、測定区間は実時間 1.328 秒だった。
 
+⑩・⑫・⑬ は、再生位置が停止位置まで進まないときに止める保険タイマーを見る。保険タイマーは実時間の `setTimeout` なので、この 3 つは時計を入れた専用の BrowserContext で回し、待ちを `clock.runFor` で仮想時間に置き換える。時計は Context 全体に掛かるので、⑤ などの速度比を測る Context には入れない。`clock.install()` はページを作る前に呼ぶ。`clock.fastForward` は期限の来た timer を 1 回しか発火させないので使わない。手元の 3 回の実行では、9〜9.5 秒分の `runFor` が 4〜14 ms で返った。
+
+⑬ は、遅らせた master を解放する前から、video 要素の `play` の呼び出しを数える。canplay が届いた後に仮想時間を 1 秒進め、呼び出しが 0 回で一時停止のままであることを確かめる。
+
+保険タイマーの発火・取り消し・停止状態の解除は、次の Vitest のテストが仮想時間で検出する。
+
+- `recording-player.test.tsx`: 「前後再生中に再生が進まなくても、残り時間 + 2 秒後の保険タイマーで止める」「前後再生を押し直すと、前の保険タイマーを取り消して押し直しから測り直す」
+- `live-player.test.tsx`: 「前後再生が進まなくても保険タイマーで止め、止めた後は停止位置で止めない」「画質切替の読み込み待ちの間に保険タイマーが止めると、遅れた canplay で再生を再開しない」
+
 **変異で落ちることを確認済み**: 目盛りの `left` を区間の終端にする変異は①（「実際 x=480.0 w=64.0 / 期待 x=416.0 w=64.0」）。飛び先を `currentTime` に代入しない変異は②で落ちた。文言は「再生中に 39 秒未満から終端付近への seeking が無い」だった。直前位置を常に 0 にする変異は③で落ちた。停止中・再生中のシークとも、追い出された位置は 40.0 秒だった。再生速度を 1.5 倍にする変異は比 1.5002 で NG になった。`stopIfReached` を呼ばず実時間タイマーだけで止める変異は、⑤と⑤-b の「境界から」が位置 37.00 秒で落ちた。
+
+保険タイマーの遅延に足す 2 秒（`chapter-playback.ts` の `+ 2000`）を 1000 倍にする変異では、⑩ と ⑫ が「再開: 30 秒以内に 34 秒への到達を確認できない」で落ちた。⑬ は「停止タイマー後の canplay が録画 HLS の再生を復活させた」で落ちた。LivePlayer の `onFinish` で再開の予定を消さない変異でも、⑬ が同じ文言で落ちた。タイマーが発火しなくても、⑬ の「遅延 source の待機中に境界再生のタイマーが止めない」は出ない。画質切替の後の待ちで、映像がすでに一時停止しているためである。
 
 未解決: ④ は編集画面で行うため自動スキップの区間が空で、前後再生中のスキップ抑止を外す変異を検出しない。
 
