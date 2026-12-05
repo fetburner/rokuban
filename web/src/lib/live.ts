@@ -28,13 +28,9 @@ export function liveStreamURL(site: string, networkId: number, serviceId: number
  * LiveAudioChoice は再生の音声（ISDB の二重音声の主 / 副）。`undefined` は標準
  * （二重音声なら主と副が左右に分かれて聞こえる、今までと同じ音声）。
  *
- * **選択はプレイヤーの中だけで効き、サーバーには送らない。** ライブでは streamer が標準 /
- * 主 / 副の 3 本を HLS の代替音声レンディションとして常に出しており、プレイヤーが
- * そのどれを取るかを選ぶ（docs/api/media.md §音声）。ライブで二重音声でない番組の主 / 副を選ぶと、
- * 片側のチャンネルだけになる。
- *
- * 録画の TS は player の音声選択で替える（`applyTsAudio`）。二重音声なら主 / 副を、そうでなく音声が
- * 2 本あれば 1 本目 / 2 本目を選ぶ。音声が 1 本だけなら、主 / 副を選んでも変わらない。
+ * **選択はプレイヤーの中だけで効き、サーバーには送らない。** ライブも録画も TS の player の
+ * 音声選択で替える（`applyTsAudio`）。二重音声なら主 / 副を、そうでなく音声が 2 本あれば
+ * 1 本目 / 2 本目を選ぶ。音声が 1 本だけなら、主 / 副を選んでも変わらない。
  */
 export type LiveAudioChoice = 'main' | 'sub'
 
@@ -290,7 +286,7 @@ export function nextProgramRefreshMs(
   return nextProgramBoundaryMs(programs, nowMs) ?? Math.max(nowMs, windowEndMs)
 }
 
-/** LiveLoadError はプレイリスト読み込み失敗の分類。 */
+/** LiveLoadError は中継の読み込み失敗の分類。 */
 export type LiveLoadError =
   // streamer に到達できない（fetch 自体が reject）。ハイブリッド構成では
   // 自宅側が落ちているときに起きる正常状態（docs/overview.md §サーバーレスデプロイ）
@@ -301,7 +297,7 @@ export type LiveLoadError =
   // 想定外のステータス
   | { kind: 'other'; status: number; message: string }
 
-/** LiveLoadErrorInput はプレイリスト取得に失敗したときの HTTP / network 情報。 */
+/** LiveLoadErrorInput は中継の取得に失敗したときの HTTP / network 情報。 */
 export type LiveLoadErrorInput =
   | { kind: 'network' }
   | { kind: 'http'; status: number; body: string }

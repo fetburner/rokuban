@@ -530,14 +530,6 @@ describe('LivePage', () => {
     expect(badge.className.split(' ')).toContain('tally-scanlines')
   })
 
-  /**
-   * 遅延・バッファの計器（issue #476）は `LivePlayer` の `onDiagnostics`
-   * コールバックから値を受け取り、ライブ視聴中は操作バーの「ライブ」印の横に表示する
-   * （`LivePlayer` 自身は計測値を描画しない）。この画面のテストは通常プレイリストを
-   * unreachable に落として hls.js の動的 import を誘発しない（`stubFetch` の
-   * コメント参照）ため、ここだけプレイリストを 200 にし、フェイク hls.js の
-   * 診断値が操作バーへ渡ることを見る。
-   */
   it('選択中チャンネルのチャンネル種別（GR/BS/CS）を表示する（issue #234 の含むもの 1）', async () => {
     stubFetch({
       services: [service({ serviceId: 1, name: 'チャンネル A', channelType: 'BS' })],

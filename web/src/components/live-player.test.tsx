@@ -14,8 +14,8 @@ afterEach(() => {
   resetTsPlayerMock()
 })
 
-function okPlaylist(body = '#EXTM3U\n#EXT-X-ENDLIST\n'): Response {
-  return new Response(body, { status: 200, headers: { 'Content-Type': 'application/vnd.apple.mpegurl' } })
+function okStream(body = new Uint8Array()): Response {
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'video/MP2T' } })
 }
 
 describe('LivePlayer playback routes', () => {
@@ -622,7 +622,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
   })
 
   it('ライブの再生は録画の位置を確定しない。ライブから原本 TS へ切り替えて停止のまま世代切れしても、位置を回復に渡さない', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(okPlaylist())))
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(okStream())))
     const onRecordingPlaybackError = vi.fn((_positionSeconds: number | undefined, _wasPlaying: boolean) => true)
     const { rerender } = render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
     await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(liveStreamURL('default', 1, 2)))
@@ -681,7 +681,7 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
   })
 
   it('ライブで再生した後に原本 TS へ切り替えて停止のままシークしても、世代切れの回復にそのシーク位置を渡す', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okStream()))
     const onRecordingPlaybackError = vi.fn((_positionSeconds: number | undefined, _wasPlaying: boolean) => true)
     const { rerender } = render(<LivePlayer mode="live" site="default" networkId={1} serviceId={2} />)
     await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(liveStreamURL('default', 1, 2)))
@@ -961,18 +961,32 @@ describe('LivePlayer / ライブの中継（放送 TS の 1 本）', () => {
     vi.useRealTimers()
   })
 
-  it('再生中に局を替えた後、新しい中継が 200 のまま映像が進まないと、video が paused でも停滞として数える', async () => {
+  it('録画の再生中にライブへ戻った後、新しい中継が 200 のまま映像が進まないと、video が paused でも停滞として数える', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const fetchMock = vi.fn(() => Promise.resolve(new Response('', { status: 503 })))
     vi.stubGlobal('fetch', fetchMock)
-    const { rerender } = render(<LivePlayer {...liveProps} />)
-    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+    const recordingTs = '/api/media/stores/media/recordings/42/ts/v3'
+    // 録画の再生中（同じ LivePlayer のまま mode が recording-ts → live に替わる。「ライブへ戻る」の経路）
+    const { rerender } = render(
+      <LivePlayer
+        mode="recording-ts"
+        recordingInputGrowing={false}
+        site="default"
+        recordingId={42}
+        recordingDurationMs={1_500_000}
+        recordingTsUrl={recordingTs}
+        recordingStartPositionSeconds={0}
+        recordingSeekTilesUrl="/api/media/recordings/42/seek-tiles?fixture=1"
+        liveRecording={{ recordingHeadSeconds: 1200, plannedSeconds: 3600, recordedSeconds: 1500 }}
+      />,
+    )
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(recordingTs))
     const video = document.querySelector('video')!
     let paused = false
     Object.defineProperty(video, 'paused', { configurable: true, get: () => paused })
 
-    rerender(<LivePlayer {...liveProps} serviceId={3} />)
-    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(liveStreamURL('default', 1, 3)))
+    rerender(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(liveURL))
     // 新しい読み込みは paused から始まる。canplay が来ないので resumePending のまま残る。
     paused = true
     await act(async () => { vi.advanceTimersByTime(11_000) })

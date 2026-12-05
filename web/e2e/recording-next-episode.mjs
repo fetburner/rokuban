@@ -166,7 +166,6 @@ async function apiHandler({ path: apiPath, url, json, route }) {
   const method = route.request().method()
   if (apiPath === '/api/sites') return json(['default'])
   if (apiPath === '/api/capabilities') return json({ live: false, cmDetect: true })
-  if (apiPath === '/api/live-profiles') return json([{ name: 'hd', height: 720 }])
   if (recordingTsBytes !== undefined && apiPath === recordingTsUrl(3)) return fulfillRange(route, recordingTsBytes, 'video/MP2T')
   if (apiPath === '/api/breakers') return json([])
   if (apiPath === '/api/encode-profiles') return json([])
