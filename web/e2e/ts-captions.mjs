@@ -11,12 +11,11 @@
 //   corepack pnpm preview --port 4391 --strictPort &
 //   E2E_URL=http://localhost:4391 CLIP=/path/to/recording.ts node e2e/run.mjs ts-captions
 import { execFileSync } from 'node:child_process'
-import { closeSync, existsSync, openSync, readFileSync, readSync } from 'node:fs'
+import { closeSync, createReadStream, existsSync, openSync, readSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { ListRecordingsResponseItem, ListServicesResponseItem } from '../src/api/zod.ts'
 import {
-  fulfillRange,
   finish,
   installApiStubs,
   launchBrowser,
@@ -31,6 +30,7 @@ import {
 const URL_BASE = process.env.E2E_URL ?? 'http://localhost:4173'
 const CLIP = process.env.CLIP
 const RELAY_PORT = Number(process.env.E2E_LIVE_RELAY_PORT ?? 18493)
+const MEDIA_PORT = Number(process.env.E2E_MEDIA_PORT ?? 18494)
 const RUN_SECONDS = 60
 const SAMPLE_MS = 250
 const RECORDING_ID = 1
@@ -47,14 +47,14 @@ if (!CLIP || !existsSync(CLIP)) {
   await finish(ng)
 }
 
-// 録画は著作物なので、中身は読むだけで、ログにもフィクスチャにも出さない。
-const clipBytes = readFileSync(CLIP)
+// 録画は著作物なので、中身は読むだけで、ログにもフィクスチャにも出さない。ファイル全体は読み込まない。
+const clipSize = statSync(CLIP).size
 const clipFd = openSync(CLIP, 'r')
 const clipDuration = Number(
   execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', CLIP]).toString().trim(),
 )
 // 実時間で配るときの速さ。実録画のビットレート（サイズ ÷ 長さ）に合わせる。
-const BYTES_PER_SECOND = clipBytes.length / clipDuration
+const BYTES_PER_SECOND = clipSize / clipDuration
 const HEAD_BYTES = 4_000_000
 
 const liveService = {
@@ -104,7 +104,7 @@ function recordingFor(growing) {
     ...base,
     endedAt: new Date(Date.now() - 1_000).toISOString(),
     status: 'finished',
-    sizeBytes: clipBytes.length,
+    sizeBytes: clipSize,
     ingest: { state: 'committed' },
   }
 }
@@ -124,24 +124,63 @@ await verifyBundleMatchesOrExit(URL_BASE, ng)
 // 録画中の録画: 開始からの経過に応じて、CLIP の先頭から実時間の速さで見える長さを増やす。
 let growStartedAt = Date.now()
 const grownLength = () =>
-  Math.min(clipBytes.length, HEAD_BYTES + Math.floor(((Date.now() - growStartedAt) / 1000) * BYTES_PER_SECOND))
+  Math.min(clipSize, HEAD_BYTES + Math.floor(((Date.now() - growStartedAt) / 1000) * BYTES_PER_SECOND))
 
 // ライブ: CLIP を実時間の速さで中継し、最後まで行っても閉じない。
 const relay = createServer(async (req, res) => {
   res.writeHead(200, { 'content-type': 'video/MP2T', 'cache-control': 'no-store' })
   const start = Date.now()
   const CHUNK = 47_000
-  for (let off = 0; off < clipBytes.length && !res.destroyed; off += CHUNK) {
+  for (let off = 0; off < clipSize && !res.destroyed; off += CHUNK) {
     const wait = start + off / BYTES_PER_SECOND * 1000 - Date.now()
     if (wait > 0) await sleep(wait)
     if (res.destroyed) break
-    const len = Math.min(CHUNK, clipBytes.length - off)
+    const len = Math.min(CHUNK, clipSize - off)
     const buf = Buffer.alloc(len)
     readSync(clipFd, buf, 0, len, off)
     if (!res.write(buf)) await once(res, 'drain')
   }
 })
 await new Promise((resolve) => relay.listen(RELAY_PORT, '127.0.0.1', resolve))
+
+// 完了した録画と録画中の録画: CLIP を Range に従って流す。本文はファイルから直接送り、ページの
+// DevTools パイプを通さない（パイプの受信上限を超えるとブラウザが閉じる）。
+// /finished は全長、/growing は要求の時点で見えている長さ（録画中の伸び）を全長とする。
+const mediaServer = createServer((req, res) => {
+  const pathname = req.url.split('?')[0]
+  if (pathname !== '/finished' && pathname !== '/growing') {
+    res.writeHead(404).end()
+    return
+  }
+  const total = pathname === '/growing' ? grownLength() : clipSize
+  const headers = { 'content-type': 'video/MP2T', 'accept-ranges': 'bytes', 'cache-control': 'no-store' }
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
+  if (!range) {
+    res.writeHead(200, { ...headers, 'content-length': total })
+    createReadStream(CLIP, { start: 0, end: total - 1 }).pipe(res)
+    return
+  }
+  let start
+  let end
+  if (range[1] === '') {
+    start = Math.max(0, total - Number(range[2]))
+    end = total - 1
+  } else {
+    start = Number(range[1])
+    end = range[2] === '' ? total - 1 : Math.min(Number(range[2]), total - 1)
+  }
+  if (start >= total) {
+    res.writeHead(416, { 'content-range': `bytes */${total}` }).end()
+    return
+  }
+  res.writeHead(206, {
+    ...headers,
+    'content-range': `bytes ${start}-${end}/${total}`,
+    'content-length': end - start + 1,
+  })
+  createReadStream(CLIP, { start, end }).pipe(res)
+})
+await new Promise((resolve) => mediaServer.listen(MEDIA_PORT, '127.0.0.1', resolve))
 
 // 字幕と文字スーパーの PES のイベントを、ページの読み込みより前に数える。pts が null のものも数える。
 const COUNT_PES = `(() => {
@@ -205,30 +244,6 @@ const STACK = `(() => {
   return { captionsIndex: stack.indexOf(captions), deintIndex: stack.indexOf(deint) }
 })()`
 
-// 1 回の応答の本文の上限。250 MB を 1 回で渡すと、Chrome の DevTools パイプの受信上限（100 MB）を超えて
-// ブラウザが閉じる（実測: `Too large read data is pending`）。Range に従い、上限で切った部分だけ返す。
-const MAX_BODY_BYTES = 8_000_000
-
-/** fulfillCapped は Range に従って bytes の一部（上限 MAX_BODY_BYTES）を 206 で返す。 */
-function fulfillCapped(route, bytes) {
-  const range = /^bytes=(\d*)-(\d*)$/.exec(route.request().headers().range ?? '')
-  if (range && range[1] === '') return fulfillRange(route, bytes, 'video/MP2T')
-  const start = range && range[1] !== '' ? Number(range[1]) : 0
-  if (start >= bytes.length) return fulfillRange(route, bytes, 'video/MP2T')
-  const requestedLast = range && range[2] !== '' ? Number(range[2]) : bytes.length - 1
-  const last = Math.min(requestedLast, bytes.length - 1, start + MAX_BODY_BYTES - 1)
-  return route.fulfill({
-    status: 206,
-    contentType: 'video/MP2T',
-    body: bytes.subarray(start, last + 1),
-    headers: {
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'no-store',
-      'Content-Range': `bytes ${start}-${last}/${bytes.length}`,
-    },
-  })
-}
-
 /** installStubs は `/api/**` を差し替える。録画の再生は録画の TS を、ライブは中継を読む。 */
 async function installStubs(page, source) {
   await installApiStubs(page, async ({ path: p, json, route }) => {
@@ -245,8 +260,8 @@ async function installStubs(page, source) {
       return json({ source: 'auto', version: 'v1', detectionPending: false, spans: [] })
     }
     if (p === TS_URL) {
-      const bytes = source === 'growing' ? clipBytes.subarray(0, grownLength()) : clipBytes
-      return fulfillCapped(route, bytes)
+      // 本文は media の server から直接読ませる（Range は転送される）。
+      return route.continue({ url: `http://127.0.0.1:${MEDIA_PORT}/${source}` })
     }
     if (p.startsWith('/api/media/')) return route.fulfill({ status: 404 })
     if (route.request().method() !== 'GET') return route.fulfill({ status: 204 })
@@ -335,7 +350,10 @@ async function measure(page) {
 /** pesCounts は読み込みからの PES のイベント数と pts が null の数。 */
 const pesCounts = (page) => page.evaluate(() => window.__pesCounts)
 
-/** verdictOf は 1 本の run の判定を書き、NG を積む。 */
+/**
+ * verdictOf は 1 本の run の判定を書き、NG を積む。文字スーパーは PES の件数では判定しない。
+ * 文字スーパーの管理データは出す文字が無い間も届くので、描かれたかは画素だけで決める。
+ */
 function verdictOf(label, on, run) {
   if (on) {
     if (run.captionsMax === 0) ng.push(`${label} ON: 字幕の canvas の画素が 0 のまま`)
@@ -345,12 +363,8 @@ function verdictOf(label, on, run) {
       if (captionsIndex < 0 || deintIndex < 0) ng.push(`${label} ON: 重ね順を判定できない（${JSON.stringify(run.stack)}）`)
       else if (!(captionsIndex < deintIndex)) ng.push(`${label} ON: 字幕の canvas が解除の canvas より下（${JSON.stringify(run.stack)}）`)
     }
-    const pes2 = run.counts.private_stream_2
-    const superimposePes = pes2.events - pes2.nullPts
-    if (superimposePes > 0 && run.superimposeMax === 0) {
-      ng.push(`${label} ON: 文字スーパーの PES（pts あり）が ${superimposePes} 件届いたのに、文字スーパーの画素が 0`)
-    }
-    if (superimposePes === 0) log(`  ${label} ON 文字スーパー: 未確認（PES が届かなかった）`)
+    if (run.superimposeMax === 0) log(`  ${label} 文字スーパー: 未確認（描かれなかった）`)
+    else log(`  ${label} 文字スーパー: 描けた（最大画素 ${run.superimposeMax}）`)
   } else {
     if (run.captionsMax > 0) ng.push(`${label} OFF: 字幕を切ったのに、字幕の canvas の画素が ${run.captionsMax}`)
     if (run.superimposeMax > 0) ng.push(`${label} OFF: 文字スーパーを切ったのに、文字スーパーの画素が ${run.superimposeMax}`)
@@ -393,6 +407,9 @@ try {
         const run = await measure(page)
         run.counts = await pesCounts(page)
         printRun(label, run)
+        if (run.seconds < RUN_SECONDS) {
+          ng.push(`${label}: 窓が ${run.seconds.toFixed(1)} 秒で、${RUN_SECONDS} 秒に届かない`)
+        }
         verdictOf(name, on, run)
       } catch (err) {
         ng.push(`${label}: 例外 ${err instanceof Error ? err.message : String(err)}`)
@@ -405,6 +422,8 @@ try {
 } finally {
   relay.closeAllConnections()
   relay.close()
+  mediaServer.closeAllConnections()
+  mediaServer.close()
   closeSync(clipFd)
 }
 await finish(ng, browser)

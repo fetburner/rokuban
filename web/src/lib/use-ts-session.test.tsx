@@ -469,5 +469,4 @@ describe('applyTsAudio', () => {
     rendered.rerender({ follow: false, audio: 'sub', url: URL_V1 })
     expect(players[0]?.selectAudio).toHaveBeenLastCalledWith(0x112)
   })
-
 })

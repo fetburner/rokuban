@@ -96,14 +96,24 @@ E2E_URL=http://localhost:4391 node e2e/run.mjs ts-deinterlace
 
 ### 字幕と文字スーパー（`ts-captions.mjs`）
 
-字幕と文字スーパーが実 Chrome で描かれることを、canvas の不透明な画素の数で判定する。録画はリポジトリに置かないので、CI では回さない。字幕のある実録画を `CLIP` に渡して手で実行する。
+字幕と文字スーパーが実 Chrome で描かれることを、canvas の不透明な画素の数で判定する。録画はリポジトリに置かないので、CI では回さない。字幕のある実録画を渡して、手で実行する。
 
 判定は次の通り。
 
 - 完了した録画・録画中の録画・ライブのそれぞれで、字幕を入にすると 60 秒の間に字幕の canvas の不透明な画素が 0 より多くなる。切にすると、60 秒の間 0 のままになる
+- どの窓も、映像の時刻が 60 秒進むまで測る。実時間で 90 秒たっても届かなければ NG とする。入力が途中で切れると窓が短くなり、判定が空振りするためである
 - 字幕の canvas がインターレース解除の canvas より上にある。`document.elementsFromPoint` の並びで判定する。どちらの canvas も `pointer-events: none` なので、判定の間だけ `auto` にする
-- 文字スーパーの PES が届いた録画では、文字スーパーの切替も同じ画素の方法で判定する。届かなければ「未確認」と出す
+- 文字スーパーは、入で画素が 0 より多くなれば描けたとする。0 のままなら NG にせず「未確認」と出す。文字スーパーの PES は、出す文字が無い間も管理データだけで届くので、PES の件数では判定しない。切では、60 秒の間 0 のままであることを判定する
 - `private_stream_1` と `private_stream_2` ごとに、イベントの件数と `pts` が `null` の件数を出す
+
+録画の TS のパスは `CLIP` で渡す。
+
+```sh
+cd web
+pnpm build
+pnpm preview --port 4391 --strictPort &
+E2E_URL=http://localhost:4391 CLIP=/path/to/recording.ts node e2e/run.mjs ts-captions
+```
 
 ### S3 の署名付き URL への 302（`s3-302.mjs`）
 
