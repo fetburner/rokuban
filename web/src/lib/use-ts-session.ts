@@ -61,9 +61,10 @@ async function createDefaultPlayer(video: HTMLVideoElement, options: Mpeg2TsPlay
  * 作り直すと再生位置がセッションの開始へ戻る）。
  *
  * player の error は文言を読まずに、録画の再生元の回復（`recovery.handoffRecordingError`）へ渡す。
- * 回復の位置と、再生中だったかは、error の前に観測した値を使う。player は error を出す前に video を
- * 作り直す（MEDIA_ERR_DECODE の後も、要素は currentTime を 0 に戻す）ので、error を受けてから読むと
- * 先頭から、しかも停止した状態で再生し直す。
+ * 回復の位置と、再生中だったかは、error の前に観測した値を使う。error の後の要素の状態には依存しない。
+ * 実 Chrome では、player は error を出す前に video を作り直し、currentTime が 0 に、paused が true に
+ * 戻った（観測。player.d.ts と README には書かれていない。測ったのは MEDIA_ERR_DECODE だけ）。
+ * error を受けてから読むと、先頭から停止した状態で再生し直す。
  */
 export function useTsSession(options: {
   sessionKey: string
@@ -163,10 +164,10 @@ export function useTsSession(options: {
     const markLoaded = () => {
       if (isCurrent()) position.markMetadataLoaded(sessionKey)
     }
-    // MEDIA_ERR_DECODE の後、要素は currentTime を 0 に戻す（readyState も 0）。error を受けた時点で
-    // 読むと 0:00 から復帰してしまうので、readyState > 0 の間に観測した位置を覚えておく。
-    // 再生中だったかも同じ観測で覚える。player は error を出す前に video を作り直し、paused を true に
-    // 戻すので、error の後で読むと再生中でも停止中に見える（実 Chrome で測定）。
+    // 実 Chrome では、MEDIA_ERR_DECODE の後に要素の currentTime が 0 に、readyState が 0 に戻った（観測）。
+    // error を受けた時点で読むと 0:00 から復帰してしまうので、readyState > 0 の間に観測した位置を覚えておく。
+    // 再生中だったかも同じ観測で覚える。同じ観測で paused が true に戻っていたので、error の後で読むと
+    // 再生中でも停止中に見える。この観測に依存せず、error の前の値を使う。
     let lastObservedSeconds: number | null = null
     let lastObservedPlaying: boolean | null = null
     if (video) {

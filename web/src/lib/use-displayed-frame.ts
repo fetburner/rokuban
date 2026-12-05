@@ -5,11 +5,17 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react'
  * 差がこれを超えた `mediaTime` は、表示フレームの時刻として信用しない。
  *
  * 正常な再生と一時停止のシークでは、差は 1 フレーム（約 0.033 秒）以内だった（実 Chrome 158、
- * 連番の MPEG-2 を 75 回の通知で測定）。一方、インターレースの MPEG-2 と音声を `zeroAtFirstVideo` で読むと、
- * 映像が 17 フレームで止まり（`totalVideoFrames` が増えず、通知も来ない）、一時停止のシークの後は
- * 10 秒以上離れたフレームの `mediaTime` が来た。player が MSE へ渡す fMP4 では、15 番目の標本で
- * video の DTS が逆行していた（`zeroAtFirstVideo` を外すと、逆行も停止も出ない。止まる機構は未確認）。
- * この値を境界の ms に使うと、保存する境界が再生位置から大きく外れる（永続する値になる）。
+ * ffmpeg で作った連番のプログレッシブ MPEG-2 を 75 回の通知で測定）。インターレースの実録画 1 本
+ * （1440×1080、音声が映像より 0.36 秒先）でも、20 秒の連続再生で `mediaTime` は `currentTime` に
+ * 追従した（19.953 / 19.97）。
+ *
+ * 一方、ffmpeg で作った合成のインターレース MPEG-2 と音声を `zeroAtFirstVideo` で読むと、映像が
+ * 17 フレームで止まり（`totalVideoFrames` が増えず、通知も来ない）、一時停止のシークの後は
+ * 10 秒以上離れたフレームの `mediaTime` が来た。放送録画一般の性質としては確かめておらず、原因も
+ * 未確認である（測定は web/e2e/checks/playback.md）。
+ *
+ * この値を境界の ms に使うと、保存する境界が再生位置から大きく外れる（永続する値になる）。実録画で
+ * 起きなくても、起きたときの被害が大きいので、この差の判定は置いておく。
  */
 export const DISPLAYED_FRAME_MAX_SKEW_SECONDS = 0.5
 

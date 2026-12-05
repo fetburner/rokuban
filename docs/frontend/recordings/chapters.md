@@ -185,7 +185,7 @@ CM 検出を無効にすると、失敗表示からはすぐに外れ、試行�
 
 表示フレーム時刻（`mediaTime`）は、`currentTime` と同じ録画先頭からの秒として、起点を足さずそのまま境界の計算に使う。player の時刻 0 を原本の最初の映像フレームに置くので、`currentTime` はこの秒になる。連番の原本 TS（プログレッシブ）では、`mediaTime` は `currentTime` から 1 フレーム以内だった。一時停止のシークの後も、表示中のフレームの時刻だった。実 Chrome 158 で、取り込み済みと取り込み中、MediaSource を worker に置いた場合と main に置いた場合の全部を測った。
 
-インターレースの原本 TS を `zeroAtFirstVideo` で読むと、映像が止まり、一時停止のシークの後の `mediaTime` が表示と離れた。未解決: 原因は player 側と見ている（[原本 TS の再生と世代](playback.md)）。離れた値を境界に使うと、再生位置から遠い境界を保存する。そのため `currentTime` との差が 0.5 秒を超える `mediaTime` は捨て、再生時刻の floor に戻す（`DISPLAYED_FRAME_MAX_SKEW_SECONDS`）。
+合成のインターレースの原本 TS を `zeroAtFirstVideo` で読むと、実 Chrome 158 では映像が止まり、一時停止のシークの後の `mediaTime` が表示と離れた。実録画 1 本では、20 秒の連続再生で `mediaTime` が `currentTime` に追従した。未解決: 原因は未確認である（[原本 TS の再生と世代](playback.md)）。離れた値を境界に使うと、再生位置から遠い境界を保存する。そのため `currentTime` との差が 0.5 秒を超える `mediaTime` は捨て、再生時刻の floor に戻す（`DISPLAYED_FRAME_MAX_SKEW_SECONDS`）。
 
 実ブラウザでは、表示されたフレームで操作結果を判定する。確認の対象は Mac の Chrome で、原本 TS の再生の WebKit・Firefox・59.94fps 出力は未検証である。
 

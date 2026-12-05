@@ -238,8 +238,8 @@ describe('useTsSession の回復', () => {
   })
 
   /**
-   * 再生中・停止中の観測を作って、player のリセットを模す。実 Chrome の player は error を出す前に video を
-   * 作り直す（srcObject を外した後 paused が true、readyState と currentTime が 0 になる）。
+   * 再生中・停止中の観測を作って、player のリセットを模す。実 Chrome では、error の時点で video が作り直されて
+   * paused が true、readyState と currentTime が 0 になっていた（観測）。
    */
   async function observeThenReset(
     setupResult: Awaited<ReturnType<typeof setup>>,

@@ -494,7 +494,7 @@ describe('LivePlayer playback routes', () => {
     readyState = 4
     fireEvent.playing(video)
     fireEvent.timeUpdate(video)
-    // 実 player は error を出す前に video を作り直す。paused は true、readyState と currentTime は 0 に戻る。
+    // 実 Chrome では、error の時点で paused が true、readyState と currentTime が 0 に戻っていた（観測）。
     currentTime = 0
     paused = true
     readyState = 0
@@ -563,7 +563,7 @@ describe('LivePlayer playback routes', () => {
     currentTime = 9.8
     paused = true
     fireEvent.pause(video)
-    // 実 player は error を出す前に video を作り直す（readyState と currentTime が 0 に戻る）。
+    // 実 Chrome では、error の時点で readyState と currentTime が 0 に戻っていた（観測）。
     currentTime = 0
     readyState = 0
     tsPlayerInstances()[0]!.emit('error')

@@ -2439,8 +2439,8 @@ describe('RecordingDetailPage 録画の原本 TS', () => {
   }
 
   /**
-   * resetByPlayer は player が error の前に video を作り直した状態を作る。実 Chrome の player は
-   * srcObject を外した後 paused が true、readyState と currentTime が 0 になってから error を出す。
+   * resetByPlayer は error の時点の video の状態を作る。実 Chrome では、
+   * paused が true、readyState と currentTime が 0 に戻っていた（観測）。
    */
   function resetByPlayer(media: ReturnType<typeof controllableVideo>) {
     media.paused = true

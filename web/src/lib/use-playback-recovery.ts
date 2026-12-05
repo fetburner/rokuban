@@ -141,8 +141,8 @@ export function usePlaybackRecovery(options: {
     positionSeconds: number | undefined
     /**
      * error の前に観測した再生中だったか。渡されたときは media の現在の paused より優先する。
-     * player は error を出す前に video を作り直す（paused が true に戻る）ので、media を error の後で
-     * 読むと再生中でも停止中に見える。
+     * 実 Chrome では、error の時点で video が作り直されて paused が true に戻っていた（観測）。
+     * media を error の後で読むと再生中でも停止中に見えるので、error の前の観測を使う。
      */
     wasPlaying?: boolean
     allowSameSourceRetry?: boolean

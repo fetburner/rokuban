@@ -205,7 +205,7 @@ const setServedTs = (bytes) => { servedTs = bytes }
 
 // 連番の TS は、映像の各フレームに自分の番号（12 bit）を白黒の箱で焼いた MPEG-2 と、0.7 秒先行する AAC 音声。
 // 表示中のフレームの番号を画素から読めるので、目印の 9 フレーム以外でも「いま見えているフレーム」を判定できる。
-// プログレッシブにしてある理由は、インターレースだと映像が止まるため（checks/playback.md の「未解決」）。
+// プログレッシブにしてある理由は、合成のインターレースだと映像が止まるため（checks/playback.md の「未解決」）。
 function makeCounterTs(name) {
   const file = path.join(fixtureDir, name)
   const geq = "geq=lum='if(lt(Y\\,40)\\,255*mod(floor(N/pow(2\\,floor(X/20)))\\,2)\\,128)':cb=128:cr=128"
