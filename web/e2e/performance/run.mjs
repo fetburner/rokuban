@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { availableParallelism, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { checkInteractions, checkUntrustedChrome, describeChrome, measureSample, measureTLSPrograms,
@@ -9,9 +10,11 @@ import { checkInteractions, checkUntrustedChrome, describeChrome, measureSample,
 import { command, launchEnvironment } from './environment.mjs'
 import { cases, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize } from './protocol.mjs'
 import { chromeTLSOptions, launchTLSProxy, tlsProtocols, verifyTLSProxy } from './transport.mjs'
-import { summarizeTLSProfile } from './transport-protocol.mjs'
+import { pairStartDelay, summarizeTLSProfile } from './transport-protocol.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
+// A pair took about 10 s on GitHub Actions ubuntu-24.04 (2026-12-05).
+const TLS_PAIR_BUDGET_MS = 60_000
 const help = `Usage: npm run measure -- --chrome /path/to/GoogleChrome --chrome-version 158.x.y.z [options]
   --chrome PATH               full Google Chrome executable; no user profile is read
   --chrome-version VERSION    expected exact binary version (required for acceptance)
@@ -72,6 +75,8 @@ async function run(config) {
       application: 'Go embedded production web build + real PostgreSQL API, notifier SSE, local FS streamer',
       lighthouseCPUAndNetwork: tlsPair ? undefined : 'simulated, not actual wall clock; no worker or competing perf tasks',
       transportCDP: tlsPair ? TLS_MOBILE_SETTINGS : undefined,
+      transportLatency: tlsPair ? 'CDP per-request latency from request sent to response headers; ' +
+        'TCP and TLS connection setup on loopback is not delayed' : undefined,
       timezone: 'Asia/Tokyo in Chrome, UTC in PostgreSQL',
       liveTuner: 'disabled; stored H.264/AAC MP4 Range playback is enabled',
       lighthouseVersion: tlsPair ? undefined : LIGHTHOUSE_VERSION,
@@ -139,6 +144,11 @@ async function run(config) {
         const dirs = { 'http/1.1': 'tls-h1', h2: 'tls-h2' }
         for (const dir of Object.values(dirs)) await mkdir(join(out, dir), { mode: 0o700 })
         for (let iteration = 1; iteration <= config.sampleCount; iteration++) {
+          const delay = pairStartDelay(Date.now(), TLS_PAIR_BUDGET_MS)
+          if (delay) {
+            console.log('Waiting ' + delay + 'ms so pair ' + iteration + ' does not cross the hour')
+            await wait(delay)
+          }
           const order = iteration % 2 ? tlsProtocols : tlsProtocols.slice().reverse()
           for (const protocol of order) {
             checkInterrupt()

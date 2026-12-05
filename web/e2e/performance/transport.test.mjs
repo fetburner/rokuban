@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { readTLSProgramSample, summarizeTLSProfile } from './transport-protocol.mjs'
+import { pairStartDelay, readTLSProgramSample, summarizeTLSProfile } from './transport-protocol.mjs'
 
 const origin = 'https://127.0.0.1:43210'
 const documentURL = origin + '/programs?view=list', entry = origin + '/assets/index-example.js'
@@ -51,4 +51,11 @@ test('TLS profile stays diagnostic and rejects invalid/missing or incomparable p
   assert.equal(summarizeTLSProfile([pair[0], { ...pair[1], ids: pair[1].ids.slice().reverse() }], options).verdict, 'invalid')
   assert.equal(summarizeTLSProfile(pair, { ...options, chromeTrustChecked: false }).verdict, 'invalid')
   assert.equal(summarizeTLSProfile([], { fixtureOnly: true, preflight: true }).verdict, 'transport-fixture-only')
+})
+
+test('a TLS pair waits past the hour instead of starting within the budget before it', () => {
+  const at = (time) => Date.parse('2026-12-05T' + time + '+09:00')
+  assert.equal(pairStartDelay(at('10:59:30'), 60_000), 31_000)
+  assert.equal(pairStartDelay(at('10:59:00'), 60_000), 0)
+  assert.equal(pairStartDelay(at('11:00:00'), 60_000), 0)
 })

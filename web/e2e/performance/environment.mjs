@@ -154,38 +154,42 @@ async function verifyAPI(origin, anchor, mediaSizes) {
     recent: recent.length, epgInOneHour: epg.length, resume: resume.length, mediaId: 1 }
 }
 
+// awaitRecordingsEvent reads an SSE body until the Go notifier delivers a
+// recordings event, then closes it. The initial SSE bytes precede subscriber
+// registration; gently retry if the first external notification races that handshake.
+export async function awaitRecordingsEvent(body, sendEvent, close) {
+  let done = false
+  const event = (async () => {
+    const decoder = new TextDecoder()
+    let text = ''
+    for await (const chunk of body) {
+      text += decoder.decode(chunk, { stream: true })
+      if (text.includes('event: recordings\n')) return 'recordings'
+    }
+    throw new Error('SSE closed before the test event')
+  })()
+  const ping = (async () => {
+    while (!done) {
+      await sendEvent()
+      if (!done) await wait(250)
+    }
+  })()
+  try {
+    return await Promise.race([event, ping])
+  } finally {
+    done = true
+    close()
+    await Promise.allSettled([event, ping])
+  }
+}
+
 async function verifySSE(origin, sendEvent) {
   const controller = new AbortController()
   const signal = AbortSignal.any([AbortSignal.timeout(5000), controller.signal])
   try {
     const response = await getResponse(origin + '/api/events', { signal })
     assert.match(response.headers.get('content-type') ?? '', /^text\/event-stream\b/, 'SSE content type')
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-    const event = (async () => {
-      let body = ''
-      for (;;) {
-        const { value, done } = await reader.read()
-        assert.ok(!done, 'SSE closed before the test event')
-        body += value
-        if (body.includes('event: recordings\n')) return 'recordings'
-      }
-    })()
-    // The initial SSE bytes precede subscriber registration; gently retry if
-    // the first external notification races that handshake.
-    let complete = false
-    const ping = (async () => {
-      while (!complete && !signal.aborted) {
-        await sendEvent()
-        await wait(250)
-      }
-    })()
-    try {
-      return await Promise.race([event, ping])
-    } finally {
-      complete = true
-      controller.abort()
-      await Promise.allSettled([event, ping])
-    }
+    return await awaitRecordingsEvent(response.body, sendEvent, () => controller.abort())
   } finally {
     controller.abort()
   }

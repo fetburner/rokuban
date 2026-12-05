@@ -56,6 +56,14 @@ export function readTLSProgramSample({ ready, navigation, resources }, requests,
   return { window: { start, end }, ids, readyMs: ready.readyMs, critical: paths, navigation, phases }
 }
 
+// pairStartDelay returns how long to wait before a pair so that both samples
+// load the same six-hour window. The page truncates now to the hour in Asia/Tokyo,
+// which has no minute offset from UTC; one extra second clears the boundary.
+export function pairStartDelay(nowMs, budgetMs) {
+  const left = 3_600_000 - nowMs % 3_600_000
+  return left < budgetMs ? left + 1000 : 0
+}
+
 export function summarizeTLSProfile(samples, { sampleCount, fixtureOnly, preflight, chromeTrustChecked, fatal }) {
   const errors = []
   const pairs = []

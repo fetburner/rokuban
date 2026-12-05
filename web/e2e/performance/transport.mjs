@@ -5,9 +5,8 @@ import { Agent, request as httpRequest } from 'node:http'
 import { connect, createSecureServer } from 'node:http2'
 import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
-import { setTimeout as wait } from 'node:timers/promises'
 import { gunzipSync } from 'node:zlib'
-import { command, getResponse } from './environment.mjs'
+import { awaitRecordingsEvent, command, getResponse } from './environment.mjs'
 
 const loopback = '127.0.0.1'
 export const tlsProtocols = ['http/1.1', 'h2']
@@ -147,30 +146,12 @@ async function bytes(proxy, protocol, path, headers = {}) {
 
 async function ensureNotification(proxy, protocol, notify) {
   const response = await readTLS(proxy, protocol, '/api/events', {}, AbortSignal.timeout(8000))
-  let done = false
-  const retry = (async () => {
-    try {
-      while (!done) {
-        await notify()
-        if (!done) await wait(250)
-      }
-    } catch (error) {
-      response.body.destroy(error)
-    }
-  })()
   try {
     assert.equal(response.status, 200)
     assert.match(response.headers['content-type'], /^text\/event-stream\b/)
-    let received = ''
-    for await (const chunk of response.body) {
-      received += chunk.toString()
-      if (received.includes('event: recordings\n')) return 'recordings'
-    }
-    throw new Error('proxy closed before the Go notifier SSE event')
+    return await awaitRecordingsEvent(response.body, notify, response.close)
   } finally {
-    done = true
     response.close()
-    await retry
   }
 }
 
