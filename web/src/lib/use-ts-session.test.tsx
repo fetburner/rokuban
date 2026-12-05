@@ -3,6 +3,7 @@ import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AudioTracks } from '@mpeg2toh264/player'
 
+import { createDeinterlacer } from '@/lib/deinterlace'
 import {
   applyTsAudio,
   useTsSession,
@@ -123,13 +124,15 @@ afterEach(() => {
 })
 
 describe('useTsSession の player の生存期間', () => {
-  it('生成時に GOP 回復・follow・時刻 0 の選択肢を渡し、URL で load する', async () => {
+  it('生成時に GOP 回復・follow・時刻 0・インターレース解除の選択肢を渡し、URL で load する', async () => {
     const { players, createPlayer } = await setup({ follow: true, url: '/api/media/stores/s/recordings/7/ts/v2' })
     expect(createPlayer).toHaveBeenCalledTimes(1)
     expect(createPlayer.mock.calls[0]?.[1]).toEqual({
       openGopRecovery: 'recovery-point',
       follow: true,
       zeroAtFirstVideo: true,
+      deinterlace: true,
+      deinterlacer: createDeinterlacer,
     })
     expect(players[0]?.load).toHaveBeenCalledWith('/api/media/stores/s/recordings/7/ts/v2')
   })
