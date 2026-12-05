@@ -1,32 +1,38 @@
 > [web/e2e/README.md](../README.md) の一部。索引から辿る
 
-### ライブ視聴（`live.mjs`）
+### ライブ視聴（`live.mjs`・`live-audio.mjs`）
 
-番組リストと違い、**mirakc も実チューナーも要らない** --- HLS プレイリスト/ セグメントは `page.route` でブラウザ側から丸ごと差し替える。動的 import（hls.js のバンドル分割）・MSE への実再生・チャンネル切替時の cleanup は jsdom で原理的に測れない。`vi.mock` によるフェイクの配線検査（Vitest）でも「配線が呼ばれること」までしか見えない。手順は [docs/runbook/live.md](../../../docs/runbook/live.md) §②。
+ライブは mirakc の放送 TS を中継する 1 本の URL（`.../live/stream`）を `Mpeg2TsPlayer` で再生する。**mirakc もチューナーも要らない** --- 中継の応答は `page.route` でブラウザ側から丸ごと差し替え、配るのは ffmpeg が作る MPEG-2 + AAC の 10 秒の TS である。離脱（⑧）と停滞（⑪）だけは、要求が実際に閉じるかを見るため、実時間で流す Node の HTTP サーバーへ向ける。手順は [docs/runbook/live.md](../../../docs/runbook/live.md) §②。
 
 ```sh
 E2E_LIVE_SERVICE_A=9001 E2E_LIVE_SERVICE_B=9002 node e2e/run.mjs live
+node e2e/run.mjs live-audio
 ```
 
-番組の軸と「最初から」の判定（#1022）は、録画の原本 TS（`Recording.media.playbackUrl`）を `Mpeg2TsPlayer` で再生するので、実 Chrome（`channel: 'chrome'`）で回す。`Mpeg2TsPlayer` は MPEG-2 を H.264 へ変換して MSE に渡す。Playwright 同梱の Chromium は H.264 を再生できない。録画は ffmpeg が作る MPEG-2 + AAC の 30 秒の TS で、Range に応じて返す。
+ライブの判定は、再生は実 Chrome（`channel: 'chrome'`）で回す。Playwright 同梱の Chromium は H.264 / AAC を再生できない。番組の軸と「最初から」の判定（#1022）も同じ理由で実 Chrome を使い、録画の原本 TS（`Recording.media.playbackUrl`）を `Mpeg2TsPlayer` で読む。録画は ffmpeg が作る MPEG-2 + AAC の 30 秒の TS で、Range に応じて返す。
 
 `E2E_LIVE_SERVICE_A` / `_B` に渡すのは **SI の `serviceId`** である。これは `E2E_LIVE_NETWORK_ID` と組で、DB へ投入した行の `(network_id, service_id)` そのもの。既定は `network_id=1`。
 
-`/live` のページ URL は他画面と同じ `?service=<Service.id>`（合成 id）である。スクリプトは起動時に `GET /api/sites/{site}/services` から対応する `Service.id` を引く（`resolveServiceId`）--- 合成規則をスクリプト側に複製しない。セグメント/ プレイリスト/離脱ヒントの URL には従来どおり SI の `serviceId` がそのまま載る（issue #217。streamer 側の資源同定は変えていない）。
+`/live` のページ URL は他画面と同じ `?service=<Service.id>`（合成 id）である。スクリプトは起動時に `GET /api/sites/{site}/services` から対応する `Service.id` を引く（`resolveServiceId`）--- 合成規則をスクリプト側に複製しない。中継の URL には SI の `serviceId` がそのまま載る。
 
-したがって env の投入例（DB の `network_id` / `service_id` 列）も変わらない。`GET /api/capabilities` も `page.route` で `{live: true}` に差し替えるので、サーバー側の `live.enabled` は false（既定）のままでよい。差し替えないと画面が「無効です」になって①〜⑥が全滅する（issue #209）。①〜⑥は「再生」ボタンを押した後の挙動を見るものなので、`page.goto` の直後に `clickPlay` でボタンを押す手順が入っている（issue #234 M7-1。下記⓪参照）。
+`GET /api/capabilities` も `page.route` で `{live: true}` に差し替えるので、サーバー側の `live.enabled` は false（既定）のままでよい。差し替えないと画面が「無効です」になって判定が全滅する（issue #209）。①以降は「再生」ボタンを押した後の挙動を見るものなので、`page.goto` の直後に `clickPlay` でボタンを押す手順が入っている（issue #234 M7-1。下記⓪参照）。
 
-**⓪ 選択と視聴開始の分離（issue #234 M7-1）は ffmpeg フィクスチャに依存せず、bundled Chromium だけで常に測れる**。チャンネルを開いた直後にプレイリスト/ セグメント要求が飛ばないこと、「再生」ボタンを押した後に初めて飛ぶことを `page.route` の要求ログで観測する。「タップだけでは要求が飛ばない」ことは jsdom では判定できないため、ここが唯一の判定手段になる。たとえば `fetch` を丸ごとモックする Vitest のテストは mock 自体を呼ぶかどうかしか見られず、`<video src>` への直接代入のように `fetch` を経由しない実ブラウザの資源取得は原理的に検出できない。
+**⓪ 選択と視聴開始の分離（issue #234 M7-1）は bundled Chromium だけで常に測れる**。チャンネルを開いた直後に中継の要求が飛ばないこと、「再生」ボタンを押した後に初めて飛ぶことを `page.route` の要求ログで観測する。中継は Worker が取るので、ページの `performance` のリソース表示には出ない。Playwright の要求で見る。
 
-この判定を足す前の実装（チャンネルをタップした瞬間に probe する版）で実際に落ちることを確認済み（詳細は issue #234 の実装 PR #259 の変異リスト）。
+**①〜⑪ の内容（`live.mjs`）**
 
-HLS の再生方式は `Hls.isSupported()` で判定する。`canPlayType()` が HLS MIME に `maybe` を返しても m3u8 URL を video 要素へ渡さない。WebKit の判定も hls.js / MSE の再生経路を通す。
+- ① player（`@mpeg2toh264/player`）のチャンクは、再生を押す前には読まず、押した後に読む。チャンク名は `dist/assets/dist-*.js`
+- ③ 実 Chrome で `currentTime` が進み、`videoWidth` > 0、`readyState` ≥ 3。計器が `先読みn秒` の数値になる（「放送から」は出ない）
+- ⑤ 中継が 503（本文つき）を返すと、容量エラーの見出し・本文・「チャンネルを切り替えた直後は」の案内が出る。取り直しの要求は 1 回だけで、`/live/stream` の GET はちょうど 2 件（player の 1 回 + 取り直しの 1 回）。200 に切り替えて「再読み込み」を押すと新しい要求が出て再生に戻る
+- ⑦ 応答の TS を再生し終えてから中立のエラー（`ライブ視聴でエラーが発生しました。`）になる。エラーの時点の映像の位置が 8.5 秒以上であることを見る。「再読み込み」で新しい要求が出る
+- ⑧ 離脱で中継の要求がサーバー側で閉じる（3 秒以内）。(a) チャンネル A で再生 → B に切り替えると A が閉じ、B の要求が来る。(b) 再生中に番組表へ移る。(c) 再生中に `about:blank` へ移る
+- ⑪ 映像が止まってから 12 秒（`liveStallTimeoutMs`）で中立のエラーになる。止まってから 10 秒以上・20 秒以内。その後 3 秒以内に要求が閉じる
 
-**⑨〜⑪ は画質まわりである**（画質の切替が #869、停滞時の自動降格が #871）。⑨ は一覧が遅れて届いてもプレイリストを取り直さないことを見る。切替で `<video>` を作り直さないこと（音量とミュートが保たれること）も見る。切替で離脱ヒントを送らないことも見る。⑩ は切替を跨いで字幕の表示状態が保たれることを見る。⑪ は実再生させてから配信を止め、**1 段下がり、復旧後にそのまま再生が続く**ことを両方向で見る（復旧は配信側が実際にセグメントを配ったことでも確かめる）。
+⑪ の閾値は実時間なので、この判定だけで 20 秒ほど掛かる。時計を止めると意味が変わる種類の判定であり、`page.clock` を使わない。
 
-**⑪ の閾値は実時間（12 秒）なので、この判定だけで 1 分半ほどかかる。** 時計を止めると意味が変わる種類の判定であり、`page.clock` を使わない（末尾「判定を足すときの規律」の逆向きの例である）。
+**`live-audio.mjs`** は中継の TS の音声を切り替える。音声は 2 本の別の PID（主 440 Hz、副 880 Hz。左右とも同じ音）で、WebAudio の左右の周波数を見る。標準 → 副 → 主 → 副（戻る）の切替で、切替の間に中継の新しい要求が出ないこと。`?audio=sub` で開くと最初から 880/880 になること。
 
-**⑪ は VOD 形のフィクスチャでは判定にならない** --- hls.js は VOD では 30 秒先読みするので、セグメントを止めてもバッファを食い切るまで再生が進む。そこだけライブ形のプレイリスト（`#EXT-X-ENDLIST` を付けず、載せる本数を絞る）を配る。
+**#1022（番組の軸・最初から・全局番組）** は `live.mjs` の後半で、ライブの軸から「最初から」で録画へ切り替え、軸の印でライブへ戻ると中継の新しい要求が出ることを見る。
 
 ### ライブ画面の番組境界（`live-boundary.mjs`）
 

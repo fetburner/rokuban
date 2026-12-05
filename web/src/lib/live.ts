@@ -316,7 +316,7 @@ export type LiveLoadErrorInput =
 export const liveNeutralError: LiveLoadError = { kind: 'other', status: 0, message: '' }
 
 /**
- * classifyLiveLoadError はプレイリスト取得の結果をエラー種別に分類する。
+ * classifyLiveLoadError は中継の取り直しの結果をエラー種別に分類する。
  *
  * 503 は `capacity` に分類する。
  * 本文は必ずそのまま運ぶ（docs/frontend.md「エラーの本文も UI まで運ぶ」）。

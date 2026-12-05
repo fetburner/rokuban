@@ -292,8 +292,8 @@ export function useTsSession(options: {
       void handOff(video).then(finish, () => finish(false))
     }
 
-    // ライブの 1 秒の刻み。入力が終わって先読みが尽きたら、映像が止まったら中立のエラーにする。
-    // 止まっていなければ先読みを渡す。
+    // ライブの 1 秒の刻み。入力が終わって先読みを再生し終えたとき、または映像が止まったときは中立のエラーにする。
+    // どちらでもなければ先読みを計器へ渡す。
     if (live && video) {
       const stall = createStallTracker()
       const timer = window.setInterval(() => {

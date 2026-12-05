@@ -43,7 +43,6 @@ export type PlaybackErrorMessages = {
   capacity: { title: string; guidance: string }
   otherTitle: string
   fatalTitle: string
-  /** 再生の方式に対応していないブラウザ。 */
 }
 
 /** PlaybackStrategy はモードごとの時間軸・エラー文言・録画シークをまとめる。 */
