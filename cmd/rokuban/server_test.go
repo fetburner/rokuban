@@ -789,7 +789,7 @@ storage:
 		t.Fatalf("building storage policy: %v", err)
 	}
 	var eg errgroup.Group
-	server, err := buildHTTPServer(ctx, cfg, storagePolicy, []string{"api"}, nil, nil, &dbHandle{pg: pool}, &eg, true, newRiverEnqueuer(t, pool), nil)
+	server, err := buildHTTPServer(ctx, cfg, storagePolicy, []string{"api"}, nil, nil, &dbHandle{pg: pool}, &eg, newRiverEnqueuer(t, pool), nil)
 	if err != nil {
 		t.Fatalf("building API HTTP server: %v", err)
 	}
@@ -847,7 +847,7 @@ storage:
 	}
 	var eg errgroup.Group
 	httpServer, err := buildHTTPServer(ctx, cfg, storagePolicy, []string{"streamer"}, nil,
-		map[string]string{dbtest.StoreName: mediaDir}, &dbHandle{pg: pool}, &eg, true, nil, nil)
+		map[string]string{dbtest.StoreName: mediaDir}, &dbHandle{pg: pool}, &eg, nil, nil)
 	if err != nil {
 		t.Fatalf("building streamer HTTP server: %v", err)
 	}
@@ -1655,11 +1655,11 @@ func TestServerCmd_EncodeToolCheckFollowsQueuesFlag(t *testing.T) {
 }
 
 // TestServerCmd_FFmpegDecoderCheckFailsStartup は、libaribcaption / mpeg2video を持たない
-// ffmpeg を指定したとき、3 つの起動経路（encode の字幕プロファイル、ライブ字幕、録画 HLS）が
+// ffmpeg を指定したとき、2 つの起動経路（encode の字幕プロファイル、ライブ字幕）が
 // 実際の起動で止まることを見る。デコーダ検査の中身は internal/encode と internal/streamer が
 // 固定し、ここは「server.go がその検査を呼ぶ」ことだけを固定する。
 //
-// 正しい経路では検査の失敗はすぐ返る。streamer の 2 つは起動が止まらないと bounded 実行の
+// 正しい経路では検査の失敗はすぐ返る。streamer のライブ字幕は起動が止まらないと bounded 実行の
 // 上限まで待つので、その上限を 10 秒にして、壊したときの待ち時間を抑える。
 // 壊し方: server.go の該当する encode.ValidateDecoders / streamer.ValidateFFmpegDecoders の
 // 呼び出しを消すと、その行は起動が止まらず、上限（encode は 30 秒、streamer は 10 秒）で落ちる。
@@ -1707,21 +1707,6 @@ func TestServerCmd_FFmpegDecoderCheckFailsStartup(t *testing.T) {
 		}
 	})
 
-	t.Run("recording HLS with captions", func(t *testing.T) {
-		path := writeWorkerTestConfig(t, "http://127.0.0.1:1", fmt.Sprintf(`recording_hls:
-  enabled: true
-  segment_dir: %s
-live:
-  enabled: false
-  captions: true
-  ffmpeg: %s
-  ffprobe: %s
-%s`, t.TempDir(), ffmpeg, ffprobe, profile))
-		_, err := runServerCmdBounded(t, 10*time.Second, path, "--roles", "streamer")
-		if err == nil || !strings.Contains(err.Error(), "libaribcaption") {
-			t.Fatalf("err = %v, want startup error naming libaribcaption", err)
-		}
-	})
 }
 
 // **失敗するジョブでもプロセスは exit 0。** リトライは River が持っており、

@@ -537,7 +537,7 @@ describe('live auto downgrade', () => {
         `#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",URI="hd.1.m3u8"\n${inf}hd.0.m3u8\n`,
       ),
     ).toBe(false)
-    // media playlist（録画 HLS）
+    // media playlist（master ではない playlist）
     expect(bundlesProfiles('#EXTM3U\n#EXTINF:2,\nsegments/0.ts')).toBe(false)
   })
 })

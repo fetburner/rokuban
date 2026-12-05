@@ -174,7 +174,7 @@ func TestDeleteReconcileWorker_RemovedEncodedDeleting_ReaddRevertsOtherwiseResum
 	readded := seedRemovedEncodedRecording(t, pool, mediaDir, 9301, []string{"h265"})
 	requestEncodedRemoval(t, pool, readded.recordingID, "h264")
 	setAssetState(t, pool, readded.h264ID, "deleting")
-	if err := pgstoretest.Media(pool).AppendProfiles(context.Background(), readded.recordingID, []string{"h264"}, nil); err != nil {
+	if err := pgstoretest.Media(pool).AppendProfiles(context.Background(), readded.recordingID, []string{"h264"}); err != nil {
 		t.Fatalf("AppendProfiles: %v", err)
 	}
 	if removalRequestExists(t, pool, readded.recordingID, "h264") {

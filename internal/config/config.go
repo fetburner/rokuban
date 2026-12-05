@@ -15,22 +15,21 @@ import (
 
 // Config はアプリケーション全体の設定。
 type Config struct {
-	Server       ServerConfig       `yaml:"server"`
-	DB           DBConfig           `yaml:"db"`
-	Mirakcs      []MirakcSite       `yaml:"mirakcs"`
-	Storage      StorageConfig      `yaml:"storage"`
-	Ingest       IngestConfig       `yaml:"ingest"`
-	Epg          EpgConfig          `yaml:"epg"`
-	Ruler        RulerConfig        `yaml:"ruler"`
-	Reconciler   ReconcilerConfig   `yaml:"reconciler"`
-	Worker       WorkerConfig       `yaml:"worker"`
-	Encode       EncodeConfig       `yaml:"encode"`
-	CMDetect     CMDetectConfig     `yaml:"cm_detect"`
-	RecordingHLS RecordingHLSConfig `yaml:"recording_hls"`
-	Live         LiveConfig         `yaml:"live"`
-	Webhook      WebhookConfig      `yaml:"webhook"`
-	Cleanup      CleanupConfig      `yaml:"cleanup"`
-	Log          LogConfig          `yaml:"log"`
+	Server     ServerConfig     `yaml:"server"`
+	DB         DBConfig         `yaml:"db"`
+	Mirakcs    []MirakcSite     `yaml:"mirakcs"`
+	Storage    StorageConfig    `yaml:"storage"`
+	Ingest     IngestConfig     `yaml:"ingest"`
+	Epg        EpgConfig        `yaml:"epg"`
+	Ruler      RulerConfig      `yaml:"ruler"`
+	Reconciler ReconcilerConfig `yaml:"reconciler"`
+	Worker     WorkerConfig     `yaml:"worker"`
+	Encode     EncodeConfig     `yaml:"encode"`
+	CMDetect   CMDetectConfig   `yaml:"cm_detect"`
+	Live       LiveConfig       `yaml:"live"`
+	Webhook    WebhookConfig    `yaml:"webhook"`
+	Cleanup    CleanupConfig    `yaml:"cleanup"`
+	Log        LogConfig        `yaml:"log"`
 }
 
 // ServerConfig は HTTP サーバーの設定。
@@ -382,10 +381,6 @@ func loadFromString(raw string) (*Config, error) {
 		return nil, &ValidationError{missing: missing}
 	}
 
-	cfg.RecordingHLS.applyDefaults()
-	if err := cfg.validateRecordingHLS(); err != nil {
-		return nil, fmt.Errorf("validating config: %w", err)
-	}
 	if err := cfg.DB.validate(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
@@ -435,20 +430,6 @@ func loadFromString(raw string) (*Config, error) {
 	if err := cfg.Live.validate(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
-	// 録画 HLS は live.profiles を URL の path segment として公開し、変換にも使う。
-	// live.enabled が false でもこの経路では同じ profile validation が必要なので、
-	// live の実効有効値を変えずに検証用コピーを作る。
-	if cfg.RecordingHLS.Enabled {
-		liveProfiles := cfg.Live
-		liveProfiles.Enabled = true
-		if liveProfiles.SegmentDir == "" {
-			liveProfiles.SegmentDir = "recording-hls-profile-validation"
-		}
-		if err := liveProfiles.validate(); err != nil {
-			return nil, fmt.Errorf("validating recording_hls profiles: %w", err)
-		}
-	}
-
 	return &cfg, nil
 }
 

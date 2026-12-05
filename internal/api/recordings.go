@@ -14,10 +14,10 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 )
 
-func recordingQueryRowsToAPI(rows []store.RecordingQueryRow, includeDeletedAt bool, profiles profileSets, playback recordingPlaybackConfig) ([]Recording, error) {
+func recordingQueryRowsToAPI(rows []store.RecordingQueryRow, includeDeletedAt bool, profiles profileSets) ([]Recording, error) {
 	result := make([]Recording, 0, len(rows))
 	for _, row := range rows {
-		recording, err := recordingFromListFields(row, includeDeletedAt, profiles, playback)
+		recording, err := recordingFromListFields(row, includeDeletedAt, profiles)
 		if err != nil {
 			return nil, err
 		}
@@ -190,9 +190,8 @@ func currentKeepRanges(r store.RecordingQueryRow) ([]chapters.Range, error) {
 // includeDeletedAt が true のときだけ deletedAt を載せる（ごみ箱一覧向け）。
 // knownProfiles は encodeJobStatusesFromFields に渡す（doc コメント参照。
 // nil なら「設定から消えたプロファイル」の判定をスキップする）。
-func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, profiles profileSets, playback recordingPlaybackConfig) (Recording, error) {
+func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, profiles profileSets) (Recording, error) {
 	rec := Recording{
-		HlsPlayback:  playback.urls(r),
 		Id:           r.ID,
 		Site:         r.Site,
 		RuleId:       r.RuleID,
@@ -405,7 +404,7 @@ func (h *Server) ListRecordings(ctx context.Context, req ListRecordingsRequestOb
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings: %w", err)
 	}
-	result, err := recordingQueryRowsToAPI(rows, f.Trash, h.profileSets(), h.recordingPlayback())
+	result, err := recordingQueryRowsToAPI(rows, f.Trash, h.profileSets())
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings: %w", err)
 	}
@@ -430,7 +429,7 @@ func (h *Server) GetRecording(ctx context.Context, req GetRecordingRequestObject
 		}
 		return nil, fmt.Errorf("getting recording %d: %w", req.Id, err)
 	}
-	rec, err := recordingFromListFields(fields, true, h.profileSets(), h.recordingPlayback())
+	rec, err := recordingFromListFields(fields, true, h.profileSets())
 	if err != nil {
 		return nil, fmt.Errorf("getting recording %d: %w", req.Id, err)
 	}
@@ -542,28 +541,15 @@ func (h *Server) PurgeRecording(ctx context.Context, req PurgeRecordingRequestOb
 //
 // 方針の更新は store のトランザクションで確定し、その後に reconcile をヒント投入する。
 // 投入に失敗しても定期 reconcile が desired から不足分を拾う。
-func (h *Server) validateEncodeSelection(desired []string) error {
-	if err := h.validateCutSelection(desired); err != nil {
-		return encodeProfileSelectionError{err: err}
-	}
-	return nil
-}
-
-type encodeProfileSelectionError struct{ err error }
-
-func (e encodeProfileSelectionError) Error() string { return e.err.Error() }
-func (e encodeProfileSelectionError) Unwrap() error { return e.err }
-
 func (h *Server) AddRecordingEncodeProfiles(ctx context.Context, req AddRecordingEncodeProfilesRequestObject) (AddRecordingEncodeProfilesResponseObject, error) {
 	if req.Body == nil || len(req.Body.Profiles) == 0 {
 		return AddRecordingEncodeProfiles400JSONResponse{Error: "profiles must not be empty"}, nil
 	}
-	// 名前は追加分だけ、cut の選択規則はマージ後（下、tx 内）に当てる。
 	if err := h.validateEncodeProfileNames(req.Body.Profiles); err != nil {
 		return AddRecordingEncodeProfiles400JSONResponse{Error: err.Error()}, nil //nolint:nilerr // Invalid input is an HTTP 400 response, not a handler failure.
 	}
 
-	err := h.encodePolicy.AppendProfiles(ctx, req.Id, req.Body.Profiles, h.validateEncodeSelection)
+	err := h.encodePolicy.AppendProfiles(ctx, req.Id, req.Body.Profiles)
 	if errors.Is(err, store.ErrNotFound) {
 		return AddRecordingEncodeProfiles404JSONResponse{Error: "recording not found"}, nil
 	}
@@ -571,10 +557,6 @@ func (h *Server) AddRecordingEncodeProfiles(ctx context.Context, req AddRecordin
 		return AddRecordingEncodeProfiles409JSONResponse{
 			Error: "original media asset not active (deleted, deleting, or not yet ingested); cannot add encode profiles",
 		}, nil
-	}
-	var sel encodeProfileSelectionError
-	if errors.As(err, &sel) {
-		return AddRecordingEncodeProfiles400JSONResponse{Error: err.Error()}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("appending encode profiles for recording %d: %w", req.Id, err)
@@ -594,16 +576,12 @@ func (h *Server) AddRecordingEncodeProfiles(ctx context.Context, req AddRecordin
 // 2 本の tx が 0 コピーを作らないよう、0 コピー検査は書いた後の状態で行う
 // （不変条件 9「適用の瞬間」）。検査は削除 reconcile と同じ view に任せる。
 func (h *Server) RemoveRecordingEncodedAsset(ctx context.Context, req RemoveRecordingEncodedAssetRequestObject) (RemoveRecordingEncodedAssetResponseObject, error) {
-	err := h.encodePolicy.RemoveEncodedAsset(ctx, req.Id, req.Profile, h.validateEncodeSelection)
+	err := h.encodePolicy.RemoveEncodedAsset(ctx, req.Id, req.Profile)
 	if errors.Is(err, store.ErrNotFound) {
 		return RemoveRecordingEncodedAsset404JSONResponse{Error: "recording not found"}, nil
 	}
 	if errors.Is(err, store.ErrEncodedAssetNotFound) {
 		return RemoveRecordingEncodedAsset404JSONResponse{Error: "encoded version not found"}, nil
-	}
-	var sel encodeProfileSelectionError
-	if errors.As(err, &sel) {
-		return RemoveRecordingEncodedAsset400JSONResponse{Error: err.Error()}, nil
 	}
 	if errors.Is(err, store.ErrLastViewableCopy) {
 		return RemoveRecordingEncodedAsset409JSONResponse{
@@ -629,8 +607,7 @@ func (h *Server) RemoveRecordingEncodedAsset(ctx context.Context, req RemoveReco
 //
 // 原本が active でないなら 409（カット版は原本から作り直すしかない）。
 func (h *Server) ReencodeRecordingProfile(ctx context.Context, req ReencodeRecordingProfileRequestObject) (ReencodeRecordingProfileResponseObject, error) {
-	// cut 専用の作り直し。cut の選択規則（cut だけの選択の拒否）は選択の集合に
-	// 対する規則でここには当てはまらないので、名前と「cut か」だけを見る。
+	// cut 専用の作り直し。名前と「cut か」だけを見る。
 	if err := h.validateEncodeProfileNames([]string{req.Profile}); err != nil {
 		return ReencodeRecordingProfile400JSONResponse{Error: err.Error()}, nil //nolint:nilerr // Invalid input is an HTTP 400 response, not a handler failure.
 	}

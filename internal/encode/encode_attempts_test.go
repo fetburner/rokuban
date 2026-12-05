@@ -526,7 +526,7 @@ func TestEncodeWorker_ResetAfterLimitRestartsFromOne(t *testing.T) {
 		DerivedTarget: mustTestDerivedPublishTarget(dbtest.StoreName, testFSObjectStore(mediaDir),
 			pgstoretest.Media(pool)),
 	}
-	testutil.RequireNoError(t, pgstoretest.Media(pool).AppendProfiles(context.Background(), recordingID, []string{"missing"}, nil), "resetting the failed attempt")
+	testutil.RequireNoError(t, pgstoretest.Media(pool).AppendProfiles(context.Background(), recordingID, []string{"missing"}), "resetting the failed attempt")
 	start, err := w.beginEncodeAttempt(context.Background(), recordingID, "missing")
 	testutil.RequireNoError(t, err, "w.beginEncodeAttempt")
 	if start.Terminal || start.Count != 1 {

@@ -13,7 +13,7 @@ const recording = {
   channelType: 'GR', channel: '27', networkId: 32678, serviceId: 5168, eventId: 1,
   title: '録画一覧のレイアウト判定', startAt: '2026-12-04T03:00:00Z',
   durationMs: 1_800_000, status: 'finished', keepOriginal: 'always',
-  media: recordingMedia(1, []), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  media: recordingMedia(1, []), cmDetection: { state: 'disabled' },
   createdAt: '2026-12-04T03:30:00Z',
 }
 const queue = { queued: 0, running: 0, awaitingReview: 1 }

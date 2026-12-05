@@ -73,7 +73,6 @@ const finishedRecording = {
   status: 'finished',
   keepOriginal: 'always',
   media: recordingMedia(RECORDING_ID, [], { playbackUrl: tsUrl(1) }),
-  hlsPlayback: [],
   cmDetection: { state: 'disabled' },
   startedAt,
   endedAt,

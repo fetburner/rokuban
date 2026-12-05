@@ -113,7 +113,6 @@ type RouterConfig struct {
 	EncodeProfileNames []string
 
 	// CutProfileNames は config.encode.profiles のうち `cut: true` の名前一覧。
-	// recording_hls.enabled=false での cut だけの選択を 400 で拒否し（cutselect.ValidateCutSelection）、
 	// `EncodeJobStatus.state = awaiting_review` の導出にも使う。
 	// nil と空一覧の意味は ServerSettings.CutProfileNames に書く。
 	CutProfileNames []string
@@ -124,7 +123,6 @@ type RouterConfig struct {
 
 	// LiveEnabled は config.live.enabled。GET /api/capabilities の live に使う。
 	// フロントはライブへの導線（主ナビ・番組行のリンク）を出すかどうかをこの値で決める。
-	// cut だけのプロファイル選択を許すかは RecordingHLSEnabled で決める。
 	//
 	// **この値は「streamer がライブのルートを登録したか」ではなく config の状態**。
 	// api は不変条件 1 により streamer にも mirakc にも問い合わせないので、
@@ -136,9 +134,6 @@ type RouterConfig struct {
 	// 代入すると同じ config の別プロセスが違う答えを返す（cmd/rokuban/server.go）。
 	LiveEnabled bool
 
-	// RecordingHLSEnabled は世代付き録画 HLS URL の公開を有効にする。cut だけの
-	// プロファイル選択を許すかにも使う（チャプターの確認は録画 HLS の再生でする）。
-	RecordingHLSEnabled bool
 	// OriginalLocator は録画の原本のコピーがある置き場を引く契約。nil なら置き場ごとの URL を省略し、
 	// CM 検出のヒントを積まない。
 	OriginalLocator store.OriginalLocator
@@ -206,12 +201,11 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	handler := NewServer(cfg.Ready, cfg.ChapterStore, cfg.CMStationStore, cfg.CMDetectionStore, cfg.PlaybackStateStore, cfg.RecordingTrashStore, cfg.RecordingQuery,
 		cfg.TunerReader, cfg.CapacityStore, cfg.ReservationStore, cfg.RuleStore, cfg.LabelRules, cfg.BreakerAdmin, cfg.EPGReader, cfg.ProgramSearch,
 		cfg.EncodePolicyStore, cfg.Dedupe, cfg.MediaReader, cfg.StorageObservation, cfg.Enqueuer, ServerSettings{
-			Sites:               cfg.Sites,
-			EncodeProfileNames:  cfg.EncodeProfileNames,
-			CutProfileNames:     cfg.CutProfileNames,
-			LiveProfiles:        cfg.LiveProfiles,
-			RecordingHLSEnabled: cfg.RecordingHLSEnabled,
-			Capabilities:        Capabilities{Live: cfg.LiveEnabled, CmDetect: cfg.CMDetectEnabled},
+			Sites:              cfg.Sites,
+			EncodeProfileNames: cfg.EncodeProfileNames,
+			CutProfileNames:    cfg.CutProfileNames,
+			LiveProfiles:       cfg.LiveProfiles,
+			Capabilities:       Capabilities{Live: cfg.LiveEnabled, CmDetect: cfg.CMDetectEnabled},
 		})
 	handler.originalLocator = cfg.OriginalLocator
 	handler.storageStores = make(map[string]struct{}, len(cfg.StorageStoreNames))

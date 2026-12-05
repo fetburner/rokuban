@@ -159,6 +159,16 @@ func TestLoadRejectsRemovedMediaStoreNameKey(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsRemovedRecordingHLSKey は、撤去した recording_hls: の節を残した
+// 設定が読み込みで失敗することを固定する（厳密な解析で未知のキーとして落ちる）。
+func TestLoadRejectsRemovedRecordingHLSKey(t *testing.T) {
+	legacy := minimalConfig + "recording_hls:\n  enabled: false\n"
+	_, err := Load(writeConfig(t, legacy))
+	if err == nil || !strings.Contains(err.Error(), "recording_hls") {
+		t.Fatalf("error = %v, want strict parsing to reject the removed recording_hls key", err)
+	}
+}
+
 func TestStoragePolicyValidation(t *testing.T) {
 	tests := []struct {
 		name      string

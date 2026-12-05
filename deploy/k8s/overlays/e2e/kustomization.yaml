@@ -205,7 +205,7 @@ patches:
       name: rokuban-streamer
     patch: |-
       - op: replace
-        path: /spec/template/spec/containers/0/args/5
+        path: /spec/template/spec/containers/0/args/4
         value: --stores=main
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts/-

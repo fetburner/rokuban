@@ -49,7 +49,6 @@ function makeRecording(id, { trash = false } = {}) {
     status: 'finished',
     keepOriginal: 'always',
     media: recordingMedia(id, []),
-    hlsPlayback: [],
     cmDetection: { state: 'disabled' },
     createdAt: '2026-08-01T12:30:00Z',
     ...(trash ? { deletedAt: '2026-08-02T00:00:00Z' } : {}),

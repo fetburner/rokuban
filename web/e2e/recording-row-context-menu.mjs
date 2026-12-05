@@ -37,7 +37,7 @@ const recording = {
   durationMs: 30 * 60_000,
   status: 'finished',
   keepOriginal: 'always',
-  media: recordingMedia(86, []), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  media: recordingMedia(86, []), cmDetection: { state: 'disabled' },
   createdAt: STAMP,
 }
 

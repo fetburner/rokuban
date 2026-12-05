@@ -75,7 +75,7 @@ const recording = {
   status: 'finished',
   encodeProfiles: ['cut'],
   encodeStatus: [{ profile: 'cut', state: 'awaiting_review' }],
-  keepOriginal: 'always', media: recordingMedia(1, []), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  keepOriginal: 'always', media: recordingMedia(1, []), cmDetection: { state: 'disabled' },
   createdAt: '2026-01-02T12:30:00Z',
 }
 const regularRecording = {

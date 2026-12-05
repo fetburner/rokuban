@@ -115,21 +115,6 @@ storage:
                                  # 設定すると録画ファイルのバイト転送を nginx に委ねる。
                                  # 空なら Go が直接配る（性能上は十分）
 
-# 世代付き録画 HLS URL の公開。録画 HLS を配る経路を用意してから有効にする。
-# enabled=true なら live.profiles が必須（live.enabled が false でも）。
-recording_hls:
-  enabled: false
-  # segment_dir: /dev/shm/rokuban-recording-hls # 変換 scratch とセグメントキャッシュ。
-                                                # enabled なら必須。起動時に中身を掃除する。
-                                                # emptyDir (Memory) など専用 tmpfs に置き、
-                                                # 複数プロセスで共有しない。
-  # cache_bytes: 1610612736                    # バイト単位。既定 1.5 GiB。下限の式と tmpfs の
-                                                # 大きさは docs/operations/k8s-streamer.md
-                                                # 「世代付き録画 HLS の scratch」。
-  # max_concurrent: 3                          # 生きている ffmpeg の上限。既定 3。
-  # wait_timeout: 30s                          # セグメント待ちの期限。超過は 503 と Retry-After。
-                                                # 既定 30 秒。
-
 # ingest
 ingest:
   concurrency: 3                 # mirakc サイトあたり: チューナー数 + 全チューナー稼働中に許す
@@ -256,9 +241,7 @@ encode:
   #       output_format: vaapi   # -hwaccel_output_format（scale_vaapi へ HW フレームで渡す）
   #     input_extra_args: []     # -i の直前に足す許可済み引数（自由形式 cmd 全体は禁止）
   #   # カット版。**確認済み（adopted）チャプターの cut=true 区間を除いた本編だけ**を
-  #   # 出力する。recording_hls.enabled が false なら cut でないプロファイルも 1 つ以上選ぶこと。
-  #   # 録画 HLS がなく、確認に再生が要り、再生に encode が要り、encode に確認が要るため。
-  #   # recording_hls.enabled が true なら録画 HLS で確認できるので cut だけも選べる。
+  #   # 出力する。確認は原本の TS の再生で行うので、cut だけを選んでよい。
   #   # ただし keepOriginal: until_encoded で cut だけを選ぶと、完成後に原本が削除されて
   #   # CM 入りの版が残らず、チャプターの修正もカット版の作り直しもできない。
   #   - name: cut

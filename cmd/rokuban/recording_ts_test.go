@@ -13,14 +13,11 @@ import (
 // 壊し方: server.go から tsMounts の mounter 登録を消すと、期待する 410 が 404 になる。
 func TestServerStreamerMountsRecordingTS(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		hlsEnabled bool
-		stores     []string
-		extraArgs  []string
+		name      string
+		stores    []string
+		extraArgs []string
 	}{
-		{name: "independent of disabled recording HLS", stores: []string{"main"}},
-		{name: "enabled recording HLS", hlsEnabled: true, stores: []string{"main"}},
-		{name: "enabled recording HLS with opt out flag", hlsEnabled: true, stores: []string{"main"}, extraArgs: []string{"--no-recording-hls"}},
+		{name: "single store", stores: []string{"main"}},
 		{name: "every mounted store", stores: []string{"main", "secondary"}, extraArgs: []string{"--stores", "main,secondary"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -37,7 +34,7 @@ func TestServerStreamerMountsRecordingTS(t *testing.T) {
 					originals += fmt.Sprintf("    - store: %s\n      match:\n        site: default\n", name)
 				}
 			}
-			config := fmt.Sprintf("  stores:\n%s  originals:\n%s  derived: main\nrecording_hls:\n  enabled: %t\n  segment_dir: %q\nlive:\n  enabled: false\n%s  profiles:\n    - name: hd\n      video_codec: libx264\n      audio_codec: aac\n", storeYAML, originals, tc.hlsEnabled, t.TempDir(), writeFakeFFTools(t))
+			config := fmt.Sprintf("  stores:\n%s  originals:\n%s  derived: main\n", storeYAML, originals)
 			base := startTestServerWithPool(t, "streamer", config, pool, tc.extraArgs...)
 
 			id := dbtest.Recording(t, pool)

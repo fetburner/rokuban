@@ -81,7 +81,7 @@ const recording7 = {
   keepOriginal: 'always',
   sizeBytes: 123456789,
   // L-4 後は生ログが録画の cmDetection.error に載る。現行の zod では未知フィールドとして無視される。
-  media: recordingMedia(7, []), hlsPlayback: [], cmDetection: { state: 'failed', error: longError },
+  media: recordingMedia(7, []), cmDetection: { state: 'failed', error: longError },
   createdAt: '2026-01-01T00:00:00Z',
 }
 

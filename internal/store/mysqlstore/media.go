@@ -251,7 +251,7 @@ func (s *Media) readableCall(readable []string, preferred string, tail ...any) [
 	return append(args, tail...)
 }
 
-// GetActiveOriginalMediaAsset は録画 HLS 配信に使う active な原本を返す。
+// GetActiveOriginalMediaAsset は録画の再生配信に使う active な原本を返す。
 func (s *Media) GetActiveOriginalMediaAsset(ctx context.Context, recordingID int64) (store.MediaAsset, error) {
 	return queryServingAsset(ctx, s.db, fmt.Sprintf("loading active original media asset for recording %d", recordingID), `
 SELECT a.id, c.rel_path, a.size_bytes, c.store
@@ -311,9 +311,9 @@ ORDER BY a.recording_id`, args...)
 	return stores, nil
 }
 
-// GetRecordingHLSTarget は配信可能な原本か ingest temp と世代を返す。
+// GetRecordingPlaybackInput は配信可能な原本か ingest temp と世代を返す。
 // 原本の行と有効なコピーがあれば、status に関係なく原本を返す（commit は mirakc の record の状態で決まる）。
-func (s *Media) GetRecordingHLSTarget(ctx context.Context, recordingID int64) (store.RecordingHLSInputTarget, error) {
+func (s *Media) GetRecordingPlaybackInput(ctx context.Context, recordingID int64) (store.RecordingPlaybackInput, error) {
 	var startedAt sql.NullTime
 	var originalID, originalSize, originalGeneration sql.NullInt64
 	var originalRelPath sql.NullString
@@ -349,15 +349,15 @@ WHERE r.id = ? AND r.deleted_at IS NULL AND r.purged_at IS NULL AND r.superseded
 		&hasOriginal,
 	)
 	if err != nil {
-		return store.RecordingHLSInputTarget{}, mediaQueryError(err, fmt.Sprintf("loading recording HLS target for recording %d", recordingID))
+		return store.RecordingPlaybackInput{}, mediaQueryError(err, fmt.Sprintf("loading recording playback input for recording %d", recordingID))
 	}
 	var started *time.Time
 	if startedAt.Valid {
 		started = &startedAt.Time
 	}
 	if originalID.Valid {
-		return store.RecordingHLSInputTarget{
-			Kind:             store.RecordingHLSInputOriginal,
+		return store.RecordingPlaybackInput{
+			Kind:             store.RecordingPlaybackInputOriginal,
 			ID:               originalID.Int64,
 			RelPath:          originalRelPath.String,
 			SizeBytes:        originalSize.Int64,
@@ -366,10 +366,10 @@ WHERE r.id = ? AND r.deleted_at IS NULL AND r.purged_at IS NULL AND r.superseded
 		}, nil
 	}
 	if hasOriginal || !tempRelPath.Valid || !tempStore.Valid || !tempGeneration.Valid {
-		return store.RecordingHLSInputTarget{}, fmt.Errorf("recording %d has no readable HLS input: %w", recordingID, store.ErrNotFound)
+		return store.RecordingPlaybackInput{}, fmt.Errorf("recording %d has no readable playback input: %w", recordingID, store.ErrNotFound)
 	}
-	return store.RecordingHLSInputTarget{
-		Kind:             store.RecordingHLSInputTemp,
+	return store.RecordingPlaybackInput{
+		Kind:             store.RecordingPlaybackInputTemp,
 		RelPath:          tempRelPath.String,
 		StoreName:        tempStore.String,
 		SizeBytes:        tempSize.Int64,

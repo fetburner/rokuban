@@ -50,7 +50,7 @@ func NewMediaInStore(pool *pgxpool.Pool, storeName string, policy store.StorageP
 }
 
 // NewMediaInStoreWithoutPolicy は storeName の置き場に束縛し、方針を持たない（原本規則が無く、配置削除も無効）。
-// 削除の判定をしない CLI（storage adopt・import・rescue）と録画 HLS が使う。ゼロ方針で削除されないことは
+// 削除の判定をしない CLI（storage adopt・import・rescue）と録画の再生 が使う。ゼロ方針で削除されないことは
 // TestStorageTransferDeletionKeepsCopiesWhenPolicyHasNoDesiredStore が検査する。
 func NewMediaInStoreWithoutPolicy(pool *pgxpool.Pool, storeName string) *Media {
 	return &Media{pool: pool, storeName: storeName, originalStore: storeName}
@@ -238,7 +238,7 @@ func (s *Media) GetSeekTilesMediaAssetForServing(ctx context.Context, recordingI
 	return store.MediaAsset{ID: row.ID, Store: row.Store, RelPath: row.RelPath, SizeBytes: row.SizeBytes}, nil
 }
 
-// GetActiveOriginalMediaAsset は録画 HLS 配信に使う active な原本を返す。
+// GetActiveOriginalMediaAsset は録画の再生配信に使う active な原本を返す。
 func (s *Media) GetActiveOriginalMediaAsset(ctx context.Context, recordingID int64) (store.MediaAsset, error) {
 	row, err := sqlcgen.New(s.pool).GetActiveOriginalMediaAsset(ctx, sqlcgen.GetActiveOriginalMediaAssetParams{
 		RecordingID: recordingID, StoreName: mediaStoreNameArg(s.originalStore),
@@ -456,8 +456,8 @@ func (s *Media) GetEncodedPublishState(
 	return state, nil
 }
 
-// GetRecordingHLSTarget は配信可能な原本か ingest temp と世代を返す。
-func (s *Media) GetRecordingHLSTarget(ctx context.Context, recordingID int64) (store.RecordingHLSInputTarget, error) {
+// GetRecordingPlaybackInput は配信可能な原本か ingest temp と世代を返す。
+func (s *Media) GetRecordingPlaybackInput(ctx context.Context, recordingID int64) (store.RecordingPlaybackInput, error) {
 	var startedAt *time.Time
 	var originalID, originalSize, originalGeneration pgtype.Int8
 	var originalRelPath pgtype.Text
@@ -485,11 +485,11 @@ WHERE r.id = $1 AND `+recordingPlaybackVisibleSQL+`
 	)
 
 	if err != nil {
-		return store.RecordingHLSInputTarget{}, mediaQueryError(err, fmt.Sprintf("loading recording HLS target for recording %d", recordingID))
+		return store.RecordingPlaybackInput{}, mediaQueryError(err, fmt.Sprintf("loading recording playback input for recording %d", recordingID))
 	}
 	if originalID.Valid {
-		return store.RecordingHLSInputTarget{
-			Kind:             store.RecordingHLSInputOriginal,
+		return store.RecordingPlaybackInput{
+			Kind:             store.RecordingPlaybackInputOriginal,
 			ID:               originalID.Int64,
 			RelPath:          originalRelPath.String,
 			SizeBytes:        originalSize.Int64,
@@ -498,10 +498,10 @@ WHERE r.id = $1 AND `+recordingPlaybackVisibleSQL+`
 		}, nil
 	}
 	if hasOriginal || !tempRelPath.Valid || !tempStore.Valid || !tempGeneration.Valid {
-		return store.RecordingHLSInputTarget{}, fmt.Errorf("recording %d has no readable HLS input: %w", recordingID, store.ErrNotFound)
+		return store.RecordingPlaybackInput{}, fmt.Errorf("recording %d has no readable playback input: %w", recordingID, store.ErrNotFound)
 	}
-	return store.RecordingHLSInputTarget{
-		Kind:             store.RecordingHLSInputTemp,
+	return store.RecordingPlaybackInput{
+		Kind:             store.RecordingPlaybackInputTemp,
 		RelPath:          tempRelPath.String,
 		StoreName:        tempStore.String,
 		SizeBytes:        tempSize.Int64,

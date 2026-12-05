@@ -238,9 +238,6 @@ func newServerCmd() *cobra.Command {
 	cmd.Flags().StringSlice("roles", nil, "roles to run (comma-separated: api,worker,watcher,streamer,notifier)")
 	cmd.MarkFlagsMutuallyExclusive("all", "roles")
 	cmd.MarkFlagsOneRequired("all", "roles")
-	// 世代付き録画 HLS は streamer ロールで recording_hls.enabled のとき既定で載る。
-	// config は全 Pod で共有するので、載せない Pod はこの argv で外す。
-	cmd.Flags().Bool("no-recording-hls", false, "do not mount the generation-scoped recording HLS routes on the streamer role (needs the streamer role)")
 	// --sites はプロセスの束縛を表す起動形態フラグで、config キーにしない
 	// （resolveSiteBinding のコメント、docs/configuration.md §やらないこと）。
 	// 未指定（デフォルト値 nil）と `--sites=`（空スライス）は
@@ -397,10 +394,6 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	noRecordingHLS, err := cmd.Flags().GetBool("no-recording-hls")
-	if err != nil {
-		return fmt.Errorf("reading --no-recording-hls: %w", err)
-	}
 	cfg, err := loadConfig(cmd)
 	if err != nil {
 		return err
@@ -522,7 +515,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 
 	slog.Info("starting server", "roles", roles)
 	eg, egCtx := errgroup.WithContext(ctx)
-	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, noRecordingHLS, enqueuer, counter)
+	srv, err := buildHTTPServer(egCtx, cfg, storagePolicy, roles, bound, mountSet.Roots(), pool, eg, enqueuer, counter)
 	if err != nil {
 		return err
 	}
@@ -641,7 +634,7 @@ func validateLiveFFmpeg(ctx context.Context, live config.LiveConfig) error {
 // 呼ばずに return する。登録済みの goroutine は誰にも回収されないまま、
 // `defer pool.Close()` が閉じた pool を使い続けることになる。現在の実装は
 // error return がすべて `eg.Go` より前にあるのでこの形にはならない。
-func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy store.StoragePolicy, roles []string, bound []config.MirakcSite, roots map[string]string, pool *dbHandle, eg *errgroup.Group, noRecordingHLS bool, enqueuer jobq.Enqueuer, counter jobq.DeliverableCounter) (*http.Server, error) {
+func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy store.StoragePolicy, roles []string, bound []config.MirakcSite, roots map[string]string, pool *dbHandle, eg *errgroup.Group, enqueuer jobq.Enqueuer, counter jobq.DeliverableCounter) (*http.Server, error) {
 	// api と streamer は置き場に束ねない。置き場は URL（原本）か DB の行（派生物）が決める。
 	mediaStore := pool.MediaUnbound()
 	metricCollectors := newBoundBacklogCollectors(pool, bound)
@@ -714,11 +707,10 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		// EncodeProfileNames と CutProfileNames もロールで囲わない。LiveProfiles と同じく、
 		// config 由来の値と入力検証が応答したプロセスのロールで変わってはならないため
 		// （`TestServerEncodeProfiles_RoleIndependent`）。
-		EncodeProfileNames:  cfg.Encode.ProfileNames(),
-		CutProfileNames:     cfg.Encode.CutProfileNames(),
-		RecordingHLSEnabled: cfg.RecordingHLS.Enabled,
-		OriginalLocator:     mediaStore,
-		StorageStoreNames:   storageStoreNames,
+		EncodeProfileNames: cfg.Encode.ProfileNames(),
+		CutProfileNames:    cfg.Encode.CutProfileNames(),
+		OriginalLocator:    mediaStore,
+		StorageStoreNames:  storageStoreNames,
 	}
 
 	if slices.Contains(roles, "api") {
@@ -734,7 +726,6 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 
 	var mounters api.Mounters
 	var liveStreamers liveSites
-	var recordingHLS *streamer.RecordingHLS
 	if slices.Contains(roles, "streamer") {
 		objectStores, err := newStreamerObjectStores(egCtx, cfg.Storage, roots)
 		if err != nil {
@@ -766,40 +757,7 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			liveStreamers = newLiveStreamersBySite(bound, liveConfig)
 			mounters = append(mounters, liveStreamers)
 		}
-		if cfg.RecordingHLS.Enabled && !noRecordingHLS && len(roots) > 1 {
-			// 録画 HLS は 1 つのプロセスで 1 つの置き場の入力だけを読む（置き場ごとの Pod の組）。
-			return nil, fmt.Errorf("recording HLS serves one store per process but %d stores are mounted (%s); "+
-				"mount a single store with --%s or pass --no-recording-hls", len(roots), strings.Join(sortedKeys(roots), ", "), storeFlagName)
-		}
-		if cfg.RecordingHLS.Enabled && !noRecordingHLS && len(roots) == 1 {
-			// 世代付き録画 HLS は streamer ロールの中で独立した manager を持つ。
-			hlsStore := sortedKeys(roots)[0]
-			// live.enabled=false でも live.profiles を利用するため、ffmpeg の存在確認と
-			// MPEG-2 decoder 検査をこの経路でも行う。
-			if err := validateLiveFFmpeg(egCtx, cfg.Live); err != nil {
-				return nil, err
-			}
-			recordingHLS, err = streamer.NewRecordingHLS(pool.MediaInStoreWithoutPolicy(hlsStore), streamer.RecordingHLSConfig{
-				StoreName:       hlsStore,
-				MediaDir:        roots[hlsStore],
-				SegmentDir:      cfg.RecordingHLS.SegmentDir,
-				FFmpeg:          cfg.Live.FFmpeg,
-				FFprobe:         cfg.Live.FFprobe,
-				Profiles:        convertLiveConfig(cfg.Live).Profiles,
-				HWAccel:         cfg.Live.HWAccel,
-				InputExtraArgs:  cfg.Live.InputExtraArgs,
-				Captions:        cfg.Live.Captions,
-				CacheBytes:      cfg.RecordingHLS.CacheBytes,
-				MaxSegmentBytes: config.RecordingHLSMaxSegmentBytes,
-				MaxConcurrent:   cfg.RecordingHLS.MaxConcurrent,
-				WaitTimeout:     cfg.RecordingHLS.WaitTimeout,
-			})
-			if err != nil {
-				return nil, err
-			}
-			mounters = append(mounters, recordingHLS)
-		}
-		// 原本の放送 TS は置き場ごとに変換せず Range で返す。録画 HLS の設定と独立して、
+		// 原本の放送 TS は置き場ごとに変換せず Range で返す。
 		// streamer がマウントした置き場すべてにルートを載せる。
 		tsMounts := make(map[string]streamer.RecordingTSMount, len(roots))
 		for name, root := range roots {
@@ -811,9 +769,6 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		// idle GC ループ。egCtx が終わったら全セッションを止めて mirakc の
 		// 接続を閉じる（チューナー解放。crash-only の唯一の例外の後始末）。
 		eg.Go(func() error { return liveStreamers.Run(egCtx) })
-	}
-	if recordingHLS != nil {
-		eg.Go(func() error { return recordingHLS.Run(egCtx) })
 	}
 	if slices.Contains(roles, "notifier") {
 		hub := notifier.NewEventHub()
@@ -928,8 +883,7 @@ func newWorkerDeps(ctx context.Context, cfg *config.Config, storagePolicy store.
 		Encode:                   cfg.Encode,
 		CMDetect:                 cfg.CMDetect,
 		Ingest: ingest.Config{
-			RecordingHLSEnabled: cfg.RecordingHLS.Enabled,
-			StallTimeout:        cfg.Ingest.StallTimeout,
+			StallTimeout: cfg.Ingest.StallTimeout,
 		},
 		EpgRetentionGrace: cfg.Epg.RetentionGrace,
 		Ruler: ruler.Config{
@@ -1097,15 +1051,6 @@ func resolveRoles(cmd *cobra.Command) ([]string, error) {
 			deduped = append(deduped, r)
 		}
 		resolved = deduped
-	}
-	if cmd.Flags().Lookup("no-recording-hls") != nil {
-		noRecordingHLS, err := cmd.Flags().GetBool("no-recording-hls")
-		if err != nil {
-			return nil, fmt.Errorf("reading --no-recording-hls: %w", err)
-		}
-		if noRecordingHLS && !slices.Contains(resolved, "streamer") {
-			return nil, fmt.Errorf("--no-recording-hls requires the streamer role")
-		}
 	}
 	return resolved, nil
 }

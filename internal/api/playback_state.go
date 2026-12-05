@@ -23,7 +23,7 @@ func (h *Server) ListContinueWatching(ctx context.Context, _ ListContinueWatchin
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings to resume: %w", err)
 	}
-	recordings, err := recordingQueryRowsToAPI(rows, false, h.profileSets(), h.recordingPlayback())
+	recordings, err := recordingQueryRowsToAPI(rows, false, h.profileSets())
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings to resume: %w", err)
 	}

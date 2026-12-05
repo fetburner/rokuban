@@ -34,7 +34,7 @@ const (
 	h264Line  = " V....D h264                  H.264 / AVC\n"
 )
 
-// TestValidateFFmpegDecoders は live / 録画 HLS の起動時検査の条件を固定する。
+// TestValidateFFmpegDecoders は live / 録画の再生 の起動時検査の条件を固定する。
 // mpeg2video は常に要る。libaribcaption は captions が true のときだけ要る。
 // 壊し方: mpeg2 の判定を消す（1 つめが落ちる）、captions の判定を消す（3 つめが落ちる）、
 // 2 回目の `ffmpeg -decoders` 実行を足す（最後のサブテストが落ちる）。
