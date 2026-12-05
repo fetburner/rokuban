@@ -29,16 +29,8 @@ import {
   skipTarget,
 } from '@/lib/chapters'
 import { useChapterPlayback } from '@/lib/chapter-playback'
-import type {
-  LiveAudioChoice,
-  LiveDiagnostics,
-  StallHandling,
-} from '@/lib/live'
-import {
-  liveAudioTrackIndex,
-  liveLeaveURL,
-  livePlaylistURL,
-} from '@/lib/live'
+import type { LiveAudioChoice, LiveDiagnostics } from '@/lib/live'
+import { liveStreamURL } from '@/lib/live'
 import {
   applyPlaybackRate,
   loadChapterEditPlaybackRate,
@@ -50,21 +42,16 @@ import {
 } from '@/lib/playback-position'
 import { useDisplayedFrameSeconds } from '@/lib/use-displayed-frame'
 import { usePlayerFrame } from '@/lib/use-player-frame'
-import { usePlaybackLeave } from '@/lib/use-playback-leave'
 import { formatPlaybackTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { playbackStrategy, recordingDurationSeconds } from '@/lib/playback-mode'
 import type { PlaybackMode } from '@/lib/playback-mode'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
 import { createPlaybackSessionKey } from '@/lib/playback-session'
-import { useHlsSession } from '@/lib/use-hls-session'
 import { useTsSession } from '@/lib/use-ts-session'
 import { usePlaybackPosition } from '@/lib/use-playback-position'
 import { usePlaybackRecovery } from '@/lib/use-playback-recovery'
 import { LiveErrorMessage } from '@/components/live-error-message'
-
-const hlsSubtitleTracks = (video: HTMLVideoElement) =>
-  Array.from(video.textTracks).filter((track) => track.kind === 'subtitles')
 
 function mediaSeekableEndSeconds(video: HTMLVideoElement): number | undefined {
   try {
@@ -78,6 +65,8 @@ function mediaSeekableEndSeconds(video: HTMLVideoElement): number | undefined {
   }
   return undefined
 }
+
+const noopDiagnostics = () => {}
 
 const playbackAudioOptions: readonly PlaybackAudioOption[] = [
   { value: undefined, label: '標準' },
@@ -122,22 +111,12 @@ function createPlaybackAxisIdentity(
 type LivePlayerCommonProps = {
   site: string
   /**
-   * live playlist の画質（`live.profiles` の名前）。省略時は
-   * streamer の先頭プロファイル（既定）。
-   *
-   * ライブの切替はセッションを共有したまま playlist URL だけを替える。
-   */
-  profile?: string
-  /**
    * 音声（二重音声の主 / 副）。省略時は標準トラック。
    *
-   * **`profile` と違って再生の URL を変えない。** ライブは HLS の音声レンディションを、
-   * 録画の TS は player の音声選択を替えるだけで、セッションの作り直しも起きない。
+   * 再生の URL は変えない。録画の TS もライブの TS も、player の音声選択を替えるだけで、
+   * セッションの作り直しも起きない（`applyTsAudio`）。
    */
   audio?: LiveAudioChoice
-  /** 各モードの画質メニュー。1 件以下ならセレクタを隠す。 */
-  availableProfiles?: readonly { name: string; height?: number; label?: string }[]
-  onProfileChange?: (profile: string) => void
   onAudioChange?: (audio: LiveAudioChoice | undefined) => void
   /**
    * 最初の読み込みが終わったら再生を始める（ポスターの ▶ や再生元を替えて続きを
@@ -158,26 +137,6 @@ type LivePlayerCommonProps = {
    * コールバックを外す commit の cleanup で `null` が届くとは限らないので、外す側が手元の値を自分で捨てる。
    */
   onDiagnostics?: (diagnostics: LiveDiagnostics | null) => void
-  /**
-   * onStalled は「このプロファイルでは映像が `liveStallTimeoutMs` 進まなかった」を
-   * 呼び出し側へ伝える。**`true` を返したら「呼び出し側が
-   * 引き取った」**と見なし、`LivePlayer` はエラー表示に落ちない。
-   *
-   * **下げるかどうかを決めるのは呼び出し側である**（`pages/live.tsx`）。画質の
-   * 一覧と明示選択（`?profile=`）を持っているのがあちらで、こちらは
-   * 「進んでいない」という観測しか持たない --- ここでプロファイルを選ぶと、
-   * `LivePlayer` が URL の意味（明示選択かどうか）を知ることになる。
-   *
-   * **`live.captions: true` のデプロイでは呼ばない**（probe が読んだ本文が
-   * 全プロファイルを束ねた master かどうかで判断する。`lib/live.ts` の `bundlesProfiles`）。
-   * そのとき `?profile=` は何も選ばないので、呼んでも嘘の「下げました」になる。
-   *
-   * **`'wait'` は「今は判断できない」**（呼び出し側の画質一覧がまだ届いていない）。
-   * この再生では下げない、という `false` と同じ扱いにすると、一覧が遅れて届いた
-   * 場合に**その再生では二度と試さない**（hls.js 経路の観測は一度判定すると
-   * 止まる）ので、`'wait'` のときだけ観測を初期化して次の刻みで再判定する。
-   */
-  onStalled?: () => StallHandling
 }
 
 type RecordingPlaybackProps = {
@@ -262,7 +221,6 @@ type LivePlayerProps =
       onReturnLive?: never
       liveRecording?: never
       liveDiagnostics?: string
-      liveNotice?: string
       recordingId?: never
       recordingTsUrl?: never
       recordingInputGrowing?: never
@@ -299,22 +257,16 @@ type LivePlayerProps =
       onLiveProgramSeek?: never
       onStartOver?: never
       liveDiagnostics?: never
-      liveNotice?: never
     })
 
 /**
- * LivePlayer はライブ視聴の HLS プレイリストを再生する。
+ * LivePlayer はライブ視聴（放送 TS の中継 1 本）と録画の TS を再生する。
  *
- * 再生に先立ち `probeLivePlaylist` で 1 回プレイリストを取得し、成功したときだけ
- * hls.js に URL を渡す（hls.js のエラーイベントは HTTP ステータス・本文を運ばない
- * ため、事前確認でしか区別できない）。ライブラリは動的 import にして、再生画面以外の
- * 初期バンドルに含めない。
+ * ライブも録画も `useTsSession` が player の生存期間を所有する。ライブは follow を使わず
+ * （`follow: false`）、中継の応答が終わった（`completed`）ときも失敗として扱う。
  *
  * チャンネル切り替えは呼び出し側が `serviceId` を変えて渡す（`key` での再マウントを
- * 前提にしない --- effect の cleanup で確実に破棄する）。破棄すると即座にセグメント
- * 要求が止まり、あわせて**離脱のヒント**を送る（下の effect）。ヒントはセッションを
- * 止めるのではなく idle 期限を短い猶予まで詰めるだけなので、同じチャンネルを見て
- * いる別の視聴者がいれば何も起きない（`lib/live.ts` の `sendPlaybackLeaveHint`）。
+ * 前提にしない --- effect の cleanup で確実に破棄する）。破棄すると中継への要求が中断される。
  */
 export function LivePlayer(props: LivePlayerProps) {
   const {
@@ -323,20 +275,17 @@ export function LivePlayer(props: LivePlayerProps) {
     onStartOver,
     onReturnLive,
     liveDiagnostics,
-    liveNotice,
     site,
     networkId,
     serviceId,
     recordingId,
     fullscreenContainerRef,
-    profile,
     audio,
     autoPlay = false,
     onRecordingPositionChange,
     onRecordingPlaybackError,
     className,
     onDiagnostics,
-    onStalled,
     recordingDurationMs,
     chapters,
     chapterSource = 'auto',
@@ -351,8 +300,6 @@ export function LivePlayer(props: LivePlayerProps) {
     onSaveChapters,
     onResetChapters,
     chapterSavePending = false,
-    availableProfiles,
-    onProfileChange,
     onAudioChange,
     watched = false,
     watchedPending = false,
@@ -373,7 +320,6 @@ export function LivePlayer(props: LivePlayerProps) {
   const frameRef = useRef<HTMLDivElement>(null)
   const isRecordingScrubbingRef = useRef(false)
   const initialRecordingPositionSeconds = recordingStartPositionSeconds ?? 0
-  usePlaybackLeave(mode === 'live' ? liveLeaveURL(site, props.networkId, props.serviceId) : null)
   const [manualRetryGeneration, setManualRetryGeneration] = useState(0)
   const [playbackRate, setPlaybackRate] = useState(loadPlaybackRate)
   const [chapterEditPlaybackRate, setChapterEditPlaybackRate] = useState(loadChapterEditPlaybackRate)
@@ -397,7 +343,7 @@ export function LivePlayer(props: LivePlayerProps) {
   }>({ set: false, value: undefined })
   const sessionUrl = mode === 'recording-ts'
     ? recordingTsUrl ?? ''
-    : livePlaylistURL(site, props.networkId, props.serviceId, profile)
+    : liveStreamURL(site, props.networkId, props.serviceId)
   const sessionKey = createPlaybackSessionKey({
     mode,
     site,
@@ -409,8 +355,8 @@ export function LivePlayer(props: LivePlayerProps) {
     startPositionSeconds: isRecordingTS ? initialRecordingPositionSeconds : undefined,
   })
   const position = usePlaybackPosition({ onWatched })
-  const recovery = usePlaybackRecovery({ autoPlay, onStalled, onRecordingPlaybackError })
-  const displayedFrameVideoKey = `${recordingId}:${profile ?? ''}`
+  const recovery = usePlaybackRecovery({ autoPlay, onRecordingPlaybackError })
+  const displayedFrameVideoKey = `${recordingId}`
   const getDisplayedFrameSeconds = useDisplayedFrameSeconds(
     videoRef,
     chapterEditing && isRecordingTS,
@@ -476,8 +422,6 @@ export function LivePlayer(props: LivePlayerProps) {
   })
   const clearChapterPlayback = chapterPlayback.clear
   const pendingBoundarySeekMsRef = useRef<number | null>(null)
-  // 録画の TS は字幕を出さない（字幕の操作も出さない）。live の字幕は hls.js の text track。
-  const [recordingSubtitlesEnabled, setRecordingSubtitlesEnabled] = useState(false)
   const [chapterSkipEnabled, setChapterSkipEnabled] = useState(loadChapterSkip)
   const chapterEditorStatusChange = onChapterEditorStatusChange ?? (() => {})
   const previousRecordingSecondsRef = useRef(0)
@@ -510,8 +454,6 @@ export function LivePlayer(props: LivePlayerProps) {
       : undefined,
     onSavePosition: isRecordingTS ? saveCurrentPosition : undefined,
     savePositionKey: `${mode}:${recordingId}`,
-    getSubtitleTracks: hlsSubtitleTracks,
-    subtitleState: recordingSubtitlesEnabled,
   })
   const { setMediaPlaying } = frame
 
@@ -566,7 +508,6 @@ export function LivePlayer(props: LivePlayerProps) {
       return {
         positionSession,
         resumePlayback: restored.resumePending,
-        preservedSubtitles: restored.preservedSubtitles,
       }
     },
     onSessionEnd: (
@@ -581,31 +522,18 @@ export function LivePlayer(props: LivePlayerProps) {
     },
     setMediaPlaying,
   }
-  const hlsSession = useHlsSession({
+  const { error, loading } = useTsSession({
     sessionKey,
-    url: isLive ? sessionUrl : '',
-    videoRef,
-    position,
-    recovery,
-    classifyLoadError: strategy.classifyLoadError,
-    errorMessages: strategy.errorMessages,
-    audioTrackIndex: liveAudioTrackIndex(playbackAudio),
-    onDiagnostics,
-    ...sessionCallbacks,
-  })
-  const tsSession = useTsSession({
-    sessionKey,
-    url: isRecordingTS ? sessionUrl : '',
-    recordingId,
+    url: sessionUrl,
+    recordingId: isRecordingTS ? recordingId : undefined,
     videoRef,
     position,
     recovery,
     audio: playbackAudio,
-    follow: recordingInputGrowing === true,
+    follow: isRecordingTS && recordingInputGrowing === true,
+    live: isLive ? { onDiagnostics: onDiagnostics ?? noopDiagnostics } : undefined,
     ...sessionCallbacks,
   })
-  const { error, loading } = isRecordingTS ? tsSession : hlsSession
-  const { setSubtitleDisplay } = hlsSession
 
   const currentAxisSeconds = liveTimelineBar?.liveEdgeSeconds ??
     playbackAxisForRender.previewSeconds ?? playbackAxisForRender.positionSeconds
@@ -791,11 +719,6 @@ export function LivePlayer(props: LivePlayerProps) {
     </>
   )
 
-  const menuProfile = profile ?? availableProfiles?.[0]?.name ?? ''
-  const profileOptions = availableProfiles?.map(({ name, height, label }) => ({
-    name,
-    label: label ?? (height !== undefined && height > 0 ? `${name}（${height}p）` : name),
-  }))
   const toolbarSlot = isLive ? (
     <>
       <Button
@@ -840,11 +763,9 @@ export function LivePlayer(props: LivePlayerProps) {
     <RecordingPlaybackControls
       recordingId={recordingId}
       seekTilesUrl={recordingSeekTilesUrl}
-      profile={menuProfile}
       encodedAssets={[]}
       timeline={playbackAxis}
       className={className}
-      liveNotice={isLive ? liveNotice : undefined}
       liveEdgeAction={liveRecordingAxis && onReturnLive ? {
         label: 'ライブへ戻る',
         title: `ライブ ${formatPlaybackTime(liveRecordingAxis.recordedEndSeconds, false)}（押すとライブへ戻る）`,
@@ -854,7 +775,6 @@ export function LivePlayer(props: LivePlayerProps) {
       mobileActionsPlacement={isLive ? 'row' : 'overlay'}
       settingsLabel={isLive ? 'ライブ設定' : '再生設定'}
       canChangePlaybackRate={!isLive}
-      profileOptions={profileOptions}
       audioOptions={playbackAudioOptions}
       audioChoice={playbackAudio}
       onSelectAudio={(choice) => {
@@ -910,11 +830,9 @@ export function LivePlayer(props: LivePlayerProps) {
           updatePlaybackAxisState({ hoverSeconds: isSelectableLiveProgramPoint(seconds) ? seconds : null })
         } else updatePlaybackAxisState({ previewSeconds: seconds })
       }}
-      onSelectProfile={(nextProfile) => onProfileChange?.(nextProfile)}
       onPreviousChapter={() => jumpRecordingChapter('prev')}
       onNextChapter={() => jumpRecordingChapter('next')}
       playbackRate={activePlaybackRate}
-      subtitlesEnabled={recordingSubtitlesEnabled}
       skipEnabled={chapterSkipEnabled}
       showWatched={isRecordingTS && recordingShowWatched === true}
       watched={watched}
@@ -928,12 +846,6 @@ export function LivePlayer(props: LivePlayerProps) {
         playbackRateRef.current = applied
         setActivePlaybackRate(applied)
         saveActivePlaybackRate(applied)
-      }}
-      // 録画の TS は字幕を出さないので、字幕の操作を渡さない（操作バーとメニューの行が出ない）。
-      onToggleSubtitles={isRecordingTS ? undefined : () => {
-        const enabled = !recordingSubtitlesEnabled
-        setSubtitleDisplay(enabled)
-        setRecordingSubtitlesEnabled(enabled)
       }}
       onToggleSkip={(enabled) => {
         setChapterSkipEnabled(enabled)

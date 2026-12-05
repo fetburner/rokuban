@@ -1,7 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 
-import type { StallHandling, StallTracker } from '@/lib/live'
-import { createStallTracker, observeStall, readSubtitleVisibility } from '@/lib/live'
 import type { PlaybackMode } from '@/lib/playback-mode'
 import { isPlaybackSessionCurrent, shouldResumePlayback, type PreservedPlaybackState } from '@/lib/playback-recovery'
 
@@ -22,7 +20,6 @@ type RecordingRecovery = {
 /** usePlaybackRecovery は再生意図、表示状態、失敗からの復帰を所有する。 */
 export function usePlaybackRecovery(options: {
   autoPlay: boolean
-  onStalled?: () => StallHandling
   onRecordingPlaybackError?: (
     recordingPositionSeconds: number | undefined,
     wasPlaying: boolean,
@@ -39,15 +36,11 @@ export function usePlaybackRecovery(options: {
     sourceURL: string
     result: Promise<boolean>
   } | null>(null)
-  const stallTrackersRef = useRef(new Map<string, StallTracker>())
-
-  const onStalledRef = useRef(options.onStalled)
   const onRecordingPlaybackErrorRef = useRef(options.onRecordingPlaybackError)
 
   useLayoutEffect(() => {
-    onStalledRef.current = options.onStalled
     onRecordingPlaybackErrorRef.current = options.onRecordingPlaybackError
-  }, [options.onRecordingPlaybackError, options.onStalled])
+  }, [options.onRecordingPlaybackError])
 
   const beginSession = useCallback((input: {
     key: string
@@ -69,8 +62,7 @@ export function usePlaybackRecovery(options: {
       recordingId: input.recordingId,
       resumePending,
     }
-    stallTrackersRef.current.set(input.key, createStallTracker())
-    return { resumePending, preservedSubtitles: preserved?.subtitles ?? null }
+    return { resumePending }
   }, [])
 
   const isCurrent = useCallback((key: string): boolean => {
@@ -85,14 +77,12 @@ export function usePlaybackRecovery(options: {
       : null
     if (video) {
       preservedStateRef.current = {
-        subtitles: readSubtitleVisibility(Array.from(video.textTracks)),
         playing: recovery?.wasPlaying ?? (!video.paused || current.resumePending),
         recordingId: current.recordingId,
       }
     }
     if (recovery) pendingRecordingRecoveryRef.current = null
     if (recordingHandoffRef.current?.key === key) recordingHandoffRef.current = null
-    stallTrackersRef.current.delete(key)
     activeSessionRef.current = null
     return recovery
   }, [])
@@ -113,25 +103,6 @@ export function usePlaybackRecovery(options: {
     const current = activeSessionRef.current
     if (current?.key === key) current.resumePending = false
   }, [])
-
-  const observePlaybackStall = useCallback((
-    key: string,
-    sample: { paused: boolean; hidden: boolean; currentTime: number },
-    nowMs: number,
-  ): boolean => {
-    if (!isCurrent(key)) return false
-    const tracker = stallTrackersRef.current.get(key)
-    return tracker ? observeStall(tracker, sample, nowMs) : false
-  }, [isCurrent])
-
-  const notifyPlaybackStall = useCallback((key: string): StallHandling => {
-    if (!isCurrent(key)) return false
-    return onStalledRef.current?.() ?? false
-  }, [isCurrent])
-
-  const resetStallObservation = useCallback((key: string) => {
-    if (isCurrent(key)) stallTrackersRef.current.set(key, createStallTracker())
-  }, [isCurrent])
 
   const handoffRecordingError = useCallback((input: {
     key: string
@@ -211,9 +182,6 @@ export function usePlaybackRecovery(options: {
     handoffRecordingError,
     isCurrent,
     isResumePending,
-    notifyPlaybackStall,
-    observePlaybackStall,
-    resetStallObservation,
   }), [
     beginSession,
     clearResumePending,
@@ -222,8 +190,5 @@ export function usePlaybackRecovery(options: {
     handoffRecordingError,
     isCurrent,
     isResumePending,
-    notifyPlaybackStall,
-    observePlaybackStall,
-    resetStallObservation,
   ])
 }

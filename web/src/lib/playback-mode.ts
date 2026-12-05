@@ -1,5 +1,3 @@
-import { classifyLiveLoadError } from '@/lib/live'
-import type { LiveLoadErrorClassifier } from '@/lib/live'
 import {
   fixedPlaybackTimeline,
   liveProgramPlaybackTimeline,
@@ -40,19 +38,16 @@ export function recordingDurationSeconds(durationMs: number | undefined): number
   return durationMs !== undefined && Number.isFinite(durationMs) && durationMs > 0 ? durationMs / 1000 : 0
 }
 
-/** PlaybackErrorMessages は再生方式ごとのエラー文言。分類は classifyLoadError が持つ。 */
+/** PlaybackErrorMessages は再生方式ごとのエラー文言。 */
 export type PlaybackErrorMessages = {
   capacity: { title: string; guidance: string }
   otherTitle: string
   fatalTitle: string
-  /** 再生の方式に対応していないブラウザ。 */
-  unsupported: string
 }
 
 /** PlaybackStrategy はモードごとの時間軸・エラー文言・録画シークをまとめる。 */
 export type PlaybackStrategy = {
   axis: (hoverSeconds: number | null) => PlaybackTimeline | undefined
-  classifyLoadError: LiveLoadErrorClassifier
   errorMessages: PlaybackErrorMessages
   /**
    * 録画の strategy だけが持つ。axisSeconds は軸上の秒で、返す値は media の秒（録画先頭からの秒）。
@@ -71,21 +66,17 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
       axis: (hoverSeconds) => liveProgram
         ? liveProgramPlaybackTimeline({ ...liveProgram, hoverSeconds }) ?? undefined
         : undefined,
-      classifyLoadError: classifyLiveLoadError,
       errorMessages: {
         capacity: {
           title: 'いま視聴できません（チューナー不足または同時視聴数の上限）。',
-          // 待てば直ることが読めないと「壊れている」と誤解される。直前まで別の
-          // チャンネルを見ていた場合は、そのセッションの解放待ちである可能性が高い。
-          // 切り替え時に離脱ヒントを送るので通常は猶予（既定 8 秒 = 3 × segment_seconds
-          // + 2 秒）で解放されるが、ヒントが届かなかった場合は live.idle_timeout
-          // （既定 30 秒）まで伸びる。ここでは長い方を案内する --- 短い方を書くと
-          // 「待ったのに直らない」になる。
+          // 待てば直ることが読めないと「壊れている」と誤解される。mirakc は閉じたストリームの
+          // チューナーを非同期に解放するので（docs/api/media/live.md §失敗）、直前まで別の
+          // チャンネルを見ていた場合は、その解放を待つ必要がある。案内は解放にかかる時間の
+          // 上限側に合わせて書く --- 短く書くと「待ったのに直らない」になる。
           guidance: 'チャンネルを切り替えた直後は、前のチャンネルの解放待ちの可能性があります。30 秒ほど待って再読み込みしてください。',
         },
         otherTitle: 'ライブ視聴でエラーが発生しました。',
         fatalTitle: 'ライブ再生中にエラーが発生しました',
-        unsupported: 'このブラウザはライブ視聴（HLS）に対応していません',
       },
     }
   }
@@ -99,12 +90,10 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
     },
     otherTitle: '録画の再生でエラーが発生しました。',
     fatalTitle: '録画の再生でエラーが発生しました。',
-    unsupported: 'このブラウザは録画の再生に対応していません',
   }
   if (liveRecording) {
     return {
       axis: (hoverSeconds) => liveRecordingPlaybackTimeline(liveRecording, hoverSeconds),
-      classifyLoadError: classifyLiveLoadError,
       errorMessages,
       recording: {
         seekTarget: (axisSeconds, seekableEndSeconds) => {
@@ -120,7 +109,6 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
   }
   return {
     axis: () => fixedPlaybackTimeline(durationSeconds),
-    classifyLoadError: classifyLiveLoadError,
     errorMessages,
     recording: {
       seekTarget: (axisSeconds, seekableEndSeconds) => {

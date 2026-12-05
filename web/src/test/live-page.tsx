@@ -1,54 +1,15 @@
 // ライブ画面のページテストが共有する fixture。画面全体の検査（live.test.tsx）と番組境界の再取得
-// （live-program-boundary.test.tsx）の両方が使う。hls.js の fake・API の応答（stubFetch）・描画（renderLive）・後始末を置く。
-// 責務ごとの検査は各スイートに残す。
+// （live-program-boundary.test.tsx）の両方が使う。録画・ライブの player は `@/test/ts-player` の偽物で差し替える。
+// API の応答（stubFetch）・描画（renderLive）・後始末を置く。責務ごとの検査は各スイートに残す。
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { render } from '@testing-library/react'
 import { afterEach, vi } from 'vitest'
-import type Hls from 'hls.js'
 
-import type { LiveProfileSummary, ProgramListItem, Recording, Reservation, Service, Tuner } from '@/api/generated'
+import type { ProgramListItem, Recording, Reservation, Service, Tuner } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
-import type { HlsLike } from '@/lib/hls-player'
 import { createLoadedAppRouter } from '@/test/app-router'
 import { resetTsPlayerMock } from '@/test/ts-player'
-
-type HlsOptions = ConstructorParameters<typeof Hls>[0]
-type PageHlsRecord = { options: HlsOptions; sources: string[] }
-
-const pageHlsMockState = vi.hoisted(() => ({
-  instances: [] as PageHlsRecord[],
-  /** フェイク hls.js が読ませる同期点の遅延（秒）。テストごとに既定へ戻す。 */
-  latency: 0,
-}))
-
-/** pageHlsMockState は fake hls.js が作ったインスタンスの記録と、読ませる遅延の状態。 */
-export { pageHlsMockState }
-
-vi.mock('hls.js', async (importOriginal) => {
-  const original = await importOriginal<typeof import('hls.js')>()
-  class FakeHls implements HlsLike {
-    static Events = original.Events
-    static isSupported = () => true
-    on = vi.fn<HlsLike['on']>()
-    loadSource = vi.fn<HlsLike['loadSource']>((source) => this.record.sources.push(source))
-    attachMedia = vi.fn<HlsLike['attachMedia']>()
-    destroy = vi.fn<HlsLike['destroy']>()
-    subtitleDisplay = true
-    audioTrack = 0
-    audioTracks: HlsLike['audioTracks'] = []
-    get latency(): number {
-      return pageHlsMockState.latency
-    }
-    mainForwardBufferInfo: HlsLike['mainForwardBufferInfo'] = null
-    private record: PageHlsRecord
-    constructor(options?: HlsOptions) {
-      this.record = { options, sources: [] }
-      pageHlsMockState.instances.push(this.record)
-    }
-  }
-  return { ...original, default: FakeHls }
-})
 
 export function service(overrides: Partial<Service>): Service {
   const networkId = overrides.networkId ?? 1
@@ -116,12 +77,6 @@ export async function renderLive(initialEntry = '/live', queryGcTimeMs?: number)
   return { ...result, queryClient, router }
 }
 
-/**
- * liveProfilesHold.release は `stubFetch({ pendingLiveProfiles: true })` で保留した
- * `GET /api/live-profiles` を解放する（解放するまで一覧が届かない状況を作る）。
- */
-export const liveProfilesHold: { release: (() => void) | null } = { release: null }
-
 /** stubFetch は pathname ごとに応答を振り分ける（routes.test.tsx と同じ形）。 */
 export function stubFetch(options: {
   services?: Service[]
@@ -136,30 +91,11 @@ export function stubFetch(options: {
   reservations?: Reservation[]
   /** サイト名一覧（`GET /api/sites`）。既定は `['default']` の単一サイト。 */
   sites?: string[]
-  /**
-   * `GET /api/live-profiles`（issue #869）。**既定は空配列** --- 既存のテストは
-   * 「一覧が無いデプロイ」の挙動（設定メニューに画質項目を出さない）をそのまま見る。
-   */
-  liveProfiles?: LiveProfileSummary[]
   recording?: Recording | (() => Recording)
   /** `GET /api/sites/{site}/tuners`。site ごとに指定しない限り空配列（issue #474）。 */
   tunersBySite?: Record<string, Tuner[]>
   tunerStatusBySite?: Record<string, number>
   pendingTunerSites?: string[]
-  /**
-   * `GET /api/live-profiles` を未解決のまま保持する（レビュー指摘の再演用）。
-   * 解放するまで一覧が届かない状況を作る。
-   */
-  pendingLiveProfiles?: boolean
-  /**
-   * プレイリスト（`.../live/playlist.m3u8`）の応答。既定は `'unreachable'`
-   * （`TypeError` で reject）で、この画面のテストがプレイヤー本体の状態遷移に
-   * 踏み込まないようにしてある（状態遷移は `components/live-player.test.tsx`）。
-   *
-   * `'ok'` にすると probe が通って hls.js が初期化され、進捗監視による
-   * **停滞時の自動降格**（issue #871）を画面の配線として確かめられる。
-   */
-  playlist?: 'unreachable' | 'ok'
 }) {
   const {
     services = [],
@@ -169,27 +105,13 @@ export function stubFetch(options: {
     capabilitiesStatus = 200,
     reservations = [],
     sites = ['default'],
-    liveProfiles = [],
     recording: recordingResponse,
     tunersBySite = {},
     tunerStatusBySite = {},
     pendingTunerSites = [],
-    pendingLiveProfiles = false,
-    playlist = 'unreachable',
   } = options
   globalThis.fetch = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
-
-    if (url.pathname === '/api/live-profiles') {
-      const body = JSON.stringify(liveProfiles)
-      if (pendingLiveProfiles) {
-        return new Promise<Response>((resolve) => {
-          liveProfilesHold.release = () =>
-            resolve(new Response(body, { status: 200 }))
-        })
-      }
-      return Promise.resolve(new Response(body, { status: 200 }))
-    }
 
     const recordingMatch = /^\/api\/recordings\/(\d+)$/.exec(url.pathname)
     const currentRecording = typeof recordingResponse === 'function' ? recordingResponse() : recordingResponse
@@ -233,20 +155,8 @@ export function stubFetch(options: {
       )
     }
 
-    // ライブ視聴の HLS プレイリストは OpenAPI 対象外の別経路。この画面の
-    // テストではプレイヤー本体を検証しない（components/live-player.test.tsx が
-    // 状態遷移を担う）ので、streamer 不在（unreachable）に落として hls.js の
-    // 動的 import を誘発しない。**この経路への fetch が実際に呼ばれたかどうか
-    // 自体は、選択と再生の分離（issue #234 M7-1）の判定に使う**
-    // ---「再生」ボタンを押すまで一度も呼ばれないことを見る
-    if (url.pathname.includes('/live/playlist.m3u8')) {
-      if (playlist === 'ok') {
-        // media playlist。全プロファイルを束ねた master（`#EXT-X-STREAM-INF` が
-        // 2 行以上）にすると `LivePlayer` が自動降格を止める（issue #871）
-        return Promise.resolve(new Response('#EXTM3U\n#EXTINF:2,\nsegments/0.ts', { status: 200 }))
-      }
-      return Promise.reject(new TypeError('Failed to fetch'))
-    }
+    // 中継は偽の player が読むので、この経路へ fetch は来ない（再生の前に player を作らないことは pages/live.test.tsx が見る）。
+    if (url.pathname.includes('/live/stream')) return Promise.reject(new TypeError('Failed to fetch'))
     if (url.pathname === '/api/breakers') {
       return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }))
     }
@@ -280,6 +190,4 @@ export function stubFetch(options: {
 afterEach(() => {
   resetTsPlayerMock()
   vi.restoreAllMocks()
-  liveProfilesHold.release = null
-  pageHlsMockState.latency = 0
 })
