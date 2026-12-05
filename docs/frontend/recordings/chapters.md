@@ -233,8 +233,8 @@ ON / OFF は再生速度と同じく端末ごとに localStorage へ持つ（既
 - 2 倍速の判定: `web/e2e/chapters.mjs` ⑤ と ⑤-b
 - 境界移動後の表示フレームと「境界から」の判定: `web/e2e/chapters.mjs` ⑱
 - 停止の保険が状態を解除する判定: `web/e2e/chapters.mjs` ⑩・⑫
-- 録画 HLS が再生位置で止まる判定: 同 ⑪
-- 保険で止めた再生が canplay で再開しない判定: 同 ⑬
+- 原本 TS が再生位置で止まる判定: 同 ⑪
+- 保険で止めた再生が世代の切替の canplay で再開しない判定: `live-player.test.tsx`
 
 </details>
 
