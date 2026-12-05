@@ -1,0 +1,71 @@
+name: Paused recording chapter browser diagnostic
+
+on:
+  push:
+    branches: [dot/verify-paused-i-2494-depth2-20261205]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dot-paused-i-2494-depth2-20261205
+  cancel-in-progress: false
+
+jobs:
+  timeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirm exact test source
+        run: |
+          test "$(git rev-list --parents -n 1 HEAD | cut -d ' ' -f 2)" = cbb47d043307227a8be6d0a5904d89a6fa1686c8
+          test "$(git diff --name-only HEAD^ HEAD | paste -sd' ')" = '.github/workflows/publish-sha.yml .github/workflows/timeline-diagnostic.yml'
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/setup-web
+      - uses: ./.github/actions/install-apt-cached
+        with:
+          playwright-browser: chrome
+      - run: pnpm build
+        working-directory: web
+      - name: Repeat exact existing timeline test three times
+        shell: bash
+        working-directory: web
+        env:
+          E2E_URL: http://localhost:40773
+          E2E_BROWSER: chrome
+        run: |
+          evidence="$RUNNER_TEMP/timeline-2494"
+          mkdir -p "$evidence"
+          {
+            google-chrome --version
+            node --version
+            go version
+            ffmpeg -version | head -1
+          } > "$evidence/environment.txt"
+          result=0
+          for n in 1 2 3; do
+            set +e
+            node e2e/run.mjs --scripts recording-playback-timeline.mjs --shard 1/1 --preview 2>&1 |
+              tee "$evidence/attempt-$n.log"
+            code=${PIPESTATUS[0]}
+            set -e
+            printf '%s\t%s\n' "$n" "$code" | tee -a "$evidence/exit-codes.tsv"
+            if [[ "$code" != 0 ]]; then
+              result=1
+            fi
+          done
+          exit "$result"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: paused-i-2494-logs
+          path: ${{ runner.temp }}/timeline-2494/
+          if-no-files-found: warn
+          retention-days: 14
