@@ -2068,7 +2068,42 @@ log('\n=== ⑳ フィルムストリップのホバープレビュー ===')
   await boundary.hover({ force: true, timeout: 2000 })
   if (await boundary.getAttribute('aria-pressed') === 'true') {
     // 別の境界を選んでから押すことで、クリック前から選択済みの場合も遷移を測る。
-    await page.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="40000"]').click({ timeout: 2000 })
+    // DIAG(CI): Linux の実 Chrome でだけ押せない原因を調べる。失敗時に状態を出して元どおり投げる。
+    try {
+      await page.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="40000"]').click({ timeout: 2000 })
+    } catch (error) {
+      const diag = await Promise.race([new Promise((resolve) => setTimeout(() => resolve({ evaluateTimeout: true }), 5000)), page.evaluate(async () => {
+        const sel = '[data-testid="chapter-filmstrip-boundary"][data-time-ms="40000"]'
+        const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100) }
+        let frames = 0
+        const tick = () => { frames += 1; requestAnimationFrame(tick) }
+        requestAnimationFrame(tick)
+        const samples = []
+        for (let i = 0; i < 5; i += 1) {
+          samples.push(rect(document.querySelector(sel)))
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+        const el = document.querySelector(sel)
+        const r = el?.getBoundingClientRect()
+        const hit = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null
+        const style = el ? getComputedStyle(el) : null
+        return {
+          visibility: document.visibilityState,
+          focus: document.hasFocus(),
+          rafIn500ms: frames,
+          samples,
+          scrollbar: [window.innerWidth, document.documentElement.clientWidth, window.innerHeight, document.documentElement.clientHeight],
+          style: style && [style.visibility, style.opacity, style.display, style.pointerEvents],
+          hit: hit && `${hit.tagName} ${hit.getAttribute('data-testid') ?? ''} ${hit.className?.toString().slice(0, 80) ?? ''}`,
+          animations: document.getAnimations().map((a) => `${a.constructor.name} ${a.playState} ${a.effect?.target?.getAttribute?.('data-testid') ?? a.effect?.target?.tagName ?? ''}`).slice(0, 10),
+          preview: rect(document.querySelector('[data-testid="chapter-filmstrip-preview"]')),
+          pages: performance.now(),
+        }
+      }).catch((e) => ({ evaluateError: e.message.split('\n')[0] }))])
+      log(`  DIAG ⑳ 40000: ${JSON.stringify(diag)}`)
+      log(`  DIAG ⑳ browser: ${browser.version()} pages=${context.pages().length}`)
+      throw error
+    }
     await boundary.hover({ force: true, timeout: 2000 })
   }
   if (!(await preview.isVisible())) ng.push('⑳ 境界ボタン上でプレビューが表示されない')
