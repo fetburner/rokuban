@@ -2,22 +2,21 @@
 
 # ライブ画面の分割索引
 
-ライブ画面の文書を節ごとのファイルに分けた索引で、元の節名から担当ファイルを引ける。読む順は、チャンネル選択・画質・音声、再生経路・離脱、予定・予約・チューナー・遅延の 3 組である。
+ライブ画面の文書を節ごとのファイルに分けた索引で、元の節名から担当ファイルを引ける。読む順は、チャンネル選択・音声、再生経路・視聴の開始、予定・予約・チューナー・遅延の 3 組である。
 
 | 元の節・機能 | 内容 | ファイル |
 |---|---|---|
 | ライブの操作バー・番組軸・チャンネル行 | 操作バー・番組軸・チャンネル一覧 | [controls.md](controls.md) |
 | サイトとサービスの同定・選択・リンク | site と service の同定、選択、リンク、能力 API | [selection.md](selection.md) |
-| 画質選択と自動降格 | 画質選択と自動降格 | [quality.md](quality.md) |
-| 音声・字幕・キー操作 | 音声・字幕・キー操作 | [audio.md](audio.md) |
-| ブラウザ再生能力、probe、エラー分類 | 再生能力、probe、エラー分類、HLS 資源の所有と cleanup | [playback.md](playback.md) |
-| 離脱ヒントとセッション表示 | 離脱ヒントとセッション表示 | [sessions.md](sessions.md) |
+| 音声・キー操作 | 音声・キー操作 | [audio.md](audio.md) |
+| ブラウザ再生能力、エラー分類 | 再生能力、取り直しによるエラー分類、停滞と終わり | [playback.md](playback.md) |
+| チャンネル選択と視聴開始、容量エラー | 視聴の開始と容量エラーの案内 | [sessions.md](sessions.md) |
 | いま放送中は予定であって観測ではない / 録画予約による中断予測 | 予定番組と予約による割り込み | [planning.md](planning.md) |
 | チューナー状態の行 | チューナー射影の表示 | [tuners.md](tuners.md) |
-| 遅延・バッファの計器 | 再生経路別の計測 | [metrics.md](metrics.md) |
+| 遅延・バッファの計器 | 先読みの計器と中継の遅延の測定 | [metrics.md](metrics.md) |
 | 実機確認について | 実機確認の手順 | [verification.md](verification.md) |
 
-3 組の読み先は、順に [selection.md](selection.md)・[quality.md](quality.md)・[audio.md](audio.md)、[playback.md](playback.md)・[sessions.md](sessions.md)、[planning.md](planning.md)・[tuners.md](tuners.md)・[metrics.md](metrics.md) である。
+3 組の読み先は、順に [selection.md](selection.md)・[audio.md](audio.md)、[playback.md](playback.md)・[sessions.md](sessions.md)、[planning.md](planning.md)・[tuners.md](tuners.md)・[metrics.md](metrics.md) である。
 
 ## 外部から参照されている節名の対応
 
@@ -25,7 +24,7 @@
 
 | 節名 | ファイル |
 |---|---|
-| フロントエンド実装 | [controls.md](controls.md), [selection.md](selection.md), [quality.md](quality.md), [audio.md](audio.md), [playback.md](playback.md), [sessions.md](sessions.md), [planning.md](planning.md), [tuners.md](tuners.md), [metrics.md](metrics.md), [verification.md](verification.md) |
+| フロントエンド実装 | [controls.md](controls.md), [selection.md](selection.md), [audio.md](audio.md), [playback.md](playback.md), [sessions.md](sessions.md), [planning.md](planning.md), [tuners.md](tuners.md), [metrics.md](metrics.md), [verification.md](verification.md) |
 | いま放送中は予定であって観測ではない | [planning.md](planning.md) |
 | 録画予約による中断予測 | [planning.md](planning.md) |
 | チューナー状態の行 | [tuners.md](tuners.md) |

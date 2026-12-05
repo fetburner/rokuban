@@ -21,7 +21,7 @@ describe('playback session identity', () => {
   })
 
   it('resumes a carried recording only for that recording', () => {
-    const preserved = { subtitles: false, playing: true, recordingId: 42 }
+    const preserved = { playing: true, recordingId: 42 }
     expect(shouldResumePlayback({ mode: 'recording-ts', recordingId: 42, preserved, autoPlay: false })).toBe(true)
     expect(shouldResumePlayback({ mode: 'recording-ts', recordingId: 43, preserved, autoPlay: false })).toBe(false)
     expect(shouldResumePlayback({

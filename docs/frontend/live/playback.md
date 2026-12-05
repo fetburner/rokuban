@@ -2,16 +2,16 @@
 
 # ブラウザ再生能力とエラー処理
 
-ライブ視聴は hls.js で再生する。ライブを再生する前にプレイリストを probe して HTTP 層の失敗を分類し、再生中は hls.js の致命的エラーと再生位置の停滞を扱う。録画の原本 TS は専用の TS プレイヤーで再生し、その選択、世代切替、位置復元は [録画再生](../recordings/playback.md) に記す。
+ライブ視聴は録画と同じ TS player で、中継の URL を読む。再生中は、player の失敗と終わり、映像の停滞を扱う。失敗の後は、同じ URL を取り直して失敗の種類を分類する。録画の原本 TS の世代切替と位置復元は [録画再生](../recordings/playback.md) に記す。
 
 ## 再生セッションの所有
 
-画面の操作、再生の資源（ライブの hls.js、録画の TS player）、再生意図、録画位置は別々の担当が所有する。担当と責務は下の表で示す。
+画面の操作、再生の資源（player）、再生意図、録画位置は別々の担当が所有する。担当と責務は下の表で示す。
 
 ```mermaid
 flowchart TD
   UI[LivePlayer と LiveErrorMessage の UI] --> KEY[再生元から作る sessionKey]
-  KEY --> SESSION[useHlsSession の probe と HLS 資源]
+  KEY --> SESSION[useTsSession の player と失敗・停滞の判定]
   SESSION --> RECOVERY[usePlaybackRecovery の再生意図と復帰]
   SESSION --> POSITION[usePlaybackPosition の録画位置]
 ```
@@ -20,91 +20,55 @@ flowchart TD
 |---|---|
 | `LivePlayer` | 操作 UI、セッション鍵と画面に渡すエラー分類を組み立てる |
 | `LiveErrorMessage` | unreachable / capacity / other の案内と本文を表示する |
-| `useHlsSession` | probe の AbortController、hls.js、media / HLS listener、診断 interval を作成し破棄する |
-| `useTsSession` | 録画の原本 TS の player（`@mpeg2toh264/player`）の生成・load・音声・follow・破棄を所有する。ライブでは使わない（[録画再生](../recordings/playback.md)） |
-| `usePlaybackRecovery` | 再生中の意図、字幕状態、停滞判定、録画の原本 TS の error 引き継ぎを保持する |
+| `useTsSession` | player の生成・load・音声・follow・破棄、失敗後の取り直し、映像の停滞、計器の 1 秒ごとの読み取りを所有する |
+| `usePlaybackRecovery` | 再生中の意図、録画の原本 TS の error 引き継ぎを保持する |
 | `usePlaybackPosition` | 録画の開始位置、世代切替時の持ち越し、位置保存条件を保持する |
 
-`sessionKey` は mode、site、network / service / recording id、source URL、retry generation、録画の開始位置から作る。同じ source の画質切替でも URL が変われば、新しい資源（ライブは hls.js、録画は player）を作る。
+`sessionKey` は mode、site、network / service / recording id、source URL、retry generation、録画の開始位置から作る。同じ source でも URL が変われば、新しい player を作る。
 
-setup では sessionKey と一致する回復・位置セッションを始め、AbortController で probe を行い、成功したら hls.js を作って listener と interval を登録する。cleanup は probe を abort し、media listener と interval を外し、hls.js を一度だけ破棄して video source を解放する。イベント、遅延した promise、fatal destroy 後の通知は、sessionKey と生存状態を確かめてから適用する。
-
-字幕表示と再生意図は切替前の値を recovery が渡す。録画の位置持ち越しと世代切替は [録画再生](../recordings/playback.md) に記す。
+setup では sessionKey と一致する回復・位置セッションを始め、player を作って load する。cleanup は player を一度だけ破棄し、video の source を外す。イベント、遅延した promise、破棄後の通知は、sessionKey と生存状態を確かめてから適用する。
 
 <details><summary>根拠</summary>
 
 - `sessionKey` の構成: `createPlaybackSessionKey`（`lib/playback-session.ts`）
-- HLS 資源と event cleanup: `useHlsSession`（`lib/use-hls-session.ts`）
-- 再生意図と stall tracker: `usePlaybackRecovery`（`lib/use-playback-recovery.ts`）
-- 録画の player の生存期間: `useTsSession`（`lib/use-ts-session.ts`）
+- player の生存期間と失敗・停滞: `useTsSession`（`lib/use-ts-session.ts`）
+- 再生意図: `usePlaybackRecovery`（`lib/use-playback-recovery.ts`）
 - 録画の位置と保存条件: `usePlaybackPosition`（`lib/use-playback-position.ts`）
-- ライブの StrictMode: `live-player.test.tsx` の「StrictMode の probe は初回 cleanup で abort され、active HLS は cleanup で一度だけ破棄する」
-- 録画の StrictMode: `use-ts-session.test.tsx` の「StrictMode の二重 effect では、初回に作った player を load せず破棄し、残る 1 つだけに load する」
-- interval cleanup: 同テストの「診断 callback が無くても session cleanup は HLS の interval を clear する」
-- 古い通知: 同テストの「old session の play() 拒否は新しい録画の再生状態を止めない」
-- 位置持ち越し: `live-player.test.tsx` の「世代の切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」
-- 停止中の切替: 同テストの「停止中の録画は世代が替わっても、canplay では再開しない」と `playback-session.test.ts`
-- エラー案内: `live-error-message.test.tsx` の unreachable / capacity の表示検証
 
 </details>
 
-## hls.js の読み込みと非対応表示
+## 失敗の後の取り直し
 
-hls.js は再生画面だけが動的に import する。他の画面の初期バンドルには含めない。ビルドで独立チャンクになることを確認する。
+player の error は HTTP の状態も本文も運ばない。そこで失敗の後に、同じ URL を 1 回だけ取り直す。取り直しは今の状態を見るためで、最初の失敗の原因とは限らない。
 
-プレイヤーが使う hls.js の型は、ライブラリの型宣言から導出する。そのため、コンパイラがイベント名に応じてコールバックの引数の型を検査する。型専用の import はコンパイル時に消えるため、hls.js を読み込むタイミングは実行時の import で決まる。
+取り直しが 503 なら、mirakc がストリームを開いていないので、チューナーも使っていない。容量エラーとして、再試行を案内する。取り直しが 200 なら、中継はいま開けている。要求を中断し、再試行を案内する中立のエラーにする。取り直しが届かなければ、到達不能を表す。その他の status は本文を含めて表示する。
 
-再生可能かどうかは `Hls.isSupported()` で決める。真なら hls.js を作り、偽なら再生方式に応じた非対応メッセージを表示する。`canPlayType()` の戻り値で経路を変えない。ブラウザが HLS の MIME に `maybe` を返すことは、アプリが配る TS を再生できる根拠にならない。
-
-`Hls.isSupported()` が偽のときは `<video>` に m3u8 URL を渡さず、利用者が理由を読める案内を出す。
+取り直しは失敗のたびに 1 回だけで、取り直し自体は再試行しない。
 
 <details><summary>根拠</summary>
 
-- 動的 import と方式別の非対応表示: `lib/use-hls-session.ts`
-- 独立チャンクの読み込み: `web/e2e/live.mjs`
-- hls.js の型宣言から導出した型: `lib/hls-player.ts`
-- `maybe` でも hls.js を使う: `live-player.test.tsx` の「canPlayType が maybe を返しても、ライブは hls.js で再生し、video に URL を直接渡さない」
-
-</details>
-
-## ライブ再生前の probe
-
-ライブ playlist の GET を 1 回行い、到達可能性と HTTP status を確かめてから hls.js に URL を渡す。hls.js のエラーイベントは HTTP status や応答本文を持たないため、probe の応答で失敗を分類する。
-
-probe はセグメント要求と同じアプリ配信を通るので、idle GC の last-access 更新にも乗る。成功時は同じ応答本文から、全プロファイルを束ねた master かを調べる。
-
-<details><summary>根拠</summary>
-
-- probe 関数: `probeLivePlaylist`（`lib/live.ts`）
-- probe の後に再生 URL を渡す: `LivePlayer`
-- master 判定: `bundlesProfiles`
-
-</details>
-
-## HTTP エラーの分類
-
-ネットワーク到達不能は中立の文言、503 は再試行を案内する容量エラー、その他の status は本文を含めて表示する。再読み込みは probe からやり直す。録画の原本 TS は probe しないので、この分類を通さない。player の error は文言も status も運ばないため、回復できなかった失敗は status で分けず、録画向けの見出しだけを出す。
-
-503 はライブではセッション上限・チューナー枯渇・シャットダウン中などを表す。原因の違いは応答本文で伝え、配信方式ごとの例外分類は置かない。
-
-<details><summary>根拠</summary>
-
-- 共通分類: `classifyLiveLoadError`（`lib/live.ts`）
-- 方式ごとの見出し・案内文: `playbackStrategy`（`lib/playback-mode.ts`）
-- 応答本文を UI まで運ぶ: `LiveErrorMessage`
+- 取り直しと分類: `retryLiveFailure`（`lib/live.ts`）。分類は `classifyLiveLoadError`
+- 取り直しの呼び出し: `useTsSession` の `fail`
+- 503 の案内文: `LiveErrorMessage`、`playbackStrategy`（`lib/playback-mode.ts`）
 
 </details>
 
 ## 再生中の失敗と停滞
 
-hls.js の致命的エラーは再生を止め、方式に応じたエラー表示を出す。表示後も裏でセグメント要求が続かないよう、インスタンスを破棄する。
+ライブの再生は、次の 3 つのどれかで中立のエラーにする。player の error は上の取り直しを経由する。映像の停滞と入力の終わりは取り直さず、そのまま中立のエラーにする。エラーの後は、再読み込みで新しい player を作る。
 
-ライブ映像の停滞は `currentTime` を 1 秒ごとに観測し、12 秒進まないときに画質の自動降格を試す。`stalled` / `waiting` は MSE で正常時にも発生するため、失敗判定には使わない。録画の再生ではライブ向けの自動降格をしない。詳細は [画質選択と自動降格](quality.md) を参照する。
+- 映像の停滞: `currentTime` が 12 秒進まない。1 秒ごとに観測する。一時停止中と非表示タブでは数えず、基準を捨てる。
+- 入力の終わり: player の `statechange` が `completed` を出す。player の契約では、入力を最後まで変換し終えた状態である。
+
+ライブの `follow` は false にする。`follow` を true にすると、player は入力が伸びると見て、変換を終えずに入力を待つ（`player.d.ts` の `follow` の説明）。中継は応答の終わりで入力が終わるので、終わりを見せずに止まるおそれがある。終わりを停止として扱うのは、この理由による。中継を閉じたときに実 Chrome が `completed` を出すことは、まだ確かめていない（未検証）。
+
+録画の再生では、停滞の判定はしない。録画の `follow` は、録画中の入力の伸びを見せるために使う。
 
 <details><summary>根拠</summary>
 
-- hls.js の致命的エラー: `Hls.Events.ERROR`、`data.fatal`
-- 停滞の観測: `lib/use-hls-session.ts` の tick、`lib/use-playback-recovery.ts` の `observePlaybackStall`、`lib/live.ts` の `observeStall`
-- 12 秒の境界、pause と hidden の抑止: `live-player.test.tsx`
-
+- 停滞の判定: `observeStall`、`liveStallTimeoutMs`（`lib/live.ts`）。閾値は 12 秒
+- 1 秒の観測と抑止: `useTsSession` の `setInterval`
+- 終わりの扱い: `useTsSession` の `statechange`（`completed`）
+- `follow` の契約: `player.d.ts` の `follow`、`PlayerState` の `completed`
+- 入力の終わりの実機での確認: 未検証
 </details>

@@ -2,15 +2,12 @@
 
 ### 実機確認について
 
-Safari / iPhone は確認対象にしない。動く根拠は、Chrome と同じ hls.js 経路を通ることである。Playwright WebKit は hls.js 経路の診断に使う。
+ライブの確認対象は実 Chrome（macOS）だけである。Safari・iPad・Windows の HW デコードは確認しない。ライブの視聴は LAN の中で行う前提で、地上波は約 17 Mbps、BS は約 24 Mbps の放送 TS をそのまま流す。
 
-`Hls.isSupported()` が偽の環境ではプレイリスト URL を video 要素へ渡さず、HLS 非対応の案内を表示する。
-
-hls.js 経路の確認手順は、[runbook/live.md](../../runbook/live.md) §「再生の入口と経路の判定（⓪〜⑥）」にある。
+ブラウザの判定は Playwright の `channel: 'chrome'` で行う。同梱の Chromium は H.264 / AAC をデコードできないので、実再生の判定には使わない。
 
 <details><summary>根拠</summary>
 
-- ブラウザ診断の置き場: `web/e2e/`、`web/e2e/README.md`
-- 経路判定と非対応案内: `Hls.isSupported()`、`lib/use-hls-session.ts`
-
+- 実 Chrome の指定: `web/e2e/lib.mjs`
+- 同梱 Chromium の非対応: 実 Chrome での再生の確認（[録画再生](../recordings/playback.md) の判定と同じ理由）
 </details>

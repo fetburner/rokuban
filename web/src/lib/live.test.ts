@@ -5,141 +5,27 @@ import type { Service } from '@/api/generated'
 import {
   classifyLiveLoadError,
   currentProgramWindow,
-  formatLiveDiagnostics,
-  bundlesProfiles,
-  liveAudioTrackIndex,
-  liveLeaveURL,
-  livePlaylistURL,
   createStallTracker,
-  nextLowerProfile,
-  nextProgressWatch,
-  observeStall,
-  pickInitialService,
-  probeLivePlaylist,
-  liveProfileLabel,
-  readSubtitleVisibility,
-  remainingProgramMinutes,
+  formatLiveDiagnostics,
+  liveBufferAheadSeconds,
   liveProgramAxis,
-  scheduledProgramAt,
-  programRecordingAccess,
+  liveStreamURL,
   isRecordedProgramOffset,
   nextProgramBoundaryMs,
   nextProgramRefreshMs,
-  sendPlaybackLeaveHint,
+  nextProgressWatch,
+  observeStall,
+  pickInitialService,
+  retryLiveFailure,
+  programRecordingAccess,
+  remainingProgramMinutes,
+  scheduledProgramAt,
   stalledForMs,
   validLiveAudio,
-  validLiveProfile,
 } from '@/lib/live'
 
 afterEach(() => {
   vi.unstubAllGlobals()
-})
-
-describe('livePlaylistURL', () => {
-  it('profile 無しは ?profile を付けない', () => {
-    expect(livePlaylistURL('default', 0, 1024)).toBe(
-      '/api/sites/default/networks/0/services/1024/live/playlist.m3u8',
-    )
-  })
-
-  it('profile を渡すと ?profile= が付く', () => {
-    expect(livePlaylistURL('default', 0, 1024, 'h264-720p')).toBe(
-      '/api/sites/default/networks/0/services/1024/live/playlist.m3u8?profile=h264-720p',
-    )
-  })
-
-  it('site をエスケープする', () => {
-    expect(livePlaylistURL('a b', 0, 1)).toBe(
-      '/api/sites/a%20b/networks/0/services/1/live/playlist.m3u8',
-    )
-  })
-
-  /**
-   * **画質はパスに入れない（クエリだけ）。** 前段の consistent hash は
-   * `map $uri $live_key`（パスのみ。`docs/operations.md` §5）で
-   * `(site, networkId, serviceId)` を取り出す。パスにプロファイルが混ざると、
-   * 同じサービスを別プロファイルで見た視聴者が別の Pod に割れ、**チューナーを
-   * 2 本掴む**（`docs/api/media.md` §資源同定）。前段の設定をテストで読む手段は
-   * 無いので、こちらが作る URL の側でパスが変わらないことを固定する。
-   */
-  it('profile を変えてもパス（ハッシュ鍵）は変わらない', () => {
-    const path = (url: string) => url.split('?')[0]
-    expect(path(livePlaylistURL('default', 0, 1024, 'hd'))).toBe(
-      path(livePlaylistURL('default', 0, 1024)),
-    )
-    expect(path(livePlaylistURL('default', 0, 1024, 'sd'))).toBe(
-      path(livePlaylistURL('default', 0, 1024, 'hd')),
-    )
-  })
-
-  // パスに載るのは SI の (networkId, serviceId) そのもの。合成 id
-  // （networkId * 100000 + serviceId = 3192053248）を作るのは streamer 側で、
-  // web はその規則を知らない（issue #217。合成をここで行っていたのが issue #208）。
-  it('SI の networkId / serviceId をそのまま別セグメントに載せる', () => {
-    const url = livePlaylistURL('default', 31920, 53248)
-    expect(url).toBe('/api/sites/default/networks/31920/services/53248/live/playlist.m3u8')
-    expect(url).not.toContain('3192053248')
-  })
-})
-
-describe('liveLeaveURL', () => {
-  it('プレイリストと同じ (site, networkId, serviceId) の固定深さで、セッション ID を持たない', () => {
-    // 期待値はリテラル（実装の式と比較すると何も主張しない）。
-    expect(liveLeaveURL('default', 32736, 1024)).toBe(
-      '/api/sites/default/networks/32736/services/1024/live/leave',
-    )
-    // プレイリストと同じ接頭辞（前段の consistent hash 鍵の取り出しが同じ
-    // 正規表現で効く。docs/operations.md §5）
-    expect(
-      liveLeaveURL('default', 32736, 1024).startsWith(
-        '/api/sites/default/networks/32736/services/1024/live/',
-      ),
-    ).toBe(true)
-  })
-
-  it('site をエスケープする', () => {
-    expect(liveLeaveURL('a/b', 1, 2)).toBe('/api/sites/a%2Fb/networks/1/services/2/live/leave')
-  })
-})
-
-describe('sendPlaybackLeaveHint', () => {
-  it('sendBeacon があれば sendBeacon で送る（fetch は使わない）', () => {
-    const beacon = vi.fn(() => true)
-    vi.stubGlobal('navigator', { sendBeacon: beacon })
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-
-    sendPlaybackLeaveHint('/api/sites/default/networks/32736/services/1024/live/leave')
-
-    expect(beacon).toHaveBeenCalledWith('/api/sites/default/networks/32736/services/1024/live/leave')
-    // ページ離脱の瞬間に投げるので、ドキュメント破棄で中断されうる fetch は使わない
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('sendBeacon が無い環境では keepalive つきの POST に落とす', async () => {
-    vi.stubGlobal('navigator', {})
-    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })))
-    vi.stubGlobal('fetch', fetchMock)
-
-    sendPlaybackLeaveHint('/api/sites/default/networks/32736/services/1024/live/leave')
-
-    expect(fetchMock).toHaveBeenCalledWith('/api/sites/default/networks/32736/services/1024/live/leave', {
-      method: 'POST',
-      keepalive: true,
-    })
-  })
-
-  it('送信に失敗しても投げない（離脱時の失敗は見せる画面がもう無い）', async () => {
-    vi.stubGlobal('navigator', {})
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
-    )
-
-    expect(() => sendPlaybackLeaveHint('/api/sites/default/networks/1/services/2/live/leave')).not.toThrow()
-    // 未処理の rejection にもしない（catch が付いていること）
-    await new Promise((resolve) => setTimeout(resolve, 0))
-  })
 })
 
 function makeService(overrides: Partial<Service>): Service {
@@ -368,147 +254,14 @@ describe('classifyLiveLoadError', () => {
   })
 })
 
-describe('probeLivePlaylist', () => {
-  it('200 なら ok（本文が media playlist なら束ねていない）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => Promise.resolve(new Response('#EXTM3U\n#EXTINF:2,\nsegments/0.ts', { status: 200 }))),
-    )
-    expect(await probeLivePlaylist('/x')).toEqual({ ok: true, bundlesProfiles: false })
-  })
 
-  /**
-   * **`live.captions: true` のデプロイを自動降格から守る判定**（issue #871）。
-   * そのとき streamer は `?profile=` に関わらず全プロファイルを束ねた master を
-   * 返すので、気付かないと「下げました」と嘘を表示することになる。
-   */
-  it('本文が全プロファイルを束ねた master なら bundlesProfiles を立てる', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() =>
-        Promise.resolve(
-          new Response(
-            '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nplaylist_0.m3u8\n' +
-              '#EXT-X-STREAM-INF:BANDWIDTH=800000\nplaylist_1.m3u8\n',
-            { status: 200 },
-          ),
-        ),
-      ),
-    )
-    expect(await probeLivePlaylist('/x')).toEqual({ ok: true, bundlesProfiles: true })
-  })
-
-  it('503 なら capacity エラーとして本文を運ぶ', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => Promise.resolve(new Response('live stream unavailable', { status: 503 }))),
-    )
-    expect(await probeLivePlaylist('/x')).toEqual({
-      ok: false,
-      error: { kind: 'capacity', message: 'live stream unavailable' },
-    })
-  })
-
-  it('fetch が reject すると unreachable になる（streamer 不在）', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))),
-    )
-    expect(await probeLivePlaylist('/x')).toEqual({
-      ok: false,
-      error: { kind: 'unreachable' },
-    })
-  })
-
-  it('signal を渡すと fetch に伝わり、中断は unreachable に丸めず再 throw する', async () => {
-    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
-      const signal = init?.signal
-      return new Promise<Response>((_resolve, reject) => {
-        signal?.addEventListener('abort', () => {
-          reject(new DOMException('aborted', 'AbortError'))
-        })
-      })
-    })
-    vi.stubGlobal('fetch', fetchMock)
-
-    const controller = new AbortController()
-    const promise = probeLivePlaylist('/x', controller.signal)
-    controller.abort()
-
-    await expect(promise).rejects.toThrow(
-      expect.objectContaining({ name: 'AbortError' }),
-    )
-    // fetch 自身にも signal が渡っている（呼び出し側だけが中断を握っているのではない）
-    expect(fetchMock).toHaveBeenCalledWith('/x', { signal: controller.signal })
-  })
-})
-
-describe('formatLiveDiagnostics', () => {
-  it('hls 経路は「放送から」と「先読み」の両方を出す', () => {
-    expect(formatLiveDiagnostics({ latencySec: 3, bufferSec: 5 })).toBe(
-      '放送から約3秒 / 先読み5秒',
-    )
-  })
-
-  it('null は欠損表示（—）', () => {
-    expect(formatLiveDiagnostics({ latencySec: null, bufferSec: null })).toBe(
-      '放送から— / 先読み—',
-    )
-  })
-
-  // hls.latency は自身では NaN を返さない（node_modules/hls.js 1.7.1 の
-  // LatencyController.get latency() は `this._latency || 0`）が、呼び出し側
-  // （readHlsDiagnostics）の正規化をすり抜けた場合の保険として NaN も欠損に
-  // 丸める --- 画面に「NaN」という文字列を出さないための直接の保証
-  it('NaN も欠損として扱う（NaN を描かない）', () => {
-    const label = formatLiveDiagnostics({ latencySec: NaN, bufferSec: NaN })
-    expect(label).toBe('放送から— / 先読み—')
-    expect(label).not.toMatch(/\bNaN\b/)
-  })
-
-  it('数値は四捨五入する', () => {
-    expect(formatLiveDiagnostics({ latencySec: 3.4, bufferSec: 5.6 })).toBe(
-      '放送から約3秒 / 先読み6秒',
-    )
-  })
-
-
-})
-
-describe('live auto downgrade', () => {
-  const profiles = [
-    { name: 'hd', height: 720 },
-    { name: 'same', height: 720 },
-    { name: 'sd', height: 480 },
-    { name: 'original' },
-  ]
-
-  it('設定順で現在より低い最初の段を選ぶ', () => {
-    expect(nextLowerProfile(profiles, undefined)).toBe('sd')
-    expect(nextLowerProfile(profiles, 'same')).toBe('sd')
-    expect(nextLowerProfile(profiles, 'sd')).toBeUndefined()
-  })
-
-  it('一覧が軽い順でも重い段へ上げない', () => {
-    expect(nextLowerProfile([{ name: 'sd', height: 480 }, { name: 'hd', height: 720 }], undefined)).toBeUndefined()
-  })
-
-  it('height 0/省略は最重として扱う', () => {
-    expect(nextLowerProfile([{ name: 'original' }, { name: 'sd', height: 480 }], undefined)).toBe('sd')
-  })
-
-  it('未知の現在プロファイルからは下げない', () => {
-    expect(nextLowerProfile(profiles, 'missing')).toBeUndefined()
-  })
-
+describe('stall observation', () => {
   it('停滞の閾値は 12 秒で、境界の直前では発火しない', () => {
     const tracker = createStallTracker()
     const sample = { paused: false, hidden: false, currentTime: 5 }
     expect(observeStall(tracker, sample, 0)).toBe(false)
     expect(observeStall(tracker, sample, 11_999)).toBe(false)
     expect(observeStall(tracker, sample, 12_000)).toBe(true)
-    // 一度だけ判定する（同じ停滞で毎秒呼び出し側を再実行しない）
-    expect(observeStall(tracker, sample, 24_000)).toBe(false)
   })
 
   it('paused / hidden では基準を捨て、復帰後に新しく数え直す', () => {
@@ -526,91 +279,84 @@ describe('live auto downgrade', () => {
     expect(nextProgressWatch(first, 3000, 4)).toEqual({ progressedAtMs: 3000, currentTime: 4 })
     expect(stalledForMs(first, 7000)).toBe(6000)
   })
+})
 
-  it('束ねた master は video variant が 2 本以上かで判定する', () => {
-    const inf = '#EXT-X-STREAM-INF:BANDWIDTH=1000\n'
-    // 束ねた master（captions: true）
-    expect(bundlesProfiles(`#EXTM3U\n${inf}p0.m3u8\n${inf}p1.m3u8\n`)).toBe(true)
-    // プロファイルごとの master（音声レンディション入り。variant は 1 本）
-    expect(
-      bundlesProfiles(
-        `#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",URI="hd.1.m3u8"\n${inf}hd.0.m3u8\n`,
-      ),
-    ).toBe(false)
-    // media playlist（master ではない playlist）
-    expect(bundlesProfiles('#EXTM3U\n#EXTINF:2,\nsegments/0.ts')).toBe(false)
+describe('liveStreamURL', () => {
+  it('中継の URL は SI の networkId・serviceId をそのまま載せる', () => {
+    expect(liveStreamURL('default', 0, 1024)).toBe('/api/sites/default/networks/0/services/1024/live/stream')
+  })
+
+  it('site をエスケープする', () => {
+    expect(liveStreamURL('a/b', 1, 2)).toBe('/api/sites/a%2Fb/networks/1/services/2/live/stream')
   })
 })
 
-describe('validLiveProfile', () => {
-  const profiles = [{ name: 'hd' }, { name: 'sd' }]
-
-  it('一覧にある名前はそのまま返す', () => {
-    expect(validLiveProfile(profiles, 'sd')).toBe('sd')
+describe('liveBufferAheadSeconds', () => {
+  const ranges = (...pairs: [number, number][]) => ({
+    length: pairs.length,
+    start: (i: number) => (pairs[i] as [number, number])[0],
+    end: (i: number) => (pairs[i] as [number, number])[1],
   })
 
-  /**
-   * **未知の名前は落ちる。** streamer は空の `?profile=` を既定（先頭）に落とすが、
-   * 未知の名前は 400（`unknown live profile`）を返す。綴り違いの共有リンク・
-   * 古いブックマークをエラー画面にしないため、フロントが先に落とす。
-   */
-  it('一覧に無い名前は落ちる', () => {
-    expect(validLiveProfile(profiles, 'does-not-exist')).toBeUndefined()
+  it('現在位置を含む範囲の終端までの秒数を返す', () => {
+    expect(liveBufferAheadSeconds(ranges([0, 10], [20, 30]), 4)).toBe(6)
   })
 
-  it('要求が無ければ undefined（既定はサーバー側の先頭に任せる）', () => {
-    expect(validLiveProfile(profiles, undefined)).toBeUndefined()
+  it('現在位置を含む範囲が無ければ null（計器は「—」）', () => {
+    expect(liveBufferAheadSeconds(ranges(), 4)).toBeNull()
+    expect(liveBufferAheadSeconds(ranges([0, 10]), 12)).toBeNull()
   })
 
-  it('一覧が空なら落ちる', () => {
-    expect(validLiveProfile([], 'hd')).toBeUndefined()
+  it('範囲の終端に居るときは 0', () => {
+    expect(liveBufferAheadSeconds(ranges([0, 10]), 10)).toBe(0)
   })
 })
 
-describe('liveProfileLabel', () => {
-  it('height があれば画質として読める形にする', () => {
-    expect(liveProfileLabel({ name: 'hd', height: 720 })).toBe('hd（720p）')
+describe('formatLiveDiagnostics', () => {
+  it('先読みが無いときは「—」を出す', () => {
+    expect(formatLiveDiagnostics({ bufferSec: null })).toBe('先読み—')
   })
 
-  it('height が無ければ名前だけ', () => {
-    expect(liveProfileLabel({ name: 'original' })).toBe('original')
+  it('0 秒も数値として出す', () => {
+    expect(formatLiveDiagnostics({ bufferSec: 0 })).toBe('先読み0秒')
   })
 
-  it('height 0（スケールなし）は名前だけ', () => {
-    expect(liveProfileLabel({ name: 'original', height: 0 })).toBe('original')
-  })
-})
-
-describe('readSubtitleVisibility', () => {
-  it('showing のトラックがあれば true', () => {
-    expect(readSubtitleVisibility([{ mode: 'disabled' }, { mode: 'showing' }])).toBe(true)
-  })
-
-  it('トラックはあるが全て切っていれば false', () => {
-    expect(readSubtitleVisibility([{ mode: 'disabled' }])).toBe(false)
-  })
-
-  /**
-   * **トラックが 1 本も無いときは null（不明）。** まだ再生していない・字幕を
-   * 配っていない状態で `false` を返すと、切替時に「字幕は切ってあった」と誤読して
-   * 既定（表示）を勝手に切ってしまう。
-   */
-  it('トラックが無ければ null（不明）', () => {
-    expect(readSubtitleVisibility([])).toBeNull()
+  it('四捨五入して秒で出す', () => {
+    expect(formatLiveDiagnostics({ bufferSec: 2.4 })).toBe('先読み2秒')
+    expect(formatLiveDiagnostics({ bufferSec: 2.6 })).toBe('先読み3秒')
   })
 })
 
-describe('validLiveAudio / liveAudioTrackIndex（issue #870）', () => {
+describe('retryLiveFailure', () => {
+  it('200 なら中立のエラーにし、本文の読み取りを中断する', async () => {
+    const cancel = vi.fn()
+    const fetchMock = vi.fn(async () => new Response(new ReadableStream({ cancel }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await retryLiveFailure('/x')).toEqual({ kind: 'other', status: 200, message: '' })
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('503 なら capacity エラーとして本文を運ぶ', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('チューナーがありません\n', { status: 503 })))
+    expect(await retryLiveFailure('/x')).toEqual({ kind: 'capacity', message: 'チューナーがありません' })
+  })
+
+  it('503 以外の失敗は other になり、status と本文を運ぶ', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('no such service', { status: 404 })))
+    expect(await retryLiveFailure('/x')).toEqual({ kind: 'other', status: 404, message: 'no such service' })
+  })
+
+  it('fetch が reject すると unreachable になる', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    expect(await retryLiveFailure('/x')).toEqual({ kind: 'unreachable' })
+  })
+})
+
+describe('validLiveAudio', () => {
   it('主 / 副だけを通し、それ以外は標準（undefined）に落とす', () => {
     expect(validLiveAudio('main')).toBe('main')
     expect(validLiveAudio('sub')).toBe('sub')
     for (const v of ['', 'MAIN', 'both', 1, undefined, null]) expect(validLiveAudio(v)).toBeUndefined()
-  })
-
-  // streamer の音声レンディションの並び（標準 / 主 / 副）との契約。リテラルで固定する
-  it('音声グループ内の位置は 標準 = 0 / 主 = 1 / 副 = 2', () => {
-    expect(liveAudioTrackIndex(undefined)).toBe(0)
-    expect(liveAudioTrackIndex('main')).toBe(1)
-    expect(liveAudioTrackIndex('sub')).toBe(2)
   })
 })

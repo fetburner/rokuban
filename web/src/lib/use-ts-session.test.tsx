@@ -57,7 +57,13 @@ type Setup = {
   handoff?: () => boolean
   /** true なら StrictMode の下で描画し、effect を二重に走らせる。 */
   strict?: boolean
+  /** true ならライブ（録画の回復を使わず、中継の失敗・停止・停滞を扱う）。 */
+  live?: boolean
+  sessionKey?: string
+  onDiagnostics?: (diagnostics: { bufferSec: number | null } | null) => void
 }
+
+type Props = { follow: boolean; audio: 'main' | 'sub' | undefined; url: string; sessionKey?: string }
 
 async function setup(initial: Setup = {}) {
   const players: FakePlayer[] = []
@@ -88,10 +94,12 @@ async function setup(initial: Setup = {}) {
   }))
   const onSessionEnd = vi.fn()
   const setMediaPlaying = vi.fn()
-  const props = (p: { follow: boolean; audio: 'main' | 'sub' | undefined; url: string }) => ({
-    sessionKey: 'key-1',
+  const props = (p: Props) => ({
+    sessionKey: p.sessionKey ?? 'key-1',
     url: p.url,
-    recordingId: 1,
+    recordingId: initial.live ? undefined : 1,
+    live: initial.live ?? false,
+    onDiagnostics: initial.onDiagnostics,
     videoRef,
     position: position as never,
     recovery: recovery as never,
@@ -104,14 +112,15 @@ async function setup(initial: Setup = {}) {
     setMediaPlaying,
   })
   const rendered = renderHook(
-    (p: { follow: boolean; audio: 'main' | 'sub' | undefined; url: string }) => useTsSession(props(p)),
+    (p: Props) => useTsSession(props(p)),
     {
       wrapper: initial.strict ? StrictMode : undefined,
       initialProps: {
         follow: initial.follow ?? false,
         audio: initial.audio,
         url: initial.url ?? URL_V1,
-      },
+        sessionKey: initial.sessionKey,
+      } as Props,
     },
   )
   // player は load の前の microtask で作られるので、ここで流しておく。
@@ -121,6 +130,7 @@ async function setup(initial: Setup = {}) {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('useTsSession の player の生存期間', () => {
@@ -345,6 +355,116 @@ describe('useTsSession の回復', () => {
     const { recovery } = await setup({ load: () => Promise.reject(new Error('network')) })
     await act(async () => {})
     expect(recovery.handoffRecordingError).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useTsSession のライブ', () => {
+  const LIVE_URL = '/api/sites/default/networks/1/services/1024/live/stream'
+  // 取り直し（fetch）と error の後の状態反映は、実時間の 1 周で全部流れる。
+  const flush = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+
+  it('中継の URL を読み、follow は false で生成する', async () => {
+    const { players, createPlayer } = await setup({ live: true, url: LIVE_URL })
+    expect(createPlayer.mock.calls[0]?.[1]).toMatchObject({ follow: false, openGopRecovery: 'recovery-point' })
+    expect(players[0]?.load).toHaveBeenCalledWith(LIVE_URL)
+  })
+
+  it('player の error の後、同じ URL を 1 回だけ取り直し、503 なら容量エラーにする', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('チューナーがありません', { status: 503 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { rendered, players, recovery } = await setup({ live: true, url: LIVE_URL })
+    await act(async () => {
+      players[0]?.emit('error', { error: new Error('decode') })
+      players[0]?.emit('error', { error: new Error('decode') })
+    })
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(LIVE_URL)
+    expect(rendered.result.current.error).toEqual({ kind: 'capacity', message: 'チューナーがありません' })
+    expect(rendered.result.current.loading).toBe(false)
+    expect(players[0]?.destroy).toHaveBeenCalledTimes(1)
+    // ライブは録画の回復に渡さない
+    expect(recovery.handoffRecordingError).not.toHaveBeenCalled()
+  })
+
+  it('取り直しが 200 なら要求を中断し、中立のエラーにする', async () => {
+    const cancel = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, _init?: RequestInit) => new Response(new ReadableStream({ cancel }), { status: 200 })))
+    const { rendered, players } = await setup({ live: true, url: LIVE_URL })
+    await act(async () => {
+      players[0]?.emit('error', { error: new Error('decode') })
+    })
+    await flush()
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(rendered.result.current.error).toEqual({ kind: 'other', status: 200, message: '' })
+  })
+
+  it('入力が終わった（statechange の completed）ら、取り直さずに中立のエラーにし、player を破棄する', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const { rendered, players } = await setup({ live: true, url: LIVE_URL })
+    await act(async () => {
+      players[0]?.emit('statechange', { state: 'completed' })
+    })
+    await flush()
+    expect(rendered.result.current.error).toEqual({ kind: 'other', status: 0, message: '' })
+    expect(rendered.result.current.loading).toBe(false)
+    expect(players[0]?.destroy).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('映像が 12 秒進まなければ（停止中を除く）中立のエラーにする', async () => {
+    vi.useFakeTimers()
+    try {
+      const { rendered, players, video } = await setup({ live: true, url: LIVE_URL })
+      Object.defineProperty(video, 'paused', { configurable: true, get: () => false })
+      Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 5 })
+      await act(async () => {
+        vi.advanceTimersByTime(11_000)
+      })
+      expect(rendered.result.current.error).toBeNull()
+      await act(async () => {
+        vi.advanceTimersByTime(2_000)
+      })
+      expect(rendered.result.current.error).toEqual({ kind: 'other', status: 0, message: '' })
+      expect(players[0]?.destroy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('再生中は 1 秒ごとに先読みを渡し、破棄では null を渡す', async () => {
+    vi.useFakeTimers()
+    try {
+      const onDiagnostics = vi.fn()
+      const { rendered, video } = await setup({ live: true, url: LIVE_URL, onDiagnostics })
+      Object.defineProperty(video, 'paused', { configurable: true, get: () => false })
+      Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 4 })
+      Object.defineProperty(video, 'buffered', {
+        configurable: true,
+        get: () => ({ length: 1, start: () => 0, end: () => 10 }),
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(1_000)
+      })
+      expect(onDiagnostics).toHaveBeenLastCalledWith({ bufferSec: 6 })
+      rendered.unmount()
+      expect(onDiagnostics).toHaveBeenLastCalledWith(null)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('チャンネルを切り替えると旧 player を破棄し、新しい中継の URL で作り直す', async () => {
+    const LIVE_URL_2 = '/api/sites/default/networks/1/services/2048/live/stream'
+    const { rendered, players, createPlayer } = await setup({ live: true, url: LIVE_URL, sessionKey: 'live-a' })
+    await act(async () => {
+      rendered.rerender({ follow: false, audio: undefined, url: LIVE_URL_2, sessionKey: 'live-b' })
+    })
+    await flush()
+    expect(players[0]?.destroy).toHaveBeenCalledTimes(1)
+    expect(createPlayer).toHaveBeenCalledTimes(2)
+    expect(players[1]?.load).toHaveBeenCalledWith(LIVE_URL_2)
   })
 })
 

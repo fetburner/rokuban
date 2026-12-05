@@ -1,6 +1,6 @@
 import type { PlaybackMode } from '@/lib/playback-mode'
 
-/** PlaybackSessionIdentity は 1 つの再生セッション（ライブの probe と hls.js、録画の player）の寿命を同定する。 */
+/** PlaybackSessionIdentity は 1 つの再生セッション（ライブの中継、録画の原本）の player の寿命を同定する。 */
 export type PlaybackSessionIdentity = {
   mode: PlaybackMode
   site: string
