@@ -1,5 +1,5 @@
-const y = 33554432;
-const b = 8, w = 10;
+const b = 33554432;
+const y = 8, M = 10;
 const h = globalThis.ManagedMediaSource;
 function u(n = !1) {
   const e = typeof MediaSource > "u" ? null : MediaSource;
@@ -11,7 +11,7 @@ function p(n, e = !1) {
 function m(n = !1) {
   return u(n)?.canConstructInDedicatedWorker === !0;
 }
-function M() {
+function w() {
   return h !== void 0;
 }
 function A() {
@@ -62,13 +62,13 @@ class S {
   #r;
   #t = null;
   /** What the `SourceBuffer` was opened with, or last changed to. */
-  #p = "";
+  #c = "";
   /** A codec to move the `SourceBuffer` to before the next append. */
-  #o = null;
+  #a = null;
   #n = [];
   #g = 0;
   #h = null;
-  #u = !1;
+  #o = !1;
   /**
    * Whether a managed source wants data at the moment.
    *
@@ -82,28 +82,28 @@ class S {
   /** The last thing said about there being no room, so it is said once. */
   #S = !1;
   /** Whether everything buffered is waiting to be thrown away; see `reset`. */
-  #a = !1;
+  #l = !1;
   /** Which stretch of timeline is being filled. Bumped by every `reset`. */
-  #v = 0;
+  #f = 0;
   /** A duration to put on the MediaSource as soon as it will take one. */
-  #k = null;
+  #d = null;
   /** Media times a decoder can start from, in order; see #evict. */
-  #c = [];
+  #p = [];
   /** Whether the playhead has been put where the media starts; see #startAtMedia. */
+  #v = !1;
+  #k = 0;
   #i = !1;
-  #A = 0;
-  #d = !1;
-  #y = !1;
-  #T = new g();
-  #D = [];
+  #A = !1;
+  #b = new g();
+  #y = [];
   constructor(e) {
     this.#s = e;
     const t = u(e.preferManaged);
     if (!t) throw new Error("this browser has no Media Source Extensions");
     this.#e = t, this.mediaSource = new t(), this.managed = t === h, this.managed && (this.mediaSource.addEventListener(
       "startstreaming",
-      this.#B
-    ), this.mediaSource.addEventListener("endstreaming", this.#H)), this.#r = new Promise((i) => {
+      this.#P
+    ), this.mediaSource.addEventListener("endstreaming", this.#T)), this.#r = new Promise((i) => {
       this.mediaSource.addEventListener(
         "sourceopen",
         () => {
@@ -114,7 +114,7 @@ class S {
     });
   }
   ready() {
-    return this.#T.wait();
+    return this.#b.wait();
   }
   /**
    * Open the stream, or -- for the initialization segment a seek brings with
@@ -123,18 +123,18 @@ class S {
   async open(e, t) {
     if (!this.#e.isTypeSupported(e))
       throw new Error(`unsupported codec: ${e}`);
-    if (await this.#r, !this.#d) {
+    if (await this.#r, !this.#i) {
       if (this.#t)
-        e !== this.#p && (this.#o = e);
+        e !== this.#c && (this.#a = e);
       else {
         const i = this.mediaSource.addSourceBuffer(e);
-        i.mode = "segments", i.addEventListener("updateend", this.#_), i.addEventListener("error", this.#O), this.#t = i, this.#p = e;
+        i.mode = "segments", i.addEventListener("updateend", this.#F), i.addEventListener("error", this.#O), this.#t = i, this.#c = e;
       }
-      this.#I({ data: t, init: !0 }), this.#U();
+      this.#U({ data: t, init: !0 }), this.#I();
     }
   }
   push(e, t, i) {
-    this.#d || (i && this.#c.push(t), this.#I({ data: e, init: !1 }));
+    this.#i || (i && this.#p.push(t), this.#U({ data: e, init: !1 }));
   }
   /**
    * How long the whole presentation is.
@@ -144,7 +144,7 @@ class S {
    * of what has been converted so far.
    */
   setDuration(e) {
-    this.#k = e, this.#U();
+    this.#d = e, this.#I();
   }
   /**
    * Throw away everything buffered and everything queued.
@@ -155,83 +155,83 @@ class S {
    * bytes that are no longer there.
    */
   reset() {
-    this.#d || (this.#v++, this.#n = [], this.#g = 0, this.#c = [], this.#i = !1, this.#y = !1, this.#u = !1, this.#w(), this.#t && (this.#a = !0), this.#P(!0), this.#m(), this.#b());
+    this.#i || (this.#f++, this.#n = [], this.#g = 0, this.#p = [], this.#v = !1, this.#A = !1, this.#o = !1, this.#L(), this.#t && (this.#l = !0), this.#R(!0), this.#m(), this.#_());
   }
   async finish() {
-    if (this.#y = !0, this.#d || !this.#t) return;
-    const e = this.#v;
+    if (this.#A = !0, this.#i || !this.#t) return;
+    const e = this.#f;
     await new Promise((t) => {
-      this.#D.push(t), this.#b();
-    }), !(this.#d || this.#v !== e) && this.mediaSource.readyState === "open" && this.mediaSource.endOfStream();
+      this.#y.push(t), this.#_();
+    }), !(this.#i || this.#f !== e) && this.mediaSource.readyState === "open" && this.mediaSource.endOfStream();
   }
   close() {
-    this.#d || (this.#d = !0, this.managed && (this.mediaSource.removeEventListener(
+    this.#i || (this.#i = !0, this.managed && (this.mediaSource.removeEventListener(
       "startstreaming",
-      this.#B
+      this.#P
     ), this.mediaSource.removeEventListener(
       "endstreaming",
-      this.#H
-    )), this.#t?.removeEventListener("updateend", this.#_), this.#t?.removeEventListener("error", this.#O), this.#t = null, this.#n = [], this.#g = 0, this.#c = [], this.#T.abandon(), this.#P(!0));
+      this.#T
+    )), this.#t?.removeEventListener("updateend", this.#F), this.#t?.removeEventListener("error", this.#O), this.#t = null, this.#n = [], this.#g = 0, this.#p = [], this.#b.abandon(), this.#R(!0));
   }
   /** Tell the sink where playback has got to, so it can evict what is behind. */
   setCurrentTime(e) {
-    this.#A = e, this.#L(), this.#m(), this.#b();
+    this.#k = e, this.#B(), this.#m(), this.#_();
   }
-  #I(e) {
-    this.#n.push(e), this.#g += e.data.byteLength, this.#m(), this.#b();
+  #U(e) {
+    this.#n.push(e), this.#g += e.data.byteLength, this.#m(), this.#_();
   }
-  #b() {
+  #_() {
     const e = this.#t;
-    if (this.#d || !e || e.updating || this.#h)
+    if (this.#i || !e || e.updating || this.#h)
       return;
-    if (this.#a) {
+    if (this.#l) {
       this.#h = { type: "clear" };
       try {
         e.remove(0, Number.POSITIVE_INFINITY);
       } catch (i) {
-        this.#h = null, this.#a = !1, this.#l(i);
+        this.#h = null, this.#l = !1, this.#M(i);
       }
       return;
     }
-    if (this.#u) return;
+    if (this.#o) return;
     const t = this.#n[0];
     if (!t) {
-      this.#P(!1);
+      this.#R(!1);
       return;
     }
-    if (this.#o !== null) {
-      const i = this.#o;
-      this.#o = null;
+    if (this.#a !== null) {
+      const i = this.#a;
+      this.#a = null;
       try {
-        e.changeType(i), this.#p = i;
+        e.changeType(i), this.#c = i;
       } catch (s) {
-        this.#l(s);
+        this.#M(s);
         return;
       }
     }
-    this.#h = { type: "append", pending: t, epoch: this.#v };
+    this.#h = { type: "append", pending: t, epoch: this.#f };
     try {
       e.appendBuffer(t.data);
     } catch (i) {
-      this.#h = null, i instanceof DOMException && i.name === "QuotaExceededError" ? (this.#u = !0, this.#m(), this.#w(), this.#L()) : this.#l(i);
+      this.#h = null, i instanceof DOMException && i.name === "QuotaExceededError" ? (this.#o = !0, this.#m(), this.#L(), this.#B()) : this.#M(i);
     }
   }
-  #_ = () => {
+  #F = () => {
     const e = this.#h;
     if (e?.type === "append") {
-      if (e.epoch === this.#v && this.#n[0] === e.pending) {
+      if (e.epoch === this.#f && this.#n[0] === e.pending) {
         const t = this.#n.shift();
-        this.#g -= t.data.byteLength, t.init || this.#F();
+        this.#g -= t.data.byteLength, t.init || this.#N();
       }
-    } else e?.type === "remove" ? (this.#u = !1, this.#w()) : e?.type === "clear" && (this.#a = !1);
-    this.#h = null, this.#U(), this.#L(), this.#m(), this.#b();
+    } else e?.type === "remove" ? (this.#o = !1, this.#L()) : e?.type === "clear" && (this.#l = !1);
+    this.#h = null, this.#I(), this.#B(), this.#m(), this.#_();
   };
   /**
    * The managed source asking for data again, which is the only thing that
    * reopens the door `endstreaming` closed.
    */
-  #B = () => {
-    this.#E = !0, this.#m(), this.#w();
+  #P = () => {
+    this.#E = !0, this.#m(), this.#L();
   };
   /**
    * The managed source saying it has enough.
@@ -241,11 +241,11 @@ class S {
    * is taken until it asks. This is the whole point of the managed source: it
    * knows what the radio and the battery are doing and the page does not.
    */
-  #H = () => {
-    this.#E = !1, this.#m(), this.#w();
+  #T = () => {
+    this.#E = !1, this.#m(), this.#L();
   };
   #O = () => {
-    this.#l(new Error("the SourceBuffer rejected what was appended"));
+    this.#M(new Error("the SourceBuffer rejected what was appended"));
   };
   /**
    * Put the playhead where the media begins, which is not zero.
@@ -259,9 +259,9 @@ class S {
    * playhead into the first buffered range by itself; Firefox waits at zero for
    * data that is not coming.
    */
-  #F() {
+  #N() {
     const e = this.#t?.buffered;
-    this.#i || !e || e.length === 0 || (this.#i = !0, this.#s.onMark?.("appended"), this.#s.seek(e.start(0)));
+    this.#v || !e || e.length === 0 || (this.#v = !0, this.#s.onMark?.("appended"), this.#s.seek(e.start(0)));
   }
   /**
    * Put the length of the file on the MediaSource, once it will take one.
@@ -271,15 +271,15 @@ class S {
    * duration shorter than what is already buffered would evict the difference,
    * so what is buffered wins: it is the file speaking for itself.
    */
-  #U() {
-    const e = this.#k;
-    if (e === null || this.#d || this.mediaSource.readyState !== "open" || this.#h || this.#t?.updating) return;
+  #I() {
+    const e = this.#d;
+    if (e === null || this.#i || this.mediaSource.readyState !== "open" || this.#h || this.#t?.updating) return;
     const t = this.#t?.buffered, i = t && t.length > 0 ? t.end(t.length - 1) : 0;
-    this.#k = null;
+    this.#d = null;
     try {
       this.mediaSource.duration = Math.max(e, i);
     } catch (s) {
-      this.#l(s);
+      this.#M(s);
     }
   }
   /**
@@ -291,49 +291,49 @@ class S {
    * from its own bookkeeping, and does not need help. Removing anyway would
    * only be another chance to remove the wrong thing.
    */
-  #L() {
+  #B() {
     const e = this.#t;
-    if (!this.#u || !e || e.updating || this.#h || this.#a || e.buffered.length === 0) return;
-    const t = this.#A - this.#s.keepBehindSeconds;
+    if (!this.#o || !e || e.updating || this.#h || this.#l || e.buffered.length === 0) return;
+    const t = this.#k - this.#s.keepBehindSeconds;
     let i = 0;
-    for (const r of this.#c) {
+    for (const r of this.#p) {
       if (r > t) break;
       i = r;
     }
     const s = i - 1e-3;
     if (!(s <= 0)) {
-      for (; this.#c.length > 0 && this.#c[0] < i; )
-        this.#c.shift();
+      for (; this.#p.length > 0 && this.#p[0] < i; )
+        this.#p.shift();
       this.#h = { type: "remove" }, e.remove(0, s);
     }
   }
   /** How far past the playhead the buffer reaches, in seconds. */
-  #N() {
+  #W() {
     const e = this.#t?.buffered;
-    return !e || e.length === 0 ? 0 : e.end(e.length - 1) - this.#A;
+    return !e || e.length === 0 ? 0 : e.end(e.length - 1) - this.#k;
   }
   #m() {
-    const e = !this.#u && this.#E && this.#N() < this.#s.maxAheadSeconds && this.#g < this.#s.queueHighWaterMark && this.#n.length < 2;
-    this.#T.set(e) && this.#s.onReadyChange?.(e);
+    const e = !this.#o && this.#E && this.#W() < this.#s.maxAheadSeconds && this.#g < this.#s.queueHighWaterMark && this.#n.length < 2;
+    this.#b.set(e) && this.#s.onReadyChange?.(e);
   }
   /**
    * Say whether conversion is waiting on the buffer, whichever of the two
    * reasons it is: no room left, or a managed source that wants nothing for
    * now. Both look the same from where the conversion sits.
    */
-  #w() {
-    const e = this.#u || !this.#E;
+  #L() {
+    const e = this.#o || !this.#E;
     e !== this.#S && (this.#S = e, this.#s.onBlocked?.(e));
   }
   /** Wake `finish`, either because everything is appended or because we gave up. */
-  #P(e) {
-    if (!e && (!this.#y || this.#n.length > 0 || this.#h))
+  #R(e) {
+    if (!e && (!this.#A || this.#n.length > 0 || this.#h))
       return;
-    const t = this.#D;
-    this.#D = [];
+    const t = this.#y;
+    this.#y = [];
     for (const i of t) i();
   }
-  #l(e) {
+  #M(e) {
     this.#s.onError?.(
       e instanceof Error ? e : new Error(String(e))
     );
@@ -366,39 +366,50 @@ class T extends EventTarget {
   #r = null;
   /** Which load messages belong to. Bumped by every load and every stop. */
   #t = 0;
-  #p = "idle";
+  #c = "idle";
   /** The sink, when the page owns the MediaSource. */
-  #o = null;
+  #a = null;
   #n = null;
   /** The `<source>` child a Managed Media Source needs; see #attachManaged. */
   #g = null;
   /** Whether remote playback was turned off here, and so is ours to turn back. */
   #h = !1;
-  #u = null;
+  #o = null;
   #E = null;
   /** How long the input is, when it turned out to be one that can be seeked. */
   #S = null;
+  /**
+   * Whether the worker was asked to read again and no media of that read has
+   * reached the buffer yet. Until then, what `video.buffered` shows is the
+   * media the read is about to throw away.
+   */
+  #l = !1;
+  /**
+   * Whether the seek behind that read landed in the media it throws away, and
+   * so has to be made again once the read's own media is in. See #onFirstMedia.
+   */
+  #f = !1;
   /** Source video properties indexed by presentation time. */
-  #a = [];
+  #d = [];
   /** What sound the programme last said it was carrying. See `AudioTracks`. */
-  #v = null;
+  #p = null;
   /** When `load()` was called, as epoch milliseconds; every mark counts from it. */
-  #k = 0;
+  #v = 0;
   /** When the last mark was, so each one can say what it cost on its own. */
-  #c = 0;
+  #k = 0;
   /** Built the first time deinterlacing is turned on, and kept after that. */
   #i = null;
   /** Whether deinterlacing was asked for. */
   #A = !1;
-  #d = !1;
+  #b = !1;
   /** See `follow`. Kept here so a load started later takes the same answer. */
   #y;
   constructor(e, t = {}) {
     super(), this.video = e, this.#e = t, this.#y = t.follow ?? !1;
     const i = t.mediaSource ?? "auto";
-    this.#s = i === "auto" ? l(t.preferManagedMediaSource) ? "worker" : "main" : i, this.video.addEventListener("seeking", this.#m);
+    this.#s = i === "auto" ? l(t.preferManagedMediaSource) ? "worker" : "main" : i, this.video.addEventListener("seeking", this.#R);
     for (const s of c)
-      this.video.addEventListener(s, this.#w);
+      this.video.addEventListener(s, this.#x);
     t.deinterlace && (this.deinterlace = !0);
   }
   /**
@@ -417,7 +428,7 @@ class T extends EventTarget {
     });
   }
   get state() {
-    return this.#p;
+    return this.#c;
   }
   /**
    * How long the input is, or null while it is a stream that plays as it
@@ -431,7 +442,7 @@ class T extends EventTarget {
    * null before its program map has been read. See `AudioTracks`.
    */
   get audio() {
-    return this.#v;
+    return this.#p;
   }
   /**
    * Take the sound from another of the service's streams from here on.
@@ -498,7 +509,7 @@ class T extends EventTarget {
     return this.#i;
   }
   set deinterlace(e) {
-    this.#A = e, this.#T();
+    this.#A = e, this.#U();
   }
   /**
    * Run the filter where it is both wanted and called for.
@@ -509,48 +520,48 @@ class T extends EventTarget {
    * since an interlaced picture left unfiltered is the more visible mistake of
    * the two.
    */
-  #T() {
-    if (!this.#d)
+  #U() {
+    if (!this.#b)
       try {
-        !this.#i && this.#e.deinterlacer && (this.#i = this.#e.deinterlacer(this.video)), this.#i && (this.#i.videoTimeline = this.#a, this.#i.enabled = this.#A);
+        !this.#i && this.#e.deinterlacer && (this.#i = this.#e.deinterlacer(this.video)), this.#i && (this.#i.videoTimeline = this.#d, this.#i.enabled = this.#A);
       } catch (e) {
-        this.#f("error", { error: o(e) });
+        this.#u("error", { error: o(e) });
       }
   }
-  #D(e, t, i) {
-    e <= 0 || t <= 0 || this.#b({ start: i, codedSize: { width: e, height: t } });
+  #_(e, t, i) {
+    e <= 0 || t <= 0 || this.#P({ start: i, codedSize: { width: e, height: t } });
   }
   /** Add source metadata now, but apply it only when its picture is shown. */
-  #I(e) {
+  #F(e) {
     for (const { start: t, interlaced: i, topFieldFirst: s } of e)
-      this.#b({
+      this.#P({
         start: t,
         scan: { interlaced: i, topFieldFirst: s }
       });
   }
-  #b(e) {
-    const t = this.#a.at(-1), i = {
+  #P(e) {
+    const t = this.#d.at(-1), i = {
       start: e.start,
       codedSize: e.codedSize ?? t?.codedSize,
       scan: e.scan ?? t?.scan
     };
-    if (t?.start === i.start) this.#a.pop();
+    if (t?.start === i.start) this.#d.pop();
     else if (t?.codedSize?.width === i.codedSize?.width && t?.codedSize?.height === i.codedSize?.height && t?.scan?.interlaced === i.scan?.interlaced && t?.scan?.topFieldFirst === i.scan?.topFieldFirst)
       return;
-    if (this.#a.push(i), this.video.buffered.length > 0) {
+    if (this.#d.push(i), this.video.buffered.length > 0) {
       const s = this.video.buffered.start(0);
       let r = 0;
-      for (; r + 1 < this.#a.length && this.#a[r + 1].start <= s; )
+      for (; r + 1 < this.#d.length && this.#d[r + 1].start <= s; )
         r++;
-      r > 0 && this.#a.splice(0, r);
+      r > 0 && this.#d.splice(0, r);
     }
-    this.#i && (this.#i.videoTimeline = this.#a);
+    this.#i && (this.#i.videoTimeline = this.#d);
   }
-  #_() {
-    this.#a = [], this.#i && (this.#i.videoTimeline = []);
+  #T() {
+    this.#d = [], this.#i && (this.#i.videoTimeline = []);
   }
   load(e) {
-    if (this.#d)
+    if (this.#b)
       return Promise.reject(new Error("the player has been destroyed"));
     if (this.#s === "worker" && !l(this.#e.preferManagedMediaSource))
       return Promise.reject(
@@ -558,11 +569,11 @@ class T extends EventTarget {
       );
     this.stop();
     const t = this.#t;
-    this.#S = null, this.#_(), this.#T(), this.#k = a(), this.#c = this.#k;
-    const i = this.#B(), s = new Promise((r, f) => {
+    this.#S = null, this.#T(), this.#U(), this.#v = a(), this.#k = this.#v;
+    const i = this.#O(), s = new Promise((r, f) => {
       this.#E = { resolve: r, reject: f };
     });
-    return this.#M("loading"), i.postMessage({
+    return this.#w("loading"), i.postMessage({
       type: "load",
       id: t,
       url: String(e),
@@ -584,19 +595,19 @@ class T extends EventTarget {
       queueHighWaterMark: this.#e.queueHighWaterMark ?? 33554432,
       maxAheadSeconds: this.#e.maxAheadSeconds ?? 8,
       keepBehindSeconds: this.#e.keepBehindSeconds ?? 10
-    }), this.#x(), s;
+    }), this.#j(), s;
   }
   /** Abandon the current load. The player stays usable. */
   stop() {
     const e = this.#t;
-    this.#t++, this.#r?.postMessage({ type: "stop", id: e }), this.#C(), this.#G(new Error("the load was stopped")), this.#M("idle");
+    this.#t++, this.#r?.postMessage({ type: "stop", id: e }), this.#q(), this.#V(new Error("the load was stopped")), this.#w("idle");
   }
   /** Stop, and give up the worker. The player cannot be loaded again. */
   destroy() {
-    if (!this.#d) {
-      this.stop(), this.#d = !0, this.video.removeEventListener("seeking", this.#m);
+    if (!this.#b) {
+      this.stop(), this.#b = !0, this.video.removeEventListener("seeking", this.#R);
       for (const e of c)
-        this.video.removeEventListener(e, this.#w);
+        this.video.removeEventListener(e, this.#x);
       this.#i?.destroy(), this.#i = null, this.#r?.terminate(), this.#r = null;
     }
   }
@@ -606,7 +617,7 @@ class T extends EventTarget {
   removeEventListener(e, t, i) {
     super.removeEventListener(e, t, i);
   }
-  #B() {
+  #O() {
     if (!this.#r) {
       const e = new Worker(
         this.#e.workerUrl ?? v,
@@ -614,132 +625,130 @@ class T extends EventTarget {
           type: "module"
         }
       );
-      e.onmessage = this.#H, e.onerror = (t) => this.#R(new Error(t.message || "the worker failed")), this.#r = e;
+      e.onmessage = this.#N, e.onerror = (t) => this.#D(new Error(t.message || "the worker failed")), this.#r = e;
     }
     return this.#r;
   }
-  #H = (e) => {
+  #N = (e) => {
     const t = e.data;
     if (t.id === this.#t)
       switch (t.type) {
         case "handle":
-          t.managed && this.#L(), this.video.srcObject = t.handle, this.#l("attached", a());
+          t.managed && this.#m(), this.video.srcObject = t.handle, this.#H("attached", a());
           break;
         case "open":
-          this.#i?.encodedVideo?.append(t.data), this.#O(t.mimeCodec, t.data);
+          this.#i?.encodedVideo?.append(t.data), this.#I(t.mimeCodec, t.data);
           break;
         case "video-config":
-          this.#D(
+          this.#_(
             t.width,
             t.height,
             t.start
           );
           break;
         case "fragment":
-          this.#i?.encodedVideo?.append(t.data), this.#o?.push(
+          this.#i?.encodedVideo?.append(t.data), this.#a?.push(
             t.data,
             t.start,
             t.randomAccess
           );
           break;
         case "opened":
-          this.#M("converting"), this.#G(null);
+          this.#w("converting"), this.#V(null);
           break;
         case "seekable":
-          this.#S = t.duration, this.#o?.setDuration(t.duration), this.#f("seekable", { duration: t.duration });
+          this.#S = t.duration, this.#a?.setDuration(t.duration), this.#u("seekable", { duration: t.duration });
           break;
         case "reset":
-          this.#i?.encodedVideo?.reset(), this.#_(), this.#o?.reset();
+          this.#i?.encodedVideo?.reset(), this.#T(), this.#a?.reset();
           break;
         case "scans":
-          this.#I(t.scans);
+          this.#F(t.scans);
           break;
         case "workers":
-          this.#f("workers", {
+          this.#u("workers", {
             pictureWorkers: t.pictureWorkers
           });
           break;
         case "services":
-          this.#f("services", t.services);
+          this.#u("services", t.services);
           break;
         case "audio":
-          this.#v = t.audio, this.#f("audio", t.audio);
+          this.#p = t.audio, this.#u("audio", t.audio);
           break;
         case "private_stream_1":
         case "private_stream_2":
-          this.#f(t.type, t.stream);
+          this.#u(t.type, t.stream);
           break;
         case "mark":
-          this.#l(t.name, t.at);
+          this.#H(t.name, t.at);
           break;
         case "seek":
-          this.video.currentTime < t.time && (this.video.currentTime = t.time);
+          this.#M(t.time);
           break;
         case "progress":
-          this.#f("progress", {
+          this.#u("progress", {
             bytesRead: t.bytesRead,
             totalBytes: t.totalBytes
           });
           break;
         case "stats":
-          this.#f("stats", t.stats);
+          this.#u("stats", t.stats);
           break;
         case "blocked":
-          this.#M(t.blocked ? "buffer-full" : "converting");
+          this.#w(t.blocked ? "buffer-full" : "converting");
           break;
         case "finish":
-          this.#N();
+          this.#L();
           break;
         case "completed":
-          this.#i?.encodedVideo?.finish(), this.#M("completed"), this.#s === "worker" && this.#W();
+          this.#i?.encodedVideo?.finish(), this.#w("completed"), this.#s === "worker" && this.#G();
           break;
         case "video-data":
           t.data === null ? this.#i?.encodedVideo?.reset() : this.#i?.encodedVideo?.append(t.data);
           break;
         case "error":
-          this.#R(new Error(t.message));
+          this.#D(new Error(t.message));
           break;
       }
   };
   /** Open a MediaSource here, for browsers that cannot have one in a worker. */
-  #O(e, t) {
+  #I(e, t) {
     const i = this.#t;
     let s;
     try {
-      s = this.#o ?? this.#F(i);
+      s = this.#a ?? this.#B(i);
     } catch (r) {
-      this.#R(o(r));
+      this.#D(o(r));
       return;
     }
     s.open(e, t).then(
       // The worker is waiting on flow to know the open succeeded. Going
       // through ready() rather than saying true covers the case where the
       // append filled the queue on its own.
-      () => s.ready().then(() => this.#V(i, { type: "flow", id: i, ready: !0 })),
+      () => s.ready().then(() => this.#z(i, { type: "flow", id: i, ready: !0 })),
       (r) => {
-        i === this.#t && this.#R(o(r));
+        i === this.#t && this.#D(o(r));
       }
     );
   }
-  #F(e) {
+  #B(e) {
     const t = new S({
       preferManaged: this.#e.preferManagedMediaSource,
       queueHighWaterMark: this.#e.queueHighWaterMark ?? 33554432,
       maxAheadSeconds: this.#e.maxAheadSeconds ?? 8,
       keepBehindSeconds: this.#e.keepBehindSeconds ?? 10,
-      seek: (i) => {
-        this.video.currentTime < i && (this.video.currentTime = i);
-      },
-      onMark: (i) => this.#l(i, a()),
-      onReadyChange: (i) => this.#V(e, { type: "flow", id: e, ready: i }),
+      seek: (i) => this.#M(i),
+      onMark: (i) => this.#H(i, a()),
+      onReadyChange: (i) => this.#z(e, { type: "flow", id: e, ready: i }),
       onBlocked: (i) => {
-        e === this.#t && this.#M(i ? "buffer-full" : "converting");
+        e === this.#t && this.#w(i ? "buffer-full" : "converting");
       },
       onError: (i) => {
-        e === this.#t && this.#R(i);
+        e === this.#t && this.#D(i);
       }
     });
-    return this.#o = t, this.#n = URL.createObjectURL(t.mediaSource), t.managed ? this.#U(this.#n) : this.video.src = this.#n, this.#l("attached", a()), this.#S !== null && t.setDuration(this.#S), t;
+    return this.#a = t, this.#n = URL.createObjectURL(t.mediaSource), t.managed ? this.#W(this.#n) : this.video.src = this.#n, this.#H("attached", a()), this.#S !== null && t.setDuration(this.#S), t;
   }
   /**
    * Put a Managed Media Source on the element, which takes more than a `src`.
@@ -750,8 +759,8 @@ class T extends EventTarget {
    * than the attribute. Neither is optional: miss one and `sourceopen` never
    * arrives and the load waits for a stream that has not begun.
    */
-  #U(e) {
-    this.video.removeAttribute("src"), this.#L();
+  #W(e) {
+    this.video.removeAttribute("src"), this.#m();
     const t = document.createElement("source");
     t.type = "video/mp4", t.src = e, this.video.append(t), this.#g = t, this.video.load();
   }
@@ -761,17 +770,17 @@ class T extends EventTarget {
    * belongs to whoever made it, so it is put back on the way out -- unless it
    * was already off, and theirs to keep.
    */
-  #L() {
+  #m() {
     this.video.disableRemotePlayback || (this.video.disableRemotePlayback = !0, this.#h = !0);
   }
-  #N() {
-    const e = this.#t, t = this.#o;
+  #L() {
+    const e = this.#t, t = this.#a;
     t && t.finish().then(
       () => {
-        e === this.#t && this.#W();
+        e === this.#t && this.#G();
       },
       (i) => {
-        e === this.#t && this.#R(o(i));
+        e === this.#t && this.#D(o(i));
       }
     );
   }
@@ -782,18 +791,41 @@ class T extends EventTarget {
    * including the correction #startAtMedia asks for, so those go no further.
    * What is left is a real seek: the worker throws the buffer away and reads
    * the input again from where the viewer asked to be.
+   *
+   * While an earlier read has put nothing in the buffer yet, a seek inside a
+   * buffered range is a real seek too: that range is about to be thrown away,
+   * and nothing would bring the media back.
    */
-  #m = () => {
-    if (this.#S === null || this.#p === "idle" || this.#p === "error") return;
-    const e = this.video.currentTime;
-    this.#z(e) || (this.#M("seeking"), this.#_(), this.#x(), this.#r?.postMessage({
+  #R = () => {
+    if (this.#S === null || this.#c === "idle" || this.#c === "error") return;
+    const e = this.video.currentTime, t = this.#C(e);
+    t && !this.#l || (this.#l = !0, this.#f = t, this.#w("seeking"), this.#T(), this.#j(), this.#r?.postMessage({
       type: "seek",
       id: this.#t,
       time: e
     }));
   };
-  #w = (e) => {
-    this.#p !== "idle" && (this.#l(e.type, a()), e.type === "waiting" && this.#P());
+  /**
+   * Take the first media of a read, which starts at `time`: from here the
+   * buffer is the read's own.
+   *
+   * A playhead before the media moves to where it begins; see
+   * MseSink#startAtMedia. A seek that landed in the media the read threw away
+   * is made again. Chrome 158 leaves a seek whose media was removed midway in
+   * `seeking`, even once the same media is appended again, while a new seek to
+   * the same time completes (measured by smoke/seek-during-seek.mjs in
+   * Rokuban). Only once the time is buffered: otherwise #onSeeking would read
+   * again.
+   */
+  #M(e) {
+    this.#l = !1;
+    const t = this.#f;
+    this.#f = !1;
+    const i = this.video.currentTime;
+    i < e ? this.video.currentTime = e : t && this.video.seeking && this.#C(i) && (this.video.currentTime = i);
+  }
+  #x = (e) => {
+    this.#c !== "idle" && (this.#H(e.type, a()), e.type === "waiting" && this.#K());
   };
   /**
    * Move the playhead over a hole in the media, where playback has stopped at
@@ -814,7 +846,7 @@ class T extends EventTarget {
    * it is the one reading available whether the `MediaSource` is here or in the
    * worker.
    */
-  #P() {
+  #K() {
     if (this.video.seeking) return;
     const e = this.video.currentTime, t = this.video.buffered;
     let i = null;
@@ -833,12 +865,12 @@ class T extends EventTarget {
    * reading the two contexts share; what a caller wants is how long it waited,
    * which is measured from here.
    */
-  #l(e, t) {
-    if (this.#k === 0) return;
-    const i = t - this.#k, s = Math.max(0, t - this.#c);
-    this.#c = Math.max(this.#c, t), this.#f("timing", { name: e, sinceLoad: i, sincePrevious: s });
+  #H(e, t) {
+    if (this.#v === 0) return;
+    const i = t - this.#v, s = Math.max(0, t - this.#k);
+    this.#k = Math.max(this.#k, t), this.#u("timing", { name: e, sinceLoad: i, sincePrevious: s });
   }
-  #z(e) {
+  #C(e) {
     const t = this.video.buffered;
     for (let i = 0; i < t.length; i++)
       if (e >= t.start(i) && e < t.end(i))
@@ -850,50 +882,50 @@ class T extends EventTarget {
    * behind. This cannot ride on `timeupdate`: that event stops firing exactly
    * when playback stalls, which is when eviction matters most.
    */
-  #j = () => {
+  #Q = () => {
     const e = this.video.currentTime;
-    this.#s === "main" ? this.#o?.setCurrentTime(e) : this.#r?.postMessage({
+    this.#s === "main" ? this.#a?.setCurrentTime(e) : this.#r?.postMessage({
       type: "time",
       id: this.#t,
       currentTime: e
     });
   };
-  #V(e, t) {
+  #z(e, t) {
     e === this.#t && this.#r?.postMessage(t);
   }
-  #x() {
-    this.#u === null && (this.#u = setInterval(
-      this.#j,
+  #j() {
+    this.#o === null && (this.#o = setInterval(
+      this.#Q,
       200
     ));
   }
-  #W() {
-    this.#u !== null && (clearInterval(this.#u), this.#u = null);
+  #G() {
+    this.#o !== null && (clearInterval(this.#o), this.#o = null);
   }
-  #C() {
-    this.#W(), this.#i?.encodedVideo?.reset(), this.#_(), this.#o?.close(), this.#o = null, this.#n && URL.revokeObjectURL(this.#n), this.#n = null, this.#g?.remove(), this.#g = null, this.#h && (this.video.disableRemotePlayback = !1, this.#h = !1), this.video.removeAttribute("src"), this.video.srcObject = null, this.video.load();
+  #q() {
+    this.#G(), this.#l = !1, this.#f = !1, this.#i?.encodedVideo?.reset(), this.#T(), this.#a?.close(), this.#a = null, this.#n && URL.revokeObjectURL(this.#n), this.#n = null, this.#g?.remove(), this.#g = null, this.#h && (this.video.disableRemotePlayback = !1, this.#h = !1), this.video.removeAttribute("src"), this.video.srcObject = null, this.video.load();
   }
-  #R(e) {
-    this.#C(), this.#M("error"), this.#G(e), this.#f("error", { error: e });
+  #D(e) {
+    this.#q(), this.#w("error"), this.#V(e), this.#u("error", { error: e });
   }
-  #G(e) {
+  #V(e) {
     const t = this.#E;
     t && (this.#E = null, e ? t.reject(e) : t.resolve());
   }
-  #M(e) {
-    this.#p !== e && (this.#p = e, this.#f("statechange", { state: e }));
+  #w(e) {
+    this.#c !== e && (this.#c = e, this.#u("statechange", { state: e }));
   }
-  #f(e, t) {
+  #u(e, t) {
     this.dispatchEvent(new CustomEvent(e, { detail: t }));
   }
 }
 export {
-  w as DEFAULT_KEEP_BEHIND_SECONDS,
-  b as DEFAULT_MAX_AHEAD_SECONDS,
-  y as DEFAULT_QUEUE_HIGH_WATER_MARK,
+  M as DEFAULT_KEEP_BEHIND_SECONDS,
+  y as DEFAULT_MAX_AHEAD_SECONDS,
+  b as DEFAULT_QUEUE_HIGH_WATER_MARK,
   T as Mpeg2TsPlayer,
   A as requiresManagedMediaSource,
-  M as supportsManagedMediaSource,
+  w as supportsManagedMediaSource,
   _ as supportsPassthrough,
   l as supportsWorkerMediaSource
 };
