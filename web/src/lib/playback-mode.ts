@@ -68,7 +68,7 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
         : undefined,
       errorMessages: {
         capacity: {
-          title: 'いま視聴できません（チューナー不足または同時視聴数の上限）。',
+          title: 'いま視聴できません（チューナー不足）。',
           // 待てば直ることが読めないと「壊れている」と誤解される。直前まで別の
           // チャンネルを見ていた場合は、そのセッションの解放待ちである可能性が高い。
           guidance: 'チャンネルを切り替えた直後は、前のチャンネルの解放待ちの可能性があります。30 秒ほど待って再読み込みしてください。',

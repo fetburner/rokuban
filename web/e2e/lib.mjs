@@ -5,6 +5,7 @@
 // --- そちらは README.md「判定を足すときの規律」のとおり各 *.mjs 本体にとどめる。
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { createServer } from 'node:http'
 import path from 'node:path'
 import { chromium, firefox, webkit } from 'playwright'
 
@@ -199,6 +200,75 @@ export function ensureBroadcastTs(file, seconds) {
   ], { stdio: 'ignore' })
   return file
 }
+
+/**
+ * startRelay は放送 TS（`bytes`。`seconds` 秒ぶん）を実時間で流し続ける HTTP サーバーを立てる。
+ * 実際の中継は実時間でしか伸びない。`route.fulfill` で丸ごと返すと player が入力を一気に先まで変換し、
+ * 「いま変換している位置」に効く操作（音声の切替）が、その先読みの分だけ遅れて効く。
+ *
+ * 100 ms ごとに「1 秒あたりのバイト数 × 0.1」を書く。`loop`（既定 true）なら末尾で先頭へ戻り、
+ * false なら末尾で応答を終える（その接続の `ended` が真になる）。`stallAfterSeconds` を渡すと、
+ * その秒数ぶんを流した後は書くのを止め、接続は開いたままにする（映像が止まる状況を作る）。
+ *
+ * 接続ごとに `connections` へ `{ path, closed, ended }` を積む。`closed` は `res` の close
+ * （クライアントの中断・ページ離脱）で真になる。`relay.port` は使うポート。`stop()` で全接続を閉じる。
+ * 応答は `Access-Control-Allow-Origin` を付ける（`relayRouteFor` が別ポートへ向けるため）。
+ */
+export async function startRelay(bytes, seconds, { stallAfterSeconds, loop = true } = {}) {
+  const bytesPerSecond = bytes.length / seconds
+  const bytesPerTick = Math.ceil(bytesPerSecond * 0.1)
+  const relay = { connections: [], port: 0 }
+  const server = createServer((req, res) => {
+    const connection = { path: req.url ?? '', closed: false, ended: false }
+    relay.connections.push(connection)
+    res.writeHead(200, {
+      'content-type': 'video/MP2T',
+      'access-control-allow-origin': '*',
+      'cache-control': 'no-store',
+    })
+    let offset = 0
+    let sent = 0
+    const timer = setInterval(() => {
+      if (stallAfterSeconds !== undefined && sent >= bytesPerSecond * stallAfterSeconds) return
+      const head = bytes.subarray(offset, Math.min(offset + bytesPerTick, bytes.length))
+      res.write(head)
+      sent += bytesPerTick
+      if (offset + head.length < bytes.length) {
+        offset += head.length
+        return
+      }
+      if (!loop) {
+        clearInterval(timer)
+        connection.ended = true
+        res.end()
+        return
+      }
+      const rest = bytesPerTick - head.length
+      if (rest > 0) res.write(bytes.subarray(0, rest))
+      offset = rest
+    }, 100)
+    res.on('close', () => {
+      clearInterval(timer)
+      connection.closed = true
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  relay.port = server.address().port
+  relay.open = (pathPart) =>
+    relay.connections.filter((c) => !c.closed && c.path.includes(pathPart)).length
+  relay.stop = () => {
+    server.closeAllConnections()
+    server.close()
+  }
+  return relay
+}
+
+/**
+ * relayRouteFor は中継の要求を `startRelay` の中継へ向ける `page.route` のハンドラ。ページ離脱で `res` が
+ * 閉じることを、中継のサーバー側で観測するための配線（`route.continue` は URL を差し替えられる）。
+ */
+export const relayRouteFor = (relay) => (route) =>
+  route.continue({ url: `http://127.0.0.1:${relay.port}${new URL(route.request().url()).pathname}` })
 
 /**
  * sseKeepAlive は `/api/events` への SSE 接続を張ったまま通知を 1 通も送らず、

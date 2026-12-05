@@ -3,8 +3,10 @@
 // 中継の TS の音声を本当に切り替えること。音声は 2 本の別の音声 PID（主 440 Hz / 副 880 Hz）で、
 // 左右とも同じ音を流す。
 //
-// **mirakc も DB も要らない。** `/api/**` と中継（`.../live/stream`）は page.route で差し替える
-// （subtitles.mjs と同じ手）。中継の応答は ffmpeg で 1 回だけ作る（tmpdir にキャッシュ）。
+// **mirakc も DB も要らない。** `/api/**` は page.route で差し替える（subtitles.mjs と同じ手）。
+// 中継（`.../live/stream`）は Node の HTTP サーバーへ向け、ffmpeg で 1 回だけ作った TS（tmpdir にキャッシュ）を
+// **実時間で**流す。`route.fulfill` で丸ごと返すと player が入力を一気に先まで変換し、音声の切替が
+// 「いま変換している位置」へ再生が届くまで（録画では先読みの分だけ）効かないので、実際の中継の形にする。
 //
 // 判定（実 Chrome。WebAudio で左右の周波数を見る）:
 //   ① 標準（何も選ばない）→ 440/440、副音声 → 880/880、主音声 → 440/440、副音声 → 880/880。
@@ -25,6 +27,8 @@ import {
   installApiStubs,
   launchBrowser,
   log,
+  relayRouteFor,
+  startRelay,
   validateFixturesOrExit,
   verifyBundleMatchesOrExit,
 } from './lib.mjs'
@@ -34,9 +38,10 @@ const SITE = 'default'
 const NETWORK_ID = 1
 const SERVICE_ID = 9201
 const COMPOSITE_ID = NETWORK_ID * 100_000 + SERVICE_ID
-// 1 つのトラックを聴き続ける時間。中継の TS は 90 秒あるので、4 回の切替でも終わらない
+// 1 つのトラックを聴き続ける時間。中継の TS は実時間で流れ、末尾で終わる（ループしない）。
+// 判定が終わるまでに終わらない長さにする（終わると player は終わりの扱いで中立のエラーを出す）。
 const DWELL_MS = 5_000
-const TS_SECONDS = 90
+const TS_SECONDS = 150
 const ng = []
 const skipped = []
 
@@ -85,8 +90,9 @@ log('\n=== ① 実 Chrome: セレクタに従って音声が替わり、中継�
   if (!browser) {
     skipped.push('① ② 実 Chrome（channel chrome）が無いため測れない（bundled Chromium は AAC 非対応）')
   } else {
+    const relay = await startRelay(tsBody, TS_SECONDS, { loop: false })
     try {
-      const page = await openLivePage(browser, '')
+      const page = await openLivePage(browser, relay, '')
       const streamLog = { count: 0 }
       page.on('request', (req) => {
         if (req.url().includes('/live/stream')) streamLog.count++
@@ -104,6 +110,12 @@ log('\n=== ① 実 Chrome: セレクタに従って音声が替わり、中継�
       ]
       const before = streamLog.count
       for (const [value, label, [wantL, wantR]] of steps) {
+        const ahead = await page.evaluate(() => {
+          const v = document.querySelector('video')
+          const b = v.buffered
+          return { t: Number(v.currentTime.toFixed(2)), end: b.length > 0 ? Number(b.end(b.length - 1).toFixed(2)) : null }
+        })
+        log(`  [先読み] ${label} の直前: currentTime ${ahead.t}、buffered 終端 ${ahead.end}、先読み ${ahead.end === null ? '—' : (ahead.end - ahead.t).toFixed(2)} 秒`)
         await selectLiveAudio(page, value)
         const got = await waitForChannels(page, wantL, wantR, 12_000)
         if (!got.ok) {
@@ -129,13 +141,17 @@ log('\n=== ① 実 Chrome: セレクタに従って音声が替わり、中継�
       await page.context().close()
 
       log('\n=== ② 実 Chrome: ?audio=sub で開くと最初から副音声 ===')
-      const subPage = await openLivePage(browser, '&audio=sub')
+      const subPage = await openLivePage(browser, relay, '&audio=sub')
       await startPlaybackWithAnalyser(subPage, 880, 880)
       log('  OK: ?audio=sub で開いて最初から 880/880')
       await subPage.context().close()
+      if (relay.connections.some((c) => c.ended)) {
+        ng.push(`①② 中継の TS（${TS_SECONDS} 秒）が判定の途中で終わった。判定の長さに足りない（終わると player は中立のエラーを出す）`)
+      }
     } catch (err) {
       ng.push(`①② の検証中に例外が発生した: ${err.message}`)
     } finally {
+      relay.stop()
       await browser.close()
     }
   }
@@ -147,8 +163,8 @@ else skipped.forEach((s) => log('  SKIP: ' + s))
 
 await finish(ng, null)
 
-/** openLivePage は API と中継を差し替えてライブ画面を開く。`extraQuery` は `&audio=sub` のような追加の query。 */
-async function openLivePage(browser, extraQuery) {
+/** openLivePage は API を差し替え、中継を `relay` へ向けてライブ画面を開く。`extraQuery` は `&audio=sub` のような追加の query。 */
+async function openLivePage(browser, relay, extraQuery) {
   const context = await browser.newContext({ viewport: { width: 960, height: 640 } })
   const page = await context.newPage()
   await installApiStubs(page, async ({ path: p, json }) => {
@@ -159,9 +175,10 @@ async function openLivePage(browser, extraQuery) {
     if (p === `/api/sites/${SITE}/services`) return json([liveService])
     return json([])
   })
-  // 中継は TS を丸ごと返す。`/live/stream` の要求ごとに同じ本体を返す
-  await page.route(`**/api/sites/${SITE}/networks/${NETWORK_ID}/services/${SERVICE_ID}/live/stream*`, (route) =>
-    route.fulfill({ status: 200, contentType: 'video/MP2T', body: tsBody }),
+  // 中継は実時間で流す。`/live/stream` の要求ごとに先頭から流し直す
+  await page.route(
+    `**/api/sites/${SITE}/networks/${NETWORK_ID}/services/${SERVICE_ID}/live/stream*`,
+    relayRouteFor(relay),
   )
   await page.goto(`${URL_BASE}/live?service=${COMPOSITE_ID}${extraQuery}`, { waitUntil: 'networkidle' })
   return page

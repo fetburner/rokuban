@@ -21,7 +21,6 @@ import path from 'node:path'
 import {
   GetRecordingResponse,
   ListContinueWatchingResponseItem,
-  ListLiveProfilesResponseItem,
   ListProgramsResponseItem,
   ListRecordingsResponseItem,
   ListRecordingUpcomingResponseItem,
@@ -293,7 +292,6 @@ const onAir = {
 const recordings = [onAir, ...dragonEpisodes, ...others]
 for (const r of [hero, ...recordings]) r.media = recordingMedia(r.id, (r.encodedAssets ?? []).map((a) => a.profile))
 const continueWatching = [hero, ...others]
-const liveProfiles = [{ name: '720p', height: 720 }]
 const upcoming = [{
   site: SITE,
   programId: reservations[0].programId,
@@ -313,7 +311,6 @@ await validateFixturesOrExit([
   ...continueWatching.map((r, i) => [`continueWatching[${i}]`, ListContinueWatchingResponseItem, r]),
   ['hero', GetRecordingResponse, hero],
   ['upcoming[0]', ListRecordingUpcomingResponseItem, upcoming[0]],
-  ['liveProfiles[0]', ListLiveProfilesResponseItem, liveProfiles[0]],
 ], ng)
 
 // --- 映像素材 -----------------------------------------------------------------
@@ -365,19 +362,18 @@ ffmpeg([
 ])
 const heroVideo = readFileSync(heroVideoPath)
 
-// ライブは「みなと教育」の世界のドキュメント（砂漠の隊商）。静止画の HLS を 12 秒ぶん作る。
-// 実配信と同じく映像と音声を持たせ（音声は無音）、ENDLIST を付けずライブの形にする。
+// ライブは「みなと教育」の世界のドキュメント（砂漠の隊商）。静止画を放送 TS（MPEG-2 映像 + AAC 音声）に
+// して 12 秒ぶん作り、中継（`.../live/stream`）の応答として返す。実配信と同じく映像と音声を持たせる（音声は無音）。
 const LIVE_SERVICE = services[1]
-const LIVE_DIR = path.join(MEDIA_DIR, 'live')
-mkdirSync(path.join(LIVE_DIR, 'segments'), { recursive: true })
 const liveStill = await grab(...stills.find(([id]) => id === 22).slice(1), path.join(MEDIA_DIR, 'live.jpg'))
+const liveTsPath = path.join(MEDIA_DIR, 'live.ts')
 ffmpeg([
   '-loop', '1', '-framerate', '30000/1001', '-i', liveStill,
   '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '12',
-  '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
-  '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_flags', 'omit_endlist', '-hls_base_url', 'segments/',
-  '-hls_segment_filename', path.join(LIVE_DIR, 'segments', 'segment_%03d.ts'), path.join(LIVE_DIR, 'playlist.m3u8'),
+  '-c:v', 'mpeg2video', '-b:v', '4M', '-g', '15', '-bf', '2', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k',
+  '-f', 'mpegts', liveTsPath,
 ])
+const liveTs = readFileSync(liveTsPath)
 
 // --- スタブ -------------------------------------------------------------------
 
@@ -399,16 +395,8 @@ function serveRange(route, bytes) {
 
 async function handler({ path: p, url, json, route }) {
   if (p === '/api/events') return sseKeepAlive(route)
-  if (p === '/api/live-profiles') return json(liveProfiles)
-  if (p.endsWith('/live/playlist.m3u8')) {
-    return route.fulfill({ status: 200, contentType: 'application/vnd.apple.mpegurl', body: readFileSync(path.join(LIVE_DIR, 'playlist.m3u8')) })
-  }
-  const segment = /\/live\/segments\/(segment_\d+\.ts)$/.exec(p)
-  if (segment) {
-    const file = path.join(LIVE_DIR, 'segments', segment[1])
-    if (!existsSync(file)) return route.fulfill({ status: 404 })
-    return route.fulfill({ status: 200, contentType: 'video/mp2t', body: readFileSync(file) })
-  }
+  // 中継の応答（放送 TS）。`video/MP2T` は中継の Content-Type の写し。
+  if (p.endsWith('/live/stream')) return route.fulfill({ status: 200, contentType: 'video/MP2T', body: liveTs })
   if (p === '/api/sites') return json([SITE])
   if (p === '/api/capabilities') return json({ live: true, cmDetect: false })
   if (p === '/api/encode-profiles') return json([{ name: 'h264-720p', container: 'mp4' }])

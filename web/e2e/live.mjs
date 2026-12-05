@@ -23,11 +23,20 @@
 // 詳しい手順・準備の SQL 例は docs/runbook/live.md §②。使い方だけ：
 //   E2E_LIVE_NETWORK_ID=1 E2E_LIVE_SERVICE_A=9001 E2E_LIVE_SERVICE_B=9002 node e2e/run.mjs live
 import { execFileSync } from 'node:child_process'
-import { createServer } from 'node:http'
 import { existsSync, readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { ensureBroadcastTs, fulfillRange, launchBrowser, log, verifyBundleMatchesOrExit, recordingMedia, recordingTsUrl } from './lib.mjs'
+import {
+  ensureBroadcastTs,
+  fulfillRange,
+  launchBrowser,
+  log,
+  recordingMedia,
+  recordingTsUrl,
+  relayRouteFor,
+  startRelay,
+  verifyBundleMatchesOrExit,
+} from './lib.mjs'
 
 const BASE_URL = process.env.E2E_URL ?? 'http://localhost:40773'
 const SITE = process.env.E2E_LIVE_SITE ?? 'default'
@@ -165,63 +174,6 @@ async function waitUntil(predicate, timeoutMs) {
 }
 
 /**
- * startRelay は放送 TS を実時間で流し続ける HTTP サーバーを立てる（⑧・⑪）。
- * 100 ms ごとに「ファイルの 1 秒あたりの長さ × 0.1」のバイトを書き、末尾に来たら先頭へ戻る。
- * `stallAfterSeconds` を渡すと、その秒数ぶんを流した後は書くのを止め、接続は開いたままにする
- * （映像が止まる状況を作る）。
- *
- * 接続ごとに `connections` へ `{ path, closed }` を積む。`closed` は `res` の close（クライアントの
- * 中断・ページ離脱）で真になる。`relay.port` は使うポート。`stop()` で全接続を閉じる。
- * 中継の応答は `Access-Control-Allow-Origin` を付ける（page.route の continue で別ポートへ向けるため）。
- */
-async function startRelay({ stallAfterSeconds } = {}) {
-  const bytes = liveTsBody()
-  const bytesPerSecond = bytes.length / LIVE_TS_SECONDS
-  const bytesPerTick = Math.ceil(bytesPerSecond * 0.1)
-  const relay = { connections: [], port: 0 }
-  const server = createServer((req, res) => {
-    const connection = { path: req.url ?? '', closed: false }
-    relay.connections.push(connection)
-    res.writeHead(200, {
-      'content-type': 'video/MP2T',
-      'access-control-allow-origin': '*',
-      'cache-control': 'no-store',
-    })
-    let offset = 0
-    let sent = 0
-    const timer = setInterval(() => {
-      if (stallAfterSeconds !== undefined && sent >= bytesPerSecond * stallAfterSeconds) return
-      const head = bytes.subarray(offset, Math.min(offset + bytesPerTick, bytes.length))
-      res.write(head)
-      const rest = bytesPerTick - head.length
-      if (rest > 0) res.write(bytes.subarray(0, rest))
-      offset = rest > 0 ? rest : offset + head.length
-      sent += bytesPerTick
-    }, 100)
-    res.on('close', () => {
-      clearInterval(timer)
-      connection.closed = true
-    })
-  })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  relay.port = server.address().port
-  relay.open = (pathPart) =>
-    relay.connections.filter((c) => !c.closed && c.path.includes(pathPart)).length
-  relay.stop = () => {
-    server.closeAllConnections()
-    server.close()
-  }
-  return relay
-}
-
-/**
- * relayRouteFor は中継の要求を Node の中継へ向ける。ページ離脱で `res` が閉じることを、
- * 中継のサーバー側で観測するための配線（`page.route` の continue は URL を差し替えられる）。
- */
-const relayRouteFor = (relay) => (route) =>
-  route.continue({ url: `http://127.0.0.1:${relay.port}${new URL(route.request().url()).pathname}` })
-
-/**
  * mockLiveRoutes は中継（`.../live/stream`）の応答と、ライブ画面の前提の API を差し替える。
  *   mode.stream: 'ok'（既定。TS を丸ごと返す）または 'busy'（⑤。503 と本文を返す）
  * `mode.stream` を書き換えると、以降の要求の応答が変わる（⑤ の 503 → 復帰）。
@@ -241,11 +193,8 @@ async function mockLiveRoutes(page, mode) {
 
   await page.route('**/live/stream*', async (route) => {
     if (mode.stream === 'busy') {
-      await route.fulfill({
-        status: 503,
-        contentType: 'text/plain',
-        body: 'too many concurrent live sessions on this process',
-      })
+      // 中継（`internal/streamer/live.go` の `Stream`）が mirakc にストリームを開けないときの 503 の本文の写し。
+      await route.fulfill({ status: 503, contentType: 'text/plain', body: 'live stream unavailable' })
       return
     }
     mode.servedStreams = (mode.servedStreams ?? 0) + 1
@@ -1095,9 +1044,9 @@ async function runChromiumChecks(browser) {
     streamLog.length = 0
     await clickPlay(page)
 
-    const title = page.getByText('いま視聴できません（チューナー不足または同時視聴数の上限）。')
+    const title = page.getByText('いま視聴できません（チューナー不足）。')
     const guidance = page.getByText(/チャンネルを切り替えた直後は/)
-    const body = page.getByText('too many concurrent live sessions on this process')
+    const body = page.getByText('live stream unavailable', { exact: true })
     const shown = await Promise.all([
       title.waitFor({ timeout: 10000 }).then(() => true, () => false),
       guidance.waitFor({ timeout: 10000 }).then(() => true, () => false),
@@ -1134,7 +1083,7 @@ async function runChromiumChecks(browser) {
 
   // --- ⑧ 離脱（チャンネル切替・画面遷移・ページを離れる）で中継の要求が閉じる ---
   log('\n=== ⑧ 離脱で中継の要求が閉じる ===')
-  const relay = await startRelay()
+  const relay = await startRelay(liveTsBody(), LIVE_TS_SECONDS)
   const openA = () => relay.open(liveStreamPathOf(SERVICE_A))
   const openB = () => relay.open(liveStreamPathOf(SERVICE_B))
   /** newRelayPage は中継を Node の relay へ向けたページを作り、A を再生の手前まで開く。 */
@@ -1247,7 +1196,10 @@ async function checkPlaybackInChrome(browser) {
   }
 }
 
-/** checkEndOfResponse は⑦。応答の TS を再生し終えてから中立のエラーになり、再読み込みで取り直す。 */
+/**
+ * checkEndOfResponse は⑦。応答の TS を再生し終えてから中立のエラーになり（映像が最後に進んでから 4 秒以内。
+ * 停滞の判定は 12 秒なので区別できる）、再読み込みで取り直す。
+ */
 async function checkEndOfResponse(browser) {
   log('\n=== ⑦ 応答の終わり（先読みを再生し終えてから中立のエラー） ===')
   const page = await browser.newPage({ viewport: { width: 960, height: 640 } })
@@ -1266,9 +1218,13 @@ async function checkEndOfResponse(browser) {
     )
     await page.evaluate(() => {
       window.__maxT = 0
+      window.__lastProgress = Date.now()
+      // 進んだ（増えた）ときだけ数える。⑪ と同じ測り方（エラーの後に要素が 0 へ戻るのを「進んだ」と数えない）。
       setInterval(() => {
         const v = document.querySelector('video')
-        if (v) window.__maxT = Math.max(window.__maxT, v.currentTime)
+        if (!v || !(v.currentTime > window.__maxT)) return
+        window.__maxT = v.currentTime
+        window.__lastProgress = Date.now()
       }, 50)
     })
     await page.evaluate(() => document.querySelector('video')?.play().catch(() => {}))
@@ -1278,9 +1234,13 @@ async function checkEndOfResponse(browser) {
       ng.push('⑦ 応答の TS を再生し終えても中立のエラーが出ない')
       return
     }
-    const maxT = await page.evaluate(() => window.__maxT)
+    const { maxT, silentMs } = await page.evaluate(() => ({ maxT: window.__maxT, silentMs: Date.now() - window.__lastProgress }))
     log(`  中立のエラーが出たときの映像の位置: ${maxT.toFixed(2)} 秒（TS は ${LIVE_TS_SECONDS} 秒）`)
+    log(`  映像が最後に進んでから中立のエラーまで: ${silentMs} ms`)
     if (maxT < 8.5) ng.push(`⑦ 先読みを再生し終える前（${maxT.toFixed(2)} 秒）に中立のエラーになった`)
+    // 終わりの扱い（`use-ts-session.ts` の 1 秒の刻みの `inputEnded`）が無くても、映像が止まって 12 秒後に
+    // 停滞の判定（⑪）が同じ中立のエラーを出す。停滞の判定とは 4 秒以内かどうかで区別する。
+    if (silentMs > 4000) ng.push(`⑦ 映像が最後に進んでから ${silentMs} ms 後に中立のエラーになった（終わりの扱いなら 4 秒以内。停滞の判定は 12 秒）`)
 
     const before = mode.servedStreams ?? 0
     const retry = page.getByRole('button', { name: '再読み込み' })
@@ -1304,7 +1264,7 @@ async function checkEndOfResponse(browser) {
  */
 async function checkStallInChrome(browser) {
   log('\n=== ⑪ 映像が止まったら中立のエラー・要求は閉じる ===')
-  const relay = await startRelay({ stallAfterSeconds: 4 })
+  const relay = await startRelay(liveTsBody(), LIVE_TS_SECONDS, { stallAfterSeconds: 4 })
   const page = await browser.newPage({ viewport: { width: 960, height: 640 } })
   try {
     await mockLiveRoutes(page, { stream: 'ok' })
