@@ -9,7 +9,7 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs home-resume-frame
 E2E_URL=http://localhost:4173 E2E_BROWSER=webkit node e2e/run.mjs home-resume-frame
 ```
 
-ffmpeg / ffprobe / Go と Chromium / WebKit を使うローカル判定である。Safari / iPhone は確認対象にしない。動く根拠は Chrome と同じ hls.js 経路を通ることで、Playwright WebKit は hls.js 経路の診断に使う。
+ffmpeg / ffprobe / Go と Chromium / WebKit を使うローカル判定である。Safari / iPhone は確認対象にしない。
 
 ### ボトムタブの高さと本文の下パディング（`programs-bottom-nav.mjs`）
 

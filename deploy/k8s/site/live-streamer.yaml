@@ -1,6 +1,6 @@
 # site ごとのライブ視聴 streamer。
 #
-# 生 TS は mirakc の隣で読み、HLS になった後だけ Ingress の外へ出す。Service は
+# mirakc の放送 TS をそのまま中継する。Service は
 # site overlay が nameSuffix で固有名にし、Ingress の `/api/sites/<site>/networks`
 # Prefix からこの site の Pod へ送る。
 apiVersion: apps/v1
@@ -13,8 +13,7 @@ metadata:
     rokuban.fetburner.net/streamer-scope: site
     rokuban.fetburner.net/site-scoped: "true"
 spec:
-  # 既定は 1。増やす場合は前段で (site, networkId, serviceId) の consistent
-  # hash を設定する（docs/operations/k8s-streamer.md §5）。cookie affinity は使わない。
+  # 既定は 1。中継は状態を持たないので、増やすときも前段は素の round-robin でよい（docs/operations/k8s-streamer.md §5）。
   replicas: 1
   selector:
     matchLabels:
@@ -46,7 +45,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: live-streamer
-          image: ghcr.io/fetburner/rokuban-full:latest
+          # 中継は ffmpeg を使わず、--stores= で原本も持たないので、公式イメージで足りる。
+          image: ghcr.io/fetburner/rokuban:latest
           # **argv の 5 番目（index 4）が site 名。** site overlay の patch は
           # watcher と同じ位置を差し替える。
           args: ["server", "--roles", "streamer", "--sites", "default", "--stores=", "--config", "/etc/rokuban/config.yml"]
@@ -79,9 +79,6 @@ spec:
             - name: config
               mountPath: /etc/rokuban
               readOnly: true
-            # live.segment_dir は録画バッファと共有しない Pod 内 tmpfs。
-            - name: live-segments
-              mountPath: /dev/shm/rokuban-live
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -90,35 +87,20 @@ spec:
           resources:
             requests:
               cpu: 100m
-              # request には普段は空の tmpfs を含めない。4 セッション × 実測 FFmpeg peak
-              # 173Mi + アプリ 128Mi = 820Mi を 1Gi に丸める。
-              memory: 1Gi
+              # 中継は読んだ分をそのまま書き出し、溜めない。8 本同時でも VmHWM は 30.9MiB
+              # だった。request はその約 2 倍に丸める。
+              memory: 64Mi
             limits:
-              # live.max_sessions は 4。FFmpeg 1 本ぶんに 512Mi（実測 peak 173Mi の約 3 倍）を
-              # 取り、tmpfs の 128Mi を足す: 128Mi + 4*512Mi = 2176Mi。
-              # tmpfs のページはこの container の limit に算入される。
-              # FFmpeg の peak: 参照クラスタ（K3s v1.36.2+k3s1）、Debian FFmpeg 7.1.5。
-              # 合成 1440x1080i MPEG-TS を 720p libx264 veryfast、AAC 3 rendition、
-              # 2 秒 HLS に変換し、/proc/<pid>/status の VmHWM を 100ms 間隔で採取:
-              # 176596KiB（173MiB）。参考（数値には使っていない）: 実放送の地上波
-              # 1440x1080i TS 150 秒を macOS の FFmpeg 9.0.2 で変換した最大 RSS は
-              # 271MiB で、512Mi の枠に収まる。
-              memory: 2176Mi
+              # limit は 8 本同時の実測の約 4 倍に取る。
+              # 測定: 偽 mirakc が 1 本 24 Mbit/s を実時間で配り、ffmpeg の無い Linux コンテナ
+              # （arm64）で streamer ロールに中継させ、/proc/<pid>/status の VmHWM を読んだ。
+              # 待機 27.0MiB、1 本 60 秒 28.8MiB、8 本同時 120 秒 30.9MiB。
+              # 根拠: docs/operations/k8s-streamer.md「ライブの streamer のメモリ」。
+              memory: 128Mi
       volumes:
         - name: config
           configMap:
             name: rokuban-config
-        - name: live-segments
-          emptyDir:
-            medium: Memory
-            # scratch はライブ playlist の 12 秒窓ぶんだけ使う。満杯になると ENOSPC で
-            # 書き込みが止まり（Pod は evict されない）、満杯で止まる値として置く。
-            # 16Mi の超過 probe は 16Mi 書いた後に ENOSPC になり、Pod は Running のまま
-            # だった（観察時間は記録していない）。
-            # 2.225 Mbit/s の実測値で 4 セッション分を見積もると約 13 MiB。128Mi は
-            # 可変 bitrate の揺れとファイル管理分を含め約 9 倍の余裕を持つ。
-            # 根拠: docs/operations/k8s-streamer.md。
-            sizeLimit: 128Mi
 ---
 apiVersion: v1
 kind: Service
@@ -131,8 +113,7 @@ metadata:
     rokuban.fetburner.net/site-scoped: "true"
 spec:
   type: ClusterIP
-  # sticky / sessionAffinity は書かない。ライブの URL がサービス同定子を持つため
-  # 前段の consistent hash に任せ、cookie affinity には依存しない。
+  # sticky / sessionAffinity は書かない。中継は状態を持たないので、貼り付ける理由が無い。
   selector:
     app.kubernetes.io/name: rokuban
     app.kubernetes.io/component: streamer

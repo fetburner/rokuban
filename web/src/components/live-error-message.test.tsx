@@ -24,7 +24,7 @@ describe('LiveErrorMessage', () => {
       />,
     )
 
-    expect(screen.getByText('いま視聴できません（チューナー不足または同時視聴数の上限）。')).toBeInTheDocument()
+    expect(screen.getByText('いま視聴できません（チューナー不足）。')).toBeInTheDocument()
     expect(screen.getByText('チャンネルを切り替えた直後は、前のチャンネルの解放待ちの可能性があります。30 秒ほど待って再読み込みしてください。')).toBeInTheDocument()
     expect(screen.getByText('busy response')).toBeInTheDocument()
   })

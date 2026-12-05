@@ -131,7 +131,7 @@ site の範囲の名前は `POST /api/sites/{site}/breakers/{name}/resume` に�
 
 能力 API が返すのは、入口を出してよいかだけである。設定値そのものは返さない。フィールドはすべて必須にする。欠けた項目を「未対応の古いサーバー」と読むか「無効」と読むかをフロントに判断させると、判断が入口ごとにばらけるためである。
 
-config のキー名・値・ffmpeg のパス・プロファイル定義は載せない（`GET /api/encode-profiles` / `GET /api/sites` と同じ規律）。将来 `live.profiles` の一覧が要るなら、それは能力に当たらない選択肢なので、別のエンドポイントになる。ビルド時フラグにもしない。実行時 config で on/off する設計と食い違い、同じ SPA アセットがどの構成にも配れるという前提を成り立たなくする。
+config のキー名・値・ffmpeg のパス・プロファイル定義は載せない（`GET /api/encode-profiles` / `GET /api/sites` と同じ規律）。ビルド時フラグにもしない。実行時 config で on/off する設計と食い違い、同じ SPA アセットがどの構成にも配れるという前提を成り立たなくする。
 
 <details><summary>根拠</summary>
 

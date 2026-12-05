@@ -46,7 +46,6 @@ docs に形を書き写さない。片方だけ直って、気付かないうち
 - 親 issue には一覧しか置かない。`gh issue view <親>` でタスク表を見て、担当タスクのサブ issue だけ読む
 - open のエピックは `gh issue list --label epic --state open` で引く。一覧はここに写さない（写すと close・新設のたびに気付かないうちにずれる）
 - タスク分解を頼まれたら [docs/workflow.md](docs/workflow.md) §タスク分解と issue に従う。要点は、マイルストーンごとにエピック 1 本 + 自己完結したサブ issue
-- streamer のスケールとライブ視聴の資源同定は [docs/operations.md](docs/operations.md) §5「streamer のスケール」と [docs/api.md](docs/api.md) §ライブ視聴の HLS で決まっている。sticky は使わない / ライブの URL にセッション ID を置かない / 既定 replicas=1 は可逆にする、の 3 点
 - 共有の過不足を正す作業は、[該当する open epic](https://github.com/fetburner/rokuban/issues?q=is%3Aopen+is%3Aissue+label%3Aepic+%22%E5%85%B1%E6%9C%89%E3%81%AE%E9%81%8E%E4%B8%8D%E8%B6%B3%E3%82%92%E6%AD%A3%E3%81%99%22) を入口にする
 
 ## 開発環境

@@ -1,14 +1,11 @@
-// Package ffargs は VOD エンコード（internal/worker）とライブ HLS
-// トランスコード（internal/streamer）が共有する ffmpeg / ffprobe の引数の断片と、
+// Package ffargs は、ffmpeg / ffprobe を起動するパッケージが共有する引数の断片と、
 // 実行名の既定値を返す純関数だけを持つ（issue #321）。
 //
 // **ここには ffmpeg/ffprobe の exec は一切無い。** []string の argv 断片を返すだけで、
 // 不変条件 4「ffmpeg/ffprobe の exec は worker / streamer パッケージのみ」には触れない。
 //
-// config.EncodeProfile と config.LiveConfig/LiveProfile が同じ HWAccel / Scaler 型を
-// 持つことで、「VOD 側に hwaccel のキーを足して live に足し忘れる」が型として起きなく
-// なる --- 2 つの ffmpeg 引数ビルダが同じ形の割に別々に drift する、という issue が
-// 心配していた壊れ方を、命名の一致ではなく型の同一性で止める。
+// config.EncodeProfile と ffargs が同じ HWAccel / Scaler 型を持つことで、設定の型と
+// 引数ビルダの型が食い違う壊れ方を、命名の一致ではなく型の同一性で止める。
 package ffargs
 
 import (
@@ -135,8 +132,7 @@ func QualityArgs(crf, qp *int) []string {
 }
 
 // ValidateVideo は scaler/height/crf/qp の組み合わせを検査する。VOD
-// （encode.profiles）と live（live.profiles）の両方がこの 1 つの関数を通る ---
-// 片側だけ直る事故を型と関数で塞ぐ（issue #321 決定コメント §5）。
+// （encode.profiles）の検査はこの 1 つの関数だけが持つ（issue #321 決定コメント §5）。
 func ValidateVideo(scaler Scaler, height int, crf, qp *int) error {
 	var errs []string
 	if crf != nil && qp != nil {

@@ -71,15 +71,7 @@
 | キー | 既定値 | 説明 |
 |---|---|---|
 | `live.enabled` | `false` | ライブ視聴のルートを登録するか |
-| `live.ffmpeg` | `ffmpeg` | PATH 検索 |
-| `live.ffprobe` | `ffprobe` | `live.captions` 有効時の字幕ストリーム判定。PATH 検索 |
-| `live.captions` | `false` | ARIB 字幕を WebVTT で出力するか |
-| `live.segment_dir` | —（`enabled: true` なら必須） | HLS セグメントの書き出し先 |
-| `live.max_sessions` | `4` | プロセスローカルの同時ライブセッション上限 |
-| `live.idle_timeout` | `30s` | サービス単位の idle GC 猶予 |
 | `live.tuner_priority` | `1` | mirakc への X-Mirakurun-Priority |
-| `live.hwaccel` / `live.input_extra_args` | なし | HW アクセラレーション / 入力側追加引数 |
-| `live.profiles` | —（`enabled: true` なら 1 つ以上必須） | HLS 用プロファイル |
 | `webhook.url` | `""`（no-op） | POST 先 |
 | `webhook.secret` | `""` | 非空なら `X-Rokuban-Webhook-Secret` ヘッダに載せる |
 | `webhook.timeout` | `5s` | 1 回の要求のタイムアウト。失敗時は同期で 1 回だけ再試行 |
@@ -92,7 +84,7 @@
 | `log.level` | `info` | debug / info / warn / error |
 | `log.format` | `json` | json / text |
 
-`live.captions` には `libaribcaption` 入りの FFmpeg が必要である。`live.profiles` の形（`scaler` / `crf` / `qp` を含む）はサンプル設定ファイルにあり、`segment_seconds` の既定は 2、`playlist_size` の既定は 6 である。判断は [live.md](live.md)「live」と「encode/live の HW エンコード」にある。
+ライブの判断は [live.md](live.md)「live」にある。
 
 `cleanup.trash_retention` はごみ箱の猶予である（[storage.md](../storage.md) §7）。`cleanup.max_deletes_per_pass` はソースを問わず 1 パス全体の合計に対して働く（ruler と同じラッチ式）。`cleanup.missing_asset_age` は、「active なのに実体ファイルが無い」候補の報告までの期間である。自動削除はしない（[storage.md](../storage.md) §7「孤児回収の逆」）。
 
@@ -265,7 +257,7 @@ Postgres 構成では、キューのための基盤を足さずに運用でき�
 
 ffmpeg の存在検査は、その ffmpeg を使うロールが起動するときだけ行う。api ロールは検査しない（不変条件 4）。
 
-`encode.ffmpeg` / `encode.ffprobe` は、worker ロールが encode/thumbnail キューを購読するときだけ LookPath で存在検査する。購読するのは、絞り込みが無い（`worker.queues` が空で `--queues` も無い）か、encode/thumbnail を含むときである。`live.ffmpeg` は `live.enabled: true` の streamer 起動時だけ検査する。
+`encode.ffmpeg` / `encode.ffprobe` は、worker ロールが encode/thumbnail キューを購読するときだけ LookPath で存在検査する。購読するのは、絞り込みが無い（`worker.queues` が空で `--queues` も無い）か、encode/thumbnail を含むときである。
 
 ### CM 区間の検出
 

@@ -142,7 +142,7 @@ API は REST + OpenAPI、通知は SSE を選ぶ。GraphQL・tRPC・Connect-RPC 
 
 ### REST + OpenAPI を選び、GraphQL / tRPC / Connect-RPC を選ばない理由
 
-tRPC は Go なので使えず、GraphQL の自由度は自前の SPA 一つには要らず、Connect-RPC は HTTP キャッシュ・curl でのデバッグ・HLS との統一感で REST に劣る。型安全性は OpenAPI とコード生成で実用上同水準に確保できる。
+tRPC は Go なので使えず、GraphQL の自由度は自前の SPA 一つには要らず、Connect-RPC は HTTP キャッシュ・curl でのデバッグ・メディア配信との統一感で REST に劣る。型安全性は OpenAPI とコード生成で実用上同水準に確保できる。
 
 | 選択肢 | 判断 |
 |---|---|
@@ -155,7 +155,7 @@ tRPC はバックエンドが TypeScript であることが前提で、Go なの
 
 GraphQL は、クライアントが多様でクエリの形が予測できない場合に効く道具である。このアプリのクライアントは自前の SPA 一つで、必要なクエリの形はすべて既知なので、導入コスト（スキーマ・リゾルバ・キャッシュ層）に見合う自由度の需要がない。
 
-Connect-RPC / gRPC-web は型安全性が魅力だが、HTTP セマンティクスによるキャッシュ、curl で叩けるデバッグ容易性、HLS 配信との統一感で素の REST のほうが優れる。
+Connect-RPC / gRPC-web は型安全性が魅力だが、HTTP セマンティクスによるキャッシュ、curl で叩けるデバッグ容易性、メディア配信との統一感で素の REST のほうが優れる。
 
 REST + コード生成は、型安全性を OpenAPI + orval / oapi-codegen で実用上同水準に確保できるので採用する。
 

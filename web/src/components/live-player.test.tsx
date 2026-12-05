@@ -839,7 +839,7 @@ describe('LivePlayer / 録画 TS のチャプター編集中の境界再生', ()
 describe('LivePlayer / ライブの中継（放送 TS の 1 本）', () => {
   const liveProps = { mode: 'live' as const, site: 'default', networkId: 1, serviceId: 2 }
   const liveURL = liveStreamURL('default', 1, 2)
-  const capacityTitle = 'いま視聴できません（チューナー不足または同時視聴数の上限）。'
+  const capacityTitle = 'いま視聴できません（チューナー不足）。'
   const otherTitle = 'ライブ視聴でエラーが発生しました。'
 
   /** openStreamResponse は 200 の中継応答。本文は届かないまま開いている（実際の中継と同じ）。 */

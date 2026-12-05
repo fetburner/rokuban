@@ -66,9 +66,6 @@ type Server struct {
 	// encodeProfileNames は定義順の名前一覧（GET /api/encode-profiles 用。issue #68）。
 	encodeProfileNames []string
 
-	// liveProfiles は定義順のライブプロファイル一覧。GET /api/live-profiles（issue #869）が読む。
-	liveProfiles []LiveProfileSummary
-
 	// capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities 用。
 	// issue #209）。ゼロ値は「すべて無効」で、config の既定（live.enabled: false）と
 	// 一致する --- テストの部分構成で注入を省いたときに、無効な機能の導線が出る側に
@@ -91,10 +88,6 @@ type ServerSettings struct {
 	// 空一覧は cut プロファイルが無い設定を表し、作り直しはどの名前も 400 にする。
 	// nil と空一覧のこの挙動は未検証。
 	CutProfileNames []string
-	// LiveProfiles は config.live.profiles の公開用一覧。NewServer は設定順を保ち、
-	// Height の値も含めて深くコピーする（順序は TestListLiveProfiles、コピーは
-	// TestListLiveProfiles_CopiedAtConstruction が検査する）。
-	LiveProfiles []LiveProfileSummary
 	// Capabilities はこのデプロイで有効なオプション機能（GET /api/capabilities）。
 	// ゼロ値はすべて無効で、config の既定と一致する。
 	Capabilities Capabilities
@@ -102,8 +95,8 @@ type ServerSettings struct {
 
 // NewServer は Server を生成する。表示と入力検証の設定は settings で名前を付けて渡す。
 // settings の値は、NewRouter が originalLocator などを生成後に代入するのと同じ形にはしない。
-// 生成後に代入すると、NewServer がこれらの値から作る既定 site の補完・検証用の集合・
-// LiveProfiles のコピーを、NewRouter 側でも書くことになるためである。
+// 生成後に代入すると、NewServer がこれらの値から作る既定 site の補完・検証用の集合を、
+// NewRouter 側でも書くことになるためである。
 // ストア契約は個別の引数のままにし、RouterConfig 全体は渡さない。
 // enqueuer はジョブ投入の契約で、実行エンジンを api から隠す。nil ならジョブ投入が必要な操作は投入を省略する（RouterConfig.Enqueuer 参照）。
 // cmStationStore は局の CM ロゴ状態の永続化契約。cmDetectionStore は CM 再試行の永続化契約。
@@ -115,13 +108,6 @@ type ServerSettings struct {
 // ready は /readyz が呼ぶ DB の確認関数で、nil なら /readyz は 503 を返す。
 // nil は該当操作を呼ばない部分テストでのみ許容する。
 func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdits, cmStationStore store.CMStation, cmDetectionStore store.CMDetection, playbackStore store.PlaybackState, recordingTrash store.RecordingTrash, recordingQuery store.RecordingQuery, tunerReader store.TunerReader, capacityStore store.Capacity, reservationStore store.Reservations, ruleStore store.Rules, labelRules store.LabelRules, breakerAdmin store.BreakerAdmin, epgReader store.EPGReader, programSearch store.ProgramSearch, encodePolicy store.EncodePolicy, dedupe store.RulerDedupe, mediaReader store.MediaReader, storageObservation store.StorageObservation, enqueuer jobq.Enqueuer, settings ServerSettings) *Server {
-	liveProfiles := append([]LiveProfileSummary(nil), settings.LiveProfiles...)
-	for i := range liveProfiles {
-		if liveProfiles[i].Height != nil {
-			height := *liveProfiles[i].Height
-			liveProfiles[i].Height = &height
-		}
-	}
 	siteNames := settings.Sites
 	if len(siteNames) == 0 {
 		siteNames = []string{store.DefaultSite}
@@ -154,7 +140,6 @@ func NewServer(ready func(context.Context) error, chapterStore store.ChapterEdit
 		sites: siteSet, siteNames: siteNames,
 		encodeProfiles: profiles, encodeProfileNames: names,
 		cutProfiles:  cut,
-		liveProfiles: liveProfiles,
 		capabilities: settings.Capabilities,
 	}
 }

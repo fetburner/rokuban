@@ -2,17 +2,15 @@
 
 ## ライブ視聴の確認手順
 
-ライブ視聴の確認は 2 段に分かれる。**①は実 mirakc と実チューナーが要り、streamer が実際に ffmpeg を起動してチューナーを取るところを見る。** ②は mirakc が要らず、ブラウザ側の配線だけを見る。
+ライブ視聴の確認は 2 段に分かれる。**①は実 mirakc と実チューナーが要り、中継がチューナーを取り、要求を閉じると解放するところを見る。** ②は mirakc が要らず、ブラウザ側の配線だけを見る。
 
 ②が見るのは、中継の実再生、失敗の表示、チャンネル切替と画面遷移で中継の要求を閉じることである。
 
-### ① idle GC と実再生（実 mirakc が必要）
+### ① 実再生とチューナーの解放（実 mirakc が必要）
 
-実 mirakc と実チューナーでライブ再生を始め、タブを閉じたあとにチューナーが回収されるところまでを確かめる。前提は、ライブ視聴を有効にし、ffmpeg が PATH にあり、画質プロファイルを 1 つ以上設定してあることである。
+実 mirakc と実チューナーでライブ再生を始め、タブを閉じたあとにチューナーが解放されるところまでを確かめる。前提はライブ視聴を有効にしてあることだけで、ffmpeg は要らない。
 
-未解決: ライブの画面は mirakc の TS の中継を読むようになった。この節のメトリクス（`rokuban_live_*`）・離脱ヒント・同時視聴数の上限は HLS の経路のもので、画面から再生しても動かない。中継では、チューナーの解放を mirakc の `GET /api/tuners` で見る。
-
-前提の設定は `live.enabled: true`、`live.ffmpeg`、`live.profiles` の 3 つで、[config.example.yml](../../config.example.yml) の `live:` 節に書いてある。
+前提の設定は `live.enabled: true` で、[config.example.yml](../../config.example.yml) の `live:` 節に書いてある。
 
 **`live.enabled` が false（既定）だと、そもそもライブに辿り着けない。** その場合は主ナビに「ライブ」が出ず、`/live` を直接開くと「この環境ではライブ視聴が無効です」になる。`config.compose.yml` の `live:` 節も `enabled: false` である。設定が効いているかは `curl -s http://localhost:40773/api/capabilities` の `live` が `true` かで確かめられる。
 
@@ -21,52 +19,19 @@
 docker compose restart rokuban
 ```
 
-手順は次の 5 つである。実配信での一時停止確認（手順 5）は未実施である。
+手順は次の 4 つである。実配信での一時停止確認（手順 4）は未実施である。
 
-1. ブラウザで `/live` を開き、チャンネルを選ぶ。この時点ではまだ何も始まらない（選択と視聴開始は分離してある）。「再生」ボタンを押すと数秒で再生が始まる。
-2. 別ターミナルでメトリクスを見る。
+1. ブラウザで `/live` を開き、チャンネルを選ぶ。この時点ではまだ何も始まらない（選択と視聴開始は分離してある）。「再生」ボタンを押してプレイヤーを出し、プレイヤーの再生を押すと再生が始まる。
+2. 別ターミナルで、mirakc のチューナーの利用者を見る。再生中は、そのチャンネルを受けているチューナーの `users` に中継の要求が載る。
 
    ```sh
-   curl -s http://localhost:40773/metrics | grep rokuban_live
-   # rokuban_live_active_sessions{kind="live"} 0
-   # rokuban_live_idle_gc_reclaimed_total 0
-   # rokuban_live_leave_hints_total{result="deadline_shortened"} 0
-   # rokuban_live_idle_gc_last_pass_timestamp_seconds 1.7...e9
+   curl -s "$MIRAKC_URL/api/tuners" | jq '.[] | {name, isAvailable, users}'
    ```
 
-   ライブ再生中は `rokuban_live_active_sessions{kind="live"}` が `1`（見ているチャンネル数）になる。
-3. ブラウザのタブを閉じる（または別チャンネルへ切り替える）。離脱ヒントが届けば十数秒で `rokuban_live_active_sessions{kind="live"}` が `0` に戻り、`rokuban_live_idle_gc_reclaimed_total` が `1` 増える。詳細は「離脱ヒントと回収時間」に書いた。
-4. チューナー本数が少ない環境で、複数チャンネルへ連続で「再生」を押す。上限に達したときの応答は「同時視聴数の上限」に書いた。
-5. 実配信で一時停止しても誤ってエラーにならないことを確認する（未実施）。詳細は「一時停止の確認」に書いた。
+3. ブラウザのタブを閉じる（または別チャンネルへ切り替える）。中継の要求が閉じると mirakc への接続も閉じ、`users` からその要求が消える。
+4. 実配信で一時停止しても誤ってエラーにならないことを確認する（未実施）。詳細は「一時停止の確認」に書いた。
 
-#### 離脱ヒントと回収時間
-
-タブを閉じたあとにチューナーが戻るまでの時間は、離脱ヒントが届いたかどうかで決まる。届けば十数秒、届かなければ 30 秒強かかる。
-
-十数秒は猶予 8 秒（`3 × segment_seconds + 2s`）に GC 周期 4 秒ぶんの遅れを足した値で、実測は 13 秒だった。同時に `rokuban_live_leave_hints_total{result="deadline_shortened"}` も `1` 増えているはずである。**ここが増えずに回収された場合、ヒントは届いていない。** その場合の回収は `live.idle_timeout` 既定 30 秒 + GC 周期 4 秒 = 30 秒強後になる（実測 33 秒）。
-
-```mermaid
-flowchart TD
-  A[タブを閉じる] --> B{離脱ヒントが届いたか}
-  B -- 届いた --> C[猶予 8 秒 + GC 周期 4 秒]
-  C --> D[十数秒で回収。実測 13 秒]
-  B -- 届かない --> E[idle_timeout 30 秒 + GC 周期 4 秒]
-  E --> F[30 秒強で回収。実測 33 秒]
-```
-
-この秒数は偽 mirakc + 偽 ffmpeg に対する実バイナリ（`rokuban server --roles streamer`）で実測した（ヒントあり 13 秒 / ヒント無し 33 秒）。`rokuban_live_active_sessions{kind="live"}` が 0 に戻るまでを 1 秒間隔でポーリングした。実チューナー・実 ffmpeg では未測定である。ffmpeg の停止に掛かる時間だけ伸びうるので、この手順で確かめる。
-
-同じチャンネルを 2 つのタブで開いて片方だけ閉じると、`rokuban_live_leave_hints_total` は増えるが `rokuban_live_active_sessions{kind="live"}` は `1` のまま下がらない。残っているタブのセグメント要求が idle 期限を戻すためである。これがヒントを「停止命令」にしなかった理由そのものである（[api.md](../api.md) §ライブ視聴の HLS）。偽 mirakc に対する実バイナリでは実測済みである（2 秒ごとに `leave` を送りながらセグメントを取り続ける形で 20 秒間、セッションは落ちなかった。ヒント 10 回に対し回収 0 回）。
-
-#### 同時視聴数の上限
-
-同時視聴数が上限に達した場合も、チューナー自体が枯渇した場合も、503 が返る。画面には「チューナー不足または同時視聴数の上限」と、30 秒待つ案内が出る。チャンネルを選ぶだけではセッションは起きず、積まれるのは「再生」を押した本数だけである。
-
-`live.max_sessions`（既定 4）に達した時点では 503 `too many concurrent live sessions on this process` が返る。チューナー自体が枯渇した場合は 503 `live stream unavailable` が返る。
-
-**チャンネル選択自体（`?service=<Service.id>` を切り替えるだけ）はセッションを起こさない。** 選択と視聴開始は分離してあるため、ここで積まれるのは実際に「再生」を押した本数だけで、通り過ぎただけのチャンネルは対象外である。
-
-以前あった 400ms のデバウンス（ザッピングでセッションが積まれないようにする緩和）は、選択自体がコスト 0 になったことで存在理由が消え、削除した。押して留まったチャンネルの前セッションは、離脱ヒントが届けば十数秒、届かなければ 30 秒強残る（手順 4）。
+チャンネルを替えた直後の要求は、503 になりうる。mirakc は閉じたストリームのチューナーを非同期に解放するので、前のチャンネルの解放を待つ間は新しいストリームを開けない（[api/media/live.md](../api/media/live.md) §失敗）。画面には「チューナー不足」と、30 秒待つ案内が出る。
 
 #### 一時停止の確認
 
@@ -84,37 +49,11 @@ flowchart TD
 
 </details>
 
-#### 画質の切替でチューナーが増えないことの確認（偽 mirakc + 偽 ffmpeg で足りる）
-
-画質を切り替えても、1 サービスにつき ffmpeg が 1 つ、mirakc のチューナーが 1 本のままであることを確かめる。実チューナーは要らず、偽 mirakc と偽 ffmpeg で足りる。
-
-見るのは「1 サービス = 1 ffmpeg = mirakc の 1 チューナー」が画質の切替で保たれることだけである。そのため、mirakc に何も要求しない偽 mirakc で確かめられる。`live.profiles` を 2 つ以上書いた config で `--roles streamer` を起動し、同じ `(networkId, serviceId)` に対して違う `?profile=` を順に取る。
-
-実測の結果は次の通り（実バイナリ + 偽 mirakc + 実 ffmpeg 9.0.2。偽 mirakc は 90 秒の TS を実時間で流す）。
-
-- `?profile=hd` → master は `hd.0.m3u8`（映像）と音声 `hd.1`〜`hd.3.m3u8` を指す。偽 mirakc の stream 要求は 1 件、`rokuban_live_active_sessions{kind="live"}` は `1`
-- `?profile=sd`（切替）→ 同じセッションの別 master（`sd.0.m3u8` …）が返る。stream 要求も gauge も 1 のまま
-- `?profile=does-not-exist` → 400（セッションを起こす前に拒否する）
-
-**実チューナーでは未測定である。** 以下の手順で確かめる。
-
-```sh
-# 偽 mirakc（`GET /api/services/{id}/stream` だけ実装し、要求数を数える）
-# 偽 ffmpeg（`internal/streamer/live_test.go` の installFakeLiveFFmpeg と同じ脚本）
-B=http://localhost:40773/api/sites/default/networks/{networkId}/services/{serviceId}/live/playlist.m3u8
-curl -s "$B?profile=hd" | tail -1            # 先頭のプロファイル
-curl -s "$B?profile=sd" | tail -1            # 別プロファイル（同じセッション）
-curl -s http://localhost:40773/metrics | grep 'rokuban_live_active_sessions{kind="live"}'
-```
-
 #### 音声（二重音声の主 / 副）の確認（実放送が必要）
 
-二重音声の主 / 副が正しく分かれて聞こえることは、二重音声の放送でしか確かめられない。実放送の音声が想定どおりの形かは未検証である（[api/media.md](../api/media.md) §音声）。
+二重音声の主 / 副が正しく分かれて聞こえることは、二重音声の放送でしか確かめられない。実放送の音声が想定どおりに分かれるかは未検証である。
 
-想定する形は、SCE 2 つと `channel_configuration=2` の組み合わせである。手元で測ったのは次の 2 つである。
-
-- 実バイナリ + 偽 mirakc + 実 ffmpeg で、合成した二重音声（440Hz / 880Hz のモノラル AAC 2 本を 1 フレームに継いだ TS）を流した。`hd.1`（標準）は L 440 / R 880、`hd.2`（主）は 440 / 440、`hd.3`（副）は 880 / 880 だった（HTTP 越しにデコードして左右の周波数を測った）
-- ブラウザ側の切替は `node e2e/run.mjs live-audio`（下記 ②）。ただし見ているのは音声 2 本の切替で、二重音声の切替は見ていない
+ブラウザ側の切替は `node e2e/run.mjs live-audio`（下記 ②）が見る。ただし見ているのは音声 2 本の切替で、二重音声の切替は見ていない。
 
 実放送では、番組表で「二か国語」「副音声」の番組を選んで次を確かめる。
 
@@ -254,3 +193,13 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs live-audio
 ①と、②のライブ視聴の判定は、CI では回さずにローカルの受け入れ確認として手で回す。音声の切替の判定だけは CI で回る。
 
 ①は実 mirakc・実チューナーが要る。`web/e2e/live.mjs` は実サーバーと DB に投入した行に依存するので、`// e2e-needs: db-state` を宣言して CI の対象から外れる。`web/e2e/live-audio.mjs` はサーバーも DB も使わないので、要件を宣言せず、CI の browser-e2e で回る。
+
+### 旧版からの更新
+
+ライブ HLS を撤去した版へ更新する前に、設定のライブの節を、有効にするかとチューナーの優先度の 2 つだけにする。設定は厳密に読むので、廃止したキーを残したまま新しい版を起動すると、全ロールで設定の読み込みが失敗する。
+
+`live:` 節に残すのは `enabled` と `tuner_priority` である。廃止したキーは `ffmpeg`・`ffprobe`・`captions`・`segment_dir`・`max_sessions`・`idle_timeout`・`hwaccel`・`input_extra_args`・`profiles` である。
+
+k8s の自前の manifest では、site のライブ streamer から `live.segment_dir` の tmpfs を外す。ライブの streamer は ffmpeg を使わないので、公式イメージで動く（[operations/k8s-streamer.md](../operations/k8s-streamer.md) §5「streamer のスケール」）。
+
+メトリクスの `rokuban_live_*` は無くなる。これを読むダッシュボードやアラートは消す。チューナーの使用は mirakc の `GET /api/tuners` で見る。

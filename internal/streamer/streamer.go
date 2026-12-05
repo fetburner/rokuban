@@ -58,7 +58,7 @@ type Config struct {
 	SignedURLExpiry time.Duration
 
 	// FFmpeg / FFprobe はコマの切り出し（/frame）で使う。空なら PATH の
-	// ffmpeg / ffprobe。**ライブ視聴の LiveConfig とは別に持つ** --- ライブを
+	// ffmpeg / ffprobe。**ライブ視聴とは別に持つ** --- ライブを
 	// 切った構成（録画配信とコマの切り出しだけ）でもコマは要る。
 	FFmpeg  string
 	FFprobe string

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { createDeinterlacer, scanAt } from '@/lib/deinterlace'
 
@@ -38,5 +38,45 @@ describe('createDeinterlacer', () => {
     expect(parent.children).toHaveLength(1)
     deinterlacer.destroy()
     expect(parent.children).toHaveLength(1)
+  })
+
+  // シェーダーは 1 つ前のフレームとの差で動きを見る。通知が飛んだ後とシークの後は履歴を使わない。
+  it('presentedFrames が前回の +1 のときだけ履歴を使う', () => {
+    const history: unknown[] = []
+    // 呼ばれた GL のメソッドは何でも成功を返し、uHistory に渡した値だけ記録する。
+    const gl = new Proxy({}, {
+      get: (_target, name) => {
+        if (name === 'getUniformLocation') return (_program: unknown, uniform: string) => uniform
+        if (name === 'uniform1i') return (location: unknown, value: number) => { if (location === 'uHistory') history.push(value) }
+        if (name === 'getExtension') return () => null
+        return () => ({})
+      },
+    })
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(gl as never)
+    const video = document.createElement('video')
+    Object.defineProperty(video, 'videoWidth', { value: 1440 })
+    Object.defineProperty(video, 'videoHeight', { value: 1080 })
+    let onFrame: VideoFrameRequestCallback | null = null
+    video.requestVideoFrameCallback = (callback) => { onFrame = callback; return 1 }
+    video.cancelVideoFrameCallback = () => {}
+    document.createElement('div').append(video)
+    try {
+      const deinterlacer = createDeinterlacer(video)
+      deinterlacer.videoTimeline = timeline
+      deinterlacer.enabled = true
+      const frame = (presentedFrames: number) =>
+        onFrame?.(0, { mediaTime: 25 + presentedFrames / 30, presentedFrames } as VideoFrameCallbackMetadata)
+      frame(1)
+      frame(2)
+      frame(4)
+      frame(5)
+      frame(5)
+      video.dispatchEvent(new Event('seeking'))
+      frame(6)
+      expect(history).toEqual([0, 1, 0, 1, 0, 0])
+      deinterlacer.destroy()
+    } finally {
+      getContext.mockRestore()
+    }
   })
 })

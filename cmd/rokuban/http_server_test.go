@@ -39,10 +39,10 @@ func TestNewProductionHTTPServer_UsesReviewedTimeouts(t *testing.T) {
 	if srv.IdleTimeout != 120*time.Second {
 		t.Errorf("IdleTimeout = %v, want 2m", srv.IdleTimeout)
 	}
-	// WriteTimeout を設定しない判断（SSE / HLS を切らない）も本番の入口で固定する。
+	// WriteTimeout を設定しない判断（SSE・ライブの中継・録画 TS を切らない）も本番の入口で固定する。
 	// 動作側の裏付けは TestNewHTTPServer_LongRunningHandlerNotCutByIdleTimeout。
 	if srv.WriteTimeout != 0 {
-		t.Errorf("WriteTimeout = %v, want 0（SSE・HLS の長寿命レスポンスを切らないため設定しない）", srv.WriteTimeout)
+		t.Errorf("WriteTimeout = %v, want 0（SSE・ライブの中継・録画 TS の長寿命レスポンスを切らないため設定しない）", srv.WriteTimeout)
 	}
 }
 
@@ -240,7 +240,7 @@ func TestNewHTTPServer_IdleConnectionIsClosedByIdleTimeout(t *testing.T) {
 }
 
 // TestNewHTTPServer_LongRunningHandlerNotCutByIdleTimeout は、ハンドラが応答を
-// 書き続けている間（SSE の hub.Run や HLS のセグメント配信を模す）は
+// 書き続けている間（SSE の hub.Run やライブの中継を模す）は
 // idleTimeout を超えても接続が切られないことを確認する。server.go の
 // httpIdleTimeout の doc コメントが主張する「ハンドラが応答を書き続けている間は
 // 対象にならない」を実測で裏付ける唯一のテスト。

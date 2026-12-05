@@ -202,31 +202,6 @@ EPG と各 site のチューナーの最終成功時刻は、同期を走らせ�
 
 FS 置き場間の転送のメトリクスと、その見方は [FS 置き場間の転送の監視](monitoring-transfer.md) にある。
 
-#### ライブ視聴のメトリクス
-
-ライブ視聴のセッション数と開始失敗・退避・回収は、プロセスごとのメトリクスで見る。
-
-名前・型・意味は `internal/metrics` の定義（`Name` と `Help`）を引く。
-
-セッション数のゲージは per-process なので、全体は Prometheus 側で sum する（[k8s 運用](k8s-streamer.md) §5「streamer のスケール」）。
-
-退避の `result` の読み方は本書の「ライブ視聴」節にある。
-
-離脱ヒントの受信数は回収数と対で読む。ヒントは idle 期限を詰めるだけで、他に視聴者がいれば次のセグメント要求が期限を戻すので、両者は一致しない。差が 0 に近ければ離脱がそのまま回収につながっており、開いていれば共有セッションが多い。
-
-`no_effect` が定常的に出るなら、猶予が `live.idle_timeout` 以上で、ヒントが効かない設定になっている。連打の 2 発目以降も `no_effect` になる。
-
-idle GC の最終完走時刻は、`time() -` で idle GC の停止を検出するために使う。セッション数のゲージはループが止まると直近の値のまま凍結し、0 になったのか回収が止まったのかを区別できないためである。
-
-<details><summary>根拠</summary>
-
-- 読み方: `rokuban_live_active_sessions`
-- 読み方: `rokuban_live_idle_gc_reclaimed_total`
-- 読み方: `rokuban_live_leave_hints_total`
-- 読み方: `rokuban_live_idle_gc_last_pass_timestamp_seconds`
-
-</details>
-
 #### 鮮度と取得失敗の扱い
 
 ゲージには最後に成功した時刻を必ず対で持たせ、取得に失敗したときは 0 を報告しない。
@@ -490,11 +465,9 @@ mirakc 側の未知の不具合への保険であり、EPGStation#724（チュ�
 
 ### ライブ視聴
 
-ライブ視聴のセッション退避を数えるカウンタは、退避の理由と再試行の結果をラベルに持つ。
+ライブの中継はメトリクスを出さない。中継はセッションを持たないので、数える状態が無い。チューナーの使用は mirakc で見る。
 
-対象は `rokuban_live_session_evictions_total{reason,result}` である。`reason` は `upstream` / `session_limit` を取る。`result` は `retry_succeeded` / `retry_failed` / `retry_abandoned` を取る。
-
-`retry_abandoned` は、退避完了後、mirakc の解放待ちの間に呼び出し元が切断して再試行しなかった件数である。mirakc 側の失敗（`retry_failed`）とは区別する。
+mirakc の `GET /api/tuners` が、チューナーごとの使用者を返す。
 
 ### 警告が出ないことは保証ではない
 
