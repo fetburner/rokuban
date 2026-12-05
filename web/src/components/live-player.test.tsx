@@ -5,7 +5,27 @@ import { StrictMode, useState } from 'react'
 import { LivePlayer } from '@/components/live-player'
 import { tsPlayerInstances, resetTsPlayerMock } from '@/test/ts-player'
 import type { LiveRecordingSource } from '@/lib/playback-timeline'
+import type { CaptionVisibility } from '@/lib/captions'
 import { liveStreamURL } from '@/lib/live'
+
+// 字幕の層は偽物にし、作られたときの表示と、後から替えた表示を見る。
+const captionLayers = vi.hoisted(() => ({
+  created: [] as Array<{ visibility: CaptionVisibility; changes: CaptionVisibility[] }>,
+}))
+
+vi.mock('@/lib/captions', () => ({
+  createCaptionLayers: (_video: HTMLVideoElement, visibility: CaptionVisibility) => {
+    const layer = { visibility, changes: [] as CaptionVisibility[] }
+    captionLayers.created.push(layer)
+    return {
+      push() {},
+      setVisibility(next: CaptionVisibility) {
+        layer.changes.push(next)
+      },
+      destroy() {},
+    }
+  },
+}))
 
 afterEach(() => {
   vi.useRealTimers()
@@ -1027,5 +1047,49 @@ describe('LivePlayer / ライブの中継（放送 TS の 1 本）', () => {
     expect(fetchMock).toHaveBeenCalledTimes(0)
     delete (document as unknown as Record<string, unknown>).hidden
     vi.useRealTimers()
+  })
+})
+
+describe('LivePlayer / 字幕と文字スーパー', () => {
+  const liveProps = { mode: 'live' as const, site: 'default', networkId: 1, serviceId: 2 }
+  const recordingProps = {
+    mode: 'recording-ts',
+    recordingInputGrowing: false,
+    site: 'default',
+    recordingId: 42,
+    recordingDurationMs: 60_000,
+    recordingStartPositionSeconds: 0,
+    recordingTsUrl: '/api/media/stores/media/recordings/42/ts/v3',
+    recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
+  } as const
+
+  it('字幕はライブで切・録画で入を既定にし、文字スーパーは入を既定にして字幕と別に切り替える', async () => {
+    const live = render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances()).toHaveLength(1))
+    const liveLayer = captionLayers.created.at(-1)!
+    expect(screen.getByRole('button', { name: '字幕' })).toHaveAttribute('aria-pressed', 'false')
+    expect(liveLayer.visibility).toEqual({ captions: false, superimpose: true })
+
+    fireEvent.click(screen.getByRole('button', { name: 'ライブ設定' }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: '文字スーパー' }))
+    expect(screen.getByRole('menuitemcheckbox', { name: '文字スーパー' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('menuitemcheckbox', { name: '字幕' })).toHaveAttribute('aria-checked', 'false')
+    expect(liveLayer.changes).toEqual([{ captions: false, superimpose: false }])
+
+    fireEvent.click(screen.getByRole('button', { name: '字幕' }))
+    expect(screen.getByRole('button', { name: '字幕' })).toHaveAttribute('aria-pressed', 'true')
+    expect(liveLayer.changes).toEqual([
+      { captions: false, superimpose: false },
+      { captions: true, superimpose: false },
+    ])
+    live.unmount()
+
+    render(<LivePlayer {...recordingProps} />)
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalled())
+    const recordingLayer = captionLayers.created.at(-1)!
+    expect(screen.getByRole('button', { name: '字幕' })).toHaveAttribute('aria-pressed', 'true')
+    expect(recordingLayer.visibility).toEqual({ captions: true, superimpose: true })
+    fireEvent.click(screen.getByRole('button', { name: '再生設定' }))
+    expect(screen.getByRole('menuitemcheckbox', { name: '文字スーパー' })).toHaveAttribute('aria-checked', 'true')
   })
 })

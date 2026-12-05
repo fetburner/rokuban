@@ -1,8 +1,9 @@
 import { act, renderHook } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AudioTracks } from '@mpeg2toh264/player'
+import type { AudioTracks, PrivateStream } from '@mpeg2toh264/player'
 
+import type { CaptionLayers, CaptionLayersFactory, CaptionVisibility } from '@/lib/captions'
 import { createDeinterlacer } from '@/lib/deinterlace'
 import {
   applyTsAudio,
@@ -49,9 +50,39 @@ const twoAudio: FakeAudio = {
 
 const URL_V1 = '/api/media/stores/s/recordings/1/ts/v1'
 
+type Props = { follow: boolean; audio: 'main' | 'sub' | undefined; url: string; captions?: boolean; superimpose?: boolean }
+
+/** FakeCaptions は字幕の層の偽物。受け取った PES と、表示の切替の履歴を残す。 */
+type FakeCaptions = CaptionLayers & {
+  created: CaptionVisibility
+  pushed: PrivateStream[]
+  changes: CaptionVisibility[]
+  destroyed: number
+}
+
+function fakeCaptions(created: CaptionVisibility): FakeCaptions {
+  return {
+    created,
+    pushed: [],
+    changes: [],
+    destroyed: 0,
+    push(stream) {
+      this.pushed.push(stream)
+    },
+    setVisibility(visibility) {
+      this.changes.push(visibility)
+    },
+    destroy() {
+      this.destroyed++
+    },
+  }
+}
+
 type Setup = {
   follow?: boolean
   audio?: 'main' | 'sub'
+  captions?: boolean
+  superimpose?: boolean
   url?: string
   load?: (url: string) => Promise<void>
   handoff?: () => boolean
@@ -65,6 +96,12 @@ async function setup(initial: Setup = {}) {
     const player = new FakePlayer(video, options, initial.load ?? (() => Promise.resolve()))
     players.push(player)
     return player as unknown as TsPlayerLike
+  })
+  const captions: FakeCaptions[] = []
+  const createCaptions = vi.fn<CaptionLayersFactory>((_video, visibility) => {
+    const layer = fakeCaptions(visibility)
+    captions.push(layer)
+    return layer
   })
   const position = {
     isCurrent: () => true,
@@ -88,7 +125,7 @@ async function setup(initial: Setup = {}) {
   }))
   const onSessionEnd = vi.fn()
   const setMediaPlaying = vi.fn()
-  const props = (p: { follow: boolean; audio: 'main' | 'sub' | undefined; url: string }) => ({
+  const props = (p: Props) => ({
     sessionKey: 'key-1',
     url: p.url,
     recordingId: 1,
@@ -97,26 +134,28 @@ async function setup(initial: Setup = {}) {
     recovery: recovery as never,
     audio: p.audio,
     follow: p.follow,
+    captions: p.captions ?? initial.captions ?? false,
+    superimpose: p.superimpose ?? initial.superimpose ?? true,
     createPlayer,
+    createCaptions,
     onSessionStart,
     onSessionEnd,
     onPositionSettled: vi.fn(),
     setMediaPlaying,
   })
-  const rendered = renderHook(
-    (p: { follow: boolean; audio: 'main' | 'sub' | undefined; url: string }) => useTsSession(props(p)),
-    {
-      wrapper: initial.strict ? StrictMode : undefined,
-      initialProps: {
-        follow: initial.follow ?? false,
-        audio: initial.audio,
-        url: initial.url ?? URL_V1,
-      },
-    },
-  )
+  const rendered = renderHook((p: Props) => useTsSession(props(p)), {
+    wrapper: initial.strict ? StrictMode : undefined,
+    initialProps: {
+      follow: initial.follow ?? false,
+      audio: initial.audio,
+      url: initial.url ?? URL_V1,
+      captions: initial.captions ?? false,
+      superimpose: initial.superimpose ?? true,
+    } as Props,
+  })
   // player は load の前の microtask で作られるので、ここで流しておく。
   await act(async () => {})
-  return { rendered, players, createPlayer, position, recovery, video, setMediaPlaying, onSessionEnd }
+  return { rendered, players, createPlayer, captions, createCaptions, position, recovery, video, setMediaPlaying, onSessionEnd }
 }
 
 afterEach(() => {
@@ -204,6 +243,37 @@ describe('useTsSession の player の生存期間', () => {
     const { rendered } = await setup()
     expect(rendered.result.current.loading).toBe(false)
     expect(rendered.result.current.error).toBeNull()
+  })
+
+  it('private_stream_1 と private_stream_2 を字幕の層に渡し、player の破棄で層も破棄する', async () => {
+    const { rendered, players, captions } = await setup()
+    const stream1 = { pid: 0x100, data: new ArrayBuffer(2), pts: 3.5 }
+    const stream2 = { pid: 0x101, data: new ArrayBuffer(4), pts: null }
+    await act(async () => {
+      players[0]?.emit('private_stream_1', stream1)
+      players[0]?.emit('private_stream_2', stream2)
+    })
+    expect(captions[0]?.pushed).toEqual([stream1, stream2])
+
+    rendered.unmount()
+    expect(captions[0]?.destroyed).toBe(1)
+    expect(players[0]?.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('字幕と文字スーパーの切替は player を作り直さず、層の表示だけを替える', async () => {
+    const { rendered, createPlayer, captions } = await setup({ captions: true, superimpose: true })
+    expect(captions[0]?.created).toEqual({ captions: true, superimpose: true })
+
+    rendered.rerender({ follow: false, audio: undefined, url: URL_V1, captions: false, superimpose: true })
+    rendered.rerender({ follow: false, audio: undefined, url: URL_V1, captions: false, superimpose: false })
+
+    expect(createPlayer).toHaveBeenCalledTimes(1)
+    expect(captions).toHaveLength(1)
+    expect(captions[0]?.destroyed).toBe(0)
+    expect(captions[0]?.changes).toEqual([
+      { captions: false, superimpose: true },
+      { captions: false, superimpose: false },
+    ])
   })
 })
 
@@ -399,4 +469,5 @@ describe('applyTsAudio', () => {
     rendered.rerender({ follow: false, audio: 'sub', url: URL_V1 })
     expect(players[0]?.selectAudio).toHaveBeenLastCalledWith(0x112)
   })
+
 })

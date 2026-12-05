@@ -1,5 +1,11 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { AudioTracks, Mpeg2TsPlayer, Mpeg2TsPlayerOptions } from '@mpeg2toh264/player'
+import {
+  createCaptionLayers,
+  type CaptionLayers,
+  type CaptionLayersFactory,
+  type CaptionVisibility,
+} from '@/lib/captions'
 import { createDeinterlacer } from '@/lib/deinterlace'
 import {
   classifyLiveFailure,
@@ -83,6 +89,10 @@ export function useTsSession(options: {
   position: PlaybackPositionController
   recovery: PlaybackRecoveryController
   audio: LiveAudioChoice | undefined
+  /** 字幕の層の表示。切り替えても player は作り直さず、層の表示だけを替える。 */
+  captions: boolean
+  /** 文字スーパーの層の表示。字幕とは独立に切り替える。 */
+  superimpose: boolean
   /** 入力がまだ伸びる間 true（録画中、または取り込みの pending / transferring）。 */
   follow: boolean
   /**
@@ -91,6 +101,8 @@ export function useTsSession(options: {
    */
   live?: { onDiagnostics: (diagnostics: LiveDiagnostics | null) => void }
   createPlayer?: TsPlayerFactory
+  /** 字幕と文字スーパーの層を作る。省略時は aribb24.js を使う（テストは偽物で差し替える）。 */
+  createCaptions?: CaptionLayersFactory
   onSessionStart: (sessionKey: string) => TsSessionRuntime
   onSessionEnd: (session: TsSessionRuntime, video: HTMLVideoElement | null) => void
   onPositionSettled: (seconds: number) => void
@@ -100,6 +112,9 @@ export function useTsSession(options: {
   const [error, setError] = useState<LiveLoadError | null>(null)
   const currentPlayerRef = useRef<TsPlayerLike | null>(null)
   const audioRef = useRef(options.audio)
+  // 字幕の表示は ref に持つ。player を作るときに読み、切替は効果で層へ写す（player を作り直さない）。
+  const captionVisibilityRef = useRef<CaptionVisibility>({ captions: options.captions, superimpose: options.superimpose })
+  const captionLayersRef = useRef<CaptionLayers | null>(null)
   const followRef = useRef(options.follow)
   const seekableRef = useRef(false)
   const renderedSessionKeyRef = useRef(options.sessionKey)
@@ -113,6 +128,9 @@ export function useTsSession(options: {
     sessionKey: renderedSessionKey,
     url,
     videoRef,
+    captions,
+    superimpose,
+    createCaptions,
   } = options
 
   useLayoutEffect(() => {
@@ -136,6 +154,12 @@ export function useTsSession(options: {
     const player = currentPlayerRef.current
     if (player) applyTsAudio(player, audio)
   }, [audio])
+
+  useEffect(() => {
+    const visibility = { captions, superimpose }
+    captionVisibilityRef.current = visibility
+    captionLayersRef.current?.setVisibility(visibility)
+  }, [captions, superimpose])
 
   useEffect(() => {
     followRef.current = follow
@@ -172,10 +196,16 @@ export function useTsSession(options: {
     setLoading(true)
     setError(null)
 
+    let captionLayers: CaptionLayers | null = null
     const destroyPlayer = () => {
       if (!player || playerDestroyed) return
       playerDestroyed = true
       if (currentPlayerRef.current === player) currentPlayerRef.current = null
+      if (captionLayers) {
+        captionLayers.destroy()
+        if (captionLayersRef.current === captionLayers) captionLayersRef.current = null
+        captionLayers = null
+      }
       player.destroy()
     }
 
@@ -333,6 +363,17 @@ export function useTsSession(options: {
       player = created
       currentPlayerRef.current = created
 
+      // 字幕と文字スーパーの PES は、どちらも両方の層に渡す。どちらの層に描くかは aribb24.js が決める。
+      const layers = (createCaptions ?? createCaptionLayers)(video, captionVisibilityRef.current)
+      captionLayers = layers
+      captionLayersRef.current = layers
+      created.addEventListener('private_stream_1', (event) => {
+        if (isCurrent()) layers.push(event.detail)
+      })
+      created.addEventListener('private_stream_2', (event) => {
+        if (isCurrent()) layers.push(event.detail)
+      })
+
       created.addEventListener('audio', () => {
         if (isCurrent()) applyTsAudio(created, audioRef.current)
       })
@@ -375,7 +416,7 @@ export function useTsSession(options: {
         video.load()
       }
     }
-  }, [createPlayer, liveMode, recordingId, renderedSessionKey, url, videoRef, position, recovery])
+  }, [createCaptions, createPlayer, liveMode, recordingId, renderedSessionKey, url, videoRef, position, recovery])
 
   return { error, loading }
 }

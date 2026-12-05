@@ -94,6 +94,17 @@ E2E_URL=http://localhost:4391 node e2e/run.mjs ts-deinterlace
 ```
 
 
+### 字幕と文字スーパー（`ts-captions.mjs`）
+
+字幕と文字スーパーが実 Chrome で描かれることを、canvas の不透明な画素の数で判定する。録画はリポジトリに置かないので、CI では回さない。字幕のある実録画を `CLIP` に渡して手で実行する。
+
+判定は次の通り。
+
+- 完了した録画・録画中の録画・ライブのそれぞれで、字幕を入にすると 60 秒の間に字幕の canvas の不透明な画素が 0 より多くなる。切にすると、60 秒の間 0 のままになる
+- 字幕の canvas がインターレース解除の canvas より上にある。`document.elementsFromPoint` の並びで判定する。どちらの canvas も `pointer-events: none` なので、判定の間だけ `auto` にする
+- 文字スーパーの PES が届いた録画では、文字スーパーの切替も同じ画素の方法で判定する。届かなければ「未確認」と出す
+- `private_stream_1` と `private_stream_2` ごとに、イベントの件数と `pts` が `null` の件数を出す
+
 ### S3 の署名付き URL への 302（`s3-302.mjs`）
 
 rokuban が S3 の署名付き URL へ 302 で飛ばした動画を、実 Chrome と Playwright WebKit で測る。測るのは Range 要求の宛先・署名の期限切れ・字幕・シークと再開位置である。

@@ -37,6 +37,9 @@ importers:
       '@tanstack/react-virtual':
         specifier: ^3.14.28
         version: 3.14.28(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      aribb24.js:
+        specifier: ^2.0.36
+        version: 2.0.36
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -121,9 +124,6 @@ importers:
         version: 4.1.11(@types/node@26.6.11)(@vitest/coverage-v8@4.1.11)(jsdom@31.0.1)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
 packages:
-
-  '@mpeg2toh264/player@file:vendor/mpeg2toh264/player':
-    resolution: {directory: vendor/mpeg2toh264/player, type: directory}
 
   '@adobe/css-tools@4.5.0':
     resolution: {integrity: sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q==}
@@ -534,6 +534,9 @@ packages:
   '@modelcontextprotocol/server@2.4.0':
     resolution: {integrity: sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==}
     engines: {node: '>=20'}
+
+  '@mpeg2toh264/player@file:vendor/mpeg2toh264/player':
+    resolution: {directory: vendor/mpeg2toh264/player, type: directory}
 
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
@@ -1384,6 +1387,10 @@ packages:
   aria-query@5.3.2:
     resolution: {integrity: sha512-COROpnaoap1E2F000S62r6A60uHZnmlvomhfyT2DlTcrY1OrBKn2UhH7qn5wTC9zMvD0AY7csdPSNwKP+7WiQw==}
     engines: {node: '>= 0.4'}
+
+  aribb24.js@2.0.36:
+    resolution: {integrity: sha512-/iJ7GEoQoE7j9ZFGecAEoYMqqhywYdU3WLu5vmN1+m1Z93X+7/pPMlqTLqNCGHMeQD5k1ZuLwsumubgk5vKiRw==}
+    hasBin: true
 
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
@@ -2752,8 +2759,6 @@ packages:
 
 snapshots:
 
-  '@mpeg2toh264/player@file:vendor/mpeg2toh264/player': {}
-
   '@adobe/css-tools@4.5.0': {}
 
   '@babel/code-frame@7.29.7':
@@ -3145,6 +3150,8 @@ snapshots:
     dependencies:
       '@modelcontextprotocol/core': 2.4.0
       zod: 4.6.7
+
+  '@mpeg2toh264/player@file:vendor/mpeg2toh264/player': {}
 
   '@nodelib/fs.scandir@2.1.5':
     dependencies:
@@ -3859,6 +3866,8 @@ snapshots:
       dequal: 2.0.3
 
   aria-query@5.3.2: {}
+
+  aribb24.js@2.0.36: {}
 
   assertion-error@2.0.1: {}
 

@@ -2,7 +2,7 @@
 
 ### 音声・音量・キー操作
 
-ライブの音声は、標準・主音声・副音声の 3 択で選ぶ。切替は、player が取る音声を替えるだけである。ライブと録画の切替をまたいで持ち越すのは、再生中だったかである。
+ライブの音声は、標準・主音声・副音声の 3 択で選ぶ。切替は、player が取る音声を替えるだけである。ライブと録画の切替をまたいで持ち越すのは、再生中だったかである。字幕と文字スーパーは aribb24.js で描き、どちらも切り替えられる。
 
 #### 音声の選択肢
 
@@ -48,6 +48,26 @@
 
 - 音声切替の判定: `web/e2e/live-audio.mjs`（手順は [runbook/live.md](../../runbook/live.md) §②）
 - 二重音声で player に渡す選択: `use-ts-session.test.tsx` の「二重音声なら selectDualMono で主 / 副を切り替える」
+
+</details>
+
+#### 字幕と文字スーパー
+
+字幕と文字スーパーは aribb24.js が描く。`web/src` は player が渡す PES を、中身も PID も読まずに aribb24.js へ渡す。
+
+player は、選んだサービスの字幕と文字スーパーの PES を `private_stream_1` と `private_stream_2` のイベントで渡す。どちらのイベントも、字幕の層と文字スーパーの層の両方に渡す。どちらの層に描くかは、aribb24.js が PES の中身から決める。`pts` が `null` の PES は渡さない。受け取った時点の `video.currentTime` で時刻を埋めると、変換が再生より先読みする分だけ早く出るためである。
+
+aribb24.js の読み込みは、player を作るときに始める。読み終えるまでに届いた PES は 256 件まで溜め、読み終えたら渡す。読み込みに失敗しても、映像は止めない。
+
+aribb24.js は、player の枠の中に置いた canvas に描く。この canvas は、インターレース解除の canvas より上に重ねる。解除の canvas は `<video>` の上に重なるので、下に置くと字幕が隠れる。
+
+フォントは同梱しない。確認の対象は macOS の Chrome だけで、同梱すると容量・ライセンス・notice の負担が増えるためである。本文の字は、aribb24.js の既定のフォント指定に従って macOS の日本語フォントで描く。ARIB の追加記号は、aribb24.js が同梱の字形データで描く。外字（DRCS）は aribb24.js の既定の描き方に任せ、置き換え表は持たない。
+
+<details><summary>根拠</summary>
+
+- 両方の層に渡す・`pts` が `null` の PES を渡さない・読み込み前の PES を溜める: `lib/captions.test.ts`
+- 購読するイベント: `player.d.ts` の `private_stream_1`・`private_stream_2`
+- 描画と重ね順の判定: `web/e2e/ts-captions.mjs`（判定の中身は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md)）
 
 </details>
 

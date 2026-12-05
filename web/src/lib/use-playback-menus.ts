@@ -26,13 +26,16 @@ export type PlaybackMenusConfig = {
   canChangePlaybackRate: boolean
   settingsLabel?: string
   playbackRate: number
-  /** 字幕の操作を出すときだけ渡す。省略すると字幕の行を出さない（録画の TS）。 */
+  /** 字幕の操作を出すときだけ渡す。省略すると字幕の行を出さない。 */
   subtitlesEnabled?: boolean
   skipEnabled: boolean
   pictureInPicture: boolean
   onSelectProfile?: (profile: string) => void
   onRateChange: (rate: number) => void
   onToggleSubtitles?: () => void
+  /** 文字スーパーの操作を出すときだけ渡す。省略すると文字スーパーの行を出さない（encoded の再生）。 */
+  superimposeEnabled?: boolean
+  onToggleSuperimpose?: () => void
   onToggleSkip: (enabled: boolean) => void
   onTogglePictureInPicture: () => void
   onSeek: (seconds: number) => void
