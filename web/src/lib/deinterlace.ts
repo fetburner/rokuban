@@ -55,9 +55,9 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
   #frameRequest: number | null = null
   #scan: Scan | null = null
   #hasHistory = false
-  // 最後に描いたフレームの mediaTime。同じフレームを 2 回描くと前と今が同じ絵になり、シェーダーは
-  // 動き 0 と見て両フィールドを編み込む（縞が素の映像のまま残る）ので、2 回目は描かない。
-  #drawnMediaTime: number | null = null
+  // 最後に描いたフレームの presentedFrames。シェーダーは 1 つ前のフレームとの差で動きを見る（Mesa の前提）。
+  // 通知が飛んで 2 つ以上前のフレームと比べると、周期的な動きを静止と見て縞を残すので、そのときは履歴を使わない。
+  #drawnFrame: number | null = null
   readonly #resize: ResizeObserver | null
 
   constructor(video: HTMLVideoElement) {
@@ -126,7 +126,7 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
 
   #forgetHistory = () => {
     this.#hasHistory = false
-    this.#drawnMediaTime = null
+    this.#drawnFrame = null
   }
 
   #onContextLost = () => {
@@ -158,8 +158,8 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
       this.#canvas.style.visibility = 'hidden'
       return
     }
-    if (metadata.mediaTime === this.#drawnMediaTime) return
-    if (this.#draw(state, scan?.topFieldFirst ?? true)) this.#drawnMediaTime = metadata.mediaTime
+    if (this.#drawnFrame === null || metadata.presentedFrames !== this.#drawnFrame + 1) this.#hasHistory = false
+    if (this.#draw(state, scan?.topFieldFirst ?? true)) this.#drawnFrame = metadata.presentedFrames
   }
 
   #draw({ gl, program, textures, keep, history, out }: GLState, topFieldFirst: boolean): boolean {

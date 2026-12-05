@@ -40,13 +40,14 @@ describe('createDeinterlacer', () => {
     expect(parent.children).toHaveLength(1)
   })
 
-  // 同じフレームを 2 回描くと前と今が同じ絵になり、シェーダーは動き 0 と見て縞を残す。
-  it('同じ mediaTime の通知では描き直さず、次のフレームとシークの後は描く', () => {
-    const draws: unknown[] = []
-    // 呼ばれた GL のメソッドは何でも成功を返し、drawArrays の回数だけ数える。
+  // シェーダーは 1 つ前のフレームとの差で動きを見る。通知が飛んだ後とシークの後は履歴を使わない。
+  it('presentedFrames が前回の +1 のときだけ履歴を使う', () => {
+    const history: unknown[] = []
+    // 呼ばれた GL のメソッドは何でも成功を返し、uHistory に渡した値だけ記録する。
     const gl = new Proxy({}, {
       get: (_target, name) => {
-        if (name === 'drawArrays') return () => draws.push(name)
+        if (name === 'getUniformLocation') return (_program: unknown, uniform: string) => uniform
+        if (name === 'uniform1i') return (location: unknown, value: number) => { if (location === 'uHistory') history.push(value) }
         if (name === 'getExtension') return () => null
         return () => ({})
       },
@@ -63,16 +64,16 @@ describe('createDeinterlacer', () => {
       const deinterlacer = createDeinterlacer(video)
       deinterlacer.videoTimeline = timeline
       deinterlacer.enabled = true
-      const frame = (mediaTime: number) =>
-        onFrame?.(0, { mediaTime } as VideoFrameCallbackMetadata)
-      frame(25)
-      frame(25)
-      expect(draws).toHaveLength(1)
-      frame(25.033)
-      expect(draws).toHaveLength(2)
+      const frame = (presentedFrames: number) =>
+        onFrame?.(0, { mediaTime: 25 + presentedFrames / 30, presentedFrames } as VideoFrameCallbackMetadata)
+      frame(1)
+      frame(2)
+      frame(4)
+      frame(5)
+      frame(5)
       video.dispatchEvent(new Event('seeking'))
-      frame(25.033)
-      expect(draws).toHaveLength(3)
+      frame(6)
+      expect(history).toEqual([0, 1, 0, 1, 0, 0])
       deinterlacer.destroy()
     } finally {
       getContext.mockRestore()
