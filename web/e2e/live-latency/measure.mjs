@@ -1,5 +1,6 @@
 // ライブ中継の遅延（方法 1）と本番の視聴条件（方法 2）の計器。製品のライブ画面（/live）を
-// 実 Chrome（channel: chrome）で開いて再生し、映像の番組を読む。CI の gate にはしない
+// 実 Chrome（channel: chrome）で開いて再生する。方法 1 は映像の番号を読み、方法 2 は映像を読まず
+// 再生の状態（停止・先読み・player の stats）だけを記録する。CI の gate にはしない
 // （遅延は外れても遅くなるだけで、壊れはしない）。
 //
 // ■ 方法 1（synthetic）: 合成映像 → フェイク mirakc → 実バイナリの中継 → 実 Chrome
@@ -11,12 +12,17 @@
 //     node e2e/live-latency/measure.mjs synthetic --seconds 180 --delay-line-seconds 0 --out /tmp/e179-latency/check-D0.json
 //     node e2e/live-latency/measure.mjs synthetic --seconds 180 --delay-line-seconds 2 --out /tmp/e179-latency/check-D2.json
 //   使い DB は rokuban_e179_<乱数> を作って終了時に消す。開発用 DB は触らない。
-//   測定値は「フェイクが TS を読んだ時刻（遅延線の手前）」から「表示された時刻」までの差。
+//   測定値は「フェイクが TS を読んだ時刻（遅延線の手前）」から「表示された時刻」
+//   （rVFC の meta.expectedDisplayTime）までの差。
 //
-// ■ 方法 2（observe）: 既存のサーバーを観測する。本番への実行はこの計器の作成者の範囲外（親が行う）。
+// ■ 方法 2（observe）: 既存のサーバーを、この worktree の UI で観測する。本番への実行は親が行う。
 //   /api の GET 以外は止め、止めた件数を出す。映像の番号は読まない（本番の映像は合成ではない）。
-//     node e2e/live-latency/measure.mjs observe --base-url https://<host> --site default \
-//       --network-id 32736 --service-id 1024 --seconds 1800 --out /tmp/e179-latency/prod-30min.json
+//   UI は計器の外で配る（web/ で。dist は synthetic と同じ bundle であること）:
+//     node node_modules/vite/bin/vite.js preview --port 4399 --strictPort
+//   観測（<api> と <streamer> は port-forward した URL。--stream-url は省略時 --api-url）:
+//     node e2e/live-latency/measure.mjs observe --ui-url http://127.0.0.1:4399 --api-url http://<api> \
+//       --stream-url http://<streamer> --site <site> --network-id <networkId> --service-id <serviceId> \
+//       --seconds 1800 --out /tmp/e179-latency/prod-30min.json
 //
 // 出力 JSON には生データ（frames / ahead / events）と要約を含む。画像は保存しない。
 import { randomBytes } from 'node:crypto'
@@ -41,7 +47,9 @@ const { positionals, values } = parseArgs({
     seconds: { type: 'string' },
     'delay-line-seconds': { type: 'string', default: '0' },
     out: { type: 'string' },
-    'base-url': { type: 'string' },
+    'ui-url': { type: 'string' },
+    'api-url': { type: 'string' },
+    'stream-url': { type: 'string' },
     site: { type: 'string', default: 'default' },
     'network-id': { type: 'string' },
     'service-id': { type: 'string' },
@@ -57,31 +65,56 @@ const delayLineSeconds = Number(values['delay-line-seconds'])
 const out = values.out ?? join(WORK, `${mode}-${Date.now()}.json`)
 
 /**
- * installProbe は `<video>` の rVFC（毎フレーム）と 1 秒ごとの先読みを page に入れる。
- * 製品は再生中に `<video>` を作り直すことがあるので（実測）、1 秒ごとに今の要素へ付け替える。
- * 付け替え後の古い要素の rVFC は token で止める。記録の配列は付け替えても続ける。
+ * installProbe は context.addInitScript で、ページのスクリプトより前に入れる。
+ * - メディアのイベントは document の capture で受けるので、<video> が作り直されても取りこぼさない。
+ * - rVFC は 100 ms ごとに今の <video> へ付け替える。古い要素の rVFC は token で止める。
+ * - 先読みと stats は 1 秒ごとに記録する。
+ * 自己完結させる（Playwright が関数の文字列を page へ送るため、外の変数は使えない）。
  */
 function installProbe({ decode, bits, blockPx, stripeY }) {
-  const canvas = document.createElement('canvas')
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   const frames = []
   const ahead = []
   const events = []
+  // 画面がエラー表示に替わったことを示す文言（1 秒ごとに本文から探す）。
+  const ERROR_TEXTS = ['ライブ視聴でエラーが発生しました', 'いま視聴できません', '録画サーバーの自宅側に接続できません']
+  const width = bits * blockPx
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = 1
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   let ambiguous = 0
+  let firstFrameAt = null
+  let lastStats = null
   let current = null
   let token = 0
+
+  // player は stats を CustomEvent で出す。先に見るため dispatchEvent を包み、元の戻り値を返す。
+  const originalDispatch = EventTarget.prototype.dispatchEvent
+  EventTarget.prototype.dispatchEvent = function dispatchEvent(event) {
+    if (event && event.type === 'stats' && event instanceof CustomEvent && event.detail && typeof event.detail.dropped === 'number') {
+      lastStats = { ...event.detail, t: Date.now() }
+    }
+    return originalDispatch.call(this, event)
+  }
+
+  for (const type of ['waiting', 'playing', 'stalled', 'error', 'loadeddata', 'canplay']) {
+    document.addEventListener(type, (e) => {
+      if (e.target instanceof HTMLVideoElement) events.push({ type, t: Date.now() })
+    }, true)
+  }
+
   const attach = (el) => {
     const mine = ++token
     current = el
-    const onFrame = (now, meta) => {
+    const onFrame = (_now, meta) => {
       if (mine !== token) return
+      // 表示の時刻は meta.expectedDisplayTime。第 1 引数 now はコールバックの時刻で、表示の時刻ではない。
+      const t = performance.timeOrigin + meta.expectedDisplayTime
+      if (firstFrameAt === null) firstFrameAt = t
       if (decode && el.videoWidth > 0) {
-        if (canvas.width !== el.videoWidth || canvas.height !== el.videoHeight) {
-          canvas.width = el.videoWidth
-          canvas.height = el.videoHeight
-        }
-        ctx.drawImage(el, 0, 0)
-        const row = ctx.getImageData(0, stripeY, bits * blockPx, 1).data
+        // 縞の行だけを描いて読む（1 行 = bits * blockPx 画素）。
+        ctx.drawImage(el, 0, stripeY, width, 1, 0, 0, width, 1)
+        const row = ctx.getImageData(0, 0, width, 1).data
         // 縞は 0 か 255 だけ。各ブロックの 5 画素がすべて黒か白でない（中間値がある）フレームは
         // 読めていない（表示が混ざっている）ので数えて捨てる。黒白が揃うものだけ番号にする。
         let n = 0
@@ -91,37 +124,50 @@ function installProbe({ decode, bits, blockPx, stripeY }) {
           if (xs.some((v) => v > 48 && v < 208)) clean = false
           else if (xs[2] >= 128) n += 2 ** k
         }
-        if (clean) frames.push({ t: performance.timeOrigin + now, n, presentationTime: meta.presentationTime })
+        if (clean) frames.push({ t, n, presentationTime: meta.presentationTime })
         else ambiguous++
       }
       el.requestVideoFrameCallback(onFrame)
     }
     el.requestVideoFrameCallback(onFrame)
-    for (const type of ['waiting', 'playing', 'stalled', 'error']) {
-      el.addEventListener(type, () => { if (mine === token) events.push({ type, t: Date.now() }) })
-    }
   }
-  const first = document.querySelector('video')
-  if (!first || typeof first.requestVideoFrameCallback !== 'function') return false
-  attach(first)
-  const timer = setInterval(() => {
+
+  const attachTimer = setInterval(() => {
     const el = document.querySelector('video')
     if (el && el !== current && typeof el.requestVideoFrameCallback === 'function') attach(el)
-    if (!current) return
+  }, 100)
+
+  const sampleTimer = setInterval(() => {
     const video = current
+    if (!video) return
     let value = null
     for (let i = 0; i < video.buffered.length; i++) {
       if (video.buffered.start(i) <= video.currentTime && video.currentTime <= video.buffered.end(i)) {
         value = video.buffered.end(i) - video.currentTime
       }
     }
+    const q = video.getVideoPlaybackQuality()
+    const text = document.body?.innerText ?? ''
+    const errorText = ERROR_TEXTS.find((s) => text.includes(s)) ?? null
     ahead.push({
       t: Date.now(), ahead: value, currentTime: video.currentTime, paused: video.paused,
-      readyState: video.readyState, dropped: video.getVideoPlaybackQuality().droppedVideoFrames,
+      readyState: video.readyState, stats: lastStats, errorText,
+      quality: { dropped: q.droppedVideoFrames, total: q.totalVideoFrames },
     })
   }, 1000)
-  window.__latency = { frames, ahead, events, ambiguous: () => ambiguous, stop: () => clearInterval(timer) }
-  return true
+
+  window.__latency = {
+    frames, ahead, events,
+    ambiguous: () => ambiguous,
+    firstFrameAt: () => firstFrameAt,
+    // stop は計測を止めて、止めた時刻を返す（開いたままの停止の終端に使う）。
+    stop: () => {
+      token++
+      clearInterval(attachTimer)
+      clearInterval(sampleTimer)
+      return Date.now()
+    },
+  }
 }
 
 /** 製品の /api/** を埋める画面メタデータ（live-boundary.mjs と同じ形。/live/stream は含まない）。 */
@@ -141,30 +187,37 @@ function fixtures(networkId, serviceId) {
 }
 
 /**
- * openLive は /live を開いて再生を押し、`<video>` に probe を入れて、最初の 60 フレーム
- * （縞が読めている）まで待つ。`routeApi` は page の /api の配線を与える。
+ * openLive は /live を開いて再生を押す。probe は init script で先に入れておく。
+ * timing は起動の時系列（操作バーの「再生」直前と、最初の /live/stream の要求）を後から埋める。
+ * `routeApi` は page の /api の配線を与える。
  */
-async function openLive(browser, url, routeApi) {
+async function openLive(browser, url, routeApi, probeArg) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
+  await context.addInitScript(installProbe, probeArg)
   const page = await context.newPage()
   const pageErrors = []
   const streamRequests = []
+  const timing = { playClickAt: null, streamRequestAt: null }
   page.on('pageerror', (error) => pageErrors.push(error.message))
   page.on('request', (request) => {
-    if (/\/live\//.test(request.url())) streamRequests.push(request.url().replace(/^https?:\/\/[^/]+/, ''))
+    const u = request.url()
+    if (/\/live\//.test(u)) streamRequests.push(u.replace(/^https?:\/\/[^/]+/, ''))
+    if (timing.streamRequestAt === null && /\/live\/stream(?:[?#]|$)/.test(u)) timing.streamRequestAt = Date.now()
   })
   await routeApi(page)
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   // 選択画面の「再生」で LivePlayer をマウントし、操作バーの「再生」で視聴を始める（利用者の操作と同じ 2 段）。
   await page.getByRole('button', { name: /再生/ }).first().click()
   await page.waitForSelector('video', { state: 'attached', timeout: 30_000 })
+  timing.playClickAt = Date.now()
   await page.getByRole('button', { name: '再生', exact: true }).click()
-  return { context, page, pageErrors, streamRequests }
+  return { context, page, pageErrors, streamRequests, timing }
 }
 
-async function waitProbe(page, decode) {
-  const installed = await page.evaluate(installProbe, { decode, bits: BITS, blockPx: BLOCK_PX, stripeY: STRIPE_Y })
-  if (!installed) throw new Error('<video> に requestVideoFrameCallback が無い')
+/** waitProbe は probe が入っていて、rVFC が使えることを確かめる。 */
+async function waitProbe(page) {
+  const ok = await page.evaluate(() => !!window.__latency && typeof HTMLVideoElement.prototype.requestVideoFrameCallback === 'function')
+  if (!ok) throw new Error('probe が入っていない（init script / requestVideoFrameCallback を確認）')
 }
 
 function quantile(sorted, q) {
@@ -216,13 +269,75 @@ function analyzeSynthetic(raw, streams, index) {
     if (a.ahead === null || frames[j] === undefined || frames[j].t > a.t) continue
     diffs.push(frames[j].delayMs - a.ahead * 1000)
   }
-  const aheads = raw.ahead.map((a) => a.ahead).filter((v) => v !== null)
   return {
     delayMs: summarize(delays),
-    aheadSeconds: summarize(aheads),
     delayMinusAheadMs: summarize(diffs),
     rejected: { ambiguousFrames: raw.ambiguous, noIndex, noSend, outliers, numberJumps: jumps },
     samples: frames,
+  }
+}
+
+/** startupSummary は起動の時系列を「再生ボタン（操作バー）を押した時刻」起点の ms で返す。無ければ null。 */
+function startupSummary(timing, raw) {
+  const rel = (t) => (t == null ? null : t - timing.playClickAt)
+  const firstOf = (type) => raw.events.find((e) => e.type === type)?.t ?? null
+  return {
+    streamRequestMs: rel(timing.streamRequestAt),
+    firstFrameMs: rel(raw.firstFrameAt),
+    firstPlayingMs: rel(firstOf('playing')),
+    firstWaitingMs: rel(firstOf('waiting')),
+  }
+}
+
+/**
+ * summarizeStalls は waiting で開いて playing で閉じる。計測の終わり（endAt）に開いたままの停止は
+ * endAt で閉じ、open: true を付けて数える。startMs は再生ボタン起点。
+ */
+function summarizeStalls(events, endAt, playClickAt) {
+  const list = []
+  let open = null
+  // 最初の playing より前の waiting は起動の待ち（startup.firstPlayingMs で見る）なので停止に数えない。
+  const firstPlaying = events.findIndex((e) => e.type === 'playing')
+  const after = firstPlaying < 0 ? [] : events.slice(firstPlaying + 1)
+  for (const e of after) {
+    if (e.type === 'waiting' && open === null) open = e.t
+    else if (e.type === 'playing' && open !== null) {
+      list.push({ startMs: open - playClickAt, durationMs: e.t - open, open: false })
+      open = null
+    }
+  }
+  if (open !== null) list.push({ startMs: open - playClickAt, durationMs: endAt - open, open: true })
+  const durations = list.map((s) => s.durationMs)
+  return {
+    count: list.length,
+    totalMs: durations.reduce((a, b) => a + b, 0),
+    maxMs: Math.max(0, ...durations),
+    list,
+  }
+}
+
+/** playerStatsOf は最初と最後の非 null の player stats を返す。 */
+function playerStatsOf(ahead) {
+  const withStats = ahead.filter((a) => a.stats)
+  const pick = (s) => (s ? { dropped: s.dropped, scrambled: s.scrambled, errors: s.errors, videoFrames: s.videoFrames, totalFps: s.totalFps } : null)
+  return { first: pick(withStats[0]?.stats ?? null), last: pick(withStats.at(-1)?.stats ?? null) }
+}
+
+/** errorSummary は画面がエラー表示に替わった最初の記録を、再生ボタン起点の ms で返す。無ければ null。 */
+function errorSummary(raw, timing) {
+  const hit = raw.ahead.find((a) => a.errorText != null)
+  return hit ? { atMs: hit.t - timing.playClickAt, text: hit.errorText } : null
+}
+
+/** summarizeCommon は両モードの要約（起動・先読み・停止・品質の 2 系統・エラー）。 */
+function summarizeCommon(raw, timing) {
+  return {
+    startup: startupSummary(timing, raw),
+    error: errorSummary(raw, timing),
+    aheadSeconds: summarize(raw.ahead.map((a) => a.ahead).filter((v) => v !== null)),
+    stalls: summarizeStalls(raw.events, raw.stoppedAt, timing.playClickAt),
+    quality: { first: raw.ahead[0]?.quality ?? null, last: raw.ahead.at(-1)?.quality ?? null },
+    playerStats: playerStatsOf(raw.ahead),
   }
 }
 
@@ -282,8 +397,9 @@ async function runSynthetic() {
       })
     }
     browser = await launchBrowser('chromium', { channel: 'chrome', args: ['--autoplay-policy=no-user-gesture-required'] })
-    const { context, page, pageErrors, streamRequests } = await openLive(browser, url, apiRoutes)
-    await waitProbe(page, true)
+    const probeArg = { decode: true, bits: BITS, blockPx: BLOCK_PX, stripeY: STRIPE_Y }
+    const { context, page, pageErrors, streamRequests, timing } = await openLive(browser, url, apiRoutes, probeArg)
+    await waitProbe(page)
     try {
       await page.waitForFunction(() => window.__latency?.frames.length >= 60, null, { timeout: 90_000 })
     } catch (err) {
@@ -300,10 +416,10 @@ async function runSynthetic() {
     log(`計測中: ${seconds} 秒（delay-line=${delayLineSeconds}s）`)
     await page.waitForTimeout(seconds * 1000)
     const raw = await page.evaluate(() => {
-      window.__latency.stop()
+      const stoppedAt = window.__latency.stop()
       return {
         frames: window.__latency.frames, ahead: window.__latency.ahead, events: window.__latency.events,
-        ambiguous: window.__latency.ambiguous(),
+        ambiguous: window.__latency.ambiguous(), firstFrameAt: window.__latency.firstFrameAt(), stoppedAt,
       }
     })
     const chromeVersion = browser.version()
@@ -317,8 +433,9 @@ async function runSynthetic() {
         ts: values.ts, tsBytes: index.sizeBytes, tsDurationSec: index.durationSec,
         streams: fake.streams.length, streamRelayPath: '/live/stream',
       },
-      summary: { delayMs: analysis.delayMs, aheadSeconds: analysis.aheadSeconds, delayMinusAheadMs: analysis.delayMinusAheadMs, rejected: analysis.rejected },
-      raw: { frames: analysis.samples, ahead: raw.ahead, events: raw.events },
+      timing,
+      summary: { ...summarizeCommon(raw, timing), delayMs: analysis.delayMs, delayMinusAheadMs: analysis.delayMinusAheadMs, rejected: analysis.rejected },
+      raw: { frames: analysis.samples, ahead: raw.ahead, events: raw.events, firstFrameAt: raw.firstFrameAt, stoppedAt: raw.stoppedAt },
       pageErrors,
     }
     await writeFile(out, JSON.stringify(result))
@@ -333,51 +450,50 @@ async function runSynthetic() {
   }
 }
 
-/** summaryObserve は方法 2 の要約。停止は waiting から playing まで。 */
-function summarizeObserve(raw, blocked) {
-  const stalls = []
-  let open = null
-  for (const e of raw.events) {
-    if (e.type === 'waiting' && open === null) open = e.t
-    if (e.type === 'playing' && open !== null) { stalls.push(e.t - open); open = null }
-  }
-  const dropped = raw.ahead.map((a) => a.dropped)
-  return {
-    aheadSeconds: summarize(raw.ahead.map((a) => a.ahead).filter((v) => v !== null)),
-    stalls: { count: stalls.length, totalMs: stalls.reduce((a, b) => a + b, 0), maxMs: Math.max(0, ...stalls), durationsMs: stalls },
-    droppedVideoFrames: { source: 'HTMLVideoElement.getVideoPlaybackQuality().droppedVideoFrames（player の stats は page から見えないため使わない）', first: dropped[0] ?? null, last: dropped.at(-1) ?? null },
-    blockedNonGetApi: blocked,
-  }
-}
-
 async function runObserve() {
-  const base = values['base-url']
-  if (!base || !values['network-id'] || !values['service-id']) throw new Error('observe は --base-url --network-id --service-id が要る')
-  const list = await fetch(`${base}/api/sites/${values.site}/services`, { redirect: 'error' })
+  const uiUrl = values['ui-url']
+  const apiUrl = values['api-url']
+  if (!uiUrl || !apiUrl || !values['network-id'] || !values['service-id']) {
+    throw new Error('observe は --ui-url --api-url --network-id --service-id が要る')
+  }
+  const streamUrl = values['stream-url'] ?? apiUrl
+  const ng = []
+  await verifyBundleMatchesOrExit(uiUrl, ng)
+  if (ng.length) throw new Error(ng.join('; '))
+  const list = await fetch(`${apiUrl}/api/sites/${values.site}/services`, { redirect: 'error' })
   if (!list.ok) throw new Error(`GET services が ${list.status}`)
   const services = await list.json()
   const match = services.find((s) => String(s.networkId) === values['network-id'] && String(s.serviceId) === values['service-id'])
   if (!match) throw new Error('指定の networkId/serviceId が services に無い')
   let blocked = 0
   const routeApi = async (page) => {
-    // GET は通す（画面のメタデータと中継の要求）。それ以外は止めて件数を数える。
-    await page.route('**/api/**', (route) => {
-      if (route.request().method() === 'GET') return route.fallback()
-      blocked++
-      return route.abort()
+    // GET は api / streamer へ転送する（画面のメタデータと中継の要求）。それ以外は止めて件数を数える。
+    await page.route('**/api/**', async (route) => {
+      const request = route.request()
+      if (request.method() !== 'GET') {
+        blocked++
+        return route.abort()
+      }
+      const u = new URL(request.url())
+      const target = u.pathname.endsWith('/live/stream') ? streamUrl : apiUrl
+      return route.continue({ url: `${target.replace(/\/$/, '')}${u.pathname}${u.search}` })
     })
   }
   const browser = await launchBrowser('chromium', { channel: 'chrome', args: ['--autoplay-policy=no-user-gesture-required'] })
   let raw
   let chromeVersion
+  let timing
+  const probeArg = { decode: false, bits: BITS, blockPx: BLOCK_PX, stripeY: STRIPE_Y }
   try {
-    const { context, page, pageErrors } = await openLive(browser, `${base}/live?site=${values.site}&service=${match.id}`, routeApi)
-    await waitProbe(page, false)
+    const opened = await openLive(browser, `${uiUrl}/live?site=${values.site}&service=${match.id}`, routeApi, probeArg)
+    const { context, page, pageErrors } = opened
+    timing = opened.timing
+    await waitProbe(page)
     log(`観測中: ${seconds} 秒`)
     await page.waitForTimeout(seconds * 1000)
     raw = await page.evaluate(() => {
-      window.__latency.stop()
-      return { ahead: window.__latency.ahead, events: window.__latency.events }
+      const stoppedAt = window.__latency.stop()
+      return { ahead: window.__latency.ahead, events: window.__latency.events, firstFrameAt: window.__latency.firstFrameAt(), stoppedAt }
     })
     chromeVersion = browser.version()
     await context.close()
@@ -385,10 +501,14 @@ async function runObserve() {
   } finally {
     await browser.close()
   }
-  const summary = summarizeObserve(raw, blocked)
+  const summary = { ...summarizeCommon(raw, timing), blockedNonGetApi: blocked }
   const result = {
     mode: 'observe',
-    condition: { measuredAt: new Date().toISOString(), chromeVersion, seconds, baseUrl: base, site: values.site, networkId: match.networkId, serviceId: match.serviceId },
+    condition: {
+      measuredAt: new Date().toISOString(), chromeVersion, seconds, uiUrl, apiUrl, streamUrl,
+      site: values.site, networkId: match.networkId, serviceId: match.serviceId,
+    },
+    timing,
     summary,
     raw,
   }
