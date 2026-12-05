@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/fetburner/rokuban/internal/store/pgstore"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 )
 
@@ -35,7 +36,8 @@ func NewTestServer(t *testing.T, pool *pgxpool.Pool, overrides ...func(*RouterCo
 func defaultTestRouterConfig(pool *pgxpool.Pool) RouterConfig {
 	tunerStore := pgstoretest.Tuners(pool)
 	media := pgstoretest.Media(pool)
-	recordingStore := pgstoretest.Recordings(pool)
+	// 本番の API と同じく、録画の読み書きは置き場を限定しない（cmd/rokuban の dbHandle）。
+	recordingStore := pgstore.NewRecordings(pool, "")
 	return RouterConfig{
 		Ready:               pool.Ping,
 		EPGReader:           pgstoretest.EPG(pool),

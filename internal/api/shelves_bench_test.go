@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/store/pgstore"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 )
 
@@ -53,6 +54,11 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 //   - (f) 本番の組み立てでアニメ × 期間に絞った形。(f_static) は同じ条件を sqlc の静的クエリの
 //     まま `sqlc.narg` で受けた形（staticFilteredShelfQuery）で、prepared statement 経由で回す
 //   - (q) / (q_static) 同じ 2 形をキーワード 1 つで絞った形
+//
+// 本番の 3 形（(a) / (f) / (q)）以外の比較形と期待値の集計は、再生可能な録画を本番と違う判定で数える
+// （コピーを直接 JOIN し、原本は deleted 以外のコピーを数え、世代を照合しない）。seed のコピーは
+// すべて active で世代も合っているので、件数は本番と一致する。ただし、本番形との速さの差には
+// この判定の差が含まれる。
 //
 // 各形を同じ接続で、形を交互に回すラウンド 12 回ずつ実行し（実行順の偏りを消す）、
 // 7 回目以降の中央値を t.Logf に出す。prepared statement は同じ文の 6 回目から汎用プランに
@@ -667,7 +673,8 @@ const (
 
 // queryProductionShelves は本番の棚クエリを、ハンドラと同じ組み立てと実行モードで実行する。
 func queryProductionShelves(ctx context.Context, pool *pgxpool.Pool, f store.RecordingFilter) (map[string]shelfResult, error) {
-	rows, err := pgstoretest.Recordings(pool).Shelves(ctx, f)
+	// API と同じく置き場を限定せず、seed の bench にあるコピーも読む。
+	rows, err := pgstore.NewRecordings(pool, "").Shelves(ctx, f)
 	if err != nil {
 		return nil, err
 	}
