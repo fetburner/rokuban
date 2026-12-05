@@ -46,7 +46,6 @@ function recording(overrides: Partial<Recording> & { playbackUrl?: string } = {}
     durationMs: 60 * 60_000,
     status: 'recording',
     keepOriginal: 'always',
-    hlsPlayback: [],
     media: playbackUrl === undefined ? media : { ...media, playbackUrl },
     cmDetection: { state: 'disabled' },
     createdAt: '2026-10-02T10:00:00.000Z',
@@ -1018,7 +1017,7 @@ describe('LivePage / 録画時間軸', () => {
 
   it.each([
     ['playbackUrl がある録画は「最初から」で再生できる', '/api/media/stores/media/recordings/501/ts/v1'],
-    ['playbackUrl が無い録画は、hlsPlayback があっても「最初から」を出さない', undefined],
+    ['playbackUrl が無い録画は「最初から」を出さない', undefined],
   ])('%s', async (_label, playbackUrl) => {
     const user = userEvent.setup()
     const now = Date.now()
@@ -1029,12 +1028,7 @@ describe('LivePage / 録画時間軸', () => {
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
-      recording: {
-        ...base,
-        hlsPlayback: playbackUrl === undefined
-          ? [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8' }]
-          : [],
-      },
+      recording: base,
     })
     const { queryClient } = await renderLive('/live?service=100010')
 

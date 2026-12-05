@@ -52,7 +52,7 @@ const recording = {
   durationMs: 1_800_000,
   status: 'finished',
   keepOriginal: 'always',
-  media: recordingMedia(1, ['h264-720p', 'h264-cut']), hlsPlayback: [], cmDetection: { state: 'detected', ranges: [] },
+  media: recordingMedia(1, ['h264-720p', 'h264-cut']), cmDetection: { state: 'detected', ranges: [] },
   sizeBytes: 3_200_000_000,
   encodedAssets: [
     { profile: 'h264-720p', sizeBytes: 572_000_000 },

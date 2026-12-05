@@ -15,7 +15,7 @@ import (
 var _ store.EncodePolicy = (*Media)(nil)
 
 // AppendProfiles は active な原本を持つ録画の desired にプロファイルを追加し、失敗試行を戻す。
-func (s *Media) AppendProfiles(ctx context.Context, recordingID int64, names []string, validate func(desired []string) error) error {
+func (s *Media) AppendProfiles(ctx context.Context, recordingID int64, names []string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning encode profile append for recording %d: %w", recordingID, err)
@@ -38,22 +38,11 @@ func (s *Media) AppendProfiles(ctx context.Context, recordingID int64, names []s
 		return fmt.Errorf("loading active original for recording %d: %w", recordingID, err)
 	}
 
-	// The policy row lock must precede reading desired. If a concurrent removal is
-	// still uncommitted, this statement waits and returns the committed state.
-	policy, err := q.LockRecordingEncodePolicy(ctx, recordingID)
-	var desired []string
-	if errors.Is(err, pgx.ErrNoRows) {
-		desired = []string{}
-	} else if err != nil {
+	// Take the policy row lock before the append statement. If a concurrent removal is
+	// still uncommitted, this waits, so the append statement's snapshot sees the
+	// committed removal request it must clear.
+	if _, err := q.LockRecordingEncodePolicy(ctx, recordingID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("locking encode policy for recording %d: %w", recordingID, err)
-	} else {
-		desired = slices.Clone(policy.EncodeProfiles)
-	}
-	merged := append(slices.Clone(desired), names...)
-	if validate != nil {
-		if err := validate(merged); err != nil {
-			return err
-		}
 	}
 	if err := q.AppendRecordingEncodeProfiles(ctx, sqlcgen.AppendRecordingEncodeProfilesParams{ID: recordingID, Profiles: names}); err != nil {
 		return fmt.Errorf("appending encode profiles for recording %d: %w", recordingID, mapDatabaseError(err))
@@ -71,7 +60,7 @@ func (s *Media) AppendProfiles(ctx context.Context, recordingID int64, names []s
 }
 
 // RemoveEncodedAsset は録画の行と方針の行の順に変更を直列化し、版を 1 本外す。
-func (s *Media) RemoveEncodedAsset(ctx context.Context, recordingID int64, profile string, validate func(desired []string) error) error {
+func (s *Media) RemoveEncodedAsset(ctx context.Context, recordingID int64, profile string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("beginning encoded asset removal for recording %d profile %q: %w", recordingID, profile, err)
@@ -101,15 +90,8 @@ func (s *Media) RemoveEncodedAsset(ctx context.Context, recordingID int64, profi
 	if err := q.FreezeRecordingEncodePolicyIfMissing(ctx, recordingID); err != nil {
 		return fmt.Errorf("freezing encode policy for recording %d: %w", recordingID, err)
 	}
-	policy, err := q.LockRecordingEncodePolicy(ctx, recordingID)
-	if err != nil {
+	if _, err := q.LockRecordingEncodePolicy(ctx, recordingID); err != nil {
 		return fmt.Errorf("locking encode policy for recording %d: %w", recordingID, err)
-	}
-	if slices.Contains(policy.EncodeProfiles, profile) && validate != nil {
-		remaining := slices.DeleteFunc(slices.Clone(policy.EncodeProfiles), func(name string) bool { return name == profile })
-		if err := validate(remaining); err != nil {
-			return err
-		}
 	}
 	if err := q.RemoveRecordingEncodeProfile(ctx, sqlcgen.RemoveRecordingEncodeProfileParams{RecordingID: recordingID, Profile: profile}); err != nil {
 		return fmt.Errorf("removing encode profile %q from recording %d: %w", profile, recordingID, mapDatabaseError(err))

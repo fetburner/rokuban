@@ -506,9 +506,8 @@ func (ls *LiveStreamer) runSession(ctx context.Context, s *liveSession) {
 	}
 	defer func() { _ = input.Close() }()
 
-	args := buildHLSFFmpegArgsForPlaylistType(
-		ls.cfg, dir, ls.cfg.Captions && streamInfo.hasSubtitles,
-		hlsLivePlaylist, "pipe:0", 0, streamInfo.audioStreams,
+	args := buildHLSFFmpegArgs(
+		ls.cfg, dir, ls.cfg.Captions && streamInfo.hasSubtitles, streamInfo.audioStreams,
 	)
 	cmd := exec.CommandContext(ctx, ls.cfg.FFmpeg, args...)
 	cmd.Stdin = input

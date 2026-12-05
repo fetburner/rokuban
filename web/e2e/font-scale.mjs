@@ -115,7 +115,7 @@ const recording = {
   durationMs: HOUR,
   status: 'recording',
   keepOriginal: 'always',
-  media: recordingMedia(1_225_004, []), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  media: recordingMedia(1_225_004, []), cmDetection: { state: 'disabled' },
   createdAt: iso(nowMs - 30 * 60_000),
   startedAt: iso(nowMs - 30 * 60_000),
 }

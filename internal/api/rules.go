@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/fetburner/rokuban/internal/contentpath"
-	"github.com/fetburner/rokuban/internal/cutselect"
 	"github.com/fetburner/rokuban/internal/ptr"
 	"github.com/fetburner/rokuban/internal/store"
 )
@@ -136,35 +135,12 @@ func (h *Server) DeleteRule(ctx context.Context, req DeleteRuleRequestObject) (D
 	}, nil
 }
 
-// validateEncodeProfiles は encodeProfiles の各名前が config 定義に存在すること、
-// および録画 HLS 無効時の cut 選択規則を
-// 検査する。ルール保存・予約 overrides・事後追加 API の 3 経路がここを通る
-// （4 経路目は ingest の凍結で、同じ cutselect.ValidateCutSelection を直接呼ぶ）。
+// validateEncodeProfileNames は encodeProfiles の各名前が config 定義に存在することを検査する。
+// 空名と未知名を弾く。
 //
 // h.encodeProfiles が nil のとき（RouterConfig.EncodeProfileNames 未設定 = テストの
 // 部分構成）は名前検証をスキップする。空 map（len=0 だが non-nil）は「プロファイルが
 // 1 つも無い」とみなし、どんな名前も未知として弾く。
-//
-// cut の規則も同じ規約で、h.cutProfiles が nil なら検査しない。cut プロファイルが
-// 1 つも定義されていない構成では cutselect.ValidateCutSelection 自体が何も主張しない。
-// h.recordingHLSEnabled は config.recording_hls.enabled そのもの。
-func (h *Server) validateEncodeProfiles(names []string) error {
-	if err := h.validateEncodeProfileNames(names); err != nil {
-		return err
-	}
-	return h.validateCutSelection(names)
-}
-
-// validateCutSelection は API のルール・override・事後追加が共有する cut 選択判定。
-func (h *Server) validateCutSelection(names []string) error {
-	if h.cutProfiles == nil {
-		return nil
-	}
-	return cutselect.ValidateCutSelection(names, h.cutProfiles, h.recordingHLSEnabled)
-}
-
-// validateEncodeProfileNames は名前だけの検査（空名・未知名）。cut の選択規則は見ない。
-// 「既存 ∪ 追加分」に規則を当てる事後追加と、cut 専用の作り直しがこちらを直接使う。
 func (h *Server) validateEncodeProfileNames(names []string) error {
 	for _, name := range names {
 		if name == "" {
@@ -183,7 +159,7 @@ func (h *Server) validateEncodeProfileNames(names []string) error {
 // h.sites）に存在することを検査する。api は不変条件 1 によりどの site にも束縛されないので、
 // 権威は h.knownSite が参照するレジストリ全件であり、mirakc への問い合わせも FS 依存もしない。
 // 空文字列も未知の site 名と同じ扱いで 400 にする --- 「絞り込みたい」意図を持つ要素が黙って
-// 「全サイト」に反転するのを防ぐ（validateEncodeProfiles が空名を拒否する流儀に揃える）。
+// 「全サイト」に反転するのを防ぐ（validateEncodeProfileNames が空名を拒否する流儀に揃える）。
 // 全サイトを意図するなら sites 全体を省略・空配列にする（FK を張らない代わりの書き込み時
 // 照合であり、CHECK ではなく 400 で拒否する）。
 //
@@ -237,7 +213,7 @@ func (h *Server) validateRuleInput(in RuleInput, savedSites map[string]struct{})
 		}
 	}
 	if in.EncodeProfiles != nil {
-		if err := h.validateEncodeProfiles(*in.EncodeProfiles); err != nil {
+		if err := h.validateEncodeProfileNames(*in.EncodeProfiles); err != nil {
 			return err
 		}
 	}

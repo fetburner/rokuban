@@ -2000,18 +2000,10 @@ type Recording struct {
 	EncodedAssets *[]EncodedAsset `json:"encodedAssets,omitempty"`
 
 	// EndedAt 録画の実終了時刻。常に UTC（"Z" 終端の RFC3339）で返す。
-	EndedAt *time.Time `json:"endedAt,omitempty"`
-	EventId int        `json:"eventId"`
-
-	// HlsPlayback 世代付き録画 HLS で再生できる live.profiles の一覧（設定順）。
-	// masterUrl は /api/media/stores/{store}/recordings/{id}/hls/v{gen}/{profile}/master.m3u8。
-	// store は録画 HLS が読む入力（active な原本のコピー、無ければ ingest temp）がある置き場。gen は active な原本の ingest_generation
-	// （NULL なら 0）を優先し、active な原本が無ければ進捗行の temp_generation を使う。
-	// recording_hls.enabled が false、ごみ箱・完全削除・置き換え済み、原本と進捗が
-	// ともに無いなら空配列。ファイルの存在は検査しない。
-	HlsPlayback []RecordingHLSPlayback `json:"hlsPlayback"`
-	Id          int64                  `json:"id"`
-	Ingest      *IngestProgress        `json:"ingest,omitempty"`
+	EndedAt *time.Time      `json:"endedAt,omitempty"`
+	EventId int             `json:"eventId"`
+	Id      int64           `json:"id"`
+	Ingest  *IngestProgress `json:"ingest,omitempty"`
 
 	// KeepOriginal `recording_processing_policy.keep_original` に保存された、この録画の原本保持
 	// ポリシー。通常は ingest 完了時に焼き込まれ、その後はこの録画専用の
@@ -2024,7 +2016,7 @@ type Recording struct {
 
 	// Media 録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。
 	// `originalUrl` と `frameUrl` の置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。
-	// `playbackUrl` は録画 HLS と同じ DB 行から原本または ingest temp の置き場と世代を選ぶ。
+	// `playbackUrl` は DB 行から原本または ingest temp の置き場と世代を選ぶ。
 	// 原本・原本の TS・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、
 	// 派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL
 	// （`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。
@@ -2150,16 +2142,9 @@ type RecordingEncodedMedia struct {
 	Url          string `json:"url"`
 }
 
-// RecordingHLSPlayback defines model for RecordingHLSPlayback.
-type RecordingHLSPlayback struct {
-	// MasterUrl 世代付き録画 HLS のルート相対 URL。
-	MasterUrl string `json:"masterUrl"`
-	Profile   string `json:"profile"`
-}
-
 // RecordingMedia 録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。
 // `originalUrl` と `frameUrl` の置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。
-// `playbackUrl` は録画 HLS と同じ DB 行から原本または ingest temp の置き場と世代を選ぶ。
+// `playbackUrl` は DB 行から原本または ingest temp の置き場と世代を選ぶ。
 // 原本・原本の TS・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、
 // 派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL
 // （`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。
@@ -2174,7 +2159,7 @@ type RecordingMedia struct {
 	OriginalUrl *string `json:"originalUrl,omitempty"`
 
 	// PlaybackUrl 原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。
-	// 原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。録画 HLS の設定とは独立して載る。
+	// 原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。
 	PlaybackUrl  *string `json:"playbackUrl,omitempty"`
 	SeekTilesUrl string  `json:"seekTilesUrl"`
 

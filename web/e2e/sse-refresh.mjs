@@ -103,7 +103,7 @@ const manyRecordings = Array.from({ length: 60 }, (_, i) => ({
   startAt: new Date(clockStart - (i + 1) * 3_600_000).toISOString(),
   durationMs: 1_800_000,
   status: 'finished',
-  keepOriginal: 'always', media: recordingMedia(i + 1, []), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  keepOriginal: 'always', media: recordingMedia(i + 1, []), cmDetection: { state: 'disabled' },
   createdAt: new Date(clockStart - (i + 1) * 3_600_000).toISOString(),
 }))
 // observedAt は仮想時計の起点から 1 分前にし、10 分進めても観測の有効期間

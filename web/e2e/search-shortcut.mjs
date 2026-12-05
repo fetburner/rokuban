@@ -167,7 +167,7 @@ const detailRecording = {
   durationMs: 1_800_000,
   status: 'finished',
   keepOriginal: 'always',
-  media: recordingMedia(1, ['h264-720p']), hlsPlayback: [],
+  media: recordingMedia(1, ['h264-720p']), 
   cmDetection: { state: 'detected', ranges: [] },
   sizeBytes: 3_200_000_000,
   encodedAssets: [{ profile: 'h264-720p', sizeBytes: 572_000_000 }],

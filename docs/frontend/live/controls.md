@@ -66,7 +66,7 @@ flowchart TD
 
 番組の録画を原本 TS で再生できるときに「最初から」ボタンを出し、番組軸の過去で録画済みの範囲を押せるようにする。原本 TS が無ければボタンを出さず、軸は表示だけにする。「最初から」や軸上の過去位置を押すと、同じプレイヤーの再生元を録画の原本 TS へ替え、ライブ側には離脱ヒントを送る。
 
-番組一覧 API が返す当該放送イベントの `recordingId` で録画詳細を取り、`playbackUrl` を再生元にする。`playbackUrl` が無い（`hlsPlayback` だけがある場合を含む）、または録画情報が無いときはボタンを出さない。mirakc の録画 ID をブラウザに持ち込まないので、既存の番組画面と同じ録画同定を保てる。開始位置は録画ファイル先頭からの秒で、録画の player の開始位置に渡す。切り替えのためのオフセット付きセッションは作らない。
+番組一覧 API が返す当該放送イベントの `recordingId` で録画詳細を取り、`playbackUrl` を再生元にする。`playbackUrl` が無い、または録画情報が無いときはボタンを出さない。mirakc の録画 ID をブラウザに持ち込まないので、既存の番組画面と同じ録画同定を保てる。開始位置は録画ファイル先頭からの秒で、録画の player の開始位置に渡す。切り替えのためのオフセット付きセッションは作らない。
 
 ページ遷移なしで再生元を替え、離脱ヒントでチューナーを早く解放する。
 
@@ -77,7 +77,7 @@ flowchart TD
 <details><summary>根拠</summary>
 
 - 録画ファイル先頭の時刻: `max(recording.startedAt, program.startAt)`、`started_at`
-- 録画の入口と URL: `pages/live.tsx`、`RecordingMedia.playbackUrl`。「最初から」は `playbackUrl` だけを見る: `live.test.tsx` の「playbackUrl が無い録画は、hlsPlayback があっても「最初から」を出さない」
+- 録画の入口と URL: `pages/live.tsx`、`RecordingMedia.playbackUrl`。「最初から」は `playbackUrl` だけを見る: `live.test.tsx` の「playbackUrl が無い録画は「最初から」を出さない」
 - 録画軸の導出とシークの変換: `liveRecordingPlaybackTimeline`、`playbackStrategy`
 - ホバーの文言・軸上の位置・シークの変換: `live-player.test.tsx`「ライブ画面の録画軸」
 - 録画の原本 TS のルートと世代: [録画再生](../recordings/playback.md)
@@ -94,9 +94,9 @@ flowchart TD
 
 <details><summary>根拠</summary>
 
-- 実ブラウザでライブから録画 HLS へ切り替え、master URL・未録画のホバー・軸の印でのライブ復帰を確認: `web/e2e/live.mjs`
+- 実ブラウザでライブから録画の原本 TS へ切り替え、`playbackUrl` の要求・未録画のホバー・軸の印でのライブ復帰を確認: `web/e2e/live.mjs`
 - 印と表示の出し分け（ライブ画面だけ）: `live-player.test.tsx`「「録画から再生中」はライブ画面（onReturnLive あり）だけに出す」
-- 録画 HLS の再生位置・世代切替・復旧: `web/e2e/recording-playback-timeline.mjs`
+- 録画の原本 TS の再生位置・世代切替・復旧: `web/e2e/recording-playback-timeline.mjs`
 
 </details>
 

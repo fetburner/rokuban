@@ -21,8 +21,7 @@ import (
 type LiveConfig struct {
 	// Enabled が false ならライブ視聴のルートを一切登録しない。既定 false。
 	//
-	// **ffmpeg の検査（LookPath とデコーダ検査）は、これが true のときと、録画 HLS を
-	// 有効にしたとき（Enabled が false でも）に行う**（cmd/rokuban/server.go）。
+	// **ffmpeg の検査（LookPath とデコーダ検査）は、これが true のときに行う**（cmd/rokuban/server.go）。
 	// 公式イメージ（ffmpeg 無し、docs/overview.md §イメージ戦略）で streamer ロールを
 	// 起動する構成（録画配信 / サムネイルのみ）を、ライブを設定していないという理由で
 	// 壊さない。
@@ -142,8 +141,7 @@ type LiveProfile struct {
 // ValidateTools は ffmpeg（と captions 有効時の ffprobe）が PATH（または絶対パス）で
 // 解決できることを LookPath で検査する。プロセスは実行しない。デコーダの検査は
 // internal/streamer.ValidateFFmpegDecoders が行う。streamer ロールの起動時、
-// live.enabled が true のときと録画 HLS を有効にしたときに呼ぶ
-// （不変条件 4、LiveConfig.Enabled のコメント参照）。
+// live.enabled が true のときに呼ぶ（不変条件 4、LiveConfig.Enabled のコメント参照）。
 func (c LiveConfig) ValidateTools() error {
 	if _, err := exec.LookPath(c.FFmpeg); err != nil {
 		return fmt.Errorf("live.ffmpeg %q not found in PATH: %w", c.FFmpeg, err)

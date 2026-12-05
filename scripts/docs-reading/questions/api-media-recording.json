@@ -23,7 +23,7 @@
       "points": [
         "応答の性質を表す固定接頭辞の下に置く",
         "原本の放送 TS も置き場ごとの Prefix の下に置き、録画 API が返す `media.playbackUrl` を使う",
-        "active な encoded は単一ファイルの Range、原本だけの完了録画は一時 HLS で、ライブ視聴は別経路である"
+        "録画のブラウザ再生は、active な encoded も原本の放送 TS も単一ファイルの Range で足り、ライブ視聴は別経路である"
       ]
     },
     {
@@ -35,19 +35,10 @@
       ]
     },
     {
-      "heading": "録画 API が返す録画 HLS の URL",
-      "question": "録画 API はどの条件で録画 HLS URL を返し、置き場と世代をどう選ぶか。",
-      "points": [
-        "録画 HLS は既定で無効で、有効なときだけプロファイルごとの master URL を JSON で返す",
-        "入力と世代は active な原本を優先し、無ければ ingest temp を DB の行から選ぶ。ファイルの有無は調べない",
-        "URL の置き場 Prefix は Ingress がその置き場をマウントした streamer へ送る"
-      ]
-    },
-    {
       "heading": "原本の TS の URL",
-      "question": "`media.playbackUrl` はどの経路を指し、temp の末尾や配信時の検証をどう扱うか。",
+      "question": "`media.playbackUrl` はどの経路を指し、読む入力をどう選び、temp の末尾や配信時の検証をどう扱うか。",
       "points": [
-        "`/api/media/stores/{store}/recordings/{id}/ts/v{gen}` を返し、置き場と世代の選び方は `playback.md` の入力と世代に従う。録画 HLS の設定とは独立する",
+        "`/api/media/stores/{store}/recordings/{id}/ts/v{gen}` を返し、録画中は temp、commit 後は原本を DB の行から選んで同じ URL で読む",
         "Range 対応の `video/MP2T` を返し、temp は開いた時点のサイズに固定して空のときも末尾から先を 416 にする",
         "原本は `private, max-age=0, must-revalidate`、temp は `no-store`。DB を引き直した後も同じ fd を返すため X-Accel-Redirect に委ねない"
       ]

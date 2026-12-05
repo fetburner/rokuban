@@ -116,7 +116,7 @@ flowchart RL
     media[("メディアストレージ（分散時は共有）")]
     user -->|"REST / UI 配信（go:embed）"| api
     user -->|"SSE（変更通知）"| notifier
-    user -->|"HLS・ファイル配信（ライブ・録画 HLS・VOD）"| streamer
+    user -->|"HLS・ファイル配信（ライブ・原本 TS・VOD）"| streamer
     api -->|"読み書き・ジョブ投入"| pg
     notifier -->|"LISTEN"| pg
     watcher -->|"録画の観測・ingest 投入"| pg
@@ -398,7 +398,7 @@ PostgreSQL + River とクラウド側 api が利用できる状態で自宅サ�
 - 番組表・録画一覧の閲覧: 止まる。宅内ブラウザがクラウド側 api に届かず、サービス一覧も閲覧できない。
 - 録画（mirakc に同期済みの予約）: mirakc が動き続ければ、その予約に基づく録画は続く。回線断中は新しい予約変更を同期できない。
 - ingest: 新しいジョブの開始と PostgreSQL へのコミットは止まる。ingest には River のキュー、DB、mirakc への接続が必要である。すでに転送中の試行が DB 接続なしでどこまで進むかは未検証。回線断中の録画の滞留を測る方法は [ストレージ運用](operations/storage.md) の「滞留の型と見るメトリクス」を参照。
-- 宅内視聴（録画・ライブ）: 新しい視聴は始められない。宅内ブラウザはクラウド側 api が配る UI と一覧 REST に届かない。録画 HLS は streamer も DB を参照する。再生中のセッションが続くかは未検証。
+- 宅内視聴（録画・ライブ）: 新しい視聴は始められない。宅内ブラウザはクラウド側 api が配る UI と一覧 REST に届かない。原本 TS の配信は streamer も DB を参照する。再生中のセッションが続くかは未検証。
 - 予約操作: 止まる。クラウド側 api への到達と DB の書き込みが必要になる。
 
 ## mirakc への依存の受容

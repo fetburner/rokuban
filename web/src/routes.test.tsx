@@ -65,7 +65,6 @@ function stubDetailFetch() {
     durationMs: 1_800_000,
     status: 'finished',
     keepOriginal: 'always',
-    hlsPlayback: [],
     media: recordingMedia(1),
     cmDetection: { state: 'disabled' },
     createdAt: '2026-01-01T00:30:00Z',

@@ -29,7 +29,7 @@ const recording = {
   durationMs: 1_800_000,
   status: 'recording',
   keepOriginal: 'always',
-  media: recordingMedia(11, []), hlsPlayback: [], cmDetection: { state: 'disabled' },
+  media: recordingMedia(11, []), cmDetection: { state: 'disabled' },
   createdAt: '2026-08-12T12:24:00.000Z',
   startedAt: '2026-08-12T12:24:00.000Z',
 }

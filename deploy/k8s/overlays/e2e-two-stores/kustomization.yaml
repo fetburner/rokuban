@@ -49,13 +49,13 @@ patches:
   # ---- 置き場を使う中央・サイトのプロセスへ、マウントする置き場を教える ----
   #
   # central streamer は派生物（`storage.derived` = tokyo）を配るので tokyo をマウントする。
-  # base は置き場を持たない（`--stores=`、argv の index 5）。
+  # base は置き場を持たない（`--stores=`、argv の index 4）。
   - target:
       kind: Deployment
       name: rokuban-streamer
     patch: |-
       - op: replace
-        path: /spec/template/spec/containers/0/args/5
+        path: /spec/template/spec/containers/0/args/4
         value: --stores=tokyo
       - op: add
         path: /spec/template/spec/containers/0/volumeMounts/-
@@ -192,13 +192,6 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 1
-  - target:
-      kind: Deployment
-      labelSelector: rokuban.fetburner.net/store-scoped=true
-    patch: |-
-      - op: replace
-        path: /spec/template/spec/containers/0/resources/requests/memory
-        value: 128Mi
   - target:
       kind: Deployment
     patch: |-

@@ -83,10 +83,10 @@ spec:
           # **この Pod が配るのは置き場を持たない派生物（`/api/media/recordings`）
           # だけで、base は置き場をマウントしない（`--stores=`）。** 派生物の置き場
           # （`storage.derived`）が FS のときだけ、overlay が `--stores` の値と PVC の
-          # マウントを patch で足す（`overlays/*`）。原本の file / frame と録画 HLS は
+          # マウントを patch で足す（`overlays/*`）。原本の file / frame は
           # 置き場ごとの `deploy/k8s/store/recording-hls.yaml` が配る。
-          # `--stores=` の位置（index 5）は overlay の patch が指す。
-          args: ["server", "--roles", "streamer", "--sites=", "--no-recording-hls", "--stores=", "--config", "/etc/rokuban/config.yml"]
+          # `--stores=` の位置（index 4）は overlay の patch が指す。
+          args: ["server", "--roles", "streamer", "--sites=", "--stores=", "--config", "/etc/rokuban/config.yml"]
           ports:
             - name: http
               containerPort: 40773

@@ -46,7 +46,7 @@ HEAD /api/media/recordings/{id}/seek-tiles        →  ヘッダーのみ
 
 ##### 外向きの形と再生方式
 
-配信 URL は、応答の性質を表す固定接頭辞の下に置く。active な encoded のブラウザ再生は単一ファイルの Range で足り、原本だけが残る完了録画は一時 HLS、ライブ視聴は別経路である。
+配信 URL は、応答の性質を表す固定接頭辞の下に置く。録画のブラウザ再生は、active な encoded も原本の放送 TS も単一ファイルの Range で足りる。ライブ視聴は別経路である。
 
 録画配信は一覧・詳細 API と `/api/recordings/{id}` の部分木を共有する。`{id}` は要求時まで列挙できないので、その後ろで api と streamer が分かれる。そのため標準 Ingress の `Exact` / `Prefix` だけでは、単一ホスト名から一意に振り分けられない。分割可能な外向きの形として、固定接頭辞に移設した。派生物は `/api/media/recordings/{id}/...`、原本は置き場ごとの `/api/media/stores/{store}/recordings/{id}/...` である。メソッド（`GET` / `HEAD`）とクエリは変えない。
 
@@ -54,7 +54,7 @@ HEAD /api/media/recordings/{id}/seek-tiles        →  ヘッダーのみ
 
 `originalUrl` と `frameUrl` は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）を使う。コピーが無ければ省く。置き場の移動（転送と削除）で原本の置き場が変わると URL も変わるので、クライアントは URL を保存しない。
 
-active な encoded のブラウザ VOD は MP4 progressive + Range を使う。家庭 LAN のオンデマンド再生では、単一ファイルの Range が十分である。原本だけが残る完了録画は一時 HLS でブラウザ再生する（[playback.md](playback.md)「録画原本のブラウザ再生」）。ライブ視聴の HLS は別経路（[live-hls.md](live-hls.md)「ライブ視聴の HLS」）のままである。
+active な encoded のブラウザ VOD は MP4 progressive + Range を使う。家庭 LAN のオンデマンド再生では、単一ファイルの Range が十分である。原本の放送 TS も Range でそのまま配り、ブラウザの中で取り込んだライブラリが再生する（[原本の TS の URL](#原本の-ts-の-url)）。ライブ視聴の HLS は別経路（[live-hls.md](live-hls.md)「ライブ視聴の HLS」）のままである。
 
 ##### 転送を持つロール
 
@@ -80,37 +80,26 @@ SSE と同じ理由で、バイナリ配信に生成クライアントを使う�
 
 </details>
 
-##### 録画 API が返す録画 HLS の URL
-
-録画 API は、再生可能なプロファイルとルート相対 URL を返す。配信自体は OpenAPI に載せず、URL を返す応答の JSON だけを契約にする。録画 HLS を配る経路はまだ無いので、壊れた URL を公開しないよう、公開は既定で無効にする。
-
-URL の世代は、active な原本の行があればその世代を使い、無ければ転送中の一時ファイルの世代を使う。録画の状態ではなく DB の行だけで決める。api ロールはファイルに触れず、コミットは DB の行だからである。録画中の世代は commit で原本の行へ持ち越すので、録画が終わっても URL は変わらない。バイト列の世代を URL に含めることで、再取り込み後の内容と以前のキャッシュを区別する。
-
-URL には site ではなく置き場の名前を入れる。規則しだいで 1 つの site の原本が複数の置き場に分かれるからである。置き場の名前は、録画 HLS が読む入力（active な原本のコピー、無ければ ingest temp）がある置き場である。ingress は Prefix `/api/media/stores/<名前>/` で、その置き場をマウントした Pod（録画 HLS と原本の配信）へ振り分ける。置き場が 1 つの時から最終形の URL で作るので、2 つ目の置き場を足すときも URL の形は変わらない。
-
-録画 HLS を配るプロセスは 1 つの置き場だけを読む。録画 HLS を有効にしたプロセスが複数の置き場をマウントするときは、起動時に拒否する。`--no-recording-hls` を付けたプロセスは除く（`cmd/rokuban/server.go`）。この拒否を直接見るテストは無いので、未検証である。
-
-録画 HLS の profile は `live.profiles` をそのまま使う。`live.enabled` が false でも、録画 HLS を有効にしたときは `live.profiles` が必須で、名前は URL の path segment に使えるものだけを許す。
-
-<details><summary>根拠</summary>
-
-- 応答と空配列の条件: `openapi.yaml` の `Recording.hlsPlayback`
-- 公開設定と置き場名: `config.example.yml`
-- 一覧・詳細の世代選択と非公開条件: `TestRecordingsHLSPlayback`
-- profile 名の検証と空の `live.profiles` の拒否: `TestLoadRecordingHLS`
-
-</details>
-
 ##### 原本の TS の URL
 
 原本の放送 TS は、録画中から完了後まで同じ世代付き URL から Range で読める。
 
-録画 API の `media.playbackUrl` は、原本の放送 TS をそのまま返す URL である。録画中は ingest temp、commit 後は原本を同じ URL で読む。どの置き場と世代を選ぶかは [playback.md](playback.md#入力と世代) の規則に従う。API は DB の行だけから URL を組み、ファイルの存在は検査しない。`recording_hls.enabled` の設定にも左右されない。
+録画 API の `media.playbackUrl` は、原本の放送 TS をそのまま返す URL である。配信自体は OpenAPI に載せず、URL を返す応答の JSON だけを契約にする。API は DB の行だけから URL を組み、ファイルの存在は検査しない。api ロールはファイルに触れず、コミットは DB の行だからである。
 
 ```text
 GET  /api/media/stores/{store}/recordings/{id}/ts/v{gen}
 HEAD /api/media/stores/{store}/recordings/{id}/ts/v{gen}
 ```
+
+録画中は ingest の temp を、commit の後は原本を、同じ URL で読む。どちらを読むかは、ファイルの有無ではなく DB の行で決める。原本の行があれば commit 済みの原本を読む。原本の行が無く `recording_ingest_progress` の行があれば、その `temp_rel_path` の temp を読む。
+
+`{gen}` は、temp では `recording_ingest_progress.temp_generation`、原本では `media_assets.ingest_generation`（NULL は 0）である。commit が同じ世代を原本の行へ写すので、temp から原本へ切り替わっても URL は変わらない。世代を URL に含めるのは、再取り込みの後のバイト列を以前のキャッシュと区別するためである。
+
+`{store}` は、読む入力（active な原本のコピー、無ければ ingest temp）がある置き場の名前である。`storage.stores` に定義した FS 置き場の名前と一致する。site ではなく置き場の名前にするのは、規則しだいで 1 つの site の原本が複数の置き場に分かれるからである。ingress は Prefix `/api/media/stores/<名前>/` で、その置き場をマウントした streamer へ振り分ける。置き場が 1 つの時から最終形の URL で作るので、2 つ目の置き場を足すときも URL の形は変わらない。
+
+原本は、有効なコピーを持つ行があれば、`recordings.status` にかかわらず配る。完了状態の述語を持たないのは、commit が mirakc の record の状態で決まり、status は watcher が後から書くからである。述語を持つと、commit の直後に status が追い付くまで 404 になる。
+
+取り消し・失敗した録画は、配信を保証しない。ingest が temp と進捗行を消すので（[ingest-retry.md](../../recording/ingest-retry.md)）、行が引けなくなって 404 になる。途中までのバイトは、終わった後には見られない。途中までを見せ続けるには temp を残すことになり、進捗行の寿命、孤児の回収、後継の録画のバイトの混入を扱う費用がかかる。視聴中に録れた所まで見せる価値は、その費用に見合わない。
 
 GET と HEAD は Range に対応し、`video/MP2T` を返す。temp は開いた時点のサイズまでを返し、その時点の末尾から先の Range は 416 になる。まだ temp が空でも有効な byte Range には 416 を返す。開いた後に書き足された分は、次の要求で前の末尾からの Range を指定すると返る。
 
@@ -127,13 +116,15 @@ commit をまたぐ要求も 404 にしない。ingest は temp を原本の can
 
 <details><summary>根拠</summary>
 
-- 入力と世代の選択: [playback.md](playback.md#入力と世代)、`TestRecordingsHLSPlayback`
+- 入力と世代の選択: `TestRecordingsPlaybackURL`
+- 原本の行があれば status が recording でも原本を返す: `TestRecordingPlaybackInputPreservesCommittedGeneration`
+- ごみ箱・完全削除・置換・入力なしで入力を返さない: contracttest の `runMediaRecordingPlaybackInput`
 - GET / Range / HEAD: `TestRecordingTSOriginal`、`TestRecordingTSTemp`（開いた後の追記分の Range を含む）
 - 空 temp の 416 と開いたサイズ: `TestRecordingTSEmptyTempRangeReturns416`、`TestRecordingTSTempSizeIsFrozenBeforeTargetRecheck`
 - commit をまたぐ要求: `TestRecordingTSTempPromotedToOriginal`、`TestRecordingTSRetriesTempRemovedAfterCommit`
 - 原本のサイズ照合: `TestRecordingTSOriginalSizeMismatchIsLoggedAndServed`
 - 状態応答と DB 引き直し: `TestRecordingTSRejects`、`TestRecordingTSRevalidatesOpenedTarget`、`TestRecordingTSDatabaseErrorsAreRetryable`
-- streamer のロール・置き場ごとの登録: `TestServerStreamerMountsRecordingTS`、`TestServerStreamerMountsRecordingHLS`
+- streamer のロール・置き場ごとの登録: `TestServerStreamerMountsRecordingTS`
 
 </details>
 

@@ -82,57 +82,6 @@ ffprobe -v quiet -correct_ts_overflow 0 -select_streams v:0 \
 
 seek.py がローカルへ保存するのは数値、hash、標準エラー、集計だけである。原本タイトルや内部 IP を公開する成果物に入れない。Pod の `/tmp/rp3-seek-*` は emptyDir の破棄時に消える。
 
-## 製品の seek 引数
-
-`seek.py` の「補正相対 seek」は、ドキュメントの式であって製品の引数ではない。製品の `SegmentManager`（`buildSegmentTransformArgs`）の実引数は、`internal/streamer` の opt-in テスト `TestSegmentTransformSeekMeasure` で測る。引数を写さず製品のビルダーを呼ぶ。環境変数が無ければ Skip する。読み取り専用で、worker・DB・reconciler は起動しない。
-
-| 環境変数 | 意味 | 既定 |
-|---|---|---|
-| `ROKUBAN_SEEK_INPUT` | 入力の TS のパス | なし |
-| `ROKUBAN_SEEK_SYNTH` | `old-pes` か `wrap` で合成入力を作る（INPUT の代わり） | なし |
-| `ROKUBAN_SEEK_STARTS` | 起動するセグメント番号 k のカンマ区切り | `3,5` |
-| `ROKUBAN_SEEK_COUNT` | k から数えて取るセグメント数 | `6` |
-| `ROKUBAN_SEEK_FRAMES` | 基準にする入力の復号 frame 数。k+COUNT の位置まで届く値にする | `900` |
-| `ROKUBAN_SEEK_AUDIO` | 入力の音声ストリーム数 | `2` |
-| `ROKUBAN_SEEK_ORIGIN_SHIFT` | OriginPTS と期待 frame の V から引く tick 数。V の frame 格子に対する最初の復号 frame の位相 φ をずらす | `0` |
-| `ROKUBAN_SEEK_TOLERANCE` | 許す誤差の絶対値 frame | `1` |
-
-出力は QP=0 の無損失で縮小しないので、入力が 1080 の場合はセグメントごとに数十 MB になる。各セグメントの先頭フレームの hash を、入力の復号 frame 列に照合する。期待 frame は `seek.py` と同じで、入力の復号 frame の PTS が V + n·D 以上になる最初のものである。hash が入力内で一意でなければ失敗にする。
-
-```sh
-ROKUBAN_SEEK_SYNTH=old-pes ROKUBAN_SEEK_FRAMES=1000 \
-  go test ./internal/streamer/ -run TestSegmentTransformSeekMeasure -v -count=1
-ROKUBAN_SEEK_INPUT=/path/to/input.ts ROKUBAN_SEEK_AUDIO=1 \
-  go test ./internal/streamer/ -run TestSegmentTransformSeekMeasure -v -count=1
-```
-
-Pod の中で、原本を読み取り専用のまま測るときは、テストバイナリを linux/amd64 でビルドして Pod に置く。Pod には ffmpeg / ffprobe（libx264 付き）が必要で、書き込める場所（emptyDir の `/tmp` など）を `TMPDIR` にする。1080 の無損失出力はセグメントごとに数十 MB になり、起動位置 k ごとに 6 本ずつ scratch に残る。`TMPDIR` の空きを数 GB 確認してから回す。
-
-```sh
-GOOS=linux GOARCH=amd64 go test -c -o /tmp/rp6seek.test ./internal/streamer/
-kubectl -n "$NAMESPACE" cp /tmp/rp6seek.test "$POD":/tmp/rp6seek.test
-```
-
-古い音声 PES の原本は、k=3 と 5 で測る。`ROKUBAN_SEEK_AUDIO` は原本の音声ストリーム数に合わせる。
-
-```sh
-kubectl -n "$NAMESPACE" exec "$POD" -- env TMPDIR=/tmp \
-  ROKUBAN_SEEK_INPUT="$OLD_PES_ORIGINAL_PATH" ROKUBAN_SEEK_AUDIO=2 \
-  ROKUBAN_SEEK_STARTS=3,5 ROKUBAN_SEEK_FRAMES=900 \
-  /tmp/rp6seek.test -test.run TestSegmentTransformSeekMeasure -test.v
-```
-
-PTS wrap の原本は、境界をまたぐ変換を含めるため、k を境界の手前に置く。V から 2^33 tick までは約 105.94 秒なので、D=2 秒なら k=51〜53 になる。基準 frame はその先（k+6 本の位置、約 118 秒）まで届く値にする。
-
-```sh
-kubectl -n "$NAMESPACE" exec "$POD" -- env TMPDIR=/tmp \
-  ROKUBAN_SEEK_INPUT="$WRAP_ORIGINAL_PATH" ROKUBAN_SEEK_AUDIO=2 \
-  ROKUBAN_SEEK_STARTS=51,52,53 ROKUBAN_SEEK_FRAMES=3900 \
-  /tmp/rp6seek.test -test.run TestSegmentTransformSeekMeasure -test.v
-```
-
-`ROKUBAN_SEEK_FRAMES` は入力の frame 数を超えない値にする。結果は標準出力の `k=… n=… error_frames=…` の行である。3,900 frame の基準を作る間は出力が無く、`kubectl exec` の接続が切れることがある。長い入力は Pod の中で `nohup` を付けて走らせ、ログをファイルに書く。原本 2 本での実行結果は、測定の docs の「製品の seek 引数の測定」にある。
-
 ## Pod を使わない seek.py
 
 `--pod` を付けなければ、手元の ffmpeg / ffprobe で同じ比較を走らせる（GNU `timeout` が無い macOS でも動く）。`--scratch-root` は作業ディレクトリの置き場、`--video-origin-90k` に V から φ 分を引いた値を渡すと位相をずらせる。`corrected-trim`（`select` の代わりに `trim=start=T`）と `absolute-noaccurate`（`-noaccurate_seek` 付きの絶対 seek）の比較も出る。測定用の出力の `--gop`、`--force-key-frames`、`--hls-time`、`--enc-time-base` を変えると、誤差が出力側の keyframe の置き方で動くかを確かめられる。

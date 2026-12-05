@@ -46,7 +46,6 @@ function recording(id) {
     keepOriginal: 'always',
     media: recordingMedia(id, ['fixture-1080p']),
     encodedAssets: [{ profile: 'fixture-1080p', sizeBytes: 12_345_678 }],
-    hlsPlayback: [],
     cmDetection: { state: 'disabled' },
     createdAt: '2026-12-04T12:00:00Z',
   }

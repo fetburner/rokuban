@@ -112,7 +112,7 @@ type RegistrationConfig struct {
 	Encode   config.EncodeConfig
 	CMDetect config.CMDetectConfig
 
-	// Ingest は ingest の設定値（recording_hls.enabled・ingest.stall_timeout）。
+	// Ingest は ingest の設定値（ingest.stall_timeout）。
 	// 既定値の解釈は ingest.Config のコメント参照。
 	Ingest ingest.Config
 
@@ -307,7 +307,6 @@ func newIngestWorker(config ingestWorkerConfig, s *StoreWorkerConfig) *ingest.In
 		CMDetectionStore: s.CMDetectionStore,
 		Mount:            s.Mount,
 		CMDetect:         config.cmDetect,
-		CutProfiles:      config.encode.CutProfileSet(),
 		Config:           config.settings,
 		Stores:           s.Ingest,
 	}

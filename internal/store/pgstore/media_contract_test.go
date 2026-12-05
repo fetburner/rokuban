@@ -28,22 +28,22 @@ func TestMediaStoreContract(t *testing.T) {
 	contracttest.RunSmallThumbnail(t, newMediaStoreContractFixture)
 }
 
-func TestRecordingHLSTargetPreservesCommittedGeneration(t *testing.T) {
+func TestRecordingPlaybackInputPreservesCommittedGeneration(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	startedAt := time.Date(2026, 10, 25, 3, 4, 5, 0, time.UTC)
 	recordingID := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
 		p.StartedAt = &startedAt
 	})
 	assetID := dbtest.MediaAsset(t, pool, recordingID, func(p *dbtest.MediaAssetParams) {
-		p.RelPath = "sites/default/recording-hls-generation.m2ts"
+		p.RelPath = "sites/default/recording-playback-generation.m2ts"
 	})
-	selectedCopyPath := "sites/default/store-copy-recording-hls-generation.m2ts"
+	selectedCopyPath := "sites/default/store-copy-recording-playback-generation.m2ts"
 	if _, err := pool.Exec(context.Background(), `UPDATE media_asset_copies SET rel_path = $2 WHERE media_asset_id = $1 AND store = $3`,
 		assetID, selectedCopyPath, dbtest.StoreName); err != nil {
 		t.Fatalf("setting selected-store copy path: %v", err)
 	}
 	if _, err := sqlcgen.New(pool).UpsertMediaAssetCopy(context.Background(), sqlcgen.UpsertMediaAssetCopyParams{
-		MediaAssetID: assetID, Store: "secondary", RelPath: "sites/default/secondary-copy-recording-hls-generation.m2ts", State: "active",
+		MediaAssetID: assetID, Store: "secondary", RelPath: "sites/default/secondary-copy-recording-playback-generation.m2ts", State: "active",
 	}); err != nil {
 		t.Fatalf("creating secondary-store copy: %v", err)
 	}
@@ -51,18 +51,18 @@ func TestRecordingHLSTargetPreservesCommittedGeneration(t *testing.T) {
 		t.Fatalf("setting committed ingest generation: %v", err)
 	}
 
-	target, err := testMedia(pool, dbtest.StoreName, "").GetRecordingHLSTarget(context.Background(), recordingID)
+	target, err := testMedia(pool, dbtest.StoreName, "").GetRecordingPlaybackInput(context.Background(), recordingID)
 	if err != nil {
-		t.Fatalf("GetRecordingHLSTarget(%d): %v", recordingID, err)
+		t.Fatalf("GetRecordingPlaybackInput(%d): %v", recordingID, err)
 	}
-	if target.Kind != store.RecordingHLSInputOriginal || target.ID != assetID || target.RelPath != selectedCopyPath || target.IngestGeneration != 19 || target.StartedAt == nil || !target.StartedAt.Equal(startedAt) {
+	if target.Kind != store.RecordingPlaybackInputOriginal || target.ID != assetID || target.RelPath != selectedCopyPath || target.IngestGeneration != 19 || target.StartedAt == nil || !target.StartedAt.Equal(startedAt) {
 		t.Fatalf("target = %+v, want asset %d at %q, generation 19 and start %s", target, assetID, selectedCopyPath, startedAt)
 	}
 	if _, err := pool.Exec(context.Background(), `UPDATE media_asset_copies SET state = 'deleted', deleted_at = now() WHERE media_asset_id = $1 AND store = $2`, assetID, dbtest.StoreName); err != nil {
 		t.Fatalf("deleting selected-store copy: %v", err)
 	}
-	if _, err := testMedia(pool, dbtest.StoreName, "").GetRecordingHLSTarget(context.Background(), recordingID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("GetRecordingHLSTarget(without selected-store active copy) error = %v, want ErrNotFound", err)
+	if _, err := testMedia(pool, dbtest.StoreName, "").GetRecordingPlaybackInput(context.Background(), recordingID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetRecordingPlaybackInput(without selected-store active copy) error = %v, want ErrNotFound", err)
 
 	}
 
@@ -72,11 +72,11 @@ func TestRecordingHLSTargetPreservesCommittedGeneration(t *testing.T) {
 		p.Status = "recording"
 	})
 	unfinishedAssetID := dbtest.MediaAsset(t, pool, unfinishedID)
-	unfinished, err := testMedia(pool, dbtest.StoreName, "").GetRecordingHLSTarget(context.Background(), unfinishedID)
+	unfinished, err := testMedia(pool, dbtest.StoreName, "").GetRecordingPlaybackInput(context.Background(), unfinishedID)
 	if err != nil {
-		t.Fatalf("GetRecordingHLSTarget(original committed before the watcher wrote finished): %v", err)
+		t.Fatalf("GetRecordingPlaybackInput(original committed before the watcher wrote finished): %v", err)
 	}
-	if unfinished.Kind != store.RecordingHLSInputOriginal || unfinished.ID != unfinishedAssetID {
+	if unfinished.Kind != store.RecordingPlaybackInputOriginal || unfinished.ID != unfinishedAssetID {
 		t.Fatalf("target = %+v, want the original asset %d", unfinished, unfinishedAssetID)
 	}
 }
@@ -100,11 +100,11 @@ func TestIngestTempGenerationIsStoredAndCommitted(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("writing ingest progress: %v", err)
 	}
-	target, err := media.GetRecordingHLSTarget(ctx, recordingID)
+	target, err := media.GetRecordingPlaybackInput(ctx, recordingID)
 	if err != nil {
-		t.Fatalf("GetRecordingHLSTarget(%d) while ingesting: %v", recordingID, err)
+		t.Fatalf("GetRecordingPlaybackInput(%d) while ingesting: %v", recordingID, err)
 	}
-	if target.Kind != store.RecordingHLSInputTemp || target.RelPath != tempRelPath || target.StoreName != "tokyo" || target.IngestGeneration != generation {
+	if target.Kind != store.RecordingPlaybackInputTemp || target.RelPath != tempRelPath || target.StoreName != "tokyo" || target.IngestGeneration != generation {
 		t.Fatalf("ingest HLS target = %+v, want temp path %q in tokyo at generation %d", target, tempRelPath, generation)
 	}
 	state, err := media.GetIngestTempState(ctx, recordingID)
@@ -129,11 +129,11 @@ func TestIngestTempGenerationIsStoredAndCommitted(t *testing.T) {
 	}, func() error { return nil }); err != nil {
 		t.Fatalf("committing original: %v", err)
 	}
-	target, err = media.GetRecordingHLSTarget(ctx, recordingID)
+	target, err = media.GetRecordingPlaybackInput(ctx, recordingID)
 	if err != nil {
-		t.Fatalf("GetRecordingHLSTarget(%d) after commit: %v", recordingID, err)
+		t.Fatalf("GetRecordingPlaybackInput(%d) after commit: %v", recordingID, err)
 	}
-	if target.Kind != store.RecordingHLSInputOriginal || target.IngestGeneration != generation {
+	if target.Kind != store.RecordingPlaybackInputOriginal || target.IngestGeneration != generation {
 		t.Fatalf("committed HLS target = %+v, want original at unchanged generation %d", target, generation)
 	}
 	var committedGeneration int64

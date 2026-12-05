@@ -594,22 +594,19 @@ func TestRemoveRecordingEncodedAsset_NoPolicyRowLastCopyRollsBackFreeze(t *testi
 	}
 }
 
-// withCutRemoval は cut 削除テストの構成（encode の名前と live の有効・無効）を与える。
-func withCutRemoval(pool *pgxpool.Pool, live bool) func(*RouterConfig) {
+// withCutRemoval は cut 削除テストの構成（encode の名前）を与える。
+func withCutRemoval(pool *pgxpool.Pool) func(*RouterConfig) {
 	return func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
 		c.EncodeProfileNames = []string{"h264", "cut", "cut2"}
 		c.CutProfileNames = []string{"cut", "cut2"}
-		c.RecordingHLSEnabled = live
 	}
 }
 
-// live 無効で、外した後の desired がカット版だけになる削除は 400 で何も書かない。
-// cut を外す削除（h264 が残る）は 204。live 有効なら cut だけが残っても 204。
-func TestRemoveRecordingEncodedAsset_CutOnlyResultRejectedUnlessLive(t *testing.T) {
+// 外した後の desired がカット版だけになる削除も 204 で通る（cut だけの選択を拒む規則は無い）。
+func TestRemoveRecordingEncodedAsset_CutOnlyResultAccepted(t *testing.T) {
 	pool := testutil.SetupDB(t)
-	srvOff := NewTestServer(t, pool, withCutRemoval(pool, false))
-	srvOn := NewTestServer(t, pool, withCutRemoval(pool, true))
+	srv := NewTestServer(t, pool, withCutRemoval(pool))
 
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
 		p.Title, p.ProgramStartAt, p.Status, p.EventID = "cut 規則", time.Now().Truncate(time.Second), "finished", 709
@@ -617,85 +614,10 @@ func TestRemoveRecordingEncodedAsset_CutOnlyResultRejectedUnlessLive(t *testing.
 	seedIngested(t, pool, id, 1000, nil)
 	seedEncodedVersions(t, pool, id, "h264", "cut")
 
-	if resp := deleteEncoded(t, srvOff.URL, id, "h264"); resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("live off, remove h264 status = %d, want 400", resp.StatusCode)
-	}
-	if got := getRecordingEncodeProfiles(t, pool, id); !slices.Equal(got, []string{"h264", "cut"}) {
-		t.Errorf("encode_profiles after 400 = %v, want [h264 cut]", got)
-	}
-	if got := removalRequests(t, pool, id); len(got) != 0 {
-		t.Errorf("removal requests after 400 = %v, want none", got)
-	}
-	if resp := deleteEncoded(t, srvOn.URL, id, "h264"); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("live on, remove h264 status = %d, want 204", resp.StatusCode)
-	}
-
-	id2 := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
-		p.Title, p.ProgramStartAt, p.Status, p.EventID = "cut 規則 2", time.Now().Truncate(time.Second), "finished", 710
-	})
-	seedIngested(t, pool, id2, 1000, nil)
-	seedEncodedVersions(t, pool, id2, "h264", "cut")
-	if resp := deleteEncoded(t, srvOff.URL, id2, "cut"); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("live off, remove cut status = %d, want 204", resp.StatusCode)
-	}
-
-	// desired が前から [cut] だけ（live が有効だった頃の録画など）でも、desired に無い版を
-	// 外すのは desired を変えないので拒否しない。
-	id3 := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
-		p.Title, p.ProgramStartAt, p.Status, p.EventID = "cut 規則 3", time.Now().Truncate(time.Second), "finished", 712
-	})
-	seedIngested(t, pool, id3, 1000, nil)
-	seedEncodedVersions(t, pool, id3, "h264", "cut")
-	setRecordingEncodeProfiles(t, pool, id3, []string{"cut"})
-	if resp := deleteEncoded(t, srvOff.URL, id3, "h264"); resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("live off, remove h264 outside a cut-only desired status = %d, want 204", resp.StatusCode)
-	}
-}
-
-// 足し直しの cut 判定は、外す tx の commit 後の desired で行う。古い [h264 cut] で
-// 判定すると [cut2] の追加が通り、live 無効で禁止の「カット版だけ」になる。
-func TestAddRecordingEncodeProfiles_CutRuleUsesDesiredAfterConcurrentRemoval(t *testing.T) {
-	pool := testutil.SetupDB(t)
-	srv := NewTestServer(t, pool, withCutRemoval(pool, false))
-	ctx := context.Background()
-
-	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
-		p.Title, p.ProgramStartAt, p.Status, p.EventID = "足し直し cut 競合", time.Now().Truncate(time.Second), "finished", 711
-	})
-	seedIngested(t, pool, id, 1000, nil)
-	seedEncodedVersions(t, pool, id, "h264", "cut")
-
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	lockEncodePolicyRow(t, tx, id)
-	dbtest.RemoveEncodeProfile(t, tx, id, "h264")
-	dbtest.EncodedAssetRemovalRequest(t, tx, id, "h264")
-
-	status := make(chan int, 1)
-	go func() {
-		resp := postEncodeProfiles(t, encodeProfilesURL(srv.URL, id), []string{"cut2"})
-		status <- resp.StatusCode
-	}()
-	select {
-	case got := <-status:
-		t.Fatalf("re-add returned %d while a removal held the policy row, want it to wait", got)
-	case <-time.After(300 * time.Millisecond):
-	}
-	if err := tx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case got := <-status:
-		if got != http.StatusBadRequest {
-			t.Errorf("re-add status = %d, want 400", got)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("re-add did not finish after the removal committed")
+	if resp := deleteEncoded(t, srv.URL, id, "h264"); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("remove h264 status = %d, want 204", resp.StatusCode)
 	}
 	if got := getRecordingEncodeProfiles(t, pool, id); !slices.Equal(got, []string{"cut"}) {
-		t.Errorf("encode_profiles = %v, want [cut]", got)
+		t.Errorf("encode_profiles after removing h264 = %v, want [cut]", got)
 	}
 }

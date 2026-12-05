@@ -257,7 +257,7 @@ ON / OFF は再生速度と同じく端末ごとに localStorage へ持つ（既
 
 検出中の空の層は、「CM 無し」とは扱わず、「まだ分からない」として扱う。それを基にした下書きは、検出 commit 後に「CM 無し」で引き取られてしまうため、検出中には出さない。
 
-cut だけで凍結した録画も、原本が残っていれば `playbackUrl` で原本 TS を再生して編集できる。`playbackUrl` は `recording_hls` の設定と独立して載る。
+cut だけで凍結した録画も、原本が残っていれば `playbackUrl` で原本 TS を再生して編集できる。
 
 <details><summary>根拠</summary>
 
@@ -496,11 +496,11 @@ I / O / Backspace と同じ操作のボタンを境界調整の行にも置く�
 <details><summary>根拠</summary>
 
 - スライダー役割の要素と動画要素: `[role="slider"]`、`<video>`
-- 録画 HLS の seek 位置判定: `web/e2e/recording-playback-timeline.mjs`
+- 原本 TS の seek 位置判定: `web/e2e/recording-playback-timeline.mjs`
 - 両端でボタンが無効になる判定: `recording-player.test.tsx`「編集バーと矢印キーが同じ境界へ移り、最初の境界では外側へ移らない」「編集バーと矢印キーが同じ境界へ移り、最後の境界では外側へ移らない」
 - 編集中の → の書き込み回数と 400px 幅の配置: `web/e2e/chapters.mjs` ⑱
 - `web/e2e/chapters.mjs` の編集画面の配置判定。400×667 で調整欄が 1 行に収まり、区間一覧が下部ナビより上に収まることを確かめる。
-- 録画 HLS（LivePlayer）で編集中の → の書き込み回数: 同 ⑲
+- 原本 TS で編集中の → の書き込み回数: 同 ⑲
 - ⑱・⑲で抑止を外したときの書き込み: 43 秒と約 40.023 秒の 2 回（⑲は `seeks:[43, 40.023]` で失敗）
 - CM の内外とラベル付き区間の判定: `chapters.test.ts` の `editChapterAtPlayback`
 - キーとボタンの結果・undo: `recording-chapter-editor.test.tsx` の `%s と「%s」は同じ CM 編集を表示フレームに適用し、元に戻せる`

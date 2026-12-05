@@ -19,7 +19,6 @@ const base: Recording = {
   durationMs: 1_800_000,
   status: 'finished',
   keepOriginal: 'always',
-  hlsPlayback: [],
   media: recordingMedia(42),
   cmDetection: { state: 'disabled' },
   createdAt: '2026-01-01T12:30:00Z',
@@ -39,16 +38,6 @@ describe('recordingVerdict', () => {
     }, 'viewable'],
   ] as const)('returns %s verdict', (_name, recording, expected) => {
     expect(recordingVerdict({ recording: { ...base, ...recording } as Recording })).toBe(expected)
-  })
-
-  it('does not treat hlsPlayback alone as a playable original TS', () => {
-    expect(recordingVerdict({
-      recording: {
-        ...base,
-        sizeBytes: 1_000,
-        hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/main/recordings/42/hls/v1/hd/master.m3u8' }],
-      },
-    })).toBe('unavailable')
   })
 
   it('keeps a stalled ingest in preparing', () => {

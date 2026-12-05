@@ -42,7 +42,7 @@
 
 録画中から commit 後まで同じ URL で再生する。
 
-録画 API は、原本 TS の URL（`media.playbackUrl`）を返す。原本が無い録画では省略する。録画中は ingest temp、commit 後は原本を同じ世代の URL で読む。詳細は [API の録画配信](../../api/media/playback.md) を参照する。
+録画 API は、原本 TS の URL（`media.playbackUrl`）を返す。原本が無い録画では省略する。録画中は ingest temp、commit 後は原本を同じ世代の URL で読む。詳細は [API の原本の TS の URL](../../api/media/recording.md#原本の-ts-の-url) を参照する。
 
 原本 TS の player（`@mpeg2toh264/player` の Mpeg2TsPlayer）は `useTsSession` が生成から破棄まで所有する。録画中や取り込み中は入力がまだ伸びるため `follow` を立て、止まった時点で録画の終端として確定する。`follow` は player を作り直さず代入で切り替える。録画の完了や ingest の commit で作り直すと、位置がセッションの開始へ戻る。`usePlaybackPosition` は位置の持ち越しと保存条件を持ち、同じ録画の URL 切替だけに位置を渡す。別録画には現在の開始位置を使う。回復に渡す位置は、その録画で再生を始めたか、シーク（利用者の操作・チャプター移動・自動スキップ）で位置を移した後の位置だけである。再生もシークもしていない録画では `undefined` を渡す。
 
@@ -72,7 +72,7 @@ player の時刻 0 は、原本の最初の映像フレームに置く（player 
 
 ユニットテストと実ブラウザの判定で再生の切り替えを確かめる。
 
-再生元の選択と `playbackUrl` が空のときのフォールバックは `recording-playback-source.test.ts` で固定する。世代切替の位置保持は `recording-detail.test.tsx` と `web/e2e/recording-playback-timeline.mjs` で固定する。録画 HLS の固定長 segment と変換再起動境界は `web/e2e/recording-segmented-vod.mjs` で測る。
+再生元の選択と `playbackUrl` が空のときのフォールバックは `recording-playback-source.test.ts` で固定する。世代切替の位置保持は `recording-detail.test.tsx` と `web/e2e/recording-playback-timeline.mjs` で固定する。
 
 `recording-playback-timeline.mjs` は実 Chrome で、録画の時間軸と目印のフレームへのシークを測る。編集モードの境界操作と I キーは、フレームの番号を焼いた原本 TS で、取り込み済みと取り込み中の両方を測る。伸びるファイルへの追従と、ingest commit をまたぐ同じ URL の維持（player を作り直さず、位置が戻らない）も見る。世代切れの後は、停止直前の位置から操作なしで再生が進むことを見る。WebKit は対象にしない（理由は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md)）。
 

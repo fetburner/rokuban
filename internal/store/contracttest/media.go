@@ -163,7 +163,7 @@ func RunMedia(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("serving excludes trashed originals and encoded", func(t *testing.T) { runServingExcludesTrashed(t, newFixture) })
 	t.Run("current cut keep reads ownership and spans from one snapshot", func(t *testing.T) { runCurrentCutKeepSnapshot(t, newFixture) })
 	t.Run("encoded publish state reads every field from one snapshot", func(t *testing.T) { runEncodedPublishStateSnapshot(t, newFixture) })
-	t.Run("recording HLS target shares the committed-original visibility predicate", func(t *testing.T) { runMediaRecordingHLSTarget(t, newFixture) })
+	t.Run("recording playback input shares the committed-original visibility predicate", func(t *testing.T) { runMediaRecordingPlaybackInput(t, newFixture) })
 	t.Run("recording removal state reports deleted, purged and superseded times", func(t *testing.T) { runMediaRecordingRemovalState(t, newFixture) })
 	t.Run("namespace guard accepts site paths and rejects malformed ones", func(t *testing.T) { runMediaNamespaceMalformed(t, newFixture) })
 	t.Run("namespace guard rejects unprefixed originals and encoded files", func(t *testing.T) { runMediaNamespaceUnprefixed(t, newFixture) })
@@ -1128,7 +1128,7 @@ func runMediaServingDerived(t *testing.T, newFixture NewMediaFixture) {
 	}
 }
 
-func runMediaRecordingHLSTarget(t *testing.T, newFixture NewMediaFixture) {
+func runMediaRecordingPlaybackInput(t *testing.T, newFixture NewMediaFixture) {
 	f := newFixture(t)
 	ctx := context.Background()
 	startedAt := time.Date(2026, 10, 25, 3, 4, 5, 0, time.UTC)
@@ -1136,21 +1136,21 @@ func runMediaRecordingHLSTarget(t *testing.T, newFixture NewMediaFixture) {
 	f.SetRecordingEncodeTimes(t, id, &startedAt, nil)
 	assetID := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 
-	target, err := f.Serving.GetRecordingHLSTarget(ctx, id)
+	target, err := f.Serving.GetRecordingPlaybackInput(ctx, id)
 	if err != nil {
-		t.Fatalf("GetRecordingHLSTarget(%d): %v", id, err)
+		t.Fatalf("GetRecordingPlaybackInput(%d): %v", id, err)
 	}
-	if target.Kind != store.RecordingHLSInputOriginal || target.ID != assetID || target.IngestGeneration != 0 || target.StartedAt == nil || !target.StartedAt.Equal(startedAt) {
+	if target.Kind != store.RecordingPlaybackInputOriginal || target.ID != assetID || target.IngestGeneration != 0 || target.StartedAt == nil || !target.StartedAt.Equal(startedAt) {
 		t.Fatalf("target = %+v, want asset %d, generation 0 and start %s", target, assetID, startedAt)
 	}
 
-	if _, err := f.Serving.GetRecordingHLSTarget(ctx, -1); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("GetRecordingHLSTarget(missing) error = %v, want ErrNotFound", err)
+	if _, err := f.Serving.GetRecordingPlaybackInput(ctx, -1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetRecordingPlaybackInput(missing) error = %v, want ErrNotFound", err)
 	}
 
 	missingOriginalID := f.NewRecording(t)
-	if _, err := f.Serving.GetRecordingHLSTarget(ctx, missingOriginalID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("GetRecordingHLSTarget(without input) error = %v, want ErrNotFound", err)
+	if _, err := f.Serving.GetRecordingPlaybackInput(ctx, missingOriginalID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetRecordingPlaybackInput(without input) error = %v, want ErrNotFound", err)
 	}
 
 	removedAt := time.Date(2026, 10, 25, 3, 4, 5, 0, time.UTC)
@@ -1172,8 +1172,8 @@ func runMediaRecordingHLSTarget(t *testing.T, newFixture NewMediaFixture) {
 			if tc.deletedAt != nil || tc.purgedAt != nil || tc.supersededAt != nil {
 				f.SetRecordingRemovalTimes(t, removedID, tc.deletedAt, tc.purgedAt, tc.supersededAt)
 			}
-			if _, err := f.Serving.GetRecordingHLSTarget(ctx, removedID); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("GetRecordingHLSTarget(%s) error = %v, want ErrNotFound", tc.name, err)
+			if _, err := f.Serving.GetRecordingPlaybackInput(ctx, removedID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("GetRecordingPlaybackInput(%s) error = %v, want ErrNotFound", tc.name, err)
 			}
 		})
 	}

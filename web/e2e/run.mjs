@@ -293,7 +293,7 @@ export function summaryHeading(shard) {
 function usage() {
   console.error('使い方: node e2e/run.mjs [スクリプト名 | --needs 語彙 | --scripts 名前,... [--shard i/n] | --ci-plan]')
   console.error('例: node e2e/run.mjs chapters')
-  console.error('例: node e2e/run.mjs --scripts recording-segmented-vod --shard 1/5')
+  console.error('例: node e2e/run.mjs --scripts recording-playback-timeline --shard 1/5')
 }
 
 function parseShard(value) {

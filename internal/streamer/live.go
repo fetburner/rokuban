@@ -10,7 +10,7 @@
 //   - 同時セッション上限はプロセスローカル（グローバルな天井はチューナー数で、
 //     裁定者は mirakc）
 //
-// **サービスライブの資源同定では DB を引かない**（issue #91 の決定 3）。録画 HLS は
+// **サービスライブの資源同定では DB を引かない**（issue #91 の決定 3）。録画は
 // 別の handler で store を読み、サービスライブはパスの値だけで資源を定める。
 // パスの (networkId, serviceId) は
 // SI の値そのもの（`GET /api/sites/{site}/services` が返すのと同じ id 空間）で、
@@ -576,7 +576,7 @@ func sessionFilePath(dir, name string) string {
 }
 
 // captionVariantPattern は captions 経路の variant / 字幕 playlist の名前
-// （buildLiveCaptionFFmpegArgsForPlaylistType の `playlist_%v.m3u8` / `subtitles_%v.m3u8`）。
+// （buildLiveCaptionFFmpegArgs の `playlist_%v.m3u8` / `subtitles_%v.m3u8`）。
 var captionVariantPattern = regexp.MustCompile(`^(?:playlist|subtitles)_[0-9]+\.m3u8$`)
 
 // isVariantPlaylist は name がこの構成の ffmpeg が書く variant playlist の名前かを返す。
@@ -772,20 +772,6 @@ func (ls *LiveStreamer) Leave(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// parseCanonicalRecordingID accepts only the decimal spelling used by
-// recordings.id in URLs. Aliases such as 00123 are rejected so one recording
-// cannot have multiple cache or session identities.
-func parseCanonicalRecordingID(raw string) (int64, bool) {
-	if raw == "" || (len(raw) > 1 && raw[0] == '0') {
-		return 0, false
-	}
-	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || v < 0 || strconv.FormatInt(v, 10) != raw {
-		return 0, false
-	}
-	return v, true
-}
-
 // resolveRequest はパスから (site, networkId, serviceId) を取り出し、site が
 // このプロセスの担当（`--sites` で束縛された site）と一致することを確かめたうえで、
 // mirakc に渡す合成 service id を返す。DB は引かない（issue #91 の決定 3）---
@@ -859,13 +845,6 @@ func writeSessionError(w http.ResponseWriter, err error) {
 		http.Error(w, "live stream unavailable", http.StatusServiceUnavailable)
 	}
 }
-
-const (
-	hlsLivePlaylist hlsPlaylistType = iota
-	// hlsRecordingEventPlaylist builds a growing EVENT playlist for the recording HLS
-	// transformer, which reads an input file with a PTS-aligned seek.
-	hlsRecordingEventPlaylist
-)
 
 // waitForPlaylist は path に有効な HLS プレイリストが書かれるまでポーリングし、
 // 読めたらその内容を返す。失敗は 3 種類に分かれる。

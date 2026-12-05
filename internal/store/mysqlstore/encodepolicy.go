@@ -14,8 +14,8 @@ import (
 
 var _ store.EncodePolicy = (*Media)(nil)
 
-// AppendProfiles は方針の行を取ってから desired を検証し、プロファイルの追加と失敗試行のリセットを行う。
-func (s *Media) AppendProfiles(ctx context.Context, recordingID int64, names []string, validate func(desired []string) error) error {
+// AppendProfiles は方針の行を取ってから、プロファイルの追加と失敗試行のリセットを行う。
+func (s *Media) AppendProfiles(ctx context.Context, recordingID int64, names []string) error {
 	return runTx(ctx, s.db, func(tx *sql.Tx) error {
 		if _, err := encodeRecordingPurged(ctx, tx, recordingID); err != nil {
 			return err
@@ -28,11 +28,6 @@ func (s *Media) AppendProfiles(ctx context.Context, recordingID int64, names []s
 			return err
 		}
 		merged := append(desired, names...)
-		if validate != nil {
-			if err := validate(slices.Clone(merged)); err != nil {
-				return err
-			}
-		}
 		slices.Sort(merged)
 		raw, err := json.Marshal(slices.Compact(merged))
 		if err != nil {
@@ -57,7 +52,7 @@ WHERE recording_id = ? AND JSON_CONTAINS(?, JSON_QUOTE(profile))`, recordingID, 
 }
 
 // RemoveEncodedAsset は録画の行、方針の行の順に取り、視聴可能なコピーが残る場合に版を外す。
-func (s *Media) RemoveEncodedAsset(ctx context.Context, recordingID int64, profile string, validate func(desired []string) error) error {
+func (s *Media) RemoveEncodedAsset(ctx context.Context, recordingID int64, profile string) error {
 	return runTx(ctx, s.db, func(tx *sql.Tx) error {
 		_, purged, err := lockRecordingFlags(ctx, tx, recordingID)
 		if err != nil {
@@ -85,13 +80,7 @@ WHERE a.recording_id = ? AND a.kind = 'encoded' AND a.profile = ?
 		if err != nil {
 			return err
 		}
-		contained := slices.Contains(desired, profile)
 		remaining := slices.DeleteFunc(desired, func(name string) bool { return name == profile })
-		if contained && validate != nil {
-			if err := validate(slices.Clone(remaining)); err != nil {
-				return err
-			}
-		}
 		raw, err := json.Marshal(remaining)
 		if err != nil {
 			return fmt.Errorf("encoding remaining profiles: %w", err)
@@ -301,7 +290,7 @@ func (s *Media) requireEncodeOriginal(ctx context.Context, tx *sql.Tx, recording
 // lockOrFreezeEncodePolicy は方針行を FOR UPDATE で取り、無ければ凍結してから取り直す。
 // MySQL 9.7.4 では upsert が重複行より先に外部キーの親である録画行を共有ロックするため、
 // 方針行があっても upsert から始めると録画行で待つ。
-// RunEncodePolicy の「append validates after a concurrent removal commits」で方針行での待機を検査する。
+// RunEncodePolicy の「append applies to the locked desired after a concurrent removal commits」で方針行での待機を検査する。
 func lockOrFreezeEncodePolicy(ctx context.Context, tx *sql.Tx, recordingID int64) ([]string, error) {
 	const lockPolicy = `
 SELECT encode_profiles FROM recording_processing_policy WHERE recording_id = ? FOR UPDATE`

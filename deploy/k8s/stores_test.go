@@ -507,20 +507,17 @@ func TestTwoStoreOverlayHasAScaledJobPerStoreAndQueue(t *testing.T) {
 		// 配信 Deployment と Service: 1 置き場だけを配り、その root だけをマウントする。
 		dep, ok := byID["Deployment/rokuban-recording-hls-"+name]
 		if !ok {
-			t.Fatalf("store %s has no recording HLS Deployment", name)
+			t.Fatalf("store %s has no store streamer Deployment", name)
 		}
 		if _, ok := byID["Service/rokuban-recording-hls-"+name]; !ok {
-			t.Errorf("store %s has no recording HLS Service", name)
+			t.Errorf("store %s has no store streamer Service", name)
 		}
-		hls := soleContainer(t, workload{object: dep, dir: storeDir})
-		hlsArgs := argsOf(hls)
-		if got := flagValues(hlsArgs, "stores"); !slices.Equal(got, []string{name}) {
-			t.Errorf("%s --stores = %v, want exactly [%s] (recording HLS serves one store per process)", dep.id(), got, name)
+		storeStreamer := soleContainer(t, workload{object: dep, dir: storeDir})
+		storeStreamerArgs := argsOf(storeStreamer)
+		if got := flagValues(storeStreamerArgs, "stores"); !slices.Equal(got, []string{name}) {
+			t.Errorf("%s --stores = %v, want exactly [%s] (one store per streamer Deployment)", dep.id(), got, name)
 		}
-		if slices.Contains(hlsArgs, "--no-recording-hls") {
-			t.Errorf("%s opts out of the recording HLS it exists to serve", dep.id())
-		}
-		if mounts := sliceAt(hls, "volumeMounts"); len(mounts) < 2 || strAt(mounts[1], "mountPath") != roots[name] {
+		if mounts := sliceAt(storeStreamer, "volumeMounts"); len(mounts) < 2 || strAt(mounts[1], "mountPath") != roots[name] {
 			t.Errorf("%s volumeMounts[1] = %v, want the media mount at %q", dep.id(), mounts, roots[name])
 		}
 
@@ -565,7 +562,7 @@ func TestStoreIngressRowsPointAtTheStoreService(t *testing.T) {
 		}
 	}
 	if len(services) != 2 {
-		t.Fatalf("recording HLS Services per store = %v, want 2", services)
+		t.Fatalf("store streamer Services per store = %v, want 2", services)
 	}
 
 	k := loadOverlayPatches(t, overlayDir)
@@ -681,13 +678,13 @@ func TestTwoStoreOverlayIngestMountsEveryStore(t *testing.T) {
 	}
 }
 
-// central streamer の `--stores=` は argv の index 5 にあり、overlay はその index を
+// central streamer の `--stores=` は argv の index 4 にあり、overlay はその index を
 // replace して置き場名を入れる（overlays/kind・e2e・e2e-two-stores）。base の並びが
-// 変わると overlay は黙って別の引数を書き換えるので、base の index 5 が `--stores=` で
+// 変わると overlay は黙って別の引数を書き換えるので、base の index 4 が `--stores=` で
 // あることと、streamer の args patch が全部その index を指すことを固定する。
-func TestCentralStreamerStoresArgIsAtIndex5(t *testing.T) {
+func TestCentralStreamerStoresArgIsAtIndex4(t *testing.T) {
 	const streamer = "Deployment/rokuban-streamer"
-	const storesIdx = 5
+	const storesIdx = 4
 	args := argsOf(container(t, podSpecs(loadBase(t)), streamer, "streamer"))
 	if len(args) <= storesIdx || args[storesIdx] != "--stores=" {
 		t.Fatalf("base %s argv = %q, want \"--stores=\" at index %d (overlays replace that index)", streamer, args, storesIdx)

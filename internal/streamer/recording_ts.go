@@ -28,7 +28,7 @@ var (
 )
 
 type recordingTSTargets interface {
-	GetRecordingHLSTarget(context.Context, int64) (store.RecordingHLSInputTarget, error)
+	GetRecordingPlaybackInput(context.Context, int64) (store.RecordingPlaybackInput, error)
 }
 
 // RecordingTSMount は 1 つの置き場について RecordingTS が読むものを表す。
@@ -91,7 +91,7 @@ func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		file, size, err = openRecordingTS(ctx, mount, storeName, recordingID, generation, target)
 	}
-	if errors.Is(err, errRecordingTSMissing) && target.Kind == store.RecordingHLSInputTemp {
+	if errors.Is(err, errRecordingTSMissing) && target.Kind == store.RecordingPlaybackInputTemp {
 		// ingest は commit の後に temp を unlink する。開く前に temp の名前が消えたなら、
 		// 引き直した入力（通常は原本）を 1 回だけ開き直す。
 		target, err = lookupRecordingTSTarget(ctx, mount.Media, storeName, recordingID, generation)
@@ -127,7 +127,7 @@ func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentTypeOriginal)
 	// 本体を返す応答は nginx に先読みさせない。X-Accel-Redirect に委ねないため proxy を通る。
 	w.Header().Set("X-Accel-Buffering", "no")
-	if target.Kind == store.RecordingHLSInputTemp {
+	if target.Kind == store.RecordingPlaybackInputTemp {
 		w.Header().Set("Cache-Control", "no-store")
 		serveRecordingTempTS(w, r, file, size)
 		return
@@ -233,11 +233,11 @@ func writeRecordingTSStale(w http.ResponseWriter) {
 	http.Error(w, "recording TS generation is stale", http.StatusGone)
 }
 
-func recordingTSStoreMatches(target store.RecordingHLSInputTarget, storeName string) bool {
+func recordingTSStoreMatches(target store.RecordingPlaybackInput, storeName string) bool {
 	switch target.Kind {
-	case store.RecordingHLSInputOriginal:
+	case store.RecordingPlaybackInputOriginal:
 		return true
-	case store.RecordingHLSInputTemp:
+	case store.RecordingPlaybackInputTemp:
 		return target.StoreName == storeName
 	default:
 		return false
@@ -246,8 +246,8 @@ func recordingTSStoreMatches(target store.RecordingHLSInputTarget, storeName str
 
 // lookupRecordingTSTarget は録画の入力を DB から引き、URL の置き場と世代に合うかを確かめる。
 // 返すエラーは store.ErrNotFound（404）、errRecordingTSStale（410）、errRecordingTSUnavailable（503）のいずれか。
-func lookupRecordingTSTarget(ctx context.Context, media recordingTSTargets, storeName string, recordingID, generation int64) (store.RecordingHLSInputTarget, error) {
-	target, err := media.GetRecordingHLSTarget(ctx, recordingID)
+func lookupRecordingTSTarget(ctx context.Context, media recordingTSTargets, storeName string, recordingID, generation int64) (store.RecordingPlaybackInput, error) {
+	target, err := media.GetRecordingPlaybackInput(ctx, recordingID)
 	if errors.Is(err, store.ErrNotFound) {
 		return target, store.ErrNotFound
 	}
@@ -267,7 +267,7 @@ func lookupRecordingTSTarget(ctx context.Context, media recordingTSTargets, stor
 // 開くまでの間に別の入力へ入れ替わったものを配らないためである。
 // 無い（errRecordingTSMissing）・通常ファイルでない・引き直しで別物になった場合は store.ErrNotFound。
 // 他は lookupRecordingTSTarget のエラーをそのまま返す。
-func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName string, recordingID, generation int64, target store.RecordingHLSInputTarget) (*os.File, int64, error) {
+func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName string, recordingID, generation int64, target store.RecordingPlaybackInput) (*os.File, int64, error) {
 	path, err := mediapath.Resolve(mount.Root, target.RelPath)
 	if err != nil {
 		return nil, 0, store.ErrNotFound
@@ -306,8 +306,8 @@ func openRecordingTS(ctx context.Context, mount RecordingTSMount, storeName stri
 // 例外は temp で開いたファイルが原本の canonical パスと同じ inode の場合である。ingest は temp を
 // canonical パスへ hard link してから原本の行を commit するので、commit をまたいで開いた fd は原本と同じファイルを指す。
 // 引き直しの世代は URL の世代と照合済みなので、ここでは比べない。
-func sameRecordingTSInput(root string, opened os.FileInfo, target, current store.RecordingHLSInputTarget) bool {
-	if target.Kind == store.RecordingHLSInputTemp && current.Kind == store.RecordingHLSInputOriginal {
+func sameRecordingTSInput(root string, opened os.FileInfo, target, current store.RecordingPlaybackInput) bool {
+	if target.Kind == store.RecordingPlaybackInputTemp && current.Kind == store.RecordingPlaybackInputOriginal {
 		path, err := mediapath.Resolve(root, current.RelPath)
 		if err != nil {
 			return false
@@ -321,11 +321,25 @@ func sameRecordingTSInput(root string, opened os.FileInfo, target, current store
 	if current.Kind != target.Kind || current.RelPath != target.RelPath {
 		return false
 	}
-	if target.Kind == store.RecordingHLSInputOriginal && current.ID != target.ID {
+	if target.Kind == store.RecordingPlaybackInputOriginal && current.ID != target.ID {
 		return false
 	}
-	if target.Kind == store.RecordingHLSInputTemp && current.StoreName != target.StoreName {
+	if target.Kind == store.RecordingPlaybackInputTemp && current.StoreName != target.StoreName {
 		return false
 	}
 	return true
+}
+
+// parseCanonicalRecordingID accepts only the decimal spelling used by
+// recordings.id in URLs. Aliases such as 00123 are rejected so one recording
+// cannot have multiple URL identities.
+func parseCanonicalRecordingID(raw string) (int64, bool) {
+	if raw == "" || (len(raw) > 1 && raw[0] == '0') {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 || strconv.FormatInt(v, 10) != raw {
+		return 0, false
+	}
+	return v, true
 }
