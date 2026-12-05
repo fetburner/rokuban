@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { createDeinterlacer, scanAt } from '@/lib/deinterlace'
 
@@ -38,5 +38,44 @@ describe('createDeinterlacer', () => {
     expect(parent.children).toHaveLength(1)
     deinterlacer.destroy()
     expect(parent.children).toHaveLength(1)
+  })
+
+  // 同じフレームを 2 回描くと前と今が同じ絵になり、シェーダーは動き 0 と見て縞を残す。
+  it('同じ mediaTime の通知では描き直さず、次のフレームとシークの後は描く', () => {
+    const draws: unknown[] = []
+    // 呼ばれた GL のメソッドは何でも成功を返し、drawArrays の回数だけ数える。
+    const gl = new Proxy({}, {
+      get: (_target, name) => {
+        if (name === 'drawArrays') return () => draws.push(name)
+        if (name === 'getExtension') return () => null
+        return () => ({})
+      },
+    })
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(gl as never)
+    const video = document.createElement('video')
+    Object.defineProperty(video, 'videoWidth', { value: 1440 })
+    Object.defineProperty(video, 'videoHeight', { value: 1080 })
+    let onFrame: VideoFrameRequestCallback | null = null
+    video.requestVideoFrameCallback = (callback) => { onFrame = callback; return 1 }
+    video.cancelVideoFrameCallback = () => {}
+    document.createElement('div').append(video)
+    try {
+      const deinterlacer = createDeinterlacer(video)
+      deinterlacer.videoTimeline = timeline
+      deinterlacer.enabled = true
+      const frame = (mediaTime: number) =>
+        onFrame?.(0, { mediaTime } as VideoFrameCallbackMetadata)
+      frame(25)
+      frame(25)
+      expect(draws).toHaveLength(1)
+      frame(25.033)
+      expect(draws).toHaveLength(2)
+      video.dispatchEvent(new Event('seeking'))
+      frame(25.033)
+      expect(draws).toHaveLength(3)
+      deinterlacer.destroy()
+    } finally {
+      getContext.mockRestore()
+    }
   })
 })

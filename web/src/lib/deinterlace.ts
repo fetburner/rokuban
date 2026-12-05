@@ -55,6 +55,9 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
   #frameRequest: number | null = null
   #scan: Scan | null = null
   #hasHistory = false
+  // 最後に描いたフレームの mediaTime。同じフレームを 2 回描くと前と今が同じ絵になり、シェーダーは
+  // 動き 0 と見て両フィールドを編み込む（縞が素の映像のまま残る）ので、2 回目は描かない。
+  #drawnMediaTime: number | null = null
   readonly #resize: ResizeObserver | null
 
   constructor(video: HTMLVideoElement) {
@@ -117,12 +120,13 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
     if (this.#frameRequest !== null) this.#video.cancelVideoFrameCallback(this.#frameRequest)
     this.#frameRequest = null
     this.#resize?.disconnect()
-    this.#hasHistory = false
+    this.#forgetHistory()
     this.#canvas.style.visibility = 'hidden'
   }
 
   #forgetHistory = () => {
     this.#hasHistory = false
+    this.#drawnMediaTime = null
   }
 
   #onContextLost = () => {
@@ -150,18 +154,19 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
     const scan = scanAt(this.videoTimeline, metadata.mediaTime)
     this.#scan = scan
     if (scan && !scan.interlaced) {
-      this.#hasHistory = false
+      this.#forgetHistory()
       this.#canvas.style.visibility = 'hidden'
       return
     }
-    this.#draw(state, scan?.topFieldFirst ?? true)
+    if (metadata.mediaTime === this.#drawnMediaTime) return
+    if (this.#draw(state, scan?.topFieldFirst ?? true)) this.#drawnMediaTime = metadata.mediaTime
   }
 
-  #draw({ gl, program, textures, keep, history, out }: GLState, topFieldFirst: boolean): void {
+  #draw({ gl, program, textures, keep, history, out }: GLState, topFieldFirst: boolean): boolean {
     const video = this.#video
     const width = video.videoWidth
     const height = video.videoHeight
-    if (width === 0 || height === 0) return
+    if (width === 0 || height === 0) return false
     if (this.#canvas.width !== width || this.#canvas.height !== height) {
       this.#canvas.width = width
       this.#canvas.height = height
@@ -181,6 +186,7 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     this.#hasHistory = true
     this.#canvas.style.visibility = 'visible'
+    return true
   }
 }
 
