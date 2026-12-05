@@ -71,7 +71,7 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
           title: 'いま視聴できません（チューナー不足または同時視聴数の上限）。',
           // 待てば直ることが読めないと「壊れている」と誤解される。mirakc は閉じたストリームの
           // チューナーを非同期に解放するので、チャンネルを替えた直後は 503 になりうる
-          // （docs/api/media/live.md §失敗）。30 秒は HLS のセッションの idle 期限から決めた値である。
+          // （docs/api/media/live.md §失敗）。30 秒は旧ライブ HLS のセッションの idle 期限（既定 30 秒）に合わせた目安で、中継の解放時間を測った値ではない。
           // 中継での解放は TestLiveStreamReleaseUnderRecording の 5 秒の期限内に終わった。
           guidance: 'チャンネルを切り替えた直後は、前のチャンネルの解放待ちの可能性があります。30 秒ほど待って再読み込みしてください。',
         },

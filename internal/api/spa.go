@@ -34,8 +34,7 @@ func isAPIPath(path string) bool {
 // ルートを一切登録しないので
 // `GET /api/sites/{site}/networks/{networkId}/services/{serviceId}/live/playlist.m3u8`
 // は未マッチになるが、SPA フォールバックが index.html を 200 で返していた。
-// フロントの probeLivePlaylist は `response.ok` を見るので probe は通り、その後
-// hls.js / <video> が HTML を m3u8 として解釈できずに再生エラーになる ---
+// `response.ok` だけでは HTML の応答に気付けず、映像として解釈して失敗するので、
 // 「無効な機能」ではなく「壊れた再生」として見えていた。
 //
 // 同じ形は登録されないルートすべてに効く（api ロール単独の `/api/events` など。

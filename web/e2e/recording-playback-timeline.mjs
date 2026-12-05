@@ -888,7 +888,7 @@ async function runLiveRecordingGenerationRecoveryCheck() {
     const video = document.querySelector('video')
     return video && !video.paused && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime > 0
   }, undefined, { timeout: 20000 }).then(() => true).catch(() => false)
-  if (!liveStarted) return giveUp(`ライブ HLS fixture が再生されない (${JSON.stringify(await videoState(page))})`)
+  if (!liveStarted) return giveUp(`ライブの中継 fixture が再生されない (${JSON.stringify(await videoState(page))})`)
   const startOver = page.getByTestId('live-start-over')
   await startOver.waitFor({ state: 'visible', timeout: 10000 })
   await startOver.click()

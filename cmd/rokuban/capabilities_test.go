@@ -28,43 +28,15 @@ func freePort(t *testing.T) int {
 	return port
 }
 
-// テスト用の `live:` 節。**一覧 API（issue #869）と能力 API（issue #209）が同じ
-// config の別の面を写す**ので、どちらのテストからも同じ定義を使う。
+// テスト用の `live:` 節。能力 API（issue #209）のテストが使う。
 const (
 	// liveAbsentYAML は `live:` 節そのものが無い config（既定の出荷形）。
 	liveAbsentYAML = ""
 
-	// liveEnabledYAML は有効 + 3 プロファイル。**height を書かない 1 件を混ぜる**
-	// のは、一覧が「未設定」を省略する（0 を詰めない）ことを通すため。
+	// liveEnabledYAML は live.enabled が true の config（ライブの中継の起動条件）。
 	liveEnabledYAML = `
 live:
   enabled: true
-  segment_dir: /tmp/rokuban-capabilities-test
-  profiles:
-    - name: hd
-      video_codec: libx264
-      audio_codec: aac
-      height: 720
-    - name: sd
-      video_codec: libx264
-      audio_codec: aac
-      height: 480
-    - name: original
-      video_codec: libx264
-      audio_codec: aac
-`
-
-	// liveDisabledWithProfilesYAML は `config.compose.yml` と同じ形
-	// （`enabled: false` と profiles が同居する）。**`enabled: false` でも一覧は
-	// 空にならない**ことを固定するために要る（`TestServerLiveProfiles_*`）。
-	liveDisabledWithProfilesYAML = `
-live:
-  enabled: false
-  profiles:
-    - name: hd
-      video_codec: libx264
-      audio_codec: aac
-      height: 720
 `
 )
 
@@ -202,5 +174,22 @@ func TestServerCapabilities_LiveFalseWhenConfigDisabled(t *testing.T) {
 	body := runServerForCapabilities(t, "api", liveAbsentYAML)
 	if body["live"] != false {
 		t.Errorf(`"live" = %#v, want false（config に live: 節が無い）`, body["live"])
+	}
+}
+
+// TestServerStreamer_LiveEnabledStartsWithoutFFmpeg は、ライブの中継が ffmpeg を使わないので、
+// ffmpeg の無い PATH で live.enabled: true の streamer が起動し、応答することを見る。
+// 壊し方: server.go の live 分岐に exec.LookPath("ffmpeg") の検査を戻すと、起動が失敗する。
+func TestServerStreamer_LiveEnabledStartsWithoutFFmpeg(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	base := startTestServer(t, "streamer", liveEnabledYAML)
+
+	resp, err := http.Get(base + "/readyz")
+	if err != nil {
+		t.Fatalf("GET /readyz: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("GET /readyz = %d, want 200", resp.StatusCode)
 	}
 }

@@ -117,10 +117,6 @@ type RouterConfig struct {
 	// nil と空一覧の意味は ServerSettings.CutProfileNames に書く。
 	CutProfileNames []string
 
-	// LiveProfiles は config.live.profiles の表示用一覧。GET /api/live-profiles に出す
-	// （issue #869）。順序は設定順で、ffmpeg のパス・extra_args・品質指定は含めない。
-	LiveProfiles []LiveProfileSummary
-
 	// LiveEnabled は config.live.enabled。GET /api/capabilities の live に使う。
 	// フロントはライブへの導線（主ナビ・番組行のリンク）を出すかどうかをこの値で決める。
 	//
@@ -204,7 +200,6 @@ func NewRouter(cfg RouterConfig) http.Handler {
 			Sites:              cfg.Sites,
 			EncodeProfileNames: cfg.EncodeProfileNames,
 			CutProfileNames:    cfg.CutProfileNames,
-			LiveProfiles:       cfg.LiveProfiles,
 			Capabilities:       Capabilities{Live: cfg.LiveEnabled, CmDetect: cfg.CMDetectEnabled},
 		})
 	handler.originalLocator = cfg.OriginalLocator

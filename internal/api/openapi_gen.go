@@ -1728,18 +1728,6 @@ type LabelRuleInput struct {
 // LabelRuleInputKey 棚の軸。M8 は series だけ（他の値は 400）。
 type LabelRuleInputKey string
 
-// LiveProfileSummary defines model for LiveProfileSummary.
-type LiveProfileSummary struct {
-	// Height スケール先の高さ（表示用。0 または省略ならスケールしない = 元の解像度）。
-	// **設定の再現に使う値ではない** --- セレクタの表示だけに使う。
-	Height *int `json:"height,omitempty"`
-
-	// Name `?profile=` が参照する名前。config.live.profiles[].name と一致する。
-	// **並びは設定順で、先頭が既定**（`?profile=` を省略したときの
-	// プロファイル）。フロントは並びを変えない。
-	Name string `json:"name"`
-}
-
 // OverlappingReservation defines model for OverlappingReservation.
 type OverlappingReservation struct {
 	DurationMs int64     `json:"durationMs"`
@@ -2821,9 +2809,6 @@ type ServerInterface interface {
 	// UpdateLabelRule Update a series label rule
 	// (PATCH /api/label-rules/{id})
 	UpdateLabelRule(w http.ResponseWriter, r *http.Request, id int64)
-	// ListLiveProfiles List configured live (HLS) profile names
-	// (GET /api/live-profiles)
-	ListLiveProfiles(w http.ResponseWriter, r *http.Request)
 	// SearchPrograms Search EPG programs by rule-style conditions
 	// (POST /api/programs/search)
 	SearchPrograms(w http.ResponseWriter, r *http.Request)
@@ -3073,12 +3058,6 @@ func (_ Unimplemented) GetLabelRule(w http.ResponseWriter, r *http.Request, id i
 // UpdateLabelRule Update a series label rule
 // (PATCH /api/label-rules/{id})
 func (_ Unimplemented) UpdateLabelRule(w http.ResponseWriter, r *http.Request, id int64) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// ListLiveProfiles List configured live (HLS) profile names
-// (GET /api/live-profiles)
-func (_ Unimplemented) ListLiveProfiles(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3802,20 +3781,6 @@ func (siw *ServerInterfaceWrapper) UpdateLabelRule(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateLabelRule(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListLiveProfiles operation middleware
-func (siw *ServerInterfaceWrapper) ListLiveProfiles(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListLiveProfiles(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5552,9 +5517,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/encode-profiles", wrapper.ListEncodeProfiles)
 	})
 	r.Group(func(r chi.Router) {
-		r.Get(options.BaseURL+"/api/live-profiles", wrapper.ListLiveProfiles)
-	})
-	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/rules", wrapper.ListRules)
 	})
 	r.Group(func(r chi.Router) {
@@ -6247,27 +6209,6 @@ func (response UpdateLabelRule404JSONResponse) VisitUpdateLabelRuleResponse(w ht
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type ListLiveProfilesRequestObject struct {
-}
-
-type ListLiveProfilesResponseObject interface {
-	VisitListLiveProfilesResponse(w http.ResponseWriter) error
-}
-
-type ListLiveProfiles200JSONResponse []LiveProfileSummary
-
-func (response ListLiveProfiles200JSONResponse) VisitListLiveProfilesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -7987,9 +7928,6 @@ type StrictServerInterface interface {
 	// UpdateLabelRule Update a series label rule
 	// (PATCH /api/label-rules/{id})
 	UpdateLabelRule(ctx context.Context, request UpdateLabelRuleRequestObject) (UpdateLabelRuleResponseObject, error)
-	// ListLiveProfiles List configured live (HLS) profile names
-	// (GET /api/live-profiles)
-	ListLiveProfiles(ctx context.Context, request ListLiveProfilesRequestObject) (ListLiveProfilesResponseObject, error)
 	// SearchPrograms Search EPG programs by rule-style conditions
 	// (POST /api/programs/search)
 	SearchPrograms(ctx context.Context, request SearchProgramsRequestObject) (SearchProgramsResponseObject, error)
@@ -8657,30 +8595,6 @@ func (sh *strictHandler) UpdateLabelRule(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateLabelRuleResponseObject); ok {
 		if err := validResponse.VisitUpdateLabelRuleResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// ListLiveProfiles operation middleware
-func (sh *strictHandler) ListLiveProfiles(w http.ResponseWriter, r *http.Request) {
-	var request ListLiveProfilesRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.ListLiveProfiles(ctx, request.(ListLiveProfilesRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "ListLiveProfiles")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(ListLiveProfilesResponseObject); ok {
-		if err := validResponse.VisitListLiveProfilesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -42,12 +42,6 @@ func TestNewRegistry_ExposesRequiredMetrics(t *testing.T) {
 	EpgChannelsWithoutPrograms.Set(0)
 	TunersProjected.WithLabelValues(testSite).Set(2)
 	CapacityOverages.WithLabelValues(testSite).Set(0)
-	LiveSessionStartFailures.WithLabelValues("session_limit").Inc()
-	LiveSessionStartFailures.WithLabelValues("record_not_ready_timeout").Inc()
-	LiveSessionEvictions.WithLabelValues("upstream", "retry_succeeded").Inc()
-	LiveIdleGCReclaimed.Add(1)
-	LiveLeaveHints.WithLabelValues("deadline_shortened").Inc()
-	LiveIdleGCLastPass.SetToCurrentTime()
 	EncodeReconcileCandidates.Set(0)
 	EncodeReconcileUnsatisfiable.WithLabelValues("h264").Set(0)
 	ThumbnailReconcileCandidates.Set(0)
@@ -96,14 +90,6 @@ func TestNewRegistry_ExposesRequiredMetrics(t *testing.T) {
 		// M2-10: チューナー射影と容量超過
 		"rokuban_tuners_projected",
 		"rokuban_capacity_overages",
-		// issue #91: ライブ視聴
-		"rokuban_live_active_sessions",
-		"rokuban_live_session_start_failures_total",
-		"rokuban_live_session_evictions_total",
-		"rokuban_live_idle_gc_reclaimed_total",
-		"rokuban_live_idle_gc_last_pass_timestamp_seconds",
-		// issue #191: 離脱ヒント（idle GC 回収数と対で読む）
-		"rokuban_live_leave_hints_total",
 		// issue #163: encode の desired−observed 定期パス。バックストップ自身が
 		// 黙って止まる / 窓に張り付く / 設定から消えたプロファイルで落とす、の
 		// 3 通りの黙り方に対応する（internal/worker/encode_reconcile.go）。
@@ -128,6 +114,13 @@ func TestNewRegistry_ExposesRequiredMetrics(t *testing.T) {
 		"rokuban_ingest_scrambled_packets_total",
 		// プロセス内の最終パス時刻は DB の印（loop_success_markers）に置き換えた。
 		// ScaledJob では scrape できず、常駐 Pod では成功時刻を表さないため登録しない。
+		// ライブ視聴の HLS 系のメトリクスは、中継がセッションを持たないので登録しない。
+		"rokuban_live_active_sessions",
+		"rokuban_live_session_start_failures_total",
+		"rokuban_live_session_evictions_total",
+		"rokuban_live_idle_gc_reclaimed_total",
+		"rokuban_live_idle_gc_last_pass_timestamp_seconds",
+		"rokuban_live_leave_hints_total",
 		"rokuban_ruler_last_pass_timestamp_seconds",
 		"rokuban_sweep_last_pass_timestamp_seconds",
 		"rokuban_ts_scan_reconcile_last_pass_timestamp_seconds",
@@ -149,36 +142,6 @@ func TestNewRegistry_ExposesRequiredMetrics(t *testing.T) {
 	for _, name := range []string{"go_goroutines", "process_open_fds"} {
 		if !got[name] {
 			t.Errorf("runtime metric %q is not registered", name)
-		}
-	}
-}
-
-func TestLiveActiveSessionsInitializesKinds(t *testing.T) {
-	families, err := NewRegistry(nil).Gather()
-	if err != nil {
-		t.Fatalf("Gather: %v", err)
-	}
-
-	got := make(map[string]float64)
-	for _, family := range families {
-		if family.GetName() != "rokuban_live_active_sessions" {
-			continue
-		}
-		for _, metric := range family.Metric {
-			for _, label := range metric.Label {
-				if label.GetName() == "kind" {
-					got[label.GetValue()] = metric.GetGauge().GetValue()
-				}
-			}
-		}
-	}
-
-	for _, kind := range []string{"live"} {
-		value, ok := got[kind]
-		if !ok {
-			t.Errorf("active session metric is missing kind=%q at startup", kind)
-		} else if value != 0 {
-			t.Errorf("active session metric kind=%q = %v at startup, want 0", kind, value)
 		}
 	}
 }

@@ -184,7 +184,7 @@ func (c CMDetectConfig) ValidateTools(ffprobe string) error {
 //     （不変条件 11: 書き手のいない形は決めない）。
 //  6. extra_args は改名しない。位置が変わっていないから意味も変わっていない
 //     （**ただし位置は 1 点だけ変わる**: `-f`（コンテナ）の後ろから前に移した
-//     ---VOD と live で「ユーザーのオプションはコーデック/品質/スケール指定の
+//     ---VOD で「ユーザーのオプションはコーデック/品質/スケール指定の
 //     後・アプリ所有の末尾の前」という 1 つの規則にするため。`-f` は許可済み
 //     オプションに含まれないので、ユーザーが旧位置に依存する余地は無い）。
 //     対称性のために既存の全 config を壊す価値はないので、新しい方（input 側）
@@ -393,8 +393,7 @@ func (c EncodeConfig) validate() error {
 
 // validateEncodeProfileFFArgs は VOD プロファイル 1 件ぶんの ffargs 検査
 // （scaler/height/crf/qp、hwaccel ブロック、extra_args/input_extra_args の
-// allowlist）をまとめる。live.profiles 側も同じ ffargs 関数を通すことで、
-// 片側だけ直る事故を防ぐ（issue #321 決定コメント §5）。
+// allowlist）をまとめる（issue #321 決定コメント §5）。
 func validateEncodeProfileFFArgs(p EncodeProfile) error {
 	var errs []string
 	if err := ffargs.ValidateVideo(p.Scaler, p.Height, p.CRF, p.QP); err != nil {
@@ -440,7 +439,7 @@ func validateEncodeProfileFFArgs(p EncodeProfile) error {
 //     渡すものが無い
 //   - `hwaccel.output_format` が vaapi 以外 — output_format があると hwupload を
 //     付けないので、ソフトウェア形式のフレームを HW へ上げる手段が無い
-//   - `extra_args` の `-map` — ストリームの並びはアプリが握る（live と同じ理由）
+//   - `extra_args` の `-map` — ストリームの並びはアプリが握る
 func validateCutProfile(p EncodeProfile) error {
 	if !p.Cut {
 		return nil

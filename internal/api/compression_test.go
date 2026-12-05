@@ -18,21 +18,21 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// largeLiveProfiles は JSON にすると圧縮の最小サイズを十分に超える一覧を返す。
-func largeLiveProfiles() []LiveProfileSummary {
-	profiles := make([]LiveProfileSummary, 20)
-	for i := range profiles {
-		profiles[i].Name = fmt.Sprintf("profile-%02d-%s", i, strings.Repeat("x", 100))
+// largeEncodeProfileNames は JSON にすると圧縮の最小サイズを十分に超える一覧を返す。
+func largeEncodeProfileNames() []string {
+	names := make([]string, 20)
+	for i := range names {
+		names[i] = fmt.Sprintf("profile-%02d-%s", i, strings.Repeat("x", 100))
 	}
-	return profiles
+	return names
 }
 
 func TestAbsentAcceptEncodingGetsIdentity(t *testing.T) {
 	js := []byte(strings.Repeat("console.log('rokuban');\n", 200))
 	dist := fstest.MapFS{"assets/app-Abc12345.js": {Data: js}}
-	server := compressionServer(t, RouterConfig{LiveProfiles: largeLiveProfiles(), DistFS: dist})
+	server := compressionServer(t, RouterConfig{EncodeProfileNames: largeEncodeProfileNames(), DistFS: dist})
 	client := compressionClient(t)
-	for _, path := range []string{"/assets/app-Abc12345.js", "/api/live-profiles"} {
+	for _, path := range []string{"/assets/app-Abc12345.js", "/api/encode-profiles"} {
 		t.Run(path, func(t *testing.T) {
 			// Accept-Encoding を付けない（--compressed なしの curl と同じ）。
 			resp, body := compressionFetch(t, client, server.URL+path, nil)
@@ -46,9 +46,9 @@ func TestAbsentAcceptEncodingGetsIdentity(t *testing.T) {
 }
 
 func TestJSONGzipNegotiation(t *testing.T) {
-	server := compressionServer(t, RouterConfig{LiveProfiles: largeLiveProfiles()})
+	server := compressionServer(t, RouterConfig{EncodeProfileNames: largeEncodeProfileNames()})
 	client := compressionClient(t)
-	url := server.URL + "/api/live-profiles"
+	url := server.URL + "/api/encode-profiles"
 	_, identity := compressionFetch(t, client, url, map[string]string{"Accept-Encoding": "identity"})
 	if len(identity) <= minCompressionSize {
 		t.Fatalf("fixture JSON is %d bytes, want more than %d", len(identity), minCompressionSize)

@@ -417,8 +417,8 @@ export function RecordingDetail({
     )
   }
 
-  // 録画中の live.profiles と、完了後の VOD プロファイル
-  // （encode.profiles）は別設定なので、URL用の profile を共有しない。再生位置だけ
+  // 録画中の再生は原本 TS の経路で、完了後の VOD プロファイル
+  // （encode.profiles）とは別なので、URL用の profile を共有しない。再生位置だけ
   // VODの既定プロファイル名に寄せる。active asset が既にあればその実在する先頭を
   // 優先し、録画中でまだ無ければ凍結済み desired の先頭を使う。
   // **cut でない版を優先する。** 確認（チャプターの修正）はカット版ではできない
