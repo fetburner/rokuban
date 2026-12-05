@@ -18,7 +18,7 @@ import (
 // TestIngestWorker_FreezesCutOnlyProfileSelection は、マージ結果が cut だけになる予約を
 // 凍結しても cut を落とさないことを固定する（4 経路目。確認は原本の TS の再生で行う）。
 // ルール（cut + h264）と override（h264 を打ち消す）の単独ではどちらも cut だけを選ばないが、
-// マージ結果は cut だけになる。旧規則は cut を落としていた。
+// マージ結果は cut だけになる。
 // 壊し方: 凍結時に cut を落とすクランプを戻すと、profiles が [] になり下の検査が落ちる。
 func TestIngestWorker_FreezesCutOnlyProfileSelection(t *testing.T) {
 	t.Parallel()
@@ -55,7 +55,6 @@ func TestIngestWorker_FreezesCutOnlyProfileSelection(t *testing.T) {
 			RecordTarget: pgstoretest.Recordings(pool),
 			Precheck:     pgstoretest.Media(pool),
 		},
-		CutProfiles: map[string]struct{}{"cut": {}},
 	}
 	w.CMDetectionStore = pgstoretest.Analysis(pool)
 

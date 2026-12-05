@@ -28,7 +28,7 @@ func NewRecordingQueries(db *sql.DB, storeName string) *RecordingQueries {
 	return &RecordingQueries{db: db, storeName: storeName}
 }
 
-// recordingVisibleSQL は録画 API と録画の再生 が共有する削除状態の述語（r は recordings の別名）。
+// recordingVisibleSQL は録画 API と録画の再生が共有する削除状態の述語（r は recordings の別名）。
 const recordingVisibleSQL = `r.deleted_at IS NULL AND r.purged_at IS NULL AND r.superseded_at IS NULL`
 
 // recordingSQL は読み取り SQL を先頭から順に組む。プレースホルダ ? の並びは

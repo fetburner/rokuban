@@ -98,7 +98,7 @@ type RecordingQueryRow struct {
 	DeletedAt          *time.Time
 	CreatedAt          time.Time
 	PlaybackGeneration *int64
-	// PlaybackStore は録画の再生 が読む入力（active な原本のコピー、無ければ ingest temp）がある置き場。
+	// PlaybackStore は録画の再生が読む入力（active な原本のコピー、無ければ ingest temp）がある置き場。
 	PlaybackStore *string
 	// OriginalStore は active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。無ければ nil。
 	OriginalStore            *string

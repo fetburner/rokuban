@@ -66,7 +66,7 @@ type MediaServing interface {
 	// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さいサムネイルを返す。
 	// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound を返す。呼び出し側は本体へ戻す。
 	GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64) (MediaAsset, error)
-	// GetActiveOriginalMediaAsset は録画の再生 が使う active な原本を返す。対象が無ければ ErrNotFound を返す。
+	// GetActiveOriginalMediaAsset は録画の再生が使う active な原本を返す。対象が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「media jobs read active inputs through their contract」。
 	GetActiveOriginalMediaAsset(ctx context.Context, recordingID int64) (MediaAsset, error)
 	// GetRecordingPlaybackInput は配信可能な原本か ingest temp と世代を返す。対象が無ければ ErrNotFound を返す。

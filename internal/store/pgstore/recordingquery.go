@@ -42,7 +42,7 @@ var (
          WHERE a.recording_id = r.id AND ` + activePlaybackOriginalSQL(recordingStoreParam) + `),
         ip.temp_generation
     ) END AS playback_generation,
-    -- 録画の再生 が読む入力のある置き場。playback_generation と同じ入力（active な原本、無ければ ingest temp）を指す。
+    -- 録画の再生が読む入力のある置き場。playback_generation と同じ入力（active な原本、無ければ ingest temp）を指す。
     CASE WHEN ` + recordingPlaybackVisibleSQL + ` THEN COALESCE(
         (SELECT c.store FROM media_assets a
          JOIN LATERAL preferred_active_media_asset_copy(a.id, ` + recordingStoreParam + `::text) c ON true

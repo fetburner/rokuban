@@ -1,6 +1,6 @@
 package pgstore
 
-// recordingPlaybackVisibleSQL は録画 API と録画の再生 が共有する削除状態の述語。
+// recordingPlaybackVisibleSQL は録画 API と録画の再生が共有する削除状態の述語。
 // r は recordings の別名。原本の状態とは独立に temp の公開にも適用する。
 const recordingPlaybackVisibleSQL = `r.deleted_at IS NULL AND r.purged_at IS NULL AND r.superseded_at IS NULL`
 

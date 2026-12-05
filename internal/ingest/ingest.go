@@ -429,10 +429,6 @@ type IngestWorker struct {
 	probeMu       sync.Mutex
 	StorageProbed bool
 
-	// CutProfiles は cut: true のプロファイル名（config から注入）。凍結時の
-	// クランプ（resolveAndSnapshotEncodePolicy）に使う。
-	CutProfiles map[string]struct{}
-
 	// ProgressInterval は recording_ingest_progress を書き直す最短間隔。
 	// 0 は「未設定」で ingestProgressInterval に解決する
 	// （resolveProgressInterval）。テストが転送の途中経過を観測するために

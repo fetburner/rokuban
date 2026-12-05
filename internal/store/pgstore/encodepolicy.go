@@ -38,8 +38,9 @@ func (s *Media) AppendProfiles(ctx context.Context, recordingID int64, names []s
 		return fmt.Errorf("loading active original for recording %d: %w", recordingID, err)
 	}
 
-	// The policy row lock must precede reading desired. If a concurrent removal is
-	// still uncommitted, this statement waits and returns the committed state.
+	// Take the policy row lock before the append statement. If a concurrent removal is
+	// still uncommitted, this waits, so the append statement's snapshot sees the
+	// committed removal request it must clear.
 	if _, err := q.LockRecordingEncodePolicy(ctx, recordingID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("locking encode policy for recording %d: %w", recordingID, err)
 	}

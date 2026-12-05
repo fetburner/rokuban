@@ -9,7 +9,7 @@ Rokuban fork の `rokuban` ブランチは [tsukumijima/mpeg2toh264](https://git
 ### Rokuban の変更
 
 - `follow`: 録画中のファイルに追従する。`follow: true` のとき、応答終端や HTTP 416 で読み取りを終えず、再度開いて読み続ける。長さも更新する。`follow: false` の挙動は変えない。
-- `zeroAtFirstVideo`: 時刻 0 を、選んだサービスの最初の映像 PES の PTS に置く。録画 HLS の時刻 0 と同じ点で、章の境界と再生位置はこの点からのミリ秒である。`currentTime`、`seekable`、シーク、`private_stream_1/2` の `pts`、deinterlacer の時刻表がこの時間軸にそろう。0 より前の音声と private PES は出さない。既定の `false` では原点が今までどおりで、ライブはこちらを使う。
+- `zeroAtFirstVideo`: 時刻 0 を、選んだサービスの最初の映像 PES の PTS に置く。章の境界と再生位置は、この点からのミリ秒である。`currentTime`、`seekable`、シーク、`private_stream_1/2` の `pts`、deinterlacer の時刻表がこの時間軸にそろう。0 より前の音声と private PES は出さない。既定の `false` では原点が今までどおりで、ライブはこちらを使う。
 - シーク中のシーク: worker に読み直しを頼んでから、その読み直しの最初のメディアがバッファに入るまでは、`video.buffered` の中へのシークでも読み直しを頼む。その間に見えるバッファは、これから捨てられるためである。捨てられたメディアに着地したシークが、最初のメディアが入ってもまだ終わっていなければ、同じ時刻へもう一度シークする。ただし、その時刻がバッファの中にある場合に限る。実 Chrome 158 では、途中でメディアを捨てられたシークは、同じメディアが入り直しても `seeking` のまま止まる（`smoke/seek-during-seek.mjs` で測定）。
 
 ## 再ビルドと上流更新

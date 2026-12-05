@@ -48,14 +48,6 @@ cd web
 node e2e/run.mjs checks
 ```
 
-録画 HLS の再起動境界は、合成 TS から作った HLS を実ブラウザで再生して判定する。判定の中身と環境変数は [checks/playback.md](checks/playback.md) にある。
-
-```sh
-cd web
-node e2e/run.mjs recording-segmented-vod                      # Chrome。ffmpeg が要る
-E2E_BROWSER=webkit node e2e/run.mjs recording-segmented-vod   # 診断用
-```
-
 チャンネル選択と「その他」のモバイルシート、録画・シリーズ絞り込み内のチャンネル選択は次で判定する。デスクトップのチャンネル選択も合わせて確認する。
 
 ```sh
@@ -93,7 +85,6 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 |---|---|
 | LivePlayer の 503 文言・離脱ヒント（`live-player-modes.mjs`） | [checks/playback.md](checks/playback.md) |
 | 録画の原本 TS の時間軸・追従・世代切替・再開（`recording-playback-timeline.mjs`） | [checks/playback.md](checks/playback.md) |
-| 録画 HLS の再起動境界（`recording-segmented-vod.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の署名付き URL への 302（`s3-302.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の streamer 中継（`s3-proxy.mjs`） | [checks/playback.md](checks/playback.md) |
 | 暗号化した S3 の streamer 中継（`s3-crypt-proxy.mjs`） | [checks/playback.md](checks/playback.md) |
@@ -148,7 +139,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 
 - **判定を足す** → 冒頭・§使い方・§判定を足すときの規律を読んでから、近い画面のファイルを開く
 - **番組表（グリッド・番組リストの空時間窓）** → [checks/programs.md](checks/programs.md)（⓪ の説明もここ）
-- **再生（録画の原本 TS・録画 HLS・シークバー・チャプター）** → [checks/playback.md](checks/playback.md)
+- **再生（録画の原本 TS・シークバー・チャプター）** → [checks/playback.md](checks/playback.md)
 - **ライブ視聴** → [checks/live.md](checks/live.md)
 - **色・トークン・スクリーンショット・フォントスケール** → [checks/design.md](checks/design.md)
 - **ヘッダー・ボトムタブ・セーフエリア・CLS** → [checks/layout.md](checks/layout.md)

@@ -146,7 +146,7 @@ compose（`adopt-media` サービス）と k8s（`rokuban-migrate` Job の本体
 
 `adopt` は、スキーマが埋め込みの最新 migration でなければ、目印も行も触らずに失敗する（`db.CheckMigrationsCurrent`）。k8s の置き場ごとの adopt Job は、その失敗で再試行され、マイグレーションが終わるまで待つ（[deploy/k8s/store/adopt-job.yaml](../../deploy/k8s/store/adopt-job.yaml)）。
 
-旧版で `storage.media_store_name` に置き場の名前を設定していた構成（録画 HLS を有効にしていた構成）は、この照合を含む版のデプロイ直後から、`adopt` まで ingest・encode・削除がすべて見送られる。`rokuban_store_marker_mismatch_total{store}` が増える。
+旧版で `storage.media_store_name` に置き場の名前を設定していた構成は、この照合を含む版のデプロイ直後から、`adopt` まで ingest・encode・削除がすべて見送られる。`rokuban_store_marker_mismatch_total{store}` が増える。
 
 `storage adopt` は新しい版にしか無いので、デプロイ後に実行する。デプロイした版のイメージで、media root と設定ファイルを worker と同じ構成でマウントし、`rokuban storage adopt <設定済みの名前>` を実行する。`adopt` は `storage.stores` に定義した FS 置き場の名前だけを受け付ける。既存の同名の目印は成功として扱う。2 つ目以降の置き場も、その置き場の root をマウントして同じ手順で `adopt <名前>` を実行する。
 
@@ -164,6 +164,8 @@ compose（`adopt-media` サービス）と k8s（`rokuban-migrate` Job の本体
 ### 旧版からの更新
 
 コピーを持ち、観測行・進捗行の置き場が割り当て済みの DB からは、直接更新できる。空文字の置き場を受け付ける版からは、次の「空文字を持つ旧 DB」の処理を先に行う。
+
+更新の前に、設定から `recording_hls:` の節を消す。録画は原本の TS をそのまま配るようになり、このキーは廃止した。設定は厳密に読むので、残したまま新しい版を起動すると、全ロールで設定の読み込みが失敗する。自前の manifest で streamer に `--no-recording-hls` を渡している場合も、同じく起動に失敗するので消す。
 
 1. 旧 worker をすべて停止する（k8s の止め方は「旧 worker の停止と再開（k8s）」の節）
 2. `rokuban migrate up` で DB を移行する

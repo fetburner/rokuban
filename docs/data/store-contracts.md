@@ -324,7 +324,7 @@ MySQL の `orphan_files` と `media_asset_transfer_objects` は `rel_path` を `
 - ドロップ統計の録画での絞り込み: `TestMediaStoreContract` の `drop stats are scoped to the target recording`
 - ドロップ位置の録画での絞り込み: `TestMediaStoreContract` の `drop positions are scoped to the target recording`
 - 送ったエンコード進捗が、同じ値のまま通知で届くこと: `TestMediaStoreContract` の `encode progress reaches the listener`
-- 録画 HLS の対象: `TestRecordingHLSTargetPreservesCommittedGeneration` と `TestRecordingHLSTargetUsesIngestTempUntilCommit`
+- 原本の TS が読む入力: `TestRecordingPlaybackInputPreservesCommittedGeneration` と `TestIngestTempGenerationIsStoredAndCommitted`
 - エンコード計画の観測と作り直し要求の照合: `TestMediaStoreContract` の `encode planning reads asset and request state through its contract`
 - 所有状態と区間が同じ時点の読み取りであること: `TestMediaStoreContract` の `current cut keep reads ownership and spans from one snapshot`
 - エンコード公開の状態の全項目が同じ時点の読み取りであること: `TestMediaStoreContract` の `encoded publish state reads every field from one snapshot`
@@ -456,9 +456,7 @@ MySQL では転送元の帯域のリースを、リースごとに借りた専�
 
 ### エンコード方針と試行
 
-プロファイル名の検証と cut の選択規則は API が所有し、評価は store がロック後の desired に対して行う。
-
-cut の選択規則は設定の `recording_hls.enabled` に依存し、store は設定を知らない。そのため所有者は API で、規則を検証関数として store へ渡す。評価を store に置くのは、方針の行をロックした後の desired に当てるためである。ロック前に desired を読むと、版の削除が commit した後の集合を見落とす。
+プロファイル名の検証は API が所有し、store を呼ぶ前に済ませる。名前が設定にあるかは方針の行の中身に依らないので、ロックの外で検証してよい。
 
 作り直し要求の keep を録画の行のロックの後に導くのは、ロックの前に読むと、チャプター編集が commit した後の区間を見落とすからである。
 

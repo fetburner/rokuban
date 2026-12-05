@@ -13,7 +13,7 @@ site/            **サイト 1 組ぶん**: watcher / ライブ streamer の Dep
                  site 束縛キュー（ingest・epg・reconciler・watcher）の ScaledJob /
                  site 束縛ジョブの CronJob
 store/           **置き場 1 組ぶん**: PVC / `storage adopt` Job /
-                 配信 streamer（録画 HLS と原本の file・frame。1 プロセス 1 置き場）の Deployment + Service /
+                 配信 streamer（原本の file・TS・frame）の Deployment + Service /
                  置き場束縛キュー（transfer・encode・thumbnail・cm_detect・ts_scan・original・storage）の ScaledJob /
                  置き場束縛ジョブ（catalog-export・delete-reconcile・storage-sync）の CronJob
 overlays/kind/   kind での動作確認用（base + site 1 組 + store 1 組 + image の差し替え）

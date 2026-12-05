@@ -109,11 +109,11 @@ local-path は RWX を拒否するので、kind の e2e は media PVC を RWO �
 - `base/` は中央（site・置き場に非依存）1 式。api / notifier / 中央 streamer / migration Job / ConfigMap / Ingress が入る。
 - `ruler`・`cleanup` の ScaledJob と、site・置き場に非依存のジョブの CronJob を base に置く。
 - `site/` はサイト 1 組ぶん（watcher / ライブ streamer / site 束縛キューの ScaledJob / site 束縛ジョブの CronJob）。overlay がサイトの数だけ生やす
-- `store/` は置き場 1 組ぶん（media の PVC / `storage adopt` Job / 録画 HLS と原本を配る streamer / 置き場束縛キューの ScaledJob / 置き場束縛ジョブの CronJob）。overlay が置き場の数だけ生やす
+- `store/` は置き場 1 組ぶん（media の PVC / `storage adopt` Job / 原本を配る streamer / 置き場束縛キューの ScaledJob / 置き場束縛ジョブの CronJob）。overlay が置き場の数だけ生やす
 
 base は複数サイトも複数置き場も知らない。レジストリは常に 1 要素、どの Pod も site に束縛しない（`server` は `--sites=` の明示的な空、`enqueue` は `--site` を渡さない）。サイトを増やす差分は「`mirakcs:` に 1 要素 + Pod セット 1 組」に保つ。`site/` は site 名 `default`（`base/config.yml` の `mirakcs:` 1 要素目と同じ名前）で書いてあり、単一サイトの overlay はそのまま使える。
 
-世代付き録画 HLS と原本の配信は、置き場ごとの streamer（`store/` の 1 組）が担う。派生物を配る中央の streamer とは別の Deployment で、Service は置き場の Prefix で選ぶ。replica 数、録画 id の hash、scratch の判断、streamer が `--no-recording-hls` を付ける理由は [streamer のスケール](k8s-streamer.md) にまとめる。
+原本の配信は、置き場ごとの streamer（`store/` の 1 組）が担う。派生物を配る中央の streamer とは別の Deployment で、Service は置き場の Prefix で選ぶ。replica 数とメモリの判断は [streamer のスケール](k8s-streamer.md) にまとめる。
 
 中央（site 非依存）の Pod には `--sites=`（明示的な空）を書く。省略しても単一サイト構成では動くが、レジストリに 2 サイト目を足した時点で起動しなくなる（束縛の暗黙の「全部」を許していない）。つまり気付くのが最も遅い形で止まるので、単一サイト構成のうちから明示する。
 

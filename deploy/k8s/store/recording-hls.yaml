@@ -8,7 +8,8 @@
 #
 # **argv の 6 番目（index 5）が置き場名。** 置き場 overlay の patch が差し替える。
 #
-# 配信は状態を持たない Range 読み出しである。
+# 配信は状態を持たない Range 読み出しである。memory の値の根拠は
+# docs/operations/k8s-streamer.md「原本を配る Pod のメモリ」。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -88,9 +89,9 @@ spec:
           resources:
             requests:
               cpu: 100m
-              memory: 1Gi
+              memory: 128Mi
             limits:
-              memory: 3584Mi
+              memory: 1Gi
       volumes:
         - name: config
           configMap:

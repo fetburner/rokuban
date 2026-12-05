@@ -307,7 +307,6 @@ func newIngestWorker(config ingestWorkerConfig, s *StoreWorkerConfig) *ingest.In
 		CMDetectionStore: s.CMDetectionStore,
 		Mount:            s.Mount,
 		CMDetect:         config.cmDetect,
-		CutProfiles:      config.encode.CutProfileSet(),
 		Config:           config.settings,
 		Stores:           s.Ingest,
 	}

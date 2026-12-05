@@ -616,14 +616,6 @@ func liveProfileSummaries(profiles []config.LiveProfile) []api.LiveProfileSummar
 	return out
 }
 
-// validateLiveFFmpeg is shared by live streaming and recording HLS startup.
-func validateLiveFFmpeg(ctx context.Context, live config.LiveConfig) error {
-	if err := live.ValidateTools(); err != nil {
-		return err
-	}
-	return streamer.ValidateFFmpegDecoders(ctx, live.FFmpeg, live.Captions)
-}
-
 // buildHTTPServer は HTTP ルーターとサーバーを構築する。
 //
 // HTTP リスナーはロールに関わらず 1 本立てる。ヘルスチェックと /metrics は
@@ -750,7 +742,10 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			// live.enabled が true のときだけ ffmpeg の検査（LookPath と、MPEG-2 /
 			// 字幕のデコーダ検査）を行う --- 公式イメージ（ffmpeg 無し）で streamer を
 			// 起動する構成（録画配信 / サムネイルのみ）を壊さない（不変条件 4）。
-			if err := validateLiveFFmpeg(egCtx, cfg.Live); err != nil {
+			if err := cfg.Live.ValidateTools(); err != nil {
+				return nil, err
+			}
+			if err := streamer.ValidateFFmpegDecoders(egCtx, cfg.Live.FFmpeg, cfg.Live.Captions); err != nil {
 				return nil, err
 			}
 			liveConfig := convertLiveConfig(cfg.Live)

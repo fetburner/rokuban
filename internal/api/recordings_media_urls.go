@@ -26,13 +26,13 @@ func storeMediaURL(storeName *string, recordingID int64, name string) *string {
 	return &u
 }
 
-// recordingMediaURLs は録画のバイナリ配信の URL を組み立てる。URL の形はサーバーだけが持ち、
-// クライアントは組み立てない。encodedProfiles は再生できる encoded のプロファイル。
 // thumbnailSmallURL は一覧・カード用の小さいサムネイルの URL を返す。小さい版が無ければ streamer が本体を返す。
 func thumbnailSmallURL(recordingID int64) string {
 	return fmt.Sprintf("/api/media/recordings/%d/thumbnail?size=small", recordingID)
 }
 
+// recordingMediaURLs は録画のバイナリ配信の URL を組み立てる。URL の形はサーバーだけが持ち、
+// クライアントは組み立てない。encodedProfiles は再生できる encoded のプロファイル。
 func recordingMediaURLs(r store.RecordingQueryRow, encodedProfiles []string) RecordingMedia {
 	encoded := make([]RecordingEncodedMedia, 0, len(encodedProfiles))
 	for _, profile := range encodedProfiles {

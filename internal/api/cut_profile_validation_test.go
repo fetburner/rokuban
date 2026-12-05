@@ -19,10 +19,8 @@ import (
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
-// TestCutProfileSelection_AcceptedOnEveryAPIPath は cut だけのプロファイル選択を、
-// 録画の確認に使う経路ごと（ルール・予約 overrides・事後追加の API）が受け付けることを固定する。
-// 確認は原本の TS の再生でできるので、cut だけの選択を拒む規則は無い。
-// 4 経路目の ingest の凍結は internal/ingest の TestFreezeAcceptsCutOnlySelection が見る。
+// TestCutProfileSelection_AcceptedOnEveryAPIPath は、cut だけのプロファイル選択を API の 3 経路（ルール・予約 overrides・事後追加）がすべて受け付けることを固定する。
+// 4 経路目の ingest の凍結は internal/ingest の TestIngestWorker_FreezesCutOnlyProfileSelection が見る。
 // 壊し方: 旧規則（cut だけを 400 で拒む）を api のいずれかの経路に戻すと、その経路のサブテストが落ちる。
 func TestCutProfileSelection_AcceptedOnEveryAPIPath(t *testing.T) {
 	pool := testutil.SetupDB(t)
@@ -31,12 +29,11 @@ func TestCutProfileSelection_AcceptedOnEveryAPIPath(t *testing.T) {
 		c.Ready = pool.Ping
 		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)
 		c.ProgramSearch = pgstoretest.EPG(pool)
-		c.ReservationStore = pgstoretest.Reservations(pool)
 		c.EncodePolicyStore = pgstoretest.Media(pool)
+		c.ReservationStore = pgstoretest.Reservations(pool)
 		c.MediaReader = pgstoretest.Media(pool)
 		c.EncodeProfileNames = []string{"h264", "cut"}
 		c.CutProfileNames = []string{"cut"}
-		c.LiveEnabled = true
 	})
 
 	// 1. ルール（POST /api/rules）。

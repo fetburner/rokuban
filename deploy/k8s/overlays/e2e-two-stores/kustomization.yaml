@@ -194,13 +194,6 @@ patches:
         value: 1
   - target:
       kind: Deployment
-      labelSelector: rokuban.fetburner.net/store-scoped=true
-    patch: |-
-      - op: replace
-        path: /spec/template/spec/containers/0/resources/requests/memory
-        value: 128Mi
-  - target:
-      kind: Deployment
     patch: |-
       - op: replace
         path: /spec/template/spec/containers/0/resources/requests/cpu

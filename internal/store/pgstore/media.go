@@ -50,7 +50,7 @@ func NewMediaInStore(pool *pgxpool.Pool, storeName string, policy store.StorageP
 }
 
 // NewMediaInStoreWithoutPolicy は storeName の置き場に束縛し、方針を持たない（原本規則が無く、配置削除も無効）。
-// 削除の判定をしない CLI（storage adopt・import・rescue）と録画の再生 が使う。ゼロ方針で削除されないことは
+// 削除の判定をしない CLI（storage adopt・import・rescue）と録画の再生が使う。ゼロ方針で削除されないことは
 // TestStorageTransferDeletionKeepsCopiesWhenPolicyHasNoDesiredStore が検査する。
 func NewMediaInStoreWithoutPolicy(pool *pgxpool.Pool, storeName string) *Media {
 	return &Media{pool: pool, storeName: storeName, originalStore: storeName}

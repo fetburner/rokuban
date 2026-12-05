@@ -885,32 +885,6 @@ func TestE2EOverlayShortensTheCronScheduleItMeasures(t *testing.T) {
 	}
 }
 
-// TestE2EOverlayFitsRecordingHLSOnTheHarnessNode は production の memory request を
-// 保ったまま、全ロールを載せる単一 kind node 上で HLS Pod を配置できるようにする。
-func TestE2EOverlayFitsRecordingHLSOnTheHarnessNode(t *testing.T) {
-	const target = "rokuban-recording-hls"
-
-	k := loadOverlayPatches(t, filepath.Join(overlaysDir, "e2e"))
-	found := false
-	for _, p := range k.Patches {
-		if p.Target.Kind != "Deployment" || p.Target.Name != target {
-			continue
-		}
-		for _, op := range parseJSONPatch(t, p.Patch) {
-			if op.Path != "/spec/template/spec/containers/0/resources/requests/memory" {
-				continue
-			}
-			found = true
-			if got := fmt.Sprint(op.Value); got != "128Mi" {
-				t.Errorf("overlays/e2e patches %s memory request to %q, want 128Mi", target, got)
-			}
-		}
-	}
-	if !found {
-		t.Errorf("overlays/e2e does not lower %s's memory request; its production request prevents rolling update on the one-node harness", target)
-	}
-}
-
 // --- site overlay の patch --------------------------------------------------
 
 type patchTarget struct {
@@ -1198,10 +1172,10 @@ func TestLiveStreamerScratchBudget(t *testing.T) {
 	}
 }
 
-// TestRecordingHLSWorkloadServesOneStore は置き場 1 つぶんの配信 Deployment の形を固定する。
+// TestStoreStreamerWorkloadServesOneStore は置き場 1 つぶんの配信 Deployment の形を固定する。
 // replicas 1 は既定値（増やしてよい。配信は状態を持たない Range 読み出し）、site に依存せず、
 // 置き場は 1 つだけ、原本は read-only で mount する。
-func TestRecordingHLSWorkloadServesOneStore(t *testing.T) {
+func TestStoreStreamerWorkloadServesOneStore(t *testing.T) {
 	const deploymentID = "Deployment/rokuban-recording-hls"
 	var deployment *workload
 	for _, w := range loadWorkloads(t) {
@@ -1217,8 +1191,11 @@ func TestRecordingHLSWorkloadServesOneStore(t *testing.T) {
 		t.Errorf("%s replicas = %s, want the default 1", deploymentID, got)
 	}
 	container := soleContainer(t, *deployment)
-	if got := fmt.Sprint(mapAt(container, "resources", "limits")["memory"]); got != "3584Mi" {
-		t.Errorf("%s memory limit = %q, want %q (kept until measured)", deploymentID, got, "3584Mi")
+	if got := fmt.Sprint(mapAt(container, "resources", "requests")["memory"]); got != "128Mi" {
+		t.Errorf("%s memory request = %q, want %q (docs/operations/k8s-streamer.md「原本を配る Pod のメモリ」)", deploymentID, got, "128Mi")
+	}
+	if got := fmt.Sprint(mapAt(container, "resources", "limits")["memory"]); got != "1Gi" {
+		t.Errorf("%s memory limit = %q, want %q (docs/operations/k8s-streamer.md「原本を配る Pod のメモリ」)", deploymentID, got, "1Gi")
 	}
 	image := strAt(container, "image")
 	if name, _, _ := strings.Cut(image, ":"); name != fullImage {
@@ -1259,11 +1236,11 @@ func TestRecordingHLSWorkloadServesOneStore(t *testing.T) {
 		t.Fatal("Service/rokuban-recording-hls not found")
 	}
 	if got := strAt(service.doc, "spec", "selector", "app.kubernetes.io/component"); got != "recording-hls" {
-		t.Errorf("recording HLS Service selector component = %q", got)
+		t.Errorf("store streamer Service selector component = %q", got)
 	}
 	ports := sliceAt(mapAt(service.doc, "spec"), "ports")
 	if len(ports) != 1 || strAt(ports[0], "name") != "http" {
-		t.Errorf("recording HLS Service ports = %#v, want one named http port", ports)
+		t.Errorf("store streamer Service ports = %#v, want one named http port", ports)
 	}
 }
 
