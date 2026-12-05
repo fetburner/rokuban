@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
-	"github.com/fetburner/rokuban/internal/store/pgstore"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -15,9 +14,7 @@ import (
 // コピーが無ければ原本とコマの URL は省く。
 func TestRecordingMediaURLsUseTheStoreHoldingTheOriginal(t *testing.T) {
 	pool := testutil.SetupDB(t)
-	srv := NewTestServer(t, pool, func(c *RouterConfig) {
-		c.RecordingQuery = pgstore.NewRecordings(pool, "") // api は置き場に束ねない
-	})
+	srv := NewTestServer(t, pool)
 
 	moved := dbtest.Recording(t, pool)
 	assetID := seedIngested(t, pool, moved, 123, nil)

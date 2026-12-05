@@ -475,12 +475,12 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 // 見た回が `site` で絞ったときに未視聴へ戻る
 // （TestListRecordingShelves_FilterKeepsWatchedMarksFromOutsideTheFilter）。
 //
-// **sqlc の静的クエリ（`sqlc.narg` で全条件を受ける形）にしない。** 計測では速さに
-// 差が無かった（下記の (f_static) / (q_static)。prepared statement が汎用プランに
-// 切り替わりうる 7 回目以降の中央値で比べた）。決め手は共有である。静的な形では
-// 録画一覧（buildRecordingsQuery）と WHERE の組み立てを共有できず、条件を直すと
+// **sqlc の静的クエリ（`sqlc.narg` で全条件を受ける形）にしない。** 決め手は共有である。
+// 静的な形では録画一覧（buildRecordingsQuery）と WHERE の組み立てを共有できず、条件を直すと
 // 片方だけ直る。`service` の行値 IN も静的な形に載らない。録画一覧と同じく、条件が
 // あるときだけ節を足し、QueryExecModeExec で毎回計画させる（RecordingQuery.List のコメント）。
+// 速さは現行 SQL では比べていない。ハーネスの静的な形（(f_static) / (q_static)）は、
+// 再生可能の判定が本番と違うためである。
 //
 // **この形はプランの形に依存する。** 旧母集団（再生できる録画だけ。73,000 行がすべて
 // 再生可能）での過去の実測（別の環境、sqlc / pgx の prepared statement 経由）:
@@ -495,12 +495,13 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 // ソートが外側の行数ぶん繰り返されること、だった。
 //
 // 下の live は旧 playable に当たる（recordings を走査する CTE）が、MATERIALIZED にしない。
-// 現スキーマ・合成 seed（下記）では 617 ms は再現せず、live を MATERIALIZED にした形は
-// 本番形の 1.04〜1.13 倍遅い（3 回）。617 ms の再現条件は未検証なので、再発したら
-// EXPLAIN で計画を調べる。絞り込みの WHERE は live の中に置く（集計の前に母集団を削る）。
+// 現スキーマ・合成 seed（下記）では 617 ms は再現しない。617 ms の再現条件は未検証なので、
+// 再発したら EXPLAIN で計画を調べる。絞り込みの WHERE は live の中に置く（集計の前に母集団を削る）。
 //
-// playable_assets は参照が 1 回なので MATERIALIZED にしない。MATERIALIZED にした形は
-// 本番形の 1.02〜1.07 倍遅く（3 回）、結果は一致した。
+// playable_assets は参照が 1 回なので MATERIALIZED にしない。
+//
+// live・playable_assets を MATERIALIZED にした場合の速さは、現行 SQL では未検証である。
+// ハーネスの比較形（(b') / (c)）は再生可能の判定が本番と違い、本番形との差にはその判定の差が含まれる。
 //
 // 実効シリーズは recording_series ビューが唯一の定義で、ここでも JOIN で読む
 // （COALESCE(lr.value_key, r.series_key) を書き下すと定義が 2 箇所になる）。
@@ -512,12 +513,12 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 // seed は生きている録画 71,000 行を含む全 73,000 行、141 棚、分類ルール 50 本で、
 // 放送イベントを複数拠点の録画で作り、視聴済み印と再生状態を混ぜる。
 // 各形を 12 ラウンド交互に回し、7 回目以降の中央値を 3 回測った（Apple M3 Max・
-// PostgreSQL 16.2）。同じ回の旧母集団・実効シリーズ書き下し形（(o_inline)、229.2〜236.6 ms）
+// PostgreSQL 16.2）。同じ回の旧母集団・実効シリーズ書き下し形（(o_inline)、239.8〜255.5 ms）
 // との比で読む。予算は 141 ms の環境で決めた比 200/141 ≈ 1.42 倍である。
 //
-//   - 絞り込みなし: 309.5〜318.6 ms（1.31〜1.39 倍）
-//   - アニメ × 17 日間（47 棚）: 58.1〜59.0 ms（0.25 倍）。静的な形は 56.3〜59.4 ms
-//   - キーワード（1 棚）: 17.8〜19.7 ms（0.08 倍）。静的な形は 16.7〜18.6 ms
+//   - 絞り込みなし: 378.9〜394.0 ms（1.54〜1.61 倍）。予算を超えている
+//   - アニメ × 17 日間（47 棚）: 119.4〜123.4 ms（0.48〜0.50 倍）
+//   - キーワード（1 棚）: 75.0〜78.2 ms（0.31〜0.32 倍）
 //
 // 実データでの絶対値は未測定である。本番の playable_count は旧形の recording_count と
 // 全棚で一致し、絞り込みありの形は Go で別に集計した期待値と一致する（ハーネスが検査する）。
@@ -538,8 +539,8 @@ func buildRecordingShelvesQuery(f store.RecordingFilter, storeName string) (stri
 WITH playable_assets AS (
     SELECT DISTINCT ma.recording_id
     FROM media_assets ma
-    -- kind ごとに EXISTS を分ける。1 つの EXISTS にまとめると semi join になり、棚クエリが
-    -- 分けた形より遅い（コピー 6 万行で中央値 193 ms 対 181 ms。generic plan）。
+    -- kind ごとに EXISTS を分けている。1 つにまとめた形との差は、合成 seed では出なかった
+    -- （(o_inline) との比で、分けた形 1.54〜1.61 倍、まとめた形 1.52〜1.57 倍。ハーネス 3 回ずつ）。
     WHERE (ma.kind = 'original' AND EXISTS (SELECT 1 FROM active_media_asset_copies(ma.id, $1::text)))
        OR (ma.kind = 'encoded' AND EXISTS (SELECT 1 FROM active_media_asset_copies(ma.id, $1::text)))
 ),
