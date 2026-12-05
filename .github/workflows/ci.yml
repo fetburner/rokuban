@@ -363,8 +363,8 @@ jobs:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: ${{ needs.plan.outputs.browser_e2e_planned_skip == 'true' && 'browser-e2e-shard' || '' }}
 
-  # S3 の 302 と中継を実 Chrome で測る。`browser-e2e` と別ジョブにしている
-  # のは、RustFS の固定イメージと実 Chrome（`playwright install chrome`）を用意するため。
+  # S3 の 302 と中継を実 Chrome で測る。`browser-e2e` と別ジョブにしているのは、RustFS の固定イメージと
+  # 実 Chrome（ランナーイメージにある Google Chrome）を用意するため。
   # 実 Safari の測定は macOS のローカルで行い、CI には載せない。
   browser-s3-302:
     needs: plan

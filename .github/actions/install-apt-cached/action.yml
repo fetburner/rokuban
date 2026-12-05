@@ -2,57 +2,95 @@ name: Install ffmpeg (and a Playwright browser) with apt cache
 description: ffmpeg を apt で入れ、任意で Playwright のブラウザとその依存を入れる。.deb は actions/cache に置く。呼び出し側は先に actions/checkout を済ませておく。playwright-browser を指定するときは、加えて ./.github/actions/setup-web（pnpm と web の依存）を済ませておく。
 inputs:
   playwright-browser:
-    description: 入れる Playwright のブラウザ（chromium / chrome）。空なら ffmpeg だけ。
+    description: 用意する Playwright のブラウザ（chromium / chrome）。空なら ffmpeg だけ。chromium は headless shell だけを取り、chrome はランナーイメージにある Google Chrome を使う。
     required: false
     default: ""
 runs:
   using: composite
   steps:
-    # apt の .deb を ~/.apt/cache に置いてキャッシュする。Ubuntu ミラーからの取得は落ちたり遅くなったりする
-    # （ffmpeg は 2026-09〜10 の 251 回中 5 回が 10 分超）。既定の /var/cache/apt/archives は保存されないので、
+    # 未知の値なら、ここでジョブを落とす。何も入れずに進むと、判定がブラウザを起動するときに初めて落ちる。
+    - if: inputs.playwright-browser != '' && inputs.playwright-browser != 'chromium' && inputs.playwright-browser != 'chrome'
+      shell: bash
+      env:
+        PW_BROWSER: ${{ inputs.playwright-browser }}
+      run: |
+        echo "::error::playwright-browser は chromium か chrome か空にする: $PW_BROWSER"
+        exit 1
+    # apt の .deb を ~/.apt/cache に、パッケージの一覧（apt-get update が取る lists）を ~/.apt/lists に置いて
+    # キャッシュする。Ubuntu ミラーからの取得は落ちたり遅くなったりする（ffmpeg は 2026-09〜10 の 251 回中 5 回が
+    # 10 分超）。既定の置き場（/var/cache/apt/archives と /var/lib/apt/lists）は保存されないので、
     # /etc/apt/apt.conf.d/ の設定で向け先を変える（apt.conf(5) が読む）。`playwright install --with-deps` は
     # 内部で sudo apt-get を呼ぶが、設定ファイルなら sudo の環境変数リセットに影響されない。
     # actions/cache は一般ユーザーで保存するので、apt（root）が書いた後に所有者を戻す。
     #
     # キーは集合ごとに分ける。actions/cache は同じキーを上書きしないので、違う集合を同じキーで保存すると
     # 先に保存した方で固まる。
-    # - ffmpeg だけ（apt-ffmpeg-）: test-shard。既存のキーのまま。
-    # - chromium / chrome: 別キー。chrome は Chrome 本体の .deb も apt で入れるので、集合が chromium と同じとは限らない。
+    # - ffmpeg だけ（apt-lists-ffmpeg-）: test-shard。
+    # - chromium / chrome: 別キー。Playwright が入れる依存の一覧が chromium と chrome で違うので、集合が同じとは限らない。
     # キーに Playwright の版を入れるのは、版を上げると依存が増えうるため。入れないと増えた分を毎回ミラーから取る。
     # restore-keys は版を外すので、版を上げた直後は前の版の .deb から差分だけ取る（古い版は autoclean で落ちる）。
+    # キャッシュに入れるディレクトリを変えるときは、接頭辞も変える。前の形の entry にキーが完全一致すると、
+    # lists が無いのに下の apt-get update を飛ばすため。
     - id: apt-cache-key
       shell: bash
       env:
         PW_BROWSER: ${{ inputs.playwright-browser }}
       run: |
-        prefix="apt-ffmpeg-${ImageOS}-"
-        key="apt-ffmpeg-${ImageOS}-${ImageVersion}"
+        prefix="apt-lists-ffmpeg-${ImageOS}-"
+        key="apt-lists-ffmpeg-${ImageOS}-${ImageVersion}"
         if [ -n "$PW_BROWSER" ]; then
           pw=$(pnpm -C web exec playwright --version | awk '{print $2}')
-          prefix="apt-ffmpeg-${PW_BROWSER}-${ImageOS}-"
+          prefix="apt-lists-ffmpeg-${PW_BROWSER}-${ImageOS}-"
           key="${prefix}${ImageVersion}-pw${pw}"
         fi
         echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
         echo "key=${key}" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@v6
+    - id: apt-cache
+      uses: actions/cache@v6
       with:
-        path: ~/.apt/cache
+        path: |
+          ~/.apt/cache
+          ~/.apt/lists
         key: ${{ steps.apt-cache-key.outputs.key }}
         restore-keys: ${{ steps.apt-cache-key.outputs.prefix }}
+    # APT::Get::Upgrade "false" は apt-get(8) の --no-upgrade と同じ設定項目で、コマンドラインに挙げたパッケージが
+    # 既に入っていれば上げない。Playwright の依存の一覧には、ランナーイメージが既に持つライブラリ（mesa・libdrm・
+    # libasound など）が入っている。この設定が無いと、apt-get はイメージより新しい版をミラーから取ってそれらを
+    # 上げる。キャッシュは同じキーには最初の 1 回しか保存されないので、保存の後に出た版は、キーが変わるまで毎回
+    # ミラーから取る。2026-12-03〜05 の browser-e2e-shard 309 件のうち、この action に 120 秒以上かかった 28 件は
+    # すべてこの取得（12.8〜13.2 MB）で、最長は 7 分 18 秒だった。
     - shell: bash
       run: |
-        mkdir -p ~/.apt/cache/partial
-        printf 'Dir::Cache::Archives "%s";\n' "$HOME/.apt/cache" | sudo tee /etc/apt/apt.conf.d/90rokuban-archives > /dev/null
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends ffmpeg
-    - if: inputs.playwright-browser != ''
+        mkdir -p ~/.apt/cache/partial ~/.apt/lists/partial
+        printf 'Dir::Cache::Archives "%s";\nDir::State::Lists "%s";\nAPT::Get::Upgrade "false";\n' "$HOME/.apt/cache" "$HOME/.apt/lists" | sudo tee /etc/apt/apt.conf.d/90rokuban-apt-cache > /dev/null
+    # キーに完全一致して復元したときは apt-get update を飛ばし、復元した lists のまま入れる。lists と .deb は
+    # 同じ run が保存したもので、2026-12-05 の計測では、完全一致した 12 件のどれも .deb をミラーから取らなかった。
+    # 一部一致（restore-keys）か復元なしのときは update する。
+    - if: steps.apt-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: sudo apt-get update
+    - shell: bash
+      run: sudo apt-get install -y --no-install-recommends ffmpeg
+    # chromium は headless shell だけを取る。Playwright はヘッドレスの chromium に headless shell を使う
+    # （Browsers の「Chromium: headless shell」）。通常の Chromium はこの取得に含まれないので、ヘッドありで
+    # 起動する判定を足すときは --only-shell を外す。
+    - if: inputs.playwright-browser == 'chromium'
       shell: bash
       working-directory: web
-      env:
-        PW_BROWSER: ${{ inputs.playwright-browser }}
-      run: pnpm exec playwright install --with-deps "$PW_BROWSER"
-    # ブラウザ本体の取得にも apt を使うもの（chrome）があるので、chown と autoclean は最後に呼ぶ。
+      run: pnpm exec playwright install --with-deps --only-shell chromium
+    # 実 Chrome はランナーイメージにある Google Chrome を使い、ここでは依存だけを入れる。Playwright は
+    # `channel: 'chrome'` でマシンにある Google Chrome を起動し、stable と beta を対応する版とする
+    # （Browsers の「Google Chrome & Microsoft Edge」）。`playwright install chrome` は毎回 dl.google.com から
+    # 152 MB の .deb を取り、イメージの Chrome を入れ直すので使わない。イメージから Chrome が消えたら、
+    # `google-chrome --version` がここで落ちる。
+    - if: inputs.playwright-browser == 'chrome'
+      shell: bash
+      working-directory: web
+      run: |
+        pnpm exec playwright install-deps chrome
+        google-chrome --version
+    # ブラウザの依存も apt で入れるので、chown と autoclean は最後に呼ぶ。
     - shell: bash
       run: |
         sudo apt-get autoclean
-        sudo chown -R "$USER" ~/.apt/cache
+        sudo chown -R "$USER" ~/.apt/cache ~/.apt/lists
