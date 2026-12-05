@@ -47,6 +47,25 @@ Ubuntu 24.04 ランナーでは、固定した通常版の Chrome for Testing �
 
 比較には、実行機、各ツールの版、Chrome の起動方法、同じハーネスを揃える。実行条件とコミットは `summary.json` に残る。Lighthouse は `web/e2e/performance/package.json` で固定した版だけを使い、レポートの版が異なる標本は無効にする。`--headless` は通常版 Chrome 自体の画面なし起動であり、Chrome Headless Shell ではない。画面付きの結果と混ぜない。
 
+### 番組リストの TLS 通信を比較する
+
+番組リストの初回表示が通信方式で変わるかを、通常の点数とは別に調べる。
+
+GitHub Actions の入力で `tls-transport` を選ぶと、モバイル番組リストだけを測る。既定の `lighthouse` とは別の診断であり、Lighthouse の点数や合否は出さない。
+
+同じ実 API と試験用 TLS プロキシで HTTP/1.1 と HTTP/2 を交互に実行し、最初の番組が操作できるまでを測る。同じ回の HTTP/1.1 と HTTP/2 の標本を 1 組として比べる。1 組でも、取得した 6 時間窓・最初に表示した番組・転送量のどれかが食い違えば、実行全体を無効にする。窓は正時で切り替わるので、正時の直前には組を始めず、正時を過ぎるまで待つ。
+
+帯域と遅延は CDP で実際の通信に設定する。CDP の遅延は、各要求の送信から応答ヘッダの受信までに最低限掛かる時間である。TCP と TLS の接続確立には掛からない。そのため、この比較の HTTP/2 の短縮には、HTTP/1.1 が接続を追加で張る分の往復が入らない。
+
+ローカルでは Linux に OpenSSL と `certutil` を用意し、通常版 Chrome を指定する。`--fixture-only --tls-pair` は、Chrome を使わず TLS 経由の配信と通知を検証する。
+
+```sh
+npm --prefix web/e2e/performance run measure -- \
+  --tls-pair --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION"
+```
+
+試験用の証明書は計測用 Chrome の一時ディレクトリでだけ信頼する。成果物には検証と測定の記録を残し、証明書の秘密鍵は含めない。この結果は配備先の TLS プロキシを測ったものではない。
+
 ### 失敗した場合
 
 通常版 Chrome を起動できない環境では、別のホストを使う。

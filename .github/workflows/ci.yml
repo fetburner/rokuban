@@ -231,6 +231,10 @@ jobs:
       - run: pnpm test
         if: *web_test_needed
         working-directory: web
+      # TLS 比較の試験用プロキシを、偽の上流で検査する。OpenSSL と certutil はランナーのイメージに入っている。
+      - run: node --test e2e/performance/transport.integration.mjs
+        if: *web_test_needed
+        working-directory: web
       # E2E のフィクスチャ契約だけを検証する。E2E_VALIDATE_FIXTURES_ONLY=1 で各スクリプトは
       # ブラウザを起動せず終了する。実ブラウザ判定は browser-e2e job で実行する。
       - run: pnpm e2e:fixtures

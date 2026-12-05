@@ -2,6 +2,14 @@ name: Lighthouse benchmark (opt-in)
 
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Measurement profile (TLS transport is a separate diagnostic)
+        type: choice
+        default: lighthouse
+        options:
+          - lighthouse
+          - tls-transport
 
 permissions:
   contents: read
@@ -93,7 +101,12 @@ jobs:
       - name: Install locked Lighthouse dependencies
         run: npm --prefix web/e2e/performance ci
 
+      - name: Install isolated TLS trust tooling
+        if: ${{ inputs.profile == 'tls-transport' }}
+        run: sudo apt-get install -y --no-install-recommends libnss3-tools
+
       - name: Measure seven conditions on full Chrome
+        if: ${{ inputs.profile != 'tls-transport' }}
         shell: bash
         run: |
           reports="$RUNNER_TEMP/lighthouse-reports"
@@ -132,7 +145,7 @@ jobs:
           exit "$exit_status"
 
       - name: Upload Lighthouse evidence even when below target
-        if: ${{ always() }}
+        if: ${{ always() && inputs.profile != 'tls-transport' }}
         uses: actions/upload-artifact@v7
         with:
           name: lighthouse-${{ github.run_id }}-${{ github.run_attempt }}
@@ -140,5 +153,48 @@ jobs:
             ${{ runner.temp }}/lighthouse-reports/
             ${{ runner.temp }}/lighthouse-runner.txt
             ${{ runner.temp }}/lighthouse-console.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Compare TLS transports for the mobile programs list
+        if: ${{ inputs.profile == 'tls-transport' }}
+        shell: bash
+        run: |
+          reports="$RUNNER_TEMP/transport-reports"
+          set +e
+          xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure -- \
+            --tls-pair --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" \
+            2>&1 | tee "$RUNNER_TEMP/transport-console.log"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          status=${statuses[0]}
+          log_status=${statuses[1]}
+
+          summary="$reports/summary.json"
+          verdict=invalid
+          if [[ -f "$summary" ]] && parsed_verdict=$(jq -er '.verdict | strings' "$summary"); then
+            verdict=$parsed_verdict
+          fi
+          {
+            printf '## Mobile programs list: TLS transport diagnostic (%s)\n\n' "$verdict"
+            printf 'Runner exit: %d; log exit: %d. See the artifact for evidence.\n\n' "$status" "$log_status"
+            printf 'Actual elapsed time under CDP per-request latency; TCP and TLS connection setup is not delayed. No Lighthouse score or acceptance verdict.\n\n'
+            if [[ $verdict == transport-diagnostic ]]; then
+              jq -r '"Valid pairs: \(.pairs | length)\n\n| Transport | Minimum ms | Median ms | Maximum ms |\n| --- | ---: | ---: | ---: |\n| HTTP/1.1 | \(.stats.h1Ms.min) | \(.stats.h1Ms.median) | \(.stats.h1Ms.max) |\n| HTTP/2 | \(.stats.h2Ms.min) | \(.stats.h2Ms.median) | \(.stats.h2Ms.max) |"' "$summary"
+            elif [[ -f "$summary" ]]; then
+              jq -r '.errors[]? | "- \(.)"' "$summary" || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$status:$log_status:$verdict" = 0:0:transport-diagnostic
+
+      - name: Upload mobile TLS transport evidence
+        if: ${{ always() && inputs.profile == 'tls-transport' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: transport-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/transport-reports/
+            ${{ runner.temp }}/lighthouse-runner.txt
+            ${{ runner.temp }}/transport-console.log
           if-no-files-found: warn
           retention-days: 30
