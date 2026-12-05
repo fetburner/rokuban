@@ -10,7 +10,7 @@
 
 ## 採用スタック
 
-採用は Vite + React + TypeScript を中心に、TanStack・orval・Tailwind + shadcn/ui を重ねた構成である。動画再生はネイティブの video 要素と hls.js を使い分け、フォントは英数字と和文の 2 書体を自前配布する。個別の採用技術は次の表の通り。
+採用は Vite + React + TypeScript を中心に、TanStack・orval・Tailwind + shadcn/ui を重ねた構成である。動画再生はネイティブの video 要素と放送 TS の player を使い分け、フォントは英数字と和文の 2 書体を自前配布する。個別の採用技術は次の表の通り。
 
 | カテゴリ | 採用技術 |
 |---|---|
@@ -18,10 +18,10 @@
 | 状態管理・ルーティング・仮想化 | TanStack Query / Router / Virtual |
 | API クライアント生成 | orval |
 | スタイリング + UI コンポーネント | Tailwind + shadcn/ui |
-| 動画再生 | `<video>` + hls.js |
+| 動画再生 | `<video>` + mpeg2toh264 の TS player |
 | フォント | Geist Variable + Noto Sans JP Variable |
 
-動画再生は、VOD（MP4 progressive）にネイティブの `<video>` を使い、ライブに hls.js を使う。hls.js はライブ視聴画面でだけ動的 import し、バンドルは別チャンクに分ける。フォントはどちらも `@fontsource-variable/*` で自前配布する。orval は OpenAPI から型付きクライアントと TanStack Query のフックを生成する。
+動画再生は、VOD（MP4 progressive）にネイティブの `<video>` を使い、ライブと録画の原本 TS に mpeg2toh264 の TS player を使う。TS player は再生を始めるときに動的 import する。フォントはどちらも `@fontsource-variable/*` で自前配布する。orval は OpenAPI から型付きクライアントと TanStack Query のフックを生成する。
 
 ルートは URL と検索値の検証を先に行い、画面の実装は遷移時に読み込む。依存ライブラリを分割するだけでは画面コードが初期バンドルに残るため、未訪問画面のコードも初回に配信される。
 

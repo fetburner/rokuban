@@ -2,130 +2,82 @@
 
 ## ライブ視聴の確認手順
 
-ライブ視聴の確認は 2 段に分かれる。**①は実 mirakc と実チューナーが要り、streamer が実際に ffmpeg を起動してチューナーを取るところを見る。** ②は mirakc が要らず、ブラウザ側の配線だけを見る。
+ライブ視聴の確認は 2 段に分かれる。**①は実 mirakc と実チューナーが要り、中継が実際にチューナーを取り、切断で返すところを見る。** ②は mirakc が要らず、ブラウザ側の配線だけを見る。
 
-②が見るのは、hls.js の動的 import、MSE への実再生、チャンネル切替時の cleanup である。
+②が見るのは、中継の URL 1 本への要求、TS player での実再生と先読みの計器、チャンネル切替とページ離脱での要求の中断である。
 
-### ① idle GC と実再生（実 mirakc が必要）
+### ① 実再生とチューナーの解放（実 mirakc が必要）
 
-実 mirakc と実チューナーでライブ再生を始め、タブを閉じたあとにチューナーが回収されるところまでを確かめる。前提は、ライブ視聴を有効にし、ffmpeg が PATH にあり、画質プロファイルを 1 つ以上設定してあることである。
+実 mirakc と実チューナーでライブ再生を始め、タブを閉じたあとにチューナーが返るところまでを確かめる。前提は、ライブ視聴を有効にしてあることである。
 
-前提の設定は `live.enabled: true`、`live.ffmpeg`、`live.profiles` の 3 つで、[config.example.yml](../../config.example.yml) の `live:` 節に書いてある。
-
-**`live.enabled` が false（既定）だと、そもそもライブに辿り着けない。** その場合は主ナビに「ライブ」が出ず、`/live` を直接開くと「この環境ではライブ視聴が無効です」になる。`config.compose.yml` の `live:` 節も `enabled: false` である。設定が効いているかは `curl -s http://localhost:40773/api/capabilities` の `live` が `true` かで確かめられる。
+**`live.enabled` が false（既定）だと、そもそもライブに辿り着けない。** 設定は [config.example.yml](../../config.example.yml) の `live:` 節にある。false の場合は主ナビに「ライブ」が出ず、`/live` を直接開くと「この環境ではライブ視聴が無効です」になる。`config.compose.yml` の `live:` 節も `enabled: false` である。設定が効いているかは `curl -s http://localhost:40773/api/capabilities` の `live` が `true` かで確かめられる。
 
 ```sh
 # config.compose.yml の live.enabled を true にしてから
 docker compose restart rokuban
 ```
 
-手順は次の 5 つである。実配信での一時停止確認（手順 5）は未実施である。
+手順は次の 4 つである。実配信での一時停止の確認（手順 4）は未実施である。
 
-1. ブラウザで `/live` を開き、チャンネルを選ぶ。この時点ではまだ何も始まらない（選択と視聴開始は分離してある）。「再生」ボタンを押すと数秒で再生が始まる。
-2. 別ターミナルでメトリクスを見る。
+1. ブラウザで `/live` を開き、チャンネルを選ぶ。この時点ではまだ何も始まらない（選択と視聴開始は分離してある）。「再生」を押すとプレイヤーが出る。操作バーの「再生」を押すと再生が始まり、「ライブ」の印の横に先読みの秒数が出る。
+2. 別ターミナルで mirakc のチューナーを見る。再生を始めると、どれかのチューナーの `users` に要求が 1 件増える。
 
    ```sh
-   curl -s http://localhost:40773/metrics | grep rokuban_live
-   # rokuban_live_active_sessions{kind="live"} 0
-   # rokuban_live_idle_gc_reclaimed_total 0
-   # rokuban_live_leave_hints_total{result="deadline_shortened"} 0
-   # rokuban_live_idle_gc_last_pass_timestamp_seconds 1.7...e9
+   # MIRAKC_URL は config の mirakcs[].url
+   curl -s "$MIRAKC_URL/api/tuners" | jq '.[] | {name, users}'
    ```
 
-   ライブ再生中は `rokuban_live_active_sessions{kind="live"}` が `1`（見ているチャンネル数）になる。
-3. ブラウザのタブを閉じる（または別チャンネルへ切り替える）。離脱ヒントが届けば十数秒で `rokuban_live_active_sessions{kind="live"}` が `0` に戻り、`rokuban_live_idle_gc_reclaimed_total` が `1` 増える。詳細は「離脱ヒントと回収時間」に書いた。
-4. チューナー本数が少ない環境で、複数チャンネルへ連続で「再生」を押す。上限に達したときの応答は「同時視聴数の上限」に書いた。
-5. 実配信で一時停止しても誤ってエラーにならないことを確認する（未実施）。詳細は「一時停止の確認」に書いた。
+3. ブラウザのタブを閉じる（または別チャンネルへ切り替える）。中継の要求が切れると、Rokuban は mirakc への接続を閉じ、`users` から要求が消える。消えるまでの時間は、実チューナーでは未測定である。
+4. 実配信で一時停止しても、誤ってエラーにならないことを確認する（未実施）。詳細は「一時停止の確認」に書いた。
 
-#### 離脱ヒントと回収時間
+チューナー本数が少ない環境で複数チャンネルを再生したときの応答は「チューナーが足りないとき」に書いた。
 
-タブを閉じたあとにチューナーが戻るまでの時間は、離脱ヒントが届いたかどうかで決まる。届けば十数秒、届かなければ 30 秒強かかる。
+#### チューナーが足りないとき
 
-十数秒は猶予 8 秒（`3 × segment_seconds + 2s`）に GC 周期 4 秒ぶんの遅れを足した値で、実測は 13 秒だった。同時に `rokuban_live_leave_hints_total{result="deadline_shortened"}` も `1` 増えているはずである。**ここが増えずに回収された場合、ヒントは届いていない。** その場合の回収は `live.idle_timeout` 既定 30 秒 + GC 周期 4 秒 = 30 秒強後になる（実測 33 秒）。
+mirakc がストリームを開けないと、中継は 503 を返す。画面には「チューナー不足」と、30 秒待つ案内が出る。チャンネルを選ぶだけでは中継の要求は出ず、チューナーを取るのは「再生」を押したチャンネルだけである。
 
-```mermaid
-flowchart TD
-  A[タブを閉じる] --> B{離脱ヒントが届いたか}
-  B -- 届いた --> C[猶予 8 秒 + GC 周期 4 秒]
-  C --> D[十数秒で回収。実測 13 秒]
-  B -- 届かない --> E[idle_timeout 30 秒 + GC 周期 4 秒]
-  E --> F[30 秒強で回収。実測 33 秒]
-```
+チャンネルを切り替えた直後の 503 は、前のチャンネルのチューナーを mirakc が返す途中の可能性がある。偽のチューナーでは、接続を閉じてから 5 秒以内に次の要求が通った。実チューナーでの時間は未測定である。
 
-この秒数は偽 mirakc + 偽 ffmpeg に対する実バイナリ（`rokuban server --roles streamer`）で実測した（ヒントあり 13 秒 / ヒント無し 33 秒）。`rokuban_live_active_sessions{kind="live"}` が 0 に戻るまでを 1 秒間隔でポーリングした。実チューナー・実 ffmpeg では未測定である。ffmpeg の停止に掛かる時間だけ伸びうるので、この手順で確かめる。
+<details>
+<summary>根拠</summary>
 
-同じチャンネルを 2 つのタブで開いて片方だけ閉じると、`rokuban_live_leave_hints_total` は増えるが `rokuban_live_active_sessions{kind="live"}` は `1` のまま下がらない。残っているタブのセグメント要求が idle 期限を戻すためである。これがヒントを「停止命令」にしなかった理由そのものである（[api.md](../api.md) §ライブ視聴の HLS）。偽 mirakc に対する実バイナリでは実測済みである（2 秒ごとに `leave` を送りながらセグメントを取り続ける形で 20 秒間、セッションは落ちなかった。ヒント 10 回に対し回収 0 回）。
+- 偽のチューナーで 5 秒以内に次の要求が通る: `TestLiveStreamReleaseUnderRecording`
 
-#### 同時視聴数の上限
-
-同時視聴数が上限に達した場合も、チューナー自体が枯渇した場合も、503 が返る。画面には「チューナー不足または同時視聴数の上限」と、30 秒待つ案内が出る。チャンネルを選ぶだけではセッションは起きず、積まれるのは「再生」を押した本数だけである。
-
-`live.max_sessions`（既定 4）に達した時点では 503 `too many concurrent live sessions on this process` が返る。チューナー自体が枯渇した場合は 503 `live stream unavailable` が返る。
-
-**チャンネル選択自体（`?service=<Service.id>` を切り替えるだけ）はセッションを起こさない。** 選択と視聴開始は分離してあるため、ここで積まれるのは実際に「再生」を押した本数だけで、通り過ぎただけのチャンネルは対象外である。
-
-以前あった 400ms のデバウンス（ザッピングでセッションが積まれないようにする緩和）は、選択自体がコスト 0 になったことで存在理由が消え、削除した。押して留まったチャンネルの前セッションは、離脱ヒントが届けば十数秒、届かなければ 30 秒強残る（手順 4）。
+</details>
 
 #### 一時停止の確認
 
 実配信で一時停止してもエラー画面にならないことは、確認できていない（未実施）。一度でも再生が始まった後の一時停止中は、失敗と見なさないようにしてある。
 
-停滞は再生位置の進み方で観測する。再生前と一時停止中は位置が進まないのが正常なので、猶予を数えない。実配信での確認は未実施である。e2e の固定フィクスチャは `#EXT-X-ENDLIST` を持つ VOD 形で、実配信のローリングウィンドウとは挙動が異なる可能性がある。
+停滞は再生位置の進み方で観測する。再生前と一時停止中は位置が進まないのが正常なので、猶予を数えない。実配信での確認は未実施である。e2e のフィクスチャは長さの決まった TS で、実配信の中継とは入力の伸び方が違う。
 
 実機で再生し、一時停止して 30 秒放置し、エラー画面が出ないことを見る。再開して再生が続くことも見る。
 
 <details>
 <summary>根拠</summary>
 
-- 一時停止中を停滞と見なさない分岐: `paused`、`observeStall`、`live-player.test.tsx`
-- 分岐を jsdom が測る: `live-player.test.tsx`
+- 一時停止中を停滞と見なさない分岐: `paused`、`observeStall`
+- 分岐を jsdom が測る: `use-ts-session.test.tsx`「映像が 12 秒進まなければ（停止中を除く）中立のエラーにする」
 
 </details>
 
-#### 画質の切替でチューナーが増えないことの確認（偽 mirakc + 偽 ffmpeg で足りる）
-
-画質を切り替えても、1 サービスにつき ffmpeg が 1 つ、mirakc のチューナーが 1 本のままであることを確かめる。実チューナーは要らず、偽 mirakc と偽 ffmpeg で足りる。
-
-見るのは「1 サービス = 1 ffmpeg = mirakc の 1 チューナー」が画質の切替で保たれることだけである。そのため、mirakc に何も要求しない偽 mirakc で確かめられる。`live.profiles` を 2 つ以上書いた config で `--roles streamer` を起動し、同じ `(networkId, serviceId)` に対して違う `?profile=` を順に取る。
-
-実測の結果は次の通り（実バイナリ + 偽 mirakc + 実 ffmpeg 9.0.2。偽 mirakc は 90 秒の TS を実時間で流す）。
-
-- `?profile=hd` → master は `hd.0.m3u8`（映像）と音声 `hd.1`〜`hd.3.m3u8` を指す。偽 mirakc の stream 要求は 1 件、`rokuban_live_active_sessions{kind="live"}` は `1`
-- `?profile=sd`（切替）→ 同じセッションの別 master（`sd.0.m3u8` …）が返る。stream 要求も gauge も 1 のまま
-- `?profile=does-not-exist` → 400（セッションを起こす前に拒否する）
-
-**実チューナーでは未測定である。** 以下の手順で確かめる。
-
-```sh
-# 偽 mirakc（`GET /api/services/{id}/stream` だけ実装し、要求数を数える）
-# 偽 ffmpeg（`internal/streamer/live_test.go` の installFakeLiveFFmpeg と同じ脚本）
-B=http://localhost:40773/api/sites/default/networks/{networkId}/services/{serviceId}/live/playlist.m3u8
-curl -s "$B?profile=hd" | tail -1            # 先頭のプロファイル
-curl -s "$B?profile=sd" | tail -1            # 別プロファイル（同じセッション）
-curl -s http://localhost:40773/metrics | grep 'rokuban_live_active_sessions{kind="live"}'
-```
-
 #### 音声（二重音声の主 / 副）の確認（実放送が必要）
 
-二重音声の主 / 副が正しく分かれて聞こえることは、二重音声の放送でしか確かめられない。実放送の音声が想定どおりの形かは未検証である（[api/media.md](../api/media.md) §音声）。
+二重音声の主 / 副が正しく分かれて聞こえることは、二重音声の放送でしか確かめられない。実放送の音声が想定どおりの形かは未検証である。
 
-想定する形は、SCE 2 つと `channel_configuration=2` の組み合わせである。手元で測ったのは次の 2 つである。
-
-- 実バイナリ + 偽 mirakc + 実 ffmpeg で、合成した二重音声（440Hz / 880Hz のモノラル AAC 2 本を 1 フレームに継いだ TS）を流した。`hd.1`（標準）は L 440 / R 880、`hd.2`（主）は 440 / 440、`hd.3`（副）は 880 / 880 だった（HTTP 越しにデコードして左右の周波数を測った）
-- ブラウザ側の切替は `node e2e/run.mjs live-audio`（下記 ②）
+ブラウザ側の切替は `node e2e/run.mjs live-audio`（下記 ②）で確かめる。音声 PID が 2 本（440 Hz / 880 Hz）の TS を中継の代わりに返し、標準・主・副の切替で聞こえる周波数が替わることを見る。二重音声（1 本の音声の左右）の切替は、この e2e では見ない。
 
 実放送では、番組表で「二か国語」「副音声」の番組を選んで次を確かめる。
 
-1. 標準で、主と副が左右に分かれて聞こえる
-2. 主音声で、主だけが両耳から聞こえる
-3. 副音声で、副だけが両耳から聞こえる
-4. 副音声を 15 秒以上聴いてから標準へ戻しても止まらない（ライブの窓より後で戻る切替）
+1. 標準と主音声で、主だけが聞こえる
+2. 副音声で、副だけが聞こえる
+3. 副音声を 15 秒以上聴いてから標準へ戻しても、再生が止まらない
 
 番組名・放送局・手順を issue に残す。BS と地上波の両方があれば両方を見る。
 
 ### ② ブラウザ側の配線（mirakc 不要）
 
-mirakc を使わずに、ブラウザ側の配線を Playwright の e2e で確かめる。HLS プレイリストとセグメントはブラウザ側で丸ごと差し替えるので、streamer 側でライブ視聴を有効にする必要すら無い。
+mirakc を使わずに、ブラウザ側の配線を Playwright の e2e で確かめる。中継の応答はブラウザ側で差し替えるので、streamer を起動する必要も、ライブ視聴を有効にする必要も無い。
 
 e2e のスクリプトは `web/e2e/live.mjs` である。
 
@@ -135,13 +87,13 @@ e2e のスクリプトは `web/e2e/live.mjs` である。
 
 e2e は、サーバーの応答の一部を Playwright の route で差し替え、実サーバーの設定に依存しないようにしてある。サーバーは「サービス一覧を返す」以外の実仕事をしない。
 
-`GET /api/capabilities` も同じく差し替えている。立てていないサーバーだと画面が「無効です」になって①〜⑥が全滅するためである。`GET /api/live-profiles` も差し替えている。実サーバーは config の `live.profiles` を返すが、⑨ は「2 件以上あるデプロイ」を前提にするので固定する。
+差し替えるのは `GET /api/capabilities` と中継（`.../live/stream`）である。capabilities を差し替えないと、ライブ視聴を有効にしていないサーバーでは画面が「無効です」になり、①以降が全滅する。中継には ffmpeg で作った放送 TS を返す。⑧と⑪だけは、要求が閉じたかを数えるため、実時間で流す Node の HTTP サーバーへ向ける。
 
 #### サービス ID の渡し方
 
 e2e に渡すチャンネルは、SI の serviceId で指定する。ページ URL が使う合成 id への変換は、スクリプトが起動時に引く。ネットワーク ID が投入した行と食い違うと、ページ遷移の前に例外で落ちる。
 
-`E2E_LIVE_SERVICE_A` / `_B` に渡すのは SI の `serviceId`（下の投入例なら 9001 / 9002）である。セグメント / プレイリスト / 離脱ヒントの URL に載るのも SI の `(network_id, service_id)` そのものなので、そちら側の読み替えは要らない。一方 `/live` のページ URL は他画面と同じ `?service=<Service.id>`（合成 id）を使う。スクリプトは起動時に `GET /api/sites/{site}/services` から対応する `Service.id` を引く。
+`E2E_LIVE_SERVICE_A` / `_B` に渡すのは SI の `serviceId`（下の投入例なら 9001 / 9002）である。中継の URL に載るのも SI の `(network_id, service_id)` そのものなので、そちら側の読み替えは要らない。一方 `/live` のページ URL は他画面と同じ `?service=<Service.id>`（合成 id）を使う。スクリプトは起動時に `GET /api/sites/{site}/services` から対応する `Service.id` を引く。
 
 **`E2E_LIVE_NETWORK_ID`（既定 `1`）は投入した行の `network_id` と揃える。** ここが食い違うと、合成 id を引く処理が一致するサービスを見つけられない。その結果、`page.goto` の前に例外で落ちる（`E2E_LIVE_NETWORK_ID=2` で実測。exit 1）。`E2E_LIVE_SITE` を間違えた場合も、同じ処理が 404 を名指しして落ちる。
 
@@ -181,73 +133,53 @@ VALUES ('default', 900101, 1, 9001, 1, now() - interval '5 minutes', 3600000, no
 実行は次の通り。
 
 ```sh
-cd web && pnpm build
+(cd web && pnpm build)
 go build -o /tmp/rokuban ./cmd/rokuban
 /tmp/rokuban server --roles api --config dev.local.yml &
 E2E_LIVE_NETWORK_ID=1 E2E_LIVE_SERVICE_A=9001 E2E_LIVE_SERVICE_B=9002 node web/e2e/live.mjs
 ```
 
-ブラウザは初回だけ取得する。WebKit も要る（⑥がそれでしか測れない）。
+ブラウザは初回だけ取得する。③⑦⑪は実 Chrome（`channel: 'chrome'`）で回すので、Google Chrome も入れておく。
 
 ```sh
-pnpm exec playwright install chromium webkit
+pnpm exec playwright install chromium
 ```
 
-初回実行は ffmpeg で固定フィクスチャ（testsrc + sine を H.264/AAC でエンコードした 40 秒ぶん）を生成する。`os.tmpdir()` にキャッシュする（`E2E_LIVE_REBUILD_FIXTURE=1` で強制再生成）。ffmpeg が無い環境・Chrome が無い環境では、その判定だけを「未測定」として報告し（NG にはしない）、残りは続行する。
+初回実行は、中継に返す放送 TS（MPEG-2 映像と AAC 音声の 10 秒）を ffmpeg で生成する。生成した TS は `os.tmpdir()` の `rokuban-e2e-live-fixture/` にキャッシュする。作り直すときはこのディレクトリを消す。ffmpeg が無い環境・Chrome が無い環境では、その判定だけを「未測定」として報告し（NG にはしない）、残りは続行する。
 
-#### 再生の入口と経路の判定（⓪〜⑥）
+#### 再生の入口と中継の要求の判定（⓪・①・⑤・⑧）
 
-⓪〜⑥ は、再生開始の入口と hls.js による再生を判定する。詳細はスクリプト冒頭のコメントにある。
+⓪①⑤⑧は、bundled Chromium で再生の入口と中継の要求を判定する。映像のデコードは見ない。詳細はスクリプト冒頭のコメントにある。
 
-0. 選択と視聴開始の分離。`/live?service=<Service.id>` を開いた直後はプレイリスト / セグメント要求が 0 件である（route の差し替えで観測）。「再生」ボタンを押して初めて要求が飛ぶ。
-
-   併せて、要求した `Service.id` が実際に選ばれたことも見る。チャンネル一覧の現在位置の印がちょうど 1 件で、その遷移先に要求した id が載っていることを確かめる。1 件でなく 2 件付くのは `serviceId` 単独で同定していたときの失敗の仕方で、ユニットテストで固定した。ffmpeg 不要（フィクスチャを使わない）で bundled Chromium だけで測れるため、①〜⑥ と異なり、前提が無い環境でも未測定として飛ばさない。①〜⑥ は「再生」ボタンを押した後の挙動を見るものなので、ページ遷移の後にこのボタンを押す手順を挟んでいる。
-1. hls.js の動的 import チャンク（`assets/hls-*.js`）が実際に要求される。
-2. MSE がアタッチされる。`video.currentSrc` が `blob:` になる。`src` は hls.js が `sourceopen` 後に object URL を revoke するので短命であり、これだけを見ると取り逃がす。
-3. 実 Chrome のみ（`channel: 'chrome'`。bundled Chromium は H.264/AAC 非対応）で、`video.play()` 後に `currentTime` が進み、`videoWidth > 0` になる。あわせて遅延・バッファの計器（「放送から約 n 秒 / 先読み n 秒」）が実際に数値になり、`NaN` を描画していないことも見る（`docs/frontend/live.md` §遅延・バッファの計器）。
-4. チャンネル切替後、旧チャンネルへのセグメント要求が 0 件になる（プレーヤーの effect cleanup が実際に機能していることの検証）。
-5. 503（本文つき）でエラー文言が出て、再読み込みで復帰する。
-6. Playwright WebKit でも hls.js の動的 import、MSE のアタッチ、実再生を確認する。ここでは Safari 実機の対応確認は行わない。
+- ⓪ 選択と視聴開始の分離。`/live?service=<Service.id>` を開いた直後は中継の要求が 0 件である（route の差し替えで観測）。「再生」ボタンを押して初めて要求が飛ぶ。
+- ⓪ 併せて、要求した `Service.id` が実際に選ばれたことも見る。チャンネル一覧の現在位置の印がちょうど 1 件で、その遷移先に要求した id が載っていることを確かめる。1 件でなく 2 件付くのは `serviceId` 単独で同定していたときの失敗の仕方で、ユニットテストで固定した。ffmpeg 不要で bundled Chromium だけで測れるため、①以降と異なり、前提が無い環境でも未測定として飛ばさない。
+- ⓪' 再生中に別チャンネルへ切り替えただけ（再生は押さない）では、切替先への中継の要求が 0 件である。再生同意の判定を effect に戻す変異でも 0 件のまま通るので、判定そのものはユニットテストが守る（[frontend/live/selection.md](../frontend/live/selection.md)）。
+- ① player の動的 import チャンク（`assets/dist-*.js`）を、「再生」を押す前は読まず、押した後に読む。
+- ⑤ 中継が 503（本文つき）を返すと、容量エラーの見出し・切替直後の案内・本文が出る。再読み込みの前の中継の GET はちょうど 2 件である（player の 1 回と取り直しの 1 回）。再読み込みで復帰する。
+- ⑧ 離脱で中継の要求が 3 秒以内に閉じる。チャンネル切替、SPA 内の別画面への移動、ページを離れる（`about:blank`）の 3 つを見る。
 
 <details>
 <summary>根拠</summary>
 
 - 選択と視聴開始の分離: `page.route`、`page.goto`
 - 2 件付く失敗の仕方の固定: `aria-current="page"`、`href`、`serviceId`、`pages/live.test.tsx`
-- cleanup の検証: `LivePlayer`
+- 503 の後の 2 件: `lib/live.ts` の `retryLiveFailure`
 
 </details>
 
-#### 画質・字幕・離脱ヒントの判定（⑧〜⑪）
+#### 実再生と終わりの判定（③・⑦・⑪。実 Chrome）
 
-⑧〜⑪ は、チャンネル切替の離脱ヒント、画質の切替、字幕、停滞時の自動降格を判定する。
+③⑦⑪は実 Chrome でだけ回す。bundled Chromium は、player が出す H.264 をデコードできない。
 
-8. チャンネル切り替えで離脱ヒントが実際に飛ぶ（`POST .../live/leave`。④ と同じ切り替え操作を観測する）。jsdom では原理的に測れない。`navigator.sendBeacon` が jsdom に無いため、ユニットテストが見ているのは差し替えた関数が呼ばれたかという配線だけである。実ブラウザが本当にネットワーク要求として送出するかは、ここでしか出ない。離れた側（A）にだけ飛ぶことを見る。これから見るチャンネル（B）には飛ばないことも見る。
-9. 画質（プロファイル）の切替（issue #869 / M4-21）。一覧（`GET /api/live-profiles`）をわざと保留したまま「再生」を押し、後から届かせてもプレイリストを取り直さないことを見る。プレーヤーに導出した既定を渡す実装だと、一覧の到着で `profile` が変わって `<video>` が作り直され、先頭から再生し直しになる。
-
-   あわせて、選択中の画質で `?profile=` が実際に要求に載ること、切替で離脱ヒントを送らないこと、切替を跨いで音量とミュートが保たれることを見る。この 4 点は `key={activeProfile}` を足す変異で 4 件とも落ちることを確認してある。音量・ミュートは「復元しなくても通る」ので、この 2 件が守っているのは切替で `<video>` を作り直さないことの側である（`docs/frontend/live.md`）。
-10. 字幕の表示が画質の切替で失われないか（issue #869）。フィクスチャに字幕レンディション（master playlist + WebVTT）を持たせ、利用者が切ってから切り替えても `hidden` のままであることを Chromium + hls.js 経路で見る。字幕の表示状態は `MANIFEST_PARSED` で設定し直す。
-11. 停滞したら画質が 1 段下がる（issue #871）。まず実再生させ（`currentTime` が進むことを確かめる）、そのうえで配信を止める。`?profile=` が無いときは、1 段下がった先（`sd`）のプレイリストを取りに行くことを見る。通知（`映像が止まったため、画質を sd（480p）に下げました`）と画質セレクタの表示が下がった先に一致することと、離脱ヒントを送らないことも見る。
-
-    さらに配信を復旧させ、そのまま再生が続くこと（`currentTime` が進み `paused=false`）を見る。配信側が実際にセグメントを配ったことも見る。`currentTime` の前進だけでは、「切替で 0 秒から読み直して 1 本だけ再生した」場合と区別できないためである。切替は `load()` で `paused` を戻すので、ここを見ないと「画質だけ下げて黒いまま」を見逃す。
-
-    利用者が明示的に選んだ画質（`?profile=hd`）では下げない側も見る（同じ障害の起こし方・同じ待ち時間で、自動側が実際に下がっていることが前提にあるので「下がらない」が空虚な成功にならない）。停滞の閾値（12 秒）は実時間なので、この判定だけで 1 分半ほどかかる。実測では、自動は 22〜23 秒で降格し、復旧後は再生が続く。降格を待つ窓は 30 秒、復旧を待つ窓はプレイリストの再取得間隔から導く（`docs/frontend/live.md` §フロントエンド実装）。
-
-<details>
-<summary>根拠</summary>
-
-- 離脱ヒントが実ブラウザから飛ぶ: `navigator.sendBeacon`
-- 一覧の到着で `<video>` が作り直される: `profile`、`<video>`、`key={activeProfile}`
-- 字幕の適用と判定: `MANIFEST_PARSED`、`hidden`、`web/e2e/live.mjs` ⑩
-- 切替で再生が戻る: `load()`、`paused`
-
-</details>
+- ③ 実再生。3 秒で `currentTime` が進み、`videoWidth` が 0 より大きく、`readyState` が 3 以上になる。先読みの計器が数値になり、`NaN` を描画していないことも見る（[frontend/live/metrics.md](../frontend/live/metrics.md)）。
+- ⑦ 応答の終わり。中継の応答（10 秒の TS）が終わると、先読みを再生し終えてから中立のエラーになる。映像の位置が 8.5 秒以上で、映像が最後に進んでから 4 秒以内であることを見る。4 秒以内を見るのは、12 秒で出る停滞のエラーと区別するためである。再読み込みで中継を取り直すことも見る。
+- ⑪ 停滞。中継が 4 秒ぶんを流した後、接続を開いたまま書くのを止める。映像が止まってから 10〜20 秒で中立のエラーになり、その後 3 秒以内に中継の要求が閉じることを見る。
 
 #### 音声の切替（`web/e2e/live-audio.mjs`。サーバーも DB も不要）
 
 音声の主 / 副の切替は、サーバーも DB も使わず、ビルドしたフロントエンドだけで確かめられる。
 
-`pnpm preview` だけで回る（`/api/**` とライブの HLS を route で差し替える）。ライブの HLS は ffmpeg が L 440Hz / R 880Hz のステレオから実時間で書き続ける。
+`pnpm preview` だけで回る。`/api/**` は route で差し替え、中継は Node の HTTP サーバーへ向ける。中継に返す TS は音声 PID を 2 本（主 440 Hz / 副 880 Hz）持ち、ffmpeg で一度だけ作る。この TS を実時間で流す。丸ごと返すと player が入力を先まで変換し、切替が効くまで先読みの分だけ遅れるためである。
 
 ```sh
 cd web && pnpm build
@@ -255,18 +187,23 @@ pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs live-audio
 ```
 
-変異で落ちることを確かめてある。ffmpeg の引数から再生時刻の埋め込み（PDT）を外すと ① の「標準へ戻る」で落ちる。プレーヤーの hls.js への適用を外すと主 / 副で落ちる。② は 11 回中 1 回、副を選んでも `audioTracks` が揃わず落ちた（原因は未特定。PDT の有無とは無関係だった）。落ちたら 10 秒後の `enabled` の並びが出る。
+判定は実 Chrome で、WebAudio で左右の周波数を見る。
+
+1. 標準 → 副音声 → 主音声 → 副音声と切り替えると、聞こえる周波数が 440 / 880 / 440 / 880 Hz になる。切替の間に中継の新しい要求は出ない。
+2. `?audio=sub` を付けて開くと、最初から 880 Hz になる。
+
+音声の適用で副を選んでも主の音声にする変異では、副音声の 2 回と `?audio=sub` で落ちることを確かめてある。変異なしでは、切替から聞こえる音が替わるまで 2〜2.5 秒かかった。
 
 <details>
 <summary>根拠</summary>
 
-- ffmpeg の引数から外すと落ちる再生時刻の埋め込み: `program_date_time`
-- 外すと主 / 副で落ちる適用: `LivePlayer`
+- 丸ごと返すと切替が遅れる: `player.d.ts` の `selectAudio`（いま変換している位置に再生が届いたときに効く）
+- 音声の適用: `applyTsAudio`
 
 </details>
 
-### CI では回さない
+### CI での扱い
 
-ライブ視聴の確認は、CI では回さず、ローカルの受け入れ確認として手で回す。実サーバー・実データに依存するためで、①はさらに実 mirakc・実チューナーも要る。
+②のうち DB に投入したチャンネルに依存する判定は、CI では回さず、ローカルの受け入れ確認として手で回す。①はさらに実 mirakc・実チューナーも要る。音声の切替はサーバーも DB も使わないので、CI で回る。
 
-`web/e2e/checks.mjs` と同じ理由（実サーバー・実データ依存）である。①は実 mirakc / 実チューナーも要るため、輪をかけて CI に載せられない。②のみなら理論上は、サーバー + Postgres + Chrome があれば CI でも回せる。ただし、実 Chrome チャンネルのインストールと ffmpeg の用意が CI イメージに新しい依存を足すため、現時点ではローカル受け入れ確認の位置づけのままにしてある。
+前者は `web/e2e/live.mjs`（`e2e-needs: db-state`）で、後者は `web/e2e/live-audio.mjs` である。後者は CI の browser-e2e が回す。

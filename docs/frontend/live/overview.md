@@ -8,7 +8,7 @@
 
 ライブの再生元は中継の URL 1 本である。中継は mirakc のストリームを 1 リクエストにつき 1 本開き、放送 TS をそのまま返す。変換・セッション・画質プロファイルは持たないので、画面も再生元を選ばない。配信の形は [api/media/live.md](../../api/media/live.md) が持つ。
 
-フロントは録画の原本 TS と同じ player（`useTsSession`）で中継を読む。放送 TS の解釈は取り込んだライブラリの中に閉じ、`web/src` は player のイベントと `<video>` だけを扱う。中継の URL は `lib/live.ts` の `liveStreamURL` が組み立てる（OpenAPI の対象外）。
+フロントは録画の原本 TS と同じ player（`useTsSession`）で中継を読む。放送 TS の解釈をライブラリに閉じる境界は [recording/delegation.md](../../recording/delegation.md) §ブラウザにも同じ境界を適用する にある。中継の URL は `lib/live.ts` の `liveStreamURL` が組み立てる（OpenAPI の対象外）。
 
 ライブ URL は site・network ID・service ID から資源を同定し、セッション ID を持たない。録画の原本 TS の URL（`RecordingMedia.playbackUrl`）は置き場名・録画 ID・世代で同定し、ライブとは別の経路で配る。録画の URL は `openapi.yaml` が返す値をそのまま使い、組み立てない。
 

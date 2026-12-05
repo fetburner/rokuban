@@ -17,11 +17,12 @@
 
 #### 中継の切断
 
-視聴者が再生を止めるか、チャンネルを切り替えると、player は破棄され、中継の要求は中断される。中継は要求の context が切れた時点で mirakc への接続を閉じる（[api/media/live.md](../../api/media/live.md) §切断と停止）。サーバーに離脱の通知は送らない。
+チャンネルを切り替えるか、ライブ画面を離れると、player は破棄され、中継の要求は中断される。一時停止では player を破棄しない。中継は要求の context が切れた時点で mirakc への接続を閉じる（[api/media/live.md](../../api/media/live.md) §切断と停止）。サーバーに離脱の通知は送らない。
 
 <details><summary>根拠</summary>
 
 - player の破棄: `useTsSession` の cleanup
+- 実 Chrome で切替と離脱のたびに中継の要求が閉じること: `web/e2e/live.mjs` の ⑧
 - 切断でチューナーを解放する配線: `TestLiveStream_ClientDisconnectReleasesMirakc`（[api/media/live.md](../../api/media/live.md)）
 
 </details>
@@ -32,12 +33,12 @@
 
 待てば直ることが読めないと、利用者が壊れていると誤解して繰り返しリロードや再訪問をし、状況を悪化させる。直前に別のチャンネルを見ていた場合は、mirakc がチューナーを解放する途中の可能性が高い（[api/media/live.md](../../api/media/live.md) §失敗）。
 
-解放にかかる時間は測っていない（未測定）。待ち時間の 30 秒は、その未測定の時間に対する案内の値である。実測で合わなければ、文言を直す。
+解放にかかる時間は、偽のチューナーでは 5 秒以内だった。実チューナーでは測っていない（未測定）。待ち時間の 30 秒は、実チューナーでの時間が分かるまでの案内の値である。実測で合わなければ、文言を直す。
 
 <details><summary>根拠</summary>
 
 - 容量不足の分類: `classifyLiveLoadError`（`lib/live.ts`）
 - 案内文言の実装: `playbackStrategy`（`lib/playback-mode.ts`）、表示: `LiveErrorMessage`
-- mirakc の解放が非同期であること: `internal/mirakc/conformance/liverelease` の `TestLiveStreamReleaseUnderRecording`
+- 解放が非同期で、偽のチューナーでは 5 秒以内に次の要求が通る: `internal/mirakc/conformance/liverelease` の `TestLiveStreamReleaseUnderRecording`
 
 </details>

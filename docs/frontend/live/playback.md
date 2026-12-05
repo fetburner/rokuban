@@ -18,7 +18,7 @@ flowchart TD
 
 | 所有者 | 責務 |
 |---|---|
-| `LivePlayer` | 操作 UI、セッション鍵と画面に渡すエラー分類を組み立てる |
+| `LivePlayer` | 操作 UI、セッション鍵を組み立て、画面に出すエラー文言を選ぶ |
 | `LiveErrorMessage` | unreachable / capacity / other の案内と本文を表示する |
 | `useTsSession` | player の生成・load・音声・follow・破棄、失敗後の取り直し、映像の停滞、計器の 1 秒ごとの読み取りを所有する |
 | `usePlaybackRecovery` | 再生中の意図、録画の原本 TS の error 引き継ぎを保持する |
@@ -55,12 +55,13 @@ player の error は HTTP の状態も本文も運ばない。そこで失敗の
 
 ## 再生中の失敗と停滞
 
-ライブの再生は、次の 3 つのどれかで中立のエラーにする。player の error は上の取り直しを経由する。映像の停滞と入力の終わりは取り直さず、そのまま中立のエラーにする。エラーの後は、再読み込みで新しい player を作る。
+ライブの再生は、次の 3 つで止まったと見なす。player の error だけは上の取り直しを経由する。映像の停滞と入力の終わりは取り直さず、中立のエラーにする。どれも一度だけ扱い、エラーの後は再読み込みで新しい player を作る。
 
+- player の error: 上の取り直しで分類する。
 - 映像の停滞: `currentTime` が 12 秒進まない。1 秒ごとに観測する。一時停止中と非表示タブでは数えず、基準を捨てる。
-- 入力の終わり: player の `statechange` が `completed` を出す。player の契約では、入力を最後まで変換し終えた状態である。
+- 入力の終わり: player の `statechange` が `completed` を出した後、先読みが 0.5 秒を切るか無くなる。player の契約では、`completed` は入力を最後まで変換し終えた状態で、再生はまだ続きうる。そのため、溜まった分を見せ終えてからエラーにする。
 
-ライブの `follow` は false にする。`follow` を true にすると、player は入力が伸びると見て、変換を終えずに入力を待つ（`player.d.ts` の `follow` の説明）。中継は応答の終わりで入力が終わるので、終わりを見せずに止まるおそれがある。終わりを停止として扱うのは、この理由による。中継を閉じたときに実 Chrome が `completed` を出すことは、まだ確かめていない（未検証）。
+ライブの `follow` は false にする。player の契約では、`follow` は入力が伸び続ける前提で、変換を終えずに入力を待つ指定である（`player.d.ts` の `follow` の説明）。中継の入力は応答の終わりで止まり、それ以上伸びない。
 
 録画の再生では、停滞の判定はしない。録画の `follow` は、録画中の入力の伸びを見せるために使う。
 
@@ -68,7 +69,8 @@ player の error は HTTP の状態も本文も運ばない。そこで失敗の
 
 - 停滞の判定: `observeStall`、`liveStallTimeoutMs`（`lib/live.ts`）。閾値は 12 秒
 - 1 秒の観測と抑止: `useTsSession` の `setInterval`
-- 終わりの扱い: `useTsSession` の `statechange`（`completed`）
+- 終わりの扱い: `useTsSession` の `statechange`（`completed`）と 1 秒ごとの観測
 - `follow` の契約: `player.d.ts` の `follow`、`PlayerState` の `completed`
-- 入力の終わりの実機での確認: 未検証
+- 実 Chrome で、応答の TS を再生し終えてから中立のエラーになること: `web/e2e/live.mjs` の ⑦
+- 実 Chrome で、映像が止まると中立のエラーになり、中継の要求が閉じること: `web/e2e/live.mjs` の ⑪
 </details>
