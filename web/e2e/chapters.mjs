@@ -293,19 +293,6 @@ const context = await browser.newContext({
   timezoneId: 'Asia/Tokyo',
 })
 const page = await context.newPage()
-// DIAG(CI): ページの rAF が止まる時点を探す（一時的な診断）。
-async function probeRaf(label, target = page) {
-  const n = await Promise.race([
-    new Promise((resolve) => setTimeout(() => resolve('timeout'), 3000)),
-    target.evaluate(() => new Promise((resolve) => {
-      let frames = 0
-      const tick = () => { frames += 1; requestAnimationFrame(tick) }
-      requestAnimationFrame(tick)
-      setTimeout(() => resolve(frames), 300)
-    })).catch((e) => 'error ' + e.message.split('\n')[0]),
-  ])
-  log(`  DIAG raf ${label}: ${n}`)
-}
 await installApiStubs(page, apiHandler)
 page.on('request', (request) => {
   const { pathname } = new URL(request.url())
@@ -417,7 +404,6 @@ async function resumeAndRead(targetVideo, label) {
   return state
 }
 
-await probeRaf('① 目盛りの位置 ===)')
 log('\n=== ① 目盛りの位置 ===')
 const scrub = page.locator('[data-testid="seek-scrub"]')
 const scrubBox = await scrub.boundingBox()
@@ -450,7 +436,6 @@ if (markerCount !== CHAPTERS.spans.length) {
   }
 }
 
-await probeRaf('①-c 目盛りはトラック上にあり、再生済みの塗りと thum')
 log('\n=== ①-c 目盛りはトラック上にあり、再生済みの塗りと thumb は映像上で読める固定色 ===')
 for (const scheme of ['light', 'dark']) {
   await page.emulateMedia({ colorScheme: scheme })
@@ -489,7 +474,6 @@ for (const scheme of ['light', 'dark']) {
 }
 await page.emulateMedia({ colorScheme: null })
 
-await probeRaf('①-a native controls が無く、単一バーとチ')
 log('\n=== ①-a native controls が無く、単一バーとチャプターナビが同じプレイヤーにある ===')
 if ((await video.evaluate((node) => node.hasAttribute('controls'))) !== false) {
   ng.push('①-a encoded video に native controls が残っている')
@@ -519,7 +503,6 @@ if (JSON.stringify(tabLabels) !== JSON.stringify(['再生', '前のチャプタ�
 }
 await page.evaluate(() => document.activeElement?.blur())
 
-await probeRaf('①-b 全画面要素に操作バーとシークバーが含まれる ===)')
 log('\n=== ①-b 全画面要素に操作バーとシークバーが含まれる ===')
 try {
   await page.getByRole('button', { name: '全画面表示' }).click()
@@ -560,7 +543,6 @@ try {
   await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()).catch(() => {})
 }
 
-await probeRaf('② 通常の再生で cut 区間の先頭に差し掛かると終端へ飛ぶ')
 log('\n=== ② 通常の再生で cut 区間の先頭に差し掛かると終端へ飛ぶ ===')
 // 区間の手前 2 秒（28 秒）から再生し、終端 40 秒への到達を待つ。
 await seek(28)
@@ -600,7 +582,6 @@ if (afterPlayback.timedOut) {
   ng.push(`②: 再生中に 39 秒未満から終端付近への seeking が無い（${JSON.stringify(afterPlayback)}）`)
 }
 
-await probeRaf('③ 手動のシークで区間の中に入ったときは飛ばない ===)')
 log('\n=== ③ 手動のシークで区間の中に入ったときは飛ばない ===')
 // cut 内の 35 秒から 38 秒への到達を待つ。終端へ飛んでいれば上限判定で NG。
 await seek(35)
@@ -641,14 +622,12 @@ if (throughOp >= 70) {
   ng.push(`③ Cut でない区間（OP）で再生位置が飛んだ（到達時の位置 ${throughOp.toFixed(1)} 秒。期待 62 秒付近）`)
 }
 
-await probeRaf('④ 境界の「前後 3 秒」 ===)')
 log('\n=== ④ 境界の「前後 3 秒」 ===')
 // #1019 の専用編集画面で境界を選んで前後再生する。
 await page.getByRole('button', { name: '再生設定' }).click()
 await page.getByRole('menuitem', { name: 'チャプターを直す', exact: true }).click()
 await page.waitForSelector('[data-testid="chapter-edit-layout"]', { timeout: 5000 })
 
-await probeRaf('⑮ 編集バーの区間表示が下書きの CM 境界を越えて変わる ')
 log('\n=== ⑮ 編集バーの区間表示が下書きの CM 境界を越えて変わる ===')
 const editChapterName = page.getByTestId('chapter-edit-current-name')
 const safeClick = async (locator, label, failure) => {
@@ -710,7 +689,6 @@ if (await safeSeekForChapterCheck(27, '⑮')) {
   }
 }
 
-await probeRaf('⑮ 再生中の区間行が一覧のスクロール領域内に見える ===)')
 log('\n=== ⑮ 再生中の区間行が一覧のスクロール領域内に見える ===')
 await page.setViewportSize({ width: 400, height: 600 })
 await safeSeekForChapterCheck(59.5, '⑮ 一覧スクロール')
@@ -757,7 +735,6 @@ if (!initialRowVisibility?.hiddenInitially || initialRowVisibility.scrollHeight 
   }
 }
 
-await probeRaf('⑯ 再生位置の線はフィルムストリップと概観の時刻位置に合う ')
 log('\n=== ⑯ 再生位置の線はフィルムストリップと概観の時刻位置に合う ===')
 await video.evaluate((v) => v.pause()).catch(() => {})
 await safeSeekForChapterCheck(55, '⑯')
@@ -790,7 +767,6 @@ if (!playheadGeometry) {
   if (playheadGeometry.overviewDeltaPx > 1.5) ng.push(`⑯ 概観の線の時刻位置が ${playheadGeometry.overviewDeltaPx.toFixed(2)}px ずれる（許容1.5px、${JSON.stringify(playheadGeometry)}）`)
 }
 
-await probeRaf('⑰ 再生位置が表示範囲外へ出るとフィルムストリップが追従する')
 log('\n=== ⑰ 再生位置が表示範囲外へ出るとフィルムストリップが追従する ===')
 const trackLocator = page.getByTestId('chapter-filmstrip-track')
 const rangeSnapshot = async () => {
@@ -900,7 +876,6 @@ if (!beforeFollow || !afterFollow || !crossedOldRangeEnd ||
   }
 }
 
-await probeRaf('⑭ 区間行から終了境界を選び、400px 幅でも前後再生する')
 log('\n=== ⑭ 区間行から終了境界を選び、400px 幅でも前後再生する ===')
 await page.setViewportSize({ width: 400, height: 800 })
 await seek(31)
@@ -942,7 +917,6 @@ if ((await narrowStart.count()) !== 1 || (await narrowEnd.count()) !== 1) {
   }
 }
 
-await probeRaf('⑱ 編集バーの境界移動と選んだ境界からの再生 ===)')
 log('\n=== ⑱ 編集バーの境界移動と選んだ境界からの再生 ===')
 if (await narrowStart.count() === 1) {
   const editBar = page.getByTestId('chapter-edit-playback-controls')
@@ -1045,7 +1019,6 @@ if (afterBoundary >= 35) {
   ng.push(`④ 前後 3 秒の再生中に境界で自動スキップが働いた（位置 ${afterBoundary.toFixed(2)} 秒）`)
 }
 
-await probeRaf('⑤ 前後 3 秒は再生速度に追従して境界の 3 秒後で止まる')
 log('\n=== ⑤ 前後 3 秒は再生速度に追従して境界の 3 秒後で止まる ===')
 // 32 秒以降での停止を待ち、33 秒付近で止まったことを判定する。
 await video.evaluate((v) => {
@@ -1066,7 +1039,6 @@ if (!fastState.timedOut && (!fast.paused || fast.t > 34.5)) {
   )
 }
 
-await probeRaf('⑤-b 「境界まで」「境界から」も再生位置で止まる（2 倍速')
 log('\n=== ⑤-b 「境界まで」「境界から」も再生位置で止まる（2 倍速） ===')
 // 「境界まで」は境界の 3 秒前から始めて境界（30 秒）で、「境界から」は境界から 3 秒後（33 秒）で止まる。
 // 実時間のタイマーで止める実装だと 2 倍速では境界を過ぎても止まらない（「境界まで」は 33 秒付近）。
@@ -1097,7 +1069,6 @@ for (const mode of [
 await page.getByRole('button', { name: 'やめる', exact: true }).click()
 await page.waitForSelector('[data-testid="chapter-edit-layout"]', { state: 'detached' })
 
-await probeRaf('⑥ 再生中のバー: マウスで押した後は隠れ、キーボードの T')
 log('\n=== ⑥ 再生中のバー: マウスで押した後は隠れ、キーボードの Tab で届く ===')
 const controls = page.locator('[data-testid="player-controls"]')
 const controlsOpacity = () => controls.evaluate((el) => getComputedStyle(el).opacity)
@@ -1139,7 +1110,6 @@ if (!afterTab.inBar || shownAfterTab !== '1') {
   ng.push(`⑥-b 再生中に Tab を押してもバーに届かない（focus=${afterTab.active} opacity=${shownAfterTab}）`)
 }
 
-await probeRaf('⑦ デスクトップの設定メニュー: 行リストを歯車の真上に開き')
 log('\n=== ⑦ デスクトップの設定メニュー: 行リストを歯車の真上に開き、› で中身を差し替える ===')
 await page.mouse.move(640, 300)
 /**
@@ -1373,7 +1343,6 @@ try {
   await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()).catch(() => {})
 }
 
-await probeRaf('⑧ スマホ: 中央に前後チャプター、右上に CC と歯車、歯')
 log('\n=== ⑧ スマホ: 中央に前後チャプター、右上に CC と歯車、歯車は画面下からのシート ===')
 const phoneContext = await browser.newContext({
   viewport: { width: 390, height: 844 },
@@ -1556,7 +1525,6 @@ if (!phoneChapters || Math.abs(phoneChapters.bottom - phoneChapters.innerHeight)
 }
 await phoneContext.close()
 
-await probeRaf('⑨ md 未満の幅でもマウスで映像（操作の幕）を押すと再生 ')
 log('\n=== ⑨ md 未満の幅でもマウスで映像（操作の幕）を押すと再生 / 一時停止する ===')
 await page.setViewportSize({ width: 600, height: 900 })
 await page.waitForTimeout(300)
@@ -1569,7 +1537,6 @@ await video.evaluate((v) => v.pause())
 if (narrowPaused) ng.push('⑨ md 未満の幅でマウスで映像を押しても再生が始まらない')
 await page.setViewportSize({ width: 1280, height: 900 })
 
-await probeRaf('#1019 編集モード: 入り口・<video> を作り直さ')
 log('\n=== #1019 編集モード: 入り口・<video> を作り直さず再生位置と再生状態を保つ ===')
 const otherImagesBeforeEdit = otherImageRequests.length
 await page.setViewportSize({ width: 1280, height: 800 })
@@ -1604,7 +1571,6 @@ if (!afterEnter.same) ng.push('#1019: 編集モードに入ると <video> が作
 if (afterEnter.time < 51.5) ng.push(`#1019: 編集モードに入ると再生位置が戻る（currentTime=${afterEnter.time}）`)
 if (afterEnter.paused) ng.push('#1019: 編集モードに入ると再生が止まる')
 await video.evaluate((v) => v.pause())
-await probeRaf('#1123 編集速度: 2x 再生、通常速度の保護、400p')
 log('\n=== #1123 編集速度: 2x 再生、通常速度の保護、400px 幅 ===')
 const editRateButton = page.getByTestId('chapter-edit-playback-rate')
 for (let index = 0; index < 7 && (await editRateButton.textContent())?.trim() !== '2x'; index += 1) {
@@ -1695,16 +1661,15 @@ async function shotBoth(name) {
   await page.waitForTimeout(150)
 }
 
+// 画素を読むだけの補助ページは別の Context に置く。同じ Context に置くと、CI（Linux の実 Chrome 158）では
+// 補助ページが前面に出て、page の requestAnimationFrame が 300ms に 0〜6 回まで落ちた（作る前は 16〜19 回）。
+// Playwright の stable 待ちと要素の screenshot はフレームを待つので、⑳ がタイムアウトした。
+const auxContext = await browser.newContext()
+const auxPage = await auxContext.newPage()
 /**
  * readPixels は PNG (base64) を別ページの canvas に描いて、指定点の画素を返す。
  * **ブラウザが実際に描いた画素を読む**（DOM の矩形ではなく画像の中身を見る）。
  */
-// 画素を読むだけの補助ページは別の Context に置く。同じ Context に置くと、CI（Linux の実 Chrome 158）では
-// 補助ページが前面に出て、page の requestAnimationFrame が 300ms に 0〜6 回に落ちた（前面のときは 18 回）。
-// Playwright の stable 待ちと要素の screenshot はフレームを待つので、⑳ がタイムアウトした。
-const auxContext = await browser.newContext()
-const auxPage = await auxContext.newPage()
-await probeRaf('after auxPage created')
 async function readPixels(png, points) {
   return auxPage.evaluate(
     async ({ b64, points }) => {
@@ -1964,7 +1929,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 400, height: 800 
   }
 }
 
-await probeRaf('編集モード: 本文幅が通常表示の映像高さ上限で絞られない =')
 log('\n=== 編集モード: 本文幅が通常表示の映像高さ上限で絞られない ===')
 // 上限 (100dvh - 18rem) * 16/9 は映像が本文全幅を占める通常表示の式。編集中は映像の横に区間一覧があるので掛けない。
 {
@@ -1977,7 +1941,6 @@ log('\n=== 編集モード: 本文幅が通常表示の映像高さ上限で絞�
   await page.setViewportSize({ width: 1280, height: 800 })
 }
 
-await probeRaf('#1019 zoom limit: 1 マスがタイルの実画素')
 log('\n=== #1019 zoom limit: 1 マスがタイルの実画素幅 160px を超えて引き伸ばされない ===')
 await page.setViewportSize({ width: 1280, height: 800 })
 const zoomIn = page.getByRole('button', { name: 'フィルムストリップを拡大' })
@@ -2001,7 +1964,6 @@ await checkTilePixels('#1019 最大拡大のタイルの画素')
 await shotBoth('max-zoom')
 await page.getByRole('button', { name: '全体', exact: true }).click()
 
-await probeRaf('#1019 編集中の自動スキップ抑止 ===)')
 log('\n=== #1019 編集中の自動スキップ抑止 ===')
 await page.setViewportSize({ width: 1280, height: 800 })
 await seek(28)
@@ -2010,7 +1972,6 @@ if (editPlayback >= 40) {
   ng.push(`#1019: 編集画面の再生で自動スキップが抑止されない（${editPlayback.toFixed(1)}秒）`)
 }
 
-await probeRaf('#1019 filmstrip: timestamp → x')
 log('\n=== #1019 filmstrip: timestamp → x ===')
 const tilePosition = await page.evaluate(() => {
   const strip = document.querySelector('[data-testid="chapter-filmstrip-track"]')
@@ -2044,11 +2005,9 @@ if (!tilePosition || Math.abs(tilePosition.actualX - tilePosition.expectedX) > 2
   ng.push(`#1019: 30秒tileのx位置が表示範囲の時刻→x計算と一致しない（${JSON.stringify(tilePosition)}）`)
 }
 
-await probeRaf('⑳ フィルムストリップのホバープレビュー ===)')
 log('\n=== ⑳ フィルムストリップのホバープレビュー ===')
 {
   await page.setViewportSize({ width: 400, height: 800 })
-  await probeRaf('⑳ after resize')
   const track = page.getByTestId('chapter-filmstrip-track')
   const preview = page.getByTestId('chapter-filmstrip-preview')
   const image = preview.getByTestId('chapter-filmstrip-preview-image')
@@ -2109,49 +2068,11 @@ log('\n=== ⑳ フィルムストリップのホバープレビュー ===')
       ng.push(`⑳ x=${x}: ${time} の拡大コマの寸法・画素を測れない（${error.message.split('\n')[0]}）`)
     }
   }
-  await probeRaf('⑳ after hover loop')
-  log(`  DIAG ⑳ ng so far: ${JSON.stringify(ng.filter((x) => x.startsWith('⑳')))}`)
   const boundary = page.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="30000"]')
   await boundary.hover({ force: true, timeout: 2000 })
-  await probeRaf('⑳ after boundary hover')
   if (await boundary.getAttribute('aria-pressed') === 'true') {
     // 別の境界を選んでから押すことで、クリック前から選択済みの場合も遷移を測る。
-    // DIAG(CI): Linux の実 Chrome でだけ押せない原因を調べる。失敗時に状態を出して元どおり投げる。
-    try {
-      await page.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="40000"]').click({ timeout: 2000 })
-    } catch (error) {
-      const diag = await Promise.race([new Promise((resolve) => setTimeout(() => resolve({ evaluateTimeout: true }), 5000)), page.evaluate(async () => {
-        const sel = '[data-testid="chapter-filmstrip-boundary"][data-time-ms="40000"]'
-        const rect = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 100) / 100) }
-        let frames = 0
-        const tick = () => { frames += 1; requestAnimationFrame(tick) }
-        requestAnimationFrame(tick)
-        const samples = []
-        for (let i = 0; i < 5; i += 1) {
-          samples.push(rect(document.querySelector(sel)))
-          await new Promise((resolve) => setTimeout(resolve, 100))
-        }
-        const el = document.querySelector(sel)
-        const r = el?.getBoundingClientRect()
-        const hit = r ? document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) : null
-        const style = el ? getComputedStyle(el) : null
-        return {
-          visibility: document.visibilityState,
-          focus: document.hasFocus(),
-          rafIn500ms: frames,
-          samples,
-          scrollbar: [window.innerWidth, document.documentElement.clientWidth, window.innerHeight, document.documentElement.clientHeight],
-          style: style && [style.visibility, style.opacity, style.display, style.pointerEvents],
-          hit: hit && `${hit.tagName} ${hit.getAttribute('data-testid') ?? ''} ${hit.className?.toString().slice(0, 80) ?? ''}`,
-          animations: document.getAnimations().map((a) => `${a.constructor.name} ${a.playState} ${a.effect?.target?.getAttribute?.('data-testid') ?? a.effect?.target?.tagName ?? ''}`).slice(0, 10),
-          preview: rect(document.querySelector('[data-testid="chapter-filmstrip-preview"]')),
-          pages: performance.now(),
-        }
-      }).catch((e) => ({ evaluateError: e.message.split('\n')[0] }))])
-      log(`  DIAG ⑳ 40000: ${JSON.stringify(diag)}`)
-      log(`  DIAG ⑳ browser: ${browser.version()} pages=${context.pages().length}`)
-      throw error
-    }
+    await page.locator('[data-testid="chapter-filmstrip-boundary"][data-time-ms="40000"]').click({ timeout: 2000 })
     await boundary.hover({ force: true, timeout: 2000 })
   }
   if (!(await preview.isVisible())) ng.push('⑳ 境界ボタン上でプレビューが表示されない')
