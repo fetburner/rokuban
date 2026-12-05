@@ -2,7 +2,7 @@
 
 # 前提条件と採用スタック
 
-フロントは、静的ファイル一式の成果物にできる構成だけを採る。その上で Vite + React + TypeScript を中心に、技術選定の決め手と書体の判断を残す。
+フロントは、静的ファイル一式の成果物にできる構成だけを採る。その上で Vite + React + TypeScript を中心に、技術選定の決め手と、書体と放送 TS のインターレース解除の判断を残す。
 
 ## 前提条件
 
@@ -35,6 +35,26 @@
 - リンクの hover・タッチでの先読み: `web/src/main.tsx`、`web/e2e/lazy-routes.mjs`「リンクの hover とタッチで遷移先の chunk を先に取得する」。録画一覧から録画詳細への初回の遷移は、先読みなし → ありで Desktop が 114 → 5 ms、Mobile が 501 → 366 ms だった。測ったのはクリックから見出しが DOM に入るまでの時間で、ページ内の時刻で測った各 5 回の中央値である。回線は Desktop が 10 Mbps・RTT 40 ms、Mobile が 1.6 Mbps・RTT 150 ms・CPU 4 倍とし、hover からクリックまでを 300 ms、タッチからクリックまでを 100 ms と置いた
 - 消えたチャンクの自動再読み込み: `web/e2e/lazy-routes.mjs`「消えたルート chunk は 1 回だけ自動で再読み込みして回復する」
 - 自動再読み込みの後も失敗したときの再読み込みボタン: `web/e2e/lazy-routes.mjs`「自動再読み込みの後も失敗したら再読み込みボタンで回復する」
+
+</details>
+
+## インターレースの解除
+
+放送 TS の再生では、インターレースの絵をブラウザで解除してから見せる。mpeg2toh264 は MPEG-2 の絵をインターレースのまま H.264 にするので、解除しなければ動きの大きい場面に 1 行おきの縞が出る。
+
+解除には、Mesa の `vl_deint_filter.c`（MIT）の動き適応型を WebGL2 へ移植したものを使う。mpeg2toh264 の上流が同梱する yadif は使わない。yadif のライセンスは LGPL-2.1-or-later で、使うと配布イメージに LGPL が入るためである。
+
+解除した絵は、`<video>` の上に同じ矩形で重ねた canvas に描く。player が知らせる走査方式がプログレッシブの絵には何もしない。WebGL2 か `requestVideoFrameCallback` の無い環境でも、例外を投げずに何もしない。投げると、player が読み込みごと失敗するためである。どちらの場合も素の `<video>` が見える。
+
+ピクチャーインピクチャーの窓には `<video>` の絵がそのまま出るので、解除されないはずである（未検証）。その間もページ内の canvas は解除した絵を描き続け、Chrome がピクチャーインピクチャーの再生中に出す表示を覆う。
+
+<details><summary>根拠</summary>
+
+- 実装: `web/src/lib/deinterlace.ts`。player には `web/src/lib/use-ts-session.ts` が常に渡し、切り替えの UI は無い
+- 移植で変えたこと: `web/vendor/mesa-deint/README.md`
+- 実ブラウザの判定: `web/e2e/ts-deinterlace.mjs`（[checks/playback.md](../../web/e2e/checks/playback.md)）
+- 本番の録画（1440×1080i、15 分）: 30 秒おきに 1 フレームを原寸で読み、縞の画素の割合を素の映像と解除後で比べた。縞の画素は、中央の縦横半分の範囲で、上下の行との輝度の差の積が 400 を超える画素である。割合の大きい 3 か所は、92 s で 29.40% → 0.12%、152 s で 4.18% → 0.02%、182 s で 3.16% → 0.32% だった
+- ピクチャーインピクチャー: 実 Chrome 158 と 29.97p の fixture で、ピクチャーインピクチャーに入っても canvas は visible のままだった。`requestVideoFrameCallback` は 2 秒で 56 回呼ばれた（インラインでは 59 回）。窓の画素は測っていない
 
 </details>
 

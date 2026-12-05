@@ -85,6 +85,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 |---|---|
 | LivePlayer の 503 文言・離脱ヒント（`live-player-modes.mjs`） | [checks/playback.md](checks/playback.md) |
 | 録画の原本 TS の時間軸・追従・世代切替・再開（`recording-playback-timeline.mjs`） | [checks/playback.md](checks/playback.md) |
+| 放送 TS のインターレース解除（`ts-deinterlace.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の署名付き URL への 302（`s3-302.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の streamer 中継（`s3-proxy.mjs`） | [checks/playback.md](checks/playback.md) |
 | 暗号化した S3 の streamer 中継（`s3-crypt-proxy.mjs`） | [checks/playback.md](checks/playback.md) |
@@ -139,7 +140,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 
 - **判定を足す** → 冒頭・§使い方・§判定を足すときの規律を読んでから、近い画面のファイルを開く
 - **番組表（グリッド・番組リストの空時間窓）** → [checks/programs.md](checks/programs.md)（⓪ の説明もここ）
-- **再生（録画の原本 TS・シークバー・チャプター）** → [checks/playback.md](checks/playback.md)
+- **再生（録画の原本 TS・インターレース解除・シークバー・チャプター）** → [checks/playback.md](checks/playback.md)
 - **ライブ視聴** → [checks/live.md](checks/live.md)
 - **色・トークン・スクリーンショット・フォントスケール** → [checks/design.md](checks/design.md)
 - **ヘッダー・ボトムタブ・セーフエリア・CLS** → [checks/layout.md](checks/layout.md)

@@ -1,0 +1,14 @@
+{
+  "name": "@rokuban/mesa-deint",
+  "version": "0.0.0-mesa.8510af74",
+  "description": "Mesa's motion-adaptive deinterlacing shader (vl_deint_filter.c), ported to GLSL ES 3.00",
+  "license": "MIT",
+  "type": "module",
+  "repository": "https://gitlab.freedesktop.org/mesa/mesa",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  }
+}

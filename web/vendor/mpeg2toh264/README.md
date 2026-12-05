@@ -12,6 +12,10 @@ Rokuban fork の `rokuban` ブランチは [tsukumijima/mpeg2toh264](https://git
 - `zeroAtFirstVideo`: 時刻 0 を、選んだサービスの最初の映像 PES の PTS に置く。章の境界と再生位置は、この点からのミリ秒である。`currentTime`、`seekable`、シーク、`private_stream_1/2` の `pts`、deinterlacer の時刻表がこの時間軸にそろう。0 より前の音声と private PES は出さない。既定の `false` では原点が今までどおりで、ライブはこちらを使う。
 - シーク中のシーク: worker に読み直しを頼んでから、その読み直しの最初のメディアがバッファに入るまでは、`video.buffered` の中へのシークでも読み直しを頼む。その間に見えるバッファは、これから捨てられるためである。捨てられたメディアに着地したシークが、最初のメディアが入ってもまだ終わっていなければ、同じ時刻へもう一度シークする。ただし、その時刻がバッファの中にある場合に限る。実 Chrome 158 では、途中でメディアを捨てられたシークは、同じメディアが入り直しても `seeking` のまま止まる（`smoke/seek-during-seek.mjs` で測定）。
 
+## 同梱しないもの
+
+上流の `packages/yadif`（LGPL-2.1-or-later）は同梱しない。インターレースの解除は、Mesa から移植した `web/vendor/mesa-deint`（MIT）を、`web/src/lib/deinterlace.ts` から player の `deinterlacer` に渡す。
+
 ## 再ビルドと上流更新
 
 `build.sh` は固定した fork の commit を `.cache/mpeg2toh264-src` に checkout し、Rust テスト、WASM ビルド、Node の入力読み込みテスト、player ビルドの順に実行する。どれかが失敗したら、コミット済みの player と notice を更新しない。Rust の wasm ターゲット、`wasm-bindgen` CLI 0.2.126、Node.js、npm が必要。検証した rustc は 1.99.0 で、rustc 自体は固定していない。Cargo home と source checkout のパスは WASM ビルドで `/cargo` と `/mpeg2toh264` に remap する。別の版では出力のバイト列が変わる可能性がある。
