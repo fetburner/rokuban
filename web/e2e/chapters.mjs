@@ -1699,7 +1699,11 @@ async function shotBoth(name) {
  * readPixels は PNG (base64) を別ページの canvas に描いて、指定点の画素を返す。
  * **ブラウザが実際に描いた画素を読む**（DOM の矩形ではなく画像の中身を見る）。
  */
-const auxPage = await context.newPage()
+// 画素を読むだけの補助ページは別の Context に置く。同じ Context に置くと、CI（Linux の実 Chrome 158）では
+// 補助ページが前面に出て、page の requestAnimationFrame が 300ms に 0〜6 回に落ちた（前面のときは 18 回）。
+// Playwright の stable 待ちと要素の screenshot はフレームを待つので、⑳ がタイムアウトした。
+const auxContext = await browser.newContext()
+const auxPage = await auxContext.newPage()
 await probeRaf('after auxPage created')
 async function readPixels(png, points) {
   return auxPage.evaluate(
