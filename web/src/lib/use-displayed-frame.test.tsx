@@ -8,6 +8,9 @@ type Cb = (now: number, metadata: { mediaTime: number }) => void
 /** requestVideoFrameCallback を持つ偽の video。fire で登録済みの通知を 1 回起こす。 */
 function fakeVideo(withApi = true) {
   const video = document.createElement('video')
+  // jsdom の currentTime は代入が効かないので、テストが動かせる値にする。
+  let currentTime = 2.5
+  Object.defineProperty(video, 'currentTime', { get: () => currentTime, set: (v: number) => { currentTime = v }, configurable: true })
   let cb: Cb | null = null
   if (withApi) {
     Object.assign(video, {
@@ -83,9 +86,36 @@ describe('useDisplayedFrameSeconds', () => {
     a.fire(2.5)
     h.rerender(b.video, true, 'b')
     expect(h.get()).toBeNull()
+    b.video.currentTime = 7
     b.fire(7)
     expect(h.get()).toBe(7)
     a.fire(9)
     expect(h.get()).toBe(7)
+  })
+
+  it('(f) 再生位置から 0.5 秒を超えて離れた mediaTime は捨てる（映像が止まった・古い値）', () => {
+    const f = fakeVideo()
+    const h = setup(f.video)
+    f.video.currentTime = 11
+    f.fire(11.4)
+    expect(h.get()).toBe(11.4)
+    f.video.currentTime = 1.5
+    f.fire(11.9453)
+    expect(h.get()).toBeNull()
+    f.video.currentTime = 12
+    f.fire(11.6)
+    expect(h.get()).toBe(11.6)
+  })
+
+  it('(g) 再生が進んで、最後の通知から 0.5 秒を超えて離れたら捨てる', () => {
+    const f = fakeVideo()
+    const h = setup(f.video)
+    f.video.currentTime = 0.4
+    f.fire(0.4)
+    expect(h.get()).toBe(0.4)
+    f.video.currentTime = 0.8
+    expect(h.get()).toBe(0.4)
+    f.video.currentTime = 0.91
+    expect(h.get()).toBeNull()
   })
 })

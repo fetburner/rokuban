@@ -8,6 +8,8 @@
 E2E_LIVE_SERVICE_A=9001 E2E_LIVE_SERVICE_B=9002 node e2e/run.mjs live
 ```
 
+番組の軸と「最初から」の判定（#1022）は、録画の原本 TS（`Recording.media.playbackUrl`）を `Mpeg2TsPlayer` で再生するので、実 Chrome（`channel: 'chrome'`）で回す。`Mpeg2TsPlayer` は MPEG-2 を H.264 へ変換して MSE に渡す。Playwright 同梱の Chromium は H.264 を再生できない。録画は ffmpeg が作る MPEG-2 + AAC の 30 秒の TS で、Range に応じて返す。
+
 `E2E_LIVE_SERVICE_A` / `_B` に渡すのは **SI の `serviceId`** である。これは `E2E_LIVE_NETWORK_ID` と組で、DB へ投入した行の `(network_id, service_id)` そのもの。既定は `network_id=1`。
 
 `/live` のページ URL は他画面と同じ `?service=<Service.id>`（合成 id）である。スクリプトは起動時に `GET /api/sites/{site}/services` から対応する `Service.id` を引く（`resolveServiceId`）--- 合成規則をスクリプト側に複製しない。セグメント/ プレイリスト/離脱ヒントの URL には従来どおり SI の `serviceId` がそのまま載る（issue #217。streamer 側の資源同定は変えていない）。

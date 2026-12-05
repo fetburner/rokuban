@@ -25,7 +25,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { launchBrowser, log, verifyBundleMatchesOrExit, recordingMedia } from './lib.mjs'
+import { ensureBroadcastTs, fulfillRange, launchBrowser, log, verifyBundleMatchesOrExit, recordingMedia, recordingTsUrl } from './lib.mjs'
 
 const BASE_URL = process.env.E2E_URL ?? 'http://localhost:40773'
 const SITE = process.env.E2E_LIVE_SITE ?? 'default'
@@ -732,8 +732,9 @@ if (!ISSUE_1022_ONLY) {
  * It runs before any product changes are applied so that the same assertions can
  * be observed RED on the current page and GREEN after implementation.
  */
-async function runIssue1022Acceptance(engine = 'chromium') {
-  const browser = await launchBrowser(engine)
+async function runIssue1022Acceptance() {
+  // 「最初から」は録画の原本 TS を player で読む。player は MPEG-2 を H.264 にして MSE に渡すので、実 Chrome で測る。
+  const browser = await launchBrowser('chromium', { channel: 'chrome', args: ['--autoplay-policy=no-user-gesture-required'] })
   try {
     const page = await browser.newPage({ viewport: { width: 1182, height: 942 } })
     const requestLog = []
@@ -820,7 +821,7 @@ async function runIssue1022Acceptance(engine = 'chromium') {
     await page.route('**/api/reservations', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
     )
-    const recordingHlsPath = (id) => `/api/media/stores/media/recordings/${id}/hls/v1/hd/`
+    const isRecordingTs = (url, id) => new URL(url).pathname === recordingTsUrl(id)
     await page.route('**/api/recordings/501', (route) =>
       route.fulfill({
         status: 200,
@@ -828,31 +829,14 @@ async function runIssue1022Acceptance(engine = 'chromium') {
         body: JSON.stringify({
           id: 501, site: 'default', startAt: new Date(programAStart).toISOString(),
           startedAt: recordingStartedAt, durationMs: 45 * 60_000, status: 'recording',
-          media: recordingMedia(501), hlsPlayback: [{ profile: 'hd', masterUrl: `${recordingHlsPath(501)}master.m3u8` }],
+          media: recordingMedia(501, [], { playbackUrl: recordingTsUrl(501) }),
         }),
       }),
     )
-    await page.route('**/api/media/stores/media/recordings/*/hls/v1/*/**', async (route) => {
-      const requestURL = new URL(route.request().url())
-      const resource = requestURL.pathname.split('/hls/v1/')[1]
-      if (resource?.endsWith('/master.m3u8')) {
-        return route.fulfill({
-          status: 200,
-          contentType: 'application/vnd.apple.mpegurl',
-          body: '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=320x180\nvideo/index.m3u8\n',
-        })
-      }
-      if (resource?.endsWith('/video/index.m3u8')) {
-        return route.fulfill({ status: 200, contentType: 'application/vnd.apple.mpegurl', body: readFileSync(PLAYLIST_PATH) })
-      }
-      if (resource?.includes('/video/segments/')) {
-        const file = path.join(SEGMENTS_DIR, resource.split('/').pop())
-        return existsSync(file)
-          ? route.fulfill({ status: 200, contentType: 'video/mp2t', body: readFileSync(file) })
-          : route.fulfill({ status: 404, body: '' })
-      }
-      return route.fulfill({ status: 404, body: '' })
-    })
+    const recordingTs = readFileSync(ensureBroadcastTs(path.join(FIXTURE_DIR, 'recording.ts'), 30))
+    await page.route('**/api/media/stores/media/recordings/*/ts/v1', (route) =>
+      fulfillRange(route, recordingTs, 'video/MP2T'),
+    )
     await page.route('**/api/sites/default/networks/1/services/9001/live/leave', (route) =>
       route.fulfill({ status: 204, body: '' }),
     )
@@ -986,7 +970,7 @@ async function runIssue1022Acceptance(engine = 'chromium') {
     if (!markBox || !liveTimeBox || Math.abs(markBox.x + markBox.width / 2 - (liveTimeBox.x + liveTimeBox.width / 2)) > 8) {
       ng.push(`#1022 経過時刻が赤い印の真下にない (${JSON.stringify({ markBox, liveTimeBox })})`)
     }
-    // ホバーの吹き出しは録画 HLS と同じ作り（タイルの偽画像を出さない）。
+    // ホバーの吹き出しは録画の再生と同じ作り（タイルの偽画像を出さない）。
     const hoverBox = await timeline.boundingBox()
     if (hoverBox) {
       await page.mouse.move(hoverBox.x + hoverBox.width * 0.25, hoverBox.y + hoverBox.height / 2)
@@ -1024,12 +1008,12 @@ async function runIssue1022Acceptance(engine = 'chromium') {
     await page.setViewportSize({ width: 1182, height: 942 })
 
     if (await page.getByRole('button', { name: '最初から' }).count() === 0) {
-      ng.push('#1022 録画 HLS が利用可能な放送中番組に最初からボタンが無い')
+      ng.push('#1022 再生できる録画のある放送中番組に最初からボタンが無い')
     } else {
       const routeBefore = new URL(page.url()).pathname
       await video.evaluate((element) => { window.__issue1022Video = element })
       const recordingMasterWaiter = page.waitForRequest((request) =>
-        request.url().includes(recordingHlsPath(501)) && request.url().endsWith('/master.m3u8'),
+        isRecordingTs(request.url(), 501),
       { timeout: 10000 }).catch(() => null)
       const liveLeaveBefore = requestLog.filter((request) =>
         request.method === 'POST' && request.url.includes('/networks/1/services/9001/live/leave'),
@@ -1039,12 +1023,12 @@ async function runIssue1022Acceptance(engine = 'chromium') {
       { timeout: 5000 }).catch(() => null)
       await page.getByRole('button', { name: '最初から' }).click()
       const recordingMaster = await recordingMasterWaiter
-      if (!recordingMaster) ng.push('#1022 最初からで recordings.hlsPlayback の master URL を要求しない')
+      if (!recordingMaster) ng.push('#1022 最初からで Recording.media.playbackUrl を要求しない')
       const leaveRequest = await leaveWaiter
       const liveLeaveAfter = requestLog.filter((request) =>
         request.method === 'POST' && request.url.includes('/networks/1/services/9001/live/leave'),
       ).length
-      if (!leaveRequest || liveLeaveAfter <= liveLeaveBefore) ng.push('#1022 live から録画 HLS への切替時に POST 離脱ヒントを送らない')
+      if (!leaveRequest || liveLeaveAfter <= liveLeaveBefore) ng.push('#1022 live から録画の原本 TS への切替時に POST 離脱ヒントを送らない')
       if (new URL(page.url()).pathname !== routeBefore || routeBefore !== '/live') ng.push('#1022 最初からが /live ページ内の切替ではない')
       await page.getByTestId('live-recording-source-label').waitFor({ timeout: 10000 }).catch(() => {
         ng.push('#1022 最初からで「録画から再生中」の表示へ切り替わらない')
@@ -1052,21 +1036,21 @@ async function runIssue1022Acceptance(engine = 'chromium') {
       // ライブへ戻る操作は軸の先端の印 1 つだけ。別のボタンは置かない。
       const returnLive = page.getByTestId('live-recording-live-edge')
       if (await returnLive.count() === 0) {
-        ng.push('#1022 録画 HLS の軸にライブへ戻る印が無い')
+        ng.push('#1022 録画の軸にライブへ戻る印が無い')
       } else {
         if ((await returnLive.getAttribute('aria-label')) !== 'ライブへ戻る' || !/^ライブ .*押すとライブへ戻る/.test((await returnLive.getAttribute('title')) ?? '')) {
-          ng.push(`#1022 録画 HLS の軸の印の名前が「ライブへ戻る」でない (${await returnLive.getAttribute('aria-label')} / ${await returnLive.getAttribute('title')})`)
+          ng.push(`#1022 録画の軸の印の名前が「ライブへ戻る」でない (${await returnLive.getAttribute('aria-label')} / ${await returnLive.getAttribute('title')})`)
         }
         if (await page.getByRole('button', { name: 'ライブへ戻る' }).count() !== 1) {
           ng.push('#1022 「ライブへ戻る」が軸の印のほかにもある')
         }
         // 「ライブ」の印は「録画から再生中」に替わる。
         const controls = page.getByTestId('player-controls')
-        if (await controls.getByText('● ライブ', { exact: true }).count() > 0) ng.push('#1022 録画 HLS の再生中に「ライブ」の印が残る')
+        if (await controls.getByText('● ライブ', { exact: true }).count() > 0) ng.push('#1022 録画の再生中に「ライブ」の印が残る')
         // 軸は番組基準。録画が始まる前（左 3%）と先端より後ろ（右 97%）は「まだ録画されていません」。
         const recordedAxis = page.getByTestId('live-recording-timeline-track')
         const axisBox = await recordedAxis.boundingBox()
-        if (!axisBox) ng.push('#1022 録画 HLS の番組基準の軸が取得できない')
+        if (!axisBox) ng.push('#1022 録画の番組基準の軸が取得できない')
         else {
           await page.mouse.move(axisBox.x + axisBox.width * 0.97, axisBox.y + axisBox.height / 2)
           const unrecorded = await page.getByTestId('live-recording-hover-label').textContent({ timeout: 3000 }).catch(() => null)
@@ -1083,21 +1067,21 @@ async function runIssue1022Acceptance(engine = 'chromium') {
         const livePlaylistAfter = requestLog.filter((request) =>
           request.url.includes('/networks/1/services/9001/live/playlist.m3u8'),
         ).length
-        if (!freshLivePlaylist || livePlaylistAfter <= livePlaylistBefore) ng.push('#1022 録画 HLS の軸の印から新しい live playlist 要求で戻らない')
+        if (!freshLivePlaylist || livePlaylistAfter <= livePlaylistBefore) ng.push('#1022 録画の軸の印から新しい live playlist 要求で戻らない')
         if (!(await page.getByTestId('live-source-label').isVisible().catch(() => false))) {
-          ng.push('#1022 録画 HLS からライブ再生へ戻っても UI がライブ表示にならない')
+          ng.push('#1022 録画からライブ再生へ戻っても UI がライブ表示にならない')
         }
         if (await page.getByTestId('player-controls').getByText('録画から再生中').count() > 0) ng.push('#1022 ライブへ戻った後も「録画から再生中」が残る')
 
-        // ライブ軸の過去位置（25%）を押すと録画 HLS の master URL を要求する。
+        // ライブ軸の過去位置（25%）を押すと録画の playbackUrl を要求する。
         const timelineBox = await timeline.boundingBox()
         if (!timelineBox) ng.push('#1022 再生位置指定用のライブ軸が取得できない')
         else {
           const pickedMasterWaiter = page.waitForRequest((request) =>
-            request.url().includes(recordingHlsPath(501)) && request.url().endsWith('/master.m3u8'),
+            isRecordingTs(request.url(), 501),
           { timeout: 10000 }).catch(() => null)
           await timeline.click({ position: { x: timelineBox.width * 0.25, y: timelineBox.height / 2 } })
-          if (!(await pickedMasterWaiter)) ng.push('#1022 番組軸の過去位置から録画 HLS の master URL を要求しない')
+          if (!(await pickedMasterWaiter)) ng.push('#1022 番組軸の過去位置から録画の playbackUrl を要求しない')
         }
       }
     }
@@ -1116,19 +1100,19 @@ async function runIssue1022Acceptance(engine = 'chromium') {
       ng.push('#1022 録画のない番組の時間軸を無効化しない')
     } else {
       const before = await noRecordingTimeline.getAttribute('aria-valuenow')
-      const recordingRequestsBefore = requestLog.filter((request) => request.url.includes(recordingHlsPath(502))).length
+      const recordingRequestsBefore = requestLog.filter((request) => isRecordingTs(request.url, 502)).length
       const box = await noRecordingTimeline.boundingBox()
       if (box) await noRecordingTimeline.click({ position: { x: box.width * 0.5, y: box.height / 2 }, force: true })
       const after = await noRecordingTimeline.getAttribute('aria-valuenow')
       if (Math.abs(Number(after) - Number(before)) > 2) ng.push('#1022 録画のない番組で無効時間軸のクリックが選択位置を変える')
-      if (requestLog.filter((request) => request.url.includes(recordingHlsPath(502))).length !== recordingRequestsBefore) {
-        ng.push('#1022 録画のない番組の時間軸クリックで録画 HLS を要求する')
+      if (requestLog.filter((request) => isRecordingTs(request.url, 502)).length !== recordingRequestsBefore) {
+        ng.push('#1022 録画のない番組の時間軸クリックで録画を要求する')
       }
       if (await page.getByTestId('live-seek-preview-label').count() > 0) ng.push('#1022 録画のない番組で選択可能な録画位置プレビューを表示する')
     }
 
     // A late recording starts five minutes into the scheduled programme. Earlier
-    // timeline points must stay unavailable; a recorded point must use the API HLS URL.
+    // timeline points must stay unavailable; a recorded point must use the API playbackUrl.
     programsBySite.default = [
       programFor(9001, 201, '番組 A（予定）', 501),
       programFor(9002, 202, '番組 B（予定）', 502),
@@ -1141,7 +1125,7 @@ async function runIssue1022Acceptance(engine = 'chromium') {
           id: 502, site: 'default', startAt: new Date(programAStart).toISOString(),
           startedAt: new Date(programAStart + 5 * 60_000).toISOString(),
           durationMs: 45 * 60_000, status: 'recording',
-          media: recordingMedia(502), hlsPlayback: [{ profile: 'hd', masterUrl: `${recordingHlsPath(502)}master.m3u8` }],
+          media: recordingMedia(502, [], { playbackUrl: recordingTsUrl(502) }),
         }),
       }),
     )
@@ -1166,14 +1150,14 @@ async function runIssue1022Acceptance(engine = 'chromium') {
     if (!(await lateStartOver.isVisible().catch(() => false))) ng.push('#1022 遅れて始まった録画に最初からの開始操作が無い')
     else {
       const lateMasterWaiter = page.waitForRequest((request) =>
-        request.url().includes(recordingHlsPath(502)) && request.url().endsWith('/master.m3u8'),
+        isRecordingTs(request.url(), 502),
       { timeout: 10000 }).catch(() => null)
       await lateStartOver.click()
-      if (!(await lateMasterWaiter)) ng.push('#1022 遅れて始まった録画の最初からが録画 HLS の master URL を要求しない')
+      if (!(await lateMasterWaiter)) ng.push('#1022 遅れて始まった録画の最初からが playbackUrl を要求しない')
       if (!(await page.getByTestId('live-recording-source-label').isVisible().catch(() => false))) {
-        ng.push('#1022 遅れて始まった録画の最初からで録画 HLS に切り替わらない')
+        ng.push('#1022 遅れて始まった録画の最初からで録画の再生に切り替わらない')
       }
-      // 録画 HLS の再生中は番組基準の録画軸になり、ライブ軸は無い。軸の印でライブへ戻ると下の検証が続く。
+      // 録画の再生中は番組基準の録画軸になり、ライブ軸は無い。軸の印でライブへ戻ると下の検証が続く。
       const liveAfterLateStartWaiter = page.waitForRequest((request) =>
         request.url().includes('/networks/1/services/9002/live/playlist.m3u8'),
       { timeout: 10000 }).catch(() => null)
@@ -1186,20 +1170,20 @@ async function runIssue1022Acceptance(engine = 'chromium') {
     }
     const lateBox = lateTimelineVisible ? await lateTimeline.boundingBox() : null
     if (lateBox) {
-      const recordingRequestsBefore = requestLog.filter((request) => request.url.includes(recordingHlsPath(502))).length
+      const recordingRequestsBefore = requestLog.filter((request) => isRecordingTs(request.url, 502)).length
       const selectedPositionBefore = await lateTimeline.getAttribute('aria-valuenow')
       await lateTimeline.click({ position: { x: lateBox.width * 0.03, y: lateBox.height / 2 } })
       await page.getByTestId('live-source-label').waitFor({ timeout: 3000 }).catch(() => null)
-      const recordingRequestsAfterMissingPart = requestLog.filter((request) => request.url.includes(recordingHlsPath(502))).length
+      const recordingRequestsAfterMissingPart = requestLog.filter((request) => isRecordingTs(request.url, 502)).length
       if (recordingRequestsAfterMissingPart !== recordingRequestsBefore) ng.push('#1022 録画開始前の未録画部分を選択できる')
       const selectedPositionAfter = await lateTimeline.getAttribute('aria-valuenow')
       if (Math.abs(Number(selectedPositionAfter) - Number(selectedPositionBefore)) > 2) ng.push('#1022 録画開始前の未録画位置へ時間軸の選択値を動かせる')
 
       const lateMasterWaiter = page.waitForRequest((request) =>
-        request.url().includes(recordingHlsPath(502)) && request.url().endsWith('/master.m3u8'),
+        isRecordingTs(request.url(), 502),
       { timeout: 10000 }).catch(() => null)
       await lateTimeline.click({ position: { x: lateBox.width * 0.20, y: lateBox.height / 2 } })
-      if (!(await lateMasterWaiter)) ng.push('#1022 遅れて始まった録画の記録済み位置から録画 HLS を要求しない')
+      if (!(await lateMasterWaiter)) ng.push('#1022 遅れて始まった録画の記録済み位置から録画を要求しない')
     }
 
     // EPG is a schedule, not a live signal. Keep its planned end marked while
@@ -1251,7 +1235,7 @@ async function runIssue1022Acceptance(engine = 'chromium') {
       ng.push('#1022 EPG が無いライブに無意味な通常シークバーを表示する')
     }
 
-    log(`  #1022 ${engine}: native=${hasNativeControls} timeline=${await timeline.count()} progressOutside=${outsideTimeline}`)
+    log(`  #1022 Chrome: native=${hasNativeControls} timeline=${await timeline.count()} progressOutside=${outsideTimeline}`)
     await page.close()
   } finally {
     await browser.close()
@@ -1360,9 +1344,9 @@ async function runIssue1022FrameChecks(engine = 'chromium') {
 
 log('\n=== #1022 ライブ番組の軸・最初から・全局番組 ===')
 try {
-  await runIssue1022Acceptance(process.env.E2E_LIVE_1022_ENGINE ?? 'chromium')
+  await runIssue1022Acceptance()
 } catch (err) {
-  ng.push(`#1022 ${process.env.E2E_LIVE_1022_ENGINE ?? 'chromium'} の検証中に例外が発生した: ${err.message}`)
+  ng.push(`#1022 の検証中に例外が発生した: ${err.message}`)
 }
 try {
   await runIssue1022FrameChecks(process.env.E2E_LIVE_1022_ENGINE ?? 'chromium')

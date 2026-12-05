@@ -198,7 +198,7 @@ function ChapterDraftEditor({
     : 0
   // 描画用（ボタンの無効判定）は currentTime の floor、押した瞬間の値は mediaTime 優先。
   const currentMs = displayedFrameBoundaryMs(null, currentSeconds)
-  // duration が未確定（0）や無限（EVENT HLS の変換中）のときは頭打ちしない。
+  // duration が未確定（0 や非有限）のときは頭打ちしない。録画 TS の追従中の値は実 Chrome で未検証。
   const currentPositionMs = useCallback(() => {
     const ms = displayedFrameBoundaryMs(getDisplayedFrameSeconds(), currentSeconds)
     return durationMs > 0 ? Math.min(durationMs, ms) : ms

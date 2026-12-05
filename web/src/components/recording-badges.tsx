@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils'
  * 「要対応」のように結論と処理内訳を混ぜる語は使わない。見られる録画の
  * エンコード失敗やドロップは、後続の内訳バッジが destructive で示す。
  *
- * 再生可否は録画ごとの HLS URL と encoded アセットで決める。
+ * 再生可否は録画ごとの playbackUrl と encoded アセットで決める。
  */
 export function RecordingVerdictBadge({
   recording,

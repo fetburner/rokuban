@@ -19,7 +19,7 @@ type FixedPlaybackTimeline = PlaybackTimelineBase & {
 }
 
 /**
- * LiveRecordingPlaybackTimeline はライブ画面が録画 HLS を再生しているときの番組軸の記述。
+ * LiveRecordingPlaybackTimeline はライブ画面が録画を再生しているときの番組軸の記述。
  * 軸は番組開始を左端にし、録画ファイルの先頭（headSeconds）から録画済みの先端までを再生できる。
  */
 type LiveRecordingPlaybackTimeline = PlaybackTimelineBase & {

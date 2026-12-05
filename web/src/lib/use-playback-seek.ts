@@ -43,7 +43,7 @@ export type PlaybackSeekConfig = {
    * 離した時点で同じ座標を計算し直すと見せた時刻とずれうる。
    */
   commitLastDisplayedPreview?: boolean
-  /** HLS のように、ドラッグ中だけ操作つまみを仮表示する。 */
+  /** ドラッグ中は実際の位置を動かさず、操作つまみだけを仮表示する。 */
   onScrubPreview?: (seconds: number | null) => void
   /** ライブ画面の番組軸・録画軸のホバー位置を更新する。 */
   onTimelineHoverChange?: (seconds: number | null) => void

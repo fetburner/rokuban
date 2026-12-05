@@ -32,7 +32,9 @@ import path from 'node:path'
 
 import { ListRecordingsResponseItem } from '../src/api/zod.ts'
 import {
+  ensureBroadcastTs,
   finish,
+  fulfillRange,
   installApiStubs,
   launchBrowser,
   log,
@@ -40,6 +42,7 @@ import {
   validateFixturesOrExit,
   verifyBundleMatchesOrExit,
   recordingMedia,
+  recordingTsUrl,
 } from './lib.mjs'
 
 const URL_BASE = process.env.E2E_URL ?? 'http://localhost:40773'
@@ -152,24 +155,9 @@ function ensureFixture() {
   return existsSync(videoPath) ? videoPath : undefined
 }
 
-function rangeResponse(route, bytes, contentType) {
-  const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range ?? '')
-  if (!range) {
-    return route.fulfill({ status: 200, contentType, body: bytes, headers: { 'Accept-Ranges': 'bytes' } })
-  }
-  const start = Number(range[1])
-  const end = range[2] ? Number(range[2]) : bytes.length - 1
-  return route.fulfill({
-    status: 206,
-    contentType,
-    body: bytes.subarray(start, end + 1),
-    headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${bytes.length}` },
-  })
-}
-
 let videoBytes = Buffer.alloc(0)
-// ⑪ だけ: ライブ能力を有効にして録画 HLS を再生可能にし、チャプター検出中の兄弟要素を出す。
-let recordingHLSDir
+// ⑪ だけ: 原本のみの回（id 3）の原本 TS を再生可能にし、チャプター検出中の兄弟要素を出す。
+let recordingTsBytes
 let detecting = false
 const thumbnailSVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#263650"/><path d="M0 70 60 25l36 32 22-20 42 34v19H0Z" fill="#485d7c"/></svg>'
@@ -177,23 +165,9 @@ const thumbnailSVG =
 async function apiHandler({ path: apiPath, url, json, route }) {
   const method = route.request().method()
   if (apiPath === '/api/sites') return json(['default'])
-  if (apiPath === '/api/capabilities') return json({ live: recordingHLSDir !== undefined, cmDetect: true })
+  if (apiPath === '/api/capabilities') return json({ live: false, cmDetect: true })
   if (apiPath === '/api/live-profiles') return json([{ name: 'hd', height: 720 }])
-  if (recordingHLSDir !== undefined && apiPath.startsWith('/api/media/stores/media/recordings/3/hls/v1/hd/')) {
-    const resource = apiPath.split('/hls/v1/hd/')[1]
-    if (resource === 'master.m3u8') {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/vnd.apple.mpegurl',
-        body: '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=320x180\nvideo/index.m3u8\n',
-      })
-    }
-    const name = resource === 'video/index.m3u8' ? 'playlist.m3u8' : resource.replace(/^video\//, '')
-    const file = path.join(recordingHLSDir, name)
-    if (!existsSync(file)) return route.fulfill({ status: 404 })
-    const contentType = name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t'
-    return route.fulfill({ status: 200, contentType, body: readFileSync(file) })
-  }
+  if (recordingTsBytes !== undefined && apiPath === recordingTsUrl(3)) return fulfillRange(route, recordingTsBytes, 'video/MP2T')
   if (apiPath === '/api/breakers') return json([])
   if (apiPath === '/api/encode-profiles') return json([])
   if (apiPath === '/api/rules') return json([rule])
@@ -216,7 +190,7 @@ async function apiHandler({ path: apiPath, url, json, route }) {
     return json({ source: 'auto', version: 'v1', detectionPending: detecting, spans: [] })
   }
   if (/^\/api\/recordings\/\d+\/drop-stats$/.test(apiPath)) return json([])
-  if (/^\/api\/media\/recordings\/\d+\/file$/.test(apiPath)) return rangeResponse(route, videoBytes, 'video/webm')
+  if (/^\/api\/media\/recordings\/\d+\/file$/.test(apiPath)) return fulfillRange(route, videoBytes, 'video/webm')
   if (/^\/api\/media\/recordings\/\d+\/thumbnail$/.test(apiPath)) {
     return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: thumbnailSVG })
   }
@@ -243,7 +217,8 @@ if (videoPath === undefined) {
 }
 videoBytes = readFileSync(videoPath)
 
-const browser = await launchBrowser('chromium', { args: ['--autoplay-policy=no-user-gesture-required'] })
+// ⑪ は原本 TS を player で再生するので、H.264/AAC を再生できる実 Chrome を使う。
+const browser = await launchBrowser('chromium', { channel: 'chrome', args: ['--autoplay-policy=no-user-gesture-required'] })
 
 /** コントラスト比。背景は黒（映像）→ カードの幕 → ボタンの地の順に重ねて求める。 */
 const contrastScript = () => {
@@ -677,22 +652,9 @@ async function transitionsAlong(png) {
   // ⑪ 全画面の中で兄弟要素（チャプター検出中の表示）が出ていても枠と下端の操作バーが画面に収まる。
   //    encoded の回から原本のみの回へ自動で移っても、全画面と再生が続く。
   log('\n=== ⑪ 全画面の収まりと、原本のみの回への自動遷移 ===')
-  const hlsDir = path.join(os.tmpdir(), 'rokuban-e2e-next-episode-hls')
-  if (!existsSync(path.join(hlsDir, 'playlist.m3u8'))) {
-    mkdirSync(hlsDir, { recursive: true })
-    execFileSync('ffmpeg', [
-      '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-t', '60',
-      '-c:v', 'libx264', '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-g', '50',
-      '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_playlist_type', 'vod',
-      '-hls_segment_filename', path.join(hlsDir, 'seg%05d.ts'), path.join(hlsDir, 'playlist.m3u8'),
-    ], { stdio: 'pipe' })
-  }
-  recordingHLSDir = hlsDir
+  recordingTsBytes = readFileSync(ensureBroadcastTs(path.join(os.tmpdir(), 'rokuban-e2e-next-episode-ts', 'original.ts'), 60))
   originalOnly.startedAt = originalOnly.startAt
-  originalOnly.hlsPlayback = [{
-    profile: 'hd',
-    masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8',
-  }]
+  originalOnly.media = recordingMedia(3, [], { playbackUrl: recordingTsUrl(3) })
   detecting = true
   delete originalOnly.resumePositionMs
   const fits = (box, vw, vh) => box && box.x >= -0.5 && box.y >= -0.5 && box.x + box.width <= vw + 0.5 && box.y + box.height <= vh + 0.5
@@ -755,7 +717,7 @@ async function transitionsAlong(png) {
     await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()).catch(() => {})
   }
   await context.close()
-  recordingHLSDir = undefined
+  recordingTsBytes = undefined
 }
 
 // ===== 証跡のスクリーンショット（E2E_SHOT_DIR があるときだけ。判定には使わない） =====

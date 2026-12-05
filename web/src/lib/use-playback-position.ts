@@ -12,7 +12,7 @@ export type PlaybackPositionSession = {
   key: string
   recordingIdentity: string | null
   recordingId: number | undefined
-  isRecordingHLS: boolean
+  isRecordingTS: boolean
   startAt: number | null
 }
 
@@ -36,7 +36,7 @@ type CarryoverPosition = {
   seconds: number | null
 }
 
-/** usePlaybackPosition は録画 HLS の位置、復元待ち、保存条件を所有する。 */
+/** usePlaybackPosition は録画の位置、復元待ち、保存条件を所有する。 */
 export function usePlaybackPosition(options: {
   onWatched?: () => void
 }) {
@@ -59,15 +59,15 @@ export function usePlaybackPosition(options: {
     recordingId?: number
     initialSeconds?: number
   }): PlaybackPositionSession => {
-    const isRecordingHLS = input.mode === 'recording-hls'
-    const recordingIdentity = isRecordingHLS
+    const isRecordingTS = input.mode === 'recording-ts'
+    const recordingIdentity = isRecordingTS
       ? JSON.stringify([input.mode, input.site, input.recordingId ?? null])
       : null
     const carriedSeconds = recordingIdentity !== null &&
       carryoverRef.current?.recordingIdentity === recordingIdentity
       ? carryoverRef.current.seconds
       : null
-    const startAt = isRecordingHLS
+    const startAt = isRecordingTS
       ? carriedSeconds ?? input.initialSeconds ?? 0
       : null
     const session: ActivePlaybackPositionSession = {
@@ -76,7 +76,7 @@ export function usePlaybackPosition(options: {
       mode: input.mode,
       recordingIdentity,
       recordingId: input.recordingId,
-      isRecordingHLS,
+      isRecordingTS,
       startAt,
       resumePending: startAt,
       metadataLoaded: false,
@@ -123,20 +123,21 @@ export function usePlaybackPosition(options: {
     if (current) confirmIdentity(current)
   }, [confirmIdentity, isCurrentKey])
 
-  const readRecoveryPosition = useCallback((key: string, video: HTMLVideoElement | null): number | undefined => {
+  /** readRecoveryPosition は復帰に渡す位置を返す。`seconds` は呼び出し側が観測した録画先頭からの秒。 */
+  const readRecoveryPosition = useCallback((key: string, seconds: number | null): number | undefined => {
     const current = isCurrentKey(key)
     if (
-      !video ||
-      !current?.isRecordingHLS ||
+      seconds === null ||
+      !current?.isRecordingTS ||
       current.resumePending !== null ||
       confirmedRecordingIdentityRef.current !== current.recordingIdentity
     ) return undefined
-    return video.currentTime
+    return seconds
   }, [isCurrentKey])
 
   const settleResumePosition = useCallback((key: string, video: HTMLVideoElement): number | null => {
     const current = isCurrentKey(key)
-    if (!current?.isRecordingHLS || current.resumePending === null) return null
+    if (!current?.isRecordingTS || current.resumePending === null) return null
     const startAt = current.resumePending
     if (Math.abs(video.currentTime - startAt) > 0.5) video.currentTime = startAt
     current.resumePending = null
@@ -149,7 +150,7 @@ export function usePlaybackPosition(options: {
    */
   const confirmRecordingPosition = useCallback((key: string) => {
     const current = isCurrentKey(key)
-    if (!current?.isRecordingHLS) return
+    if (!current?.isRecordingTS) return
     current.resumePending = null
     confirmIdentity(current)
   }, [confirmIdentity, isCurrentKey])
@@ -174,7 +175,7 @@ export function usePlaybackPosition(options: {
 
   const markFinalized = useCallback((key: string) => {
     const current = isCurrentKey(key)
-    if (current?.isRecordingHLS) current.finalized = true
+    if (current?.isRecordingTS) current.finalized = true
   }, [isCurrentKey])
 
   const isFinalized = useCallback((key: string): boolean => {
@@ -192,7 +193,7 @@ export function usePlaybackPosition(options: {
     const write = playbackPositionWrite(
       video.currentTime,
       current.finalized ? durationSeconds || video.duration : video.duration,
-      current.isRecordingHLS && current.finalized,
+      current.isRecordingTS && current.finalized,
     )
     if (write.kind === 'watched') {
       if (watchedRequestPendingRef.current) return

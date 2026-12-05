@@ -55,7 +55,7 @@ export function usePlaybackRecovery(options: {
     recordingId?: number
   }) => {
     const preserved = preservedStateRef.current
-    const autoPlayNow = input.mode === 'recording-hls' && autoPlayPendingRef.current
+    const autoPlayNow = input.mode === 'recording-ts' && autoPlayPendingRef.current
     autoPlayPendingRef.current = false
     const resumePending = shouldResumePlayback({
       mode: input.mode,
@@ -139,10 +139,16 @@ export function usePlaybackRecovery(options: {
     sourceURL: string
     media: HTMLVideoElement | null
     positionSeconds: number | undefined
+    /**
+     * error の前に観測した再生中だったか。渡されたときは media の現在の paused より優先する。
+     * 実 Chrome では、error の時点で video が作り直されて paused が true に戻っていた（観測）。
+     * media を error の後で読むと再生中でも停止中に見えるので、error の前の観測を使う。
+     */
+    wasPlaying?: boolean
     allowSameSourceRetry?: boolean
   }): boolean | Promise<boolean> => {
     const current = activeSessionRef.current
-    if (!current || current.key !== input.key || current.mode !== 'recording-hls') return false
+    if (!current || current.key !== input.key || current.mode !== 'recording-ts') return false
     const existing = recordingHandoffRef.current
     if (
       existing?.key === input.key &&
@@ -151,7 +157,7 @@ export function usePlaybackRecovery(options: {
     ) return existing.result
 
     const wasPlaying = input.media
-      ? !input.media.paused || current.resumePending
+      ? (input.wasPlaying ?? !input.media.paused) || current.resumePending
       : true
     const recovery: RecordingRecovery = {
       key: input.key,

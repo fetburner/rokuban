@@ -41,7 +41,7 @@ import {
 } from '@/lib/live'
 import { recordingPlaybackDurationMs, recordingTimeline } from '@/lib/recording-timeline'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
-import { isRecordingHlsGenerationGap } from '@/lib/recording-playback-source'
+import { isRecordingInputGrowing, isRecordingTsGenerationGap } from '@/lib/recording-playback-source'
 import { upcomingInterruptingReservation } from '@/lib/live-interruption'
 import { channelTypeLabel, groupByChannelType, orderServices } from '@/lib/epg-grid'
 import { formatTime, formatTimeRange, isAiring } from '@/lib/format'
@@ -506,12 +506,11 @@ export function LivePage() {
   const [playback, setPlayback] = useState<
     | { source: 'live' }
     | {
-        source: 'recording-hls'
+        source: 'recording-ts'
         target: {
           site: string
           recordingId: number
           recording: Recording
-          profile: string
           startSeconds: number
           /** 録画を始めたときの番組の時刻。番組が替わっても軸は始めた番組のまま保つ。 */
           programmeStartAt: string
@@ -530,7 +529,7 @@ export function LivePage() {
   if (playback.source !== 'live' && diagnostics !== null) {
     setDiagnostics(null)
   }
-  const recordingQueryId = playback.source === 'recording-hls'
+  const recordingQueryId = playback.source === 'recording-ts'
     ? playback.target.recordingId
     : selectedRecordingId
   const selectedRecordingQuery = useGetRecording(recordingQueryId ?? 0, {
@@ -540,48 +539,38 @@ export function LivePage() {
     },
   })
   const queriedRecording = unwrap(selectedRecordingQuery.data)
-  // 録画中の世代切り替えでは hlsPlayback が一時的に空になる。詳細 API の最新値を使いつつ、
-  // その間は開始時の録画と HLS URL を保持して、プレイヤーを外さない。
+  // 録画中の世代切り替えでは playbackUrl が一時的に空になる。詳細 API の最新値を使いつつ、
+  // その間は開始時の録画と URL を保持して、プレイヤーを外さない。
   const selectedRecording = queriedRecording ?? (
-    playback.source === 'recording-hls' ? playback.target.recording : undefined
+    playback.source === 'recording-ts' ? playback.target.recording : undefined
   )
-  const playbackRecording = playback.source === 'recording-hls'
+  const playbackRecording = playback.source === 'recording-ts'
     ? selectedRecording?.id === playback.target.recordingId
       ? selectedRecording
       : playback.target.recording
     : undefined
-  // 空の間は、次の世代が来る見込みのとき（isRecordingHlsGenerationGap）だけ開始時の URL を保つ。
+  // 空の間は、次の世代が来る見込みのとき（isRecordingTsGenerationGap）だけ開始時の URL を保つ。
   // 失敗・キャンセルなどで空なら URL を保たず、プレイヤーを外して選択状態に戻す。
-  const playbackHlsEntries = playback.source === 'recording-hls'
-    ? playbackRecording === undefined || playbackRecording.hlsPlayback.length > 0
-      || !isRecordingHlsGenerationGap({
+  const playbackTsUrl = playback.source === 'recording-ts'
+    ? playbackRecording === undefined || playbackRecording.media.playbackUrl !== undefined
+      || !isRecordingTsGenerationGap({
         status: playbackRecording.status,
         ingestState: playbackRecording.ingest?.state,
-        hasHlsPlayback: false,
+        hasPlaybackUrl: false,
         isTrashed: playbackRecording.deletedAt != null,
       })
-      ? playbackRecording?.hlsPlayback ?? []
-      : playback.target.recording.hlsPlayback
-    : []
-  const selectedPlaybackHls = playback.source === 'recording-hls'
-    ? playbackHlsEntries.find(({ profile }) => profile === playback.target.profile) ?? playbackHlsEntries[0]
+      ? playbackRecording?.media.playbackUrl
+      : playback.target.recording.media.playbackUrl
     : undefined
-  const playbackProfile = playback.source === 'recording-hls'
-    ? playbackHlsEntries.find(({ profile }) => profile === playback.target.profile)?.profile
-      ?? playbackHlsEntries[0]?.profile
-      ?? playback.target.profile
-    : undefined
-  const startRecordingHLS = (startSeconds: number) => {
-    const selectedHls = selectedRecording?.hlsPlayback.find(({ profile }) => profile === effectiveProfile)
-      ?? selectedRecording?.hlsPlayback[0]
-    if (!nowPlaying || selectedRecordingId === undefined || !selectedRecording?.startedAt || !selectedHls) return
+  const selectedRecordingHasTs = selectedRecording?.media.playbackUrl !== undefined
+  const startRecording = (startSeconds: number) => {
+    if (!nowPlaying || selectedRecordingId === undefined || !selectedRecording?.startedAt || !selectedRecordingHasTs) return
     updatePlayback({
-      source: 'recording-hls',
+      source: 'recording-ts',
       target: {
         site: selectedService?.site ?? 'default',
         recordingId: selectedRecordingId,
         recording: selectedRecording,
-        profile: selectedHls.profile,
         startSeconds,
         programmeStartAt: nowPlaying.startAt,
         programmeEndAt: nowPlaying.endAt,
@@ -589,10 +578,10 @@ export function LivePage() {
     })
   }
   const onStartOver = () => {
-    startRecordingHLS(0)
+    startRecording(0)
   }
   const onLiveProgramSeek = (programSeconds: number) => {
-    if (!nowPlaying || selectedRecordingId === undefined || !selectedRecording?.startedAt || selectedRecording.hlsPlayback.length === 0) return
+    if (!nowPlaying || selectedRecordingId === undefined || !selectedRecording?.startedAt || !selectedRecordingHasTs) return
     const timeline = recordingTimeline(selectedRecording, {
       nowMs,
       programmeStartAt: nowPlaying.startAt,
@@ -603,11 +592,11 @@ export function LivePage() {
     if (!isRecordedProgramOffset(programSeconds, timeline.recordingHeadSeconds, liveEdgeSeconds)) return
     const offset = timeline.programRecordingOffsetSeconds
     if (offset === null) return
-    startRecordingHLS(offset)
+    startRecording(offset)
   }
   const onRecordingPlaybackError = useCallback(async (positionSeconds: number | undefined) => {
     const requestedPlayback = playbackRef.current
-    if (requestedPlayback.source !== 'recording-hls') return false
+    if (requestedPlayback.source !== 'recording-ts') return false
     const recordingId = requestedPlayback.target.recordingId
     try {
       // SSE はヒントなので、410 後は REST から世代の最新状態を取り直す。
@@ -617,21 +606,18 @@ export function LivePage() {
       queryClient.setQueryData(recordingDetailQueryKey(recordingId), response)
       if (playbackRef.current !== requestedPlayback) return false
 
-      const previousHls = requestedPlayback.target.recording.hlsPlayback
-      const nextHls = latest.hlsPlayback.find(({ profile }) => profile === requestedPlayback.target.profile)
-        ?? latest.hlsPlayback[0]
-      const previousMasterUrl = previousHls.find(({ profile }) => profile === requestedPlayback.target.profile)?.masterUrl
-        ?? previousHls[0]?.masterUrl
-      const fallbackRecording = latest.hlsPlayback.length > 0
+      const previousUrl = requestedPlayback.target.recording.media.playbackUrl
+      const nextUrl = latest.media.playbackUrl
+      // 世代を作り直している間は playbackUrl が省略される。その間は以前の URL を持ち続ける。
+      const fallbackRecording: Recording = nextUrl !== undefined
         ? latest
-        : { ...latest, hlsPlayback: previousHls }
-      if (nextHls && nextHls.masterUrl !== previousMasterUrl) {
+        : { ...latest, media: { ...latest.media, playbackUrl: previousUrl } }
+      if (nextUrl !== undefined && nextUrl !== previousUrl) {
         updatePlayback({
           ...requestedPlayback,
           target: {
             ...requestedPlayback.target,
             recording: fallbackRecording,
-            profile: nextHls.profile,
             startSeconds: positionSeconds ?? requestedPlayback.target.startSeconds,
           },
         })
@@ -640,24 +626,24 @@ export function LivePage() {
       if (fallbackRecording !== requestedPlayback.target.recording) {
         updatePlayback({ ...requestedPlayback, target: { ...requestedPlayback.target, recording: fallbackRecording } })
       }
-      // 世代を作り直している間は hlsPlayback が一時的に空になる。以前の URL は
+      // 世代を作り直している間は playbackUrl が一時的に空になる。以前の URL は
       // プレイヤーから外さず、次の recordings SSE で新世代が届くまで位置と再生意図を
       // LivePlayer に保持させる（ここで false を返すと error teardown が media を 0 秒へ戻す）。
       // 失敗・キャンセルなどで空なら次の世代は来ないので、false を返してエラーを表示する。
-      return isRecordingHlsGenerationGap({
+      return isRecordingTsGenerationGap({
         status: latest.status,
         ingestState: latest.ingest?.state,
-        hasHlsPlayback: latest.hlsPlayback.length > 0,
+        hasPlaybackUrl: nextUrl !== undefined,
         isTrashed: latest.deletedAt != null,
       })
     } catch {
       return false
     }
   }, [queryClient, updatePlayback])
-  const livePlayerModeProps = playback.source === 'recording-hls'
-    ? playbackRecording && selectedPlaybackHls
+  const livePlayerModeProps = playback.source === 'recording-ts'
+    ? playbackRecording && playbackTsUrl !== undefined
       ? {
-        mode: 'recording-hls' as const,
+        mode: 'recording-ts' as const,
         site: playback.target.site,
         recordingId: playback.target.recordingId,
         recordingDurationMs: recordingPlaybackDurationMs(playbackRecording, nowMs),
@@ -666,8 +652,12 @@ export function LivePage() {
           programmeStartAt: playback.target.programmeStartAt,
           programmeEndAt: playback.target.programmeEndAt,
         }),
-        recordingHlsUrl: selectedPlaybackHls.masterUrl,
-        recordingHlsStartSeconds: playback.target.startSeconds,
+        recordingTsUrl: playbackTsUrl,
+        recordingInputGrowing: isRecordingInputGrowing({
+          status: playbackRecording.status,
+          ingestState: playbackRecording.ingest?.state,
+        }),
+        recordingStartPositionSeconds: playback.target.startSeconds,
         recordingSeekTilesUrl: playbackRecording.media.seekTilesUrl,
         onRecordingPlaybackError,
         onReturnLive: () => updatePlayback({ source: 'live' }),
@@ -682,29 +672,17 @@ export function LivePage() {
           startAt: nowPlaying.startAt,
           endAt: nowPlaying.endAt,
           nowMs,
-          recordingId: selectedRecording?.hlsPlayback.length ? selectedRecordingId : undefined,
-          recordingStartedAt: selectedRecording?.hlsPlayback.length ? selectedRecording?.startedAt : undefined,
+          recordingId: selectedRecordingHasTs ? selectedRecordingId : undefined,
+          recordingStartedAt: selectedRecordingHasTs ? selectedRecording?.startedAt : undefined,
         } : undefined,
-        onLiveProgramSeek: selectedRecording?.hlsPlayback.length ? onLiveProgramSeek : undefined,
-        onStartOver: selectedRecording?.hlsPlayback.length ? onStartOver : undefined,
+        onLiveProgramSeek: selectedRecordingHasTs ? onLiveProgramSeek : undefined,
+        onStartOver: selectedRecordingHasTs ? onStartOver : undefined,
         liveDiagnostics: diagnostics ? formatLiveDiagnostics(diagnostics) : undefined,
         liveNotice: visibleDowngradeNotice === autoDowngradedProfile?.name && autoDowngradedProfile
           ? `映像が止まったため、画質を ${liveProfileLabel(autoDowngradedProfile)}に下げました`
           : undefined,
       }
 
-  const selectPlaybackProfile = (name: string) => {
-    if (playback.source === 'recording-hls') {
-      const selectedHls = playbackHlsEntries.find((entry) => entry.profile === name)
-      if (!selectedHls) return
-      updatePlayback({
-        ...playback,
-        target: { ...playback.target, profile: selectedHls.profile },
-      })
-      return
-    }
-    selectProfile(name)
-  }
 
   // 録画予約による中断予測（M7-2, issue #235）。
   //
@@ -785,15 +763,13 @@ export function LivePage() {
             {isPlaying && livePlayerModeProps !== null ? (
               <LivePlayer
                 {...livePlayerModeProps}
-                profile={playback.source === 'recording-hls' ? playbackProfile ?? effectiveProfile : effectiveProfile}
+                profile={effectiveProfile}
                 audio={routeSearch.audio}
-                availableProfiles={playback.source === 'recording-hls'
-                  ? playbackHlsEntries.map(({ profile }) => ({ name: profile }))
-                  : liveProfiles.map((profile) => ({
-                      ...profile,
-                      label: `${liveProfileLabel(profile)}${autoDowngradedProfile?.name === profile.name ? ' · 自動で下げた' : ''}`,
-                    }))}
-                onProfileChange={selectPlaybackProfile}
+                availableProfiles={playback.source === 'recording-ts' ? undefined : liveProfiles.map((profile) => ({
+                  ...profile,
+                  label: `${liveProfileLabel(profile)}${autoDowngradedProfile?.name === profile.name ? ' · 自動で下げた' : ''}`,
+                }))}
+                onProfileChange={selectProfile}
                 onAudioChange={selectAudio}
                 onStalled={playback.source === 'live' ? handleStalled : undefined}
                 onDiagnostics={playback.source === 'live' ? setDiagnostics : undefined}

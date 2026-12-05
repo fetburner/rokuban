@@ -3,7 +3,8 @@
 // 配っている bundle が dist/ の現物と一致するかの確認、`/api/**` の配線、結果の
 // 集計と終了コード）だけ。各スクリプト固有の判定（何が OK/NG かの基準）は置かない
 // --- そちらは README.md「判定を足すときの規律」のとおり各 *.mjs 本体にとどめる。
-import { readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { chromium, firefox, webkit } from 'playwright'
 
@@ -124,8 +125,10 @@ export async function validateFixturesOrExit(pairs, ng) {
  * recordingMedia は `Recording.media` のフィクスチャを作る（サーバーが返す URL の形）。
  * 原本・コマは置き場 `takamatsu` の URL、サムネイル・シークタイル・encoded は置き場を含まない URL。
  * `profiles` は `encodedAssets` と同じ順のプロファイル名。
+ * `playbackUrl` を渡すと、原本の放送 TS の URL（`recordingTsUrl` の形）を付ける。API は原本か取り込み中の
+ * temp があるときだけ返し、世代を作り直す間は省く。
  */
-export function recordingMedia(id, profiles = [], { original = true } = {}) {
+export function recordingMedia(id, profiles = [], { original = true, playbackUrl } = {}) {
   return {
     ...(original
       ? {
@@ -133,6 +136,7 @@ export function recordingMedia(id, profiles = [], { original = true } = {}) {
           frameUrl: `/api/media/stores/takamatsu/recordings/${id}/frame`,
         }
       : {}),
+    ...(playbackUrl === undefined ? {} : { playbackUrl }),
     thumbnailUrl: `/api/media/recordings/${id}/thumbnail`,
     thumbnailSmallUrl: `/api/media/recordings/${id}/thumbnail?size=small`,
     seekTilesUrl: `/api/media/recordings/${id}/seek-tiles`,
@@ -142,6 +146,58 @@ export function recordingMedia(id, profiles = [], { original = true } = {}) {
       subtitlesUrl: `/api/media/recordings/${id}/file?profile=${encodeURIComponent(profile)}&track=subtitles`,
     })),
   }
+}
+
+/**
+ * recordingTsUrl は `Recording.media.playbackUrl` の形（`/api/media/stores/{store}/recordings/{id}/ts/v{gen}`）。
+ * 置き場は `media` に固定する。`generation` は取り込みの世代で、temp を捨てて取り込みをやり直すと上がる。
+ */
+export function recordingTsUrl(id, generation = 1) {
+  return `/api/media/stores/media/recordings/${id}/ts/v${generation}`
+}
+
+/**
+ * fulfillRange は `bytes` を Range に応じて返す（Range に応じないと Chromium は動画を seekable にしないし、
+ * `Mpeg2TsPlayer` は入力の長さも読めない）。`bytes` の長さを全長として `Content-Range` に書くので、
+ * 伸びるファイルは、そのときに見える長さまで切った Buffer を渡す。範囲の先頭が全長以上なら 416 を返す
+ * （`follow` の player はこれを終端と読まずに読み直す）。
+ */
+export function fulfillRange(route, bytes, contentType) {
+  const headers = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' }
+  const range = /^bytes=(\d*)-(\d*)$/.exec(route.request().headers().range ?? '')
+  if (!range) return route.fulfill({ status: 200, contentType, body: bytes, headers })
+  const [, first, last] = range
+  const start = first === '' ? Math.max(0, bytes.length - Number(last)) : Number(first)
+  const end = first === '' || last === '' ? bytes.length - 1 : Math.min(Number(last), bytes.length - 1)
+  if (start >= bytes.length) {
+    return route.fulfill({ status: 416, contentType, body: '', headers: { ...headers, 'Content-Range': `bytes */${bytes.length}` } })
+  }
+  return route.fulfill({
+    status: 206,
+    contentType,
+    body: bytes.subarray(start, end + 1),
+    headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${bytes.length}` },
+  })
+}
+
+/**
+ * ensureBroadcastTs は放送の TS に近い判定用の動画を `file` に一度だけ作る（MPEG-2 映像 + AAC 音声、
+ * 29.97 fps、320x180、`seconds` 秒）。`@mpeg2toh264/player` が読める形で、中身は意味を持たない。
+ * 目印の入った fixture は Go のテストが作る（`recording-playback-timeline.mjs`）。
+ */
+export function ensureBroadcastTs(file, seconds) {
+  if (existsSync(file) && statSync(file).size > 0) return file
+  mkdirSync(path.dirname(file), { recursive: true })
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-nostats', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30000/1001',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+    '-t', String(seconds),
+    '-c:v', 'mpeg2video', '-b:v', '500k', '-g', '15', '-bf', '2', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '64k',
+    '-f', 'mpegts', file,
+  ], { stdio: 'ignore' })
+  return file
 }
 
 /**

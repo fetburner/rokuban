@@ -11,6 +11,7 @@ import type { LiveProfileSummary, ProgramListItem, Recording, Reservation, Servi
 import { ToastProvider } from '@/components/toaster'
 import type { HlsLike } from '@/lib/hls-player'
 import { createLoadedAppRouter } from '@/test/app-router'
+import { resetTsPlayerMock } from '@/test/ts-player'
 
 type HlsOptions = ConstructorParameters<typeof Hls>[0]
 type PageHlsRecord = { options: HlsOptions; sources: string[] }
@@ -141,7 +142,6 @@ export function stubFetch(options: {
    */
   liveProfiles?: LiveProfileSummary[]
   recording?: Recording | (() => Recording)
-  recordingHlsResponse?: (path: string) => Response
   /** `GET /api/sites/{site}/tuners`。site ごとに指定しない限り空配列（issue #474）。 */
   tunersBySite?: Record<string, Tuner[]>
   tunerStatusBySite?: Record<string, number>
@@ -171,7 +171,6 @@ export function stubFetch(options: {
     sites = ['default'],
     liveProfiles = [],
     recording: recordingResponse,
-    recordingHlsResponse,
     tunersBySite = {},
     tunerStatusBySite = {},
     pendingTunerSites = [],
@@ -199,10 +198,6 @@ export function stubFetch(options: {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }))
-    }
-
-    if (url.pathname.includes('/api/media/stores/media/recordings/') && recordingHlsResponse) {
-      return Promise.resolve(recordingHlsResponse(url.pathname))
     }
 
     if (url.pathname === '/api/reservations') {
@@ -283,6 +278,7 @@ export function stubFetch(options: {
 }
 
 afterEach(() => {
+  resetTsPlayerMock()
   vi.restoreAllMocks()
   liveProfilesHold.release = null
   pageHlsMockState.latency = 0

@@ -385,7 +385,8 @@ function PlaybackSettingsMenu({
     '再生速度',
     rateLabel(playbackRate),
   )
-  const subtitlesRow = switchRow(<Captions className={icon} aria-hidden />, '字幕', subtitlesEnabled, onToggleSubtitles)
+  const subtitlesRow = onToggleSubtitles !== undefined &&
+    switchRow(<Captions className={icon} aria-hidden />, '字幕', subtitlesEnabled === true, onToggleSubtitles)
   const skipRow = showSkip && switchRow(
     <Activity className={icon} aria-hidden />,
     'CM を飛ばす',

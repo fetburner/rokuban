@@ -69,7 +69,7 @@ export function useChapterPlayback(options: ChapterPlaybackOptions) {
     stopBoundaryMsRef.current = mode === 'to' ? boundaryMs : null
     optionsRef.current.seekToSeconds(start)
     void media.play().catch(() => {})
-    // The timer starts with the request. If HLS never becomes playable, it still releases the
+    // The timer starts with the request. If the recording never becomes playable, it still releases the
     // automatic-skip suppression; `playing` and playback-rate changes can refine the deadline.
     rescheduleStop(media)
   }, [clear, rescheduleStop])

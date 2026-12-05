@@ -8,7 +8,7 @@ import {
 import type { LiveRecordingSource, PlaybackTimeline } from '@/lib/playback-timeline'
 
 /** PlaybackMode は LivePlayer が切り替える再生経路を表す。 */
-export type PlaybackMode = 'live' | 'recording-hls'
+export type PlaybackMode = 'live' | 'recording-ts'
 
 type LiveProgramInput = Omit<Parameters<typeof liveProgramPlaybackTimeline>[0], 'hoverSeconds'>
 
@@ -25,10 +25,10 @@ export type PlaybackStrategyInput =
       liveProgram?: LiveProgramInput
     }
   | {
-      mode: 'recording-hls'
+      mode: 'recording-ts'
       recordingDurationMs: number
       /**
-       * ライブ画面が録画 HLS を再生しているときだけ渡す。軸は番組基準（左端が番組開始）になり、
+       * ライブ画面が録画を再生しているときだけ渡す。軸は番組基準（左端が番組開始）になり、
        * 軸上の秒は録画ファイル先頭からの秒に headSeconds を足したものになる。
        * 渡さない録画詳細の軸は、録画ファイル先頭を 0 とする固定尺の軸である。
        */
@@ -45,7 +45,7 @@ export type PlaybackErrorMessages = {
   capacity: { title: string; guidance: string }
   otherTitle: string
   fatalTitle: string
-  /** HLS を再生できないブラウザ。 */
+  /** 再生の方式に対応していないブラウザ。 */
   unsupported: string
 }
 
@@ -55,11 +55,11 @@ export type PlaybackStrategy = {
   classifyLoadError: LiveLoadErrorClassifier
   errorMessages: PlaybackErrorMessages
   /**
-   * 録画 HLS の strategy だけが持つ。axisSeconds は軸上の秒で、返す値は media の秒（録画先頭からの秒）。
+   * 録画の strategy だけが持つ。axisSeconds は軸上の秒で、返す値は media の秒（録画先頭からの秒）。
    * シークできないとき undefined を返す。
    */
   recording?: {
-    seekTarget: (axisSeconds: number, playlistEndSeconds?: number) => number | undefined
+    seekTarget: (axisSeconds: number, seekableEndSeconds?: number) => number | undefined
   }
 }
 
@@ -97,9 +97,9 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
       title: 'いま録画を再生できません。',
       guidance: 'しばらく待ってから再読み込みしてください。',
     },
-    otherTitle: '録画 HLS の再生でエラーが発生しました。',
-    fatalTitle: '録画 HLS の再生中にエラーが発生しました',
-    unsupported: 'このブラウザは録画 HLS に対応していません',
+    otherTitle: '録画の再生でエラーが発生しました。',
+    fatalTitle: '録画の再生でエラーが発生しました。',
+    unsupported: 'このブラウザは録画の再生に対応していません',
   }
   if (liveRecording) {
     return {
@@ -107,12 +107,12 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
       classifyLoadError: classifyLiveLoadError,
       errorMessages,
       recording: {
-        seekTarget: (axisSeconds, playlistEndSeconds) => {
+        seekTarget: (axisSeconds, seekableEndSeconds) => {
           const { headSeconds, liveEdgeSeconds } = liveRecordingPlaybackTimeline(liveRecording, null)
           const requested = Number.isFinite(axisSeconds) ? axisSeconds : 0
           const target = Math.round(Math.max(0, Math.min(liveEdgeSeconds, requested) - headSeconds))
-          return playlistEndSeconds !== undefined && Number.isFinite(playlistEndSeconds)
-            ? Math.min(target, Math.max(0, playlistEndSeconds))
+          return seekableEndSeconds !== undefined && Number.isFinite(seekableEndSeconds)
+            ? Math.min(target, Math.max(0, seekableEndSeconds))
             : target
         },
       },
@@ -123,11 +123,11 @@ export function playbackStrategy(input: PlaybackStrategyInput): PlaybackStrategy
     classifyLoadError: classifyLiveLoadError,
     errorMessages,
     recording: {
-      seekTarget: (axisSeconds, playlistEndSeconds) => {
+      seekTarget: (axisSeconds, seekableEndSeconds) => {
         if (durationSeconds <= 0) return undefined
         const requested = Number.isFinite(axisSeconds) ? Math.max(0, axisSeconds) : 0
-        const recordingEnd = playlistEndSeconds !== undefined && Number.isFinite(playlistEndSeconds)
-          ? Math.min(durationSeconds, Math.max(0, playlistEndSeconds))
+        const recordingEnd = seekableEndSeconds !== undefined && Number.isFinite(seekableEndSeconds)
+          ? Math.min(durationSeconds, Math.max(0, seekableEndSeconds))
           : durationSeconds
         return Math.min(requested, recordingEnd)
       },

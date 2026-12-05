@@ -1,43 +1,95 @@
 # 録画再生のブラウザ確認
 
-### 世代付き録画 HLS
+### 録画の原本 TS（`recording-playback-timeline.mjs`）
 
-`recording-playback-timeline.mjs` は、実ブラウザが録画 API の `hlsPlayback` にある master URL を直接読み、録画時間軸から seek することを確認する。Go の fixture test が実装の変換引数で HLS と目印入り TS を作るため、Go と ffmpeg が要る。
+実ブラウザで、原本 TS を `Mpeg2TsPlayer` に読ませ、録画時間軸から seek することを確認する。原本 TS の URL は `Recording.media.playbackUrl`（`/api/media/stores/{store}/recordings/{id}/ts/v{gen}`）である。Go の fixture test が目印入りの原本 TS を作るので、Go と ffmpeg が要る。
 
-録画中の途中シークでは、ページ遷移の前に時計を固定し、録画開始との差を 13 秒にする。起動が遅れて時間軸が伸びると、目印のフレームに当たる整数 px が見つからないことがあるためである。固定した時計は同じ context の後続ページにも残る（Chrome / WebKit のプローブで確認）ので、この判定だけ専用の BrowserContext で行う。録画済み時間も同じ固定時刻との差で検査する。Chrome / WebKit の実測では、遷移前に 40 秒待っても右端は 13.00 秒のままで、途中シークが通った。遷移前に固定しない実装で軸を 34.431 秒にする変異では、両ブラウザとも幅 1032px で判定に使える整数 px が 1 つも見つからず、落ちた。
+fixture は MPEG-2 映像（インターレース符号化、GOP 15）と AAC 音声の TS である。最初の映像フレームを音声より 0.7 秒遅らせる。放送では音が絵より先に始まることがあり、`zeroAtFirstVideo` を渡さない player は時刻 0 を音声の先頭に置くため、すべての目印が約 0.72 秒遅れて見える。期待する時刻は、フレームの PTS から最初の映像フレームの PTS を引いた秒で、ffprobe と ffmpeg の復号から求める。GOP を 60 フレームにしたインターレースの fixture では、`follow` の player の再生が約 5 秒で止まった（実 Chrome で測定。下の「未解決」と同じ原因かは未確認）。
+
+**実 Chrome だけで確認する。** Playwright 同梱の Chromium は H.264 / AAC を再生できず、`Mpeg2TsPlayer` は MPEG-2 を H.264 へ変換して MSE に渡す。WebKit は対象にしない。player の型定義によると、MediaSource を持つのは Chrome では worker、WebKit ではページで、経路が違うので Chrome の結果は WebKit に当てはまらない。Playwright WebKit で通るかは未検証である。`E2E_BROWSER` を chrome 以外にすると、スクリプトは判定せずに失敗する。
+
+録画中の途中シークでは、ページ遷移の前に時計を固定し、録画開始との差を 13 秒にする。起動が遅れて時間軸が伸びると、目印のフレームに当たる整数 px が見つからないことがあるためである。固定した時計は同じ context の後続ページにも残るので、この判定だけ専用の BrowserContext で行う。録画済み時間も同じ固定時刻との差で検査する。実 Chrome 158 では右端が 13.00 秒になり、先頭 2 つの目印を整数 px で選べた。
 
 確認する項目:
 
-- `hlsPlayback` が空のとき HLS を要求せず、encoded が無い場合は再生可能ファイルの空状態を出す
-- recordings SSE 後に `hlsPlayback` が届くと再生開始操作を出す
-- `/api/media/stores/{store}/recordings/{id}/hls/v{gen}/{profile}/master.m3u8` を使い、録画中の時間軸と seek を実メディアで測る
-- ingest commit の前後で同じ世代付き URL を維持する
-- 世代 URL が 410 になり API が一時的に HLS を返さない場合も、新世代の URL を取得して停止直前の位置から再生を続ける
+- `playbackUrl` が空のとき TS を要求せず、空状態を出す。recordings SSE で `playbackUrl` が届くと再生開始操作を出し、押すまで TS を要求しない
+- `playbackUrl` を直接読み、録画中の時間軸と seek を実メディアで測る。途中シークは目印のフレームの秒に着地して表示も目印になり、末尾への操作は見えている範囲の末尾に収まる
+- ファイルが伸びる間は追従する。見えている長さ（全体の 45%、約 10 秒）の末尾付近で待ち、ファイルを全長にすると seekable が伸び、最初の長さを越えて再生が進む。伸びた先の目印も期待の時刻で表示する。末尾に着いたかは、見えている長さの 1.5 秒手前までで判定する。再生は見えている長さの 0.9〜1.5 秒手前で止まった（実測。原因は未調査）
+- ingest commit の前後で同じ URL を維持する。player を作り直さず（`loadstart` が増えない）、位置が戻らず、別の URL を要求せず、follow が外れて終端で `ended` になる
+- 世代 URL が 410 になり API が一時的に空を返す場合、新世代の URL を取得して、停止直前の位置（±1 秒）から、操作なしで再生が進む。録画詳細と、ライブ画面の「最初から」の 2 経路で測る
+- 編集モードの境界操作は、フレームの番号を焼いた原本 TS（下記）で、取り込み済み（follow なし）と取り込み中（follow あり）の両方を測る。境界を選ぶと止まって境界のフレームが映り、「境界の直後」の説明が出る。区間の終端の境界で ±1 フレームすると隣のフレームが映る（開始境界では測らない。1 フレームの区間の開始を進めると区間が消えて選択が移る）。長押し 1.5 秒で 5〜8 フレーム動き、離した後に最後の境界のフレームへ着地し、元に戻す 1 回で押す前の境界へ戻る。「境界まで」は境界のフレームで止まる。「境界から」は `play()` を呼んだ瞬間の `currentTime` が選んだフレームの中にあり、約 3 秒で止まる。400×800 の帯では、再生ボタン・時刻・3 つのモードボタン・速度ボタンが映像の枠内に収まり、重ならない
+- I キー: 止めたまま目印でなく番号のフレームへシークして I を押すと、保存される CM の終わりがそのフレームの ms になる（再生時刻だけを 1 フレーム前にずらしても変わらない）。再生中は、映像の通知の後の task で I を送り、同じ task で読んだ表示中のフレームの番号の ms と、選択中の境界の表示が 6 回とも一致する
+- 合成のインターレースの原本 TS を取り込み済みで読み、止めたままシークして I を押すと、保存される CM の終わりがシーク先の 0.5 秒以内になる。映像が止まる状態でも、遠い境界を保存しない判定である
 
 ```sh
 cd web
 pnpm build
 pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs recording-playback-timeline
-E2E_URL=http://localhost:4173 E2E_BROWSER=webkit node e2e/run.mjs recording-playback-timeline
 ```
+
+#### 連番の原本 TS
+
+編集モードの判定は、映像の各フレームに番号を焼いたプログレッシブの原本 TS で行う。この fixture では、再生中も止めたままのシークでも、表示の番号と player が報告する時刻が 1 フレーム以内で一致する。
+
+fixture は ffmpeg が作る MPEG-2 と、0.7 秒先行する AAC 音声である。番号（12 bit）は上端の 20 px の箱の白黒で焼く。ページ側が `drawImage` で箱の中心を読んで番号に戻すので、目印の 9 フレーム以外でも、いま見えているフレームを判定できる。実 Chrome 158 で次を測った。MediaSource を worker に置いても main に置いても同じで、取り込み済みと取り込み中の両方である。
+
+| 測ったこと | 結果 |
+|---|---|
+| 再生 2.5 秒の `requestVideoFrameCallback` | 75 回。`mediaTime` から求めた番号と、同じ callback で読んだ表示の番号の差は 0 |
+| 再生中の `currentTime` と `mediaTime` の差 | 1 フレーム以内 |
+| 止めたままのシーク（9 か所） | 表示の番号がシーク先と一致。`mediaTime` も一致 |
+
+実装を壊して落ちることを確かめたのは次の 5 つである。境界を動かす関数からシークを外すと、±1 フレームと長押しの着地が、取り込み済みと取り込み中の両方で落ちる（4 件）。「境界まで」の再シークを外すと、2 件が落ちる。I キーが表示中のフレームを見ず、再生位置だけで境界を作る形にすると、止めたままと再生中の判定が落ちる（4 件）。`mediaTime` と `currentTime` の乖離の判定を外すと、インターレースの I キーの判定が落ちる。再生中だったかを error の前に観測せず、作り直された video の `paused` から読む形にすると、世代切替の再開の 2 件が落ちる。
+
+#### 未解決: 合成のインターレース fixture で映像が止まる
+
+ffmpeg で作った合成のインターレース fixture では映像が数フレームで止まるが、実録画 1 本では止まらなかった。放送録画一般の性質としては確かめておらず、原因も未確認である。
+
+目印入りの fixture（インターレース、GOP 15、B 2 枚、音声あり）を、アプリと同じ `zeroAtFirstVideo` で読むと、実 Chrome 158 では次になる。
+
+- 再生しても `totalVideoFrames` が 17 で止まり、`requestVideoFrameCallback` は 11 回で止まる。`currentTime` と音声は進む。画素も動かない
+- 止めたままのシークは、目印 9 つのうち冒頭の 12 秒までの 5 つで古い絵を出す。`mediaTime` は 11.9453 のまま変わらない。連番では、表示は 332 番で `mediaTime` は 358 番だった。12 秒を超えた 4 つは表示も `mediaTime` も正しい
+- 取り込み中（`follow` あり）は、止めたままのシークが正しい。再生は同じく止まる。このとき buffered は冒頭だけで、シーク先から変換し直しているように見えるが、未確認である
+- MediaSource を worker に置いても main に置いても同じで、取り込み済みと取り込み中の差は上の通り。`zeroAtFirstVideo` を外す（0.7 秒ずれる）、映像だけにする、プログレッシブにする、のどれでも止まらない。`openGopRecovery`・`splitFieldSamples`・`pictureWorkers`・`oversample` を替えても止まる
+- main の MediaSource に渡る fMP4 を保存して ffprobe で見ると、止まるときだけ 15 番目の映像標本（2 つ目の GOP の I 画面）で DTS が逆行していた（0.4004 秒の次が 0.3837 秒）。プログレッシブでは同じ標本の DTS が重なるだけで、止まらない。止まる機構は未確認である
+
+インターレースの実録画 1 本（1440×1080、MPEG-2 と AAC。音声が映像より 0.36 秒先に始まる）では、止まらなかった。vendored player を 20 秒連続で再生し、5 秒ごとに `getVideoPlaybackQuality()` と `requestVideoFrameCallback` を数えた。
+
+| 条件 | 20 秒後の結果 |
+|---|---|
+| `zeroAtFirstVideo: true`、MediaSource は既定 | `totalVideoFrames` 603、dropped 4、`requestVideoFrameCallback` 595 回。`mediaTime` は `currentTime` に追従（19.953 / 19.97） |
+| 同じ設定で MediaSource を main に置く | 同じ値 |
+| `zeroAtFirstVideo: false` | `totalVideoFrames` 592 |
+
+合成 fixture と実録画の差（GOP の長さ、B フレームの数、音声の先行量が 0.7 秒と 0.36 秒）のどれが効くかは未調査である。録画の編集は止まった映像に対して境界を作るので、放送録画で止まる録画があるかは、録画ごとに確かめる必要がある。アプリは、`mediaTime` が `currentTime` から 0.5 秒を超えて離れたら捨てる（`useDisplayedFrameSeconds`）。この判定は、上の止めたままの I キーの判定が測る。取り込み済みのインターレースの録画は、診断として 2 秒の再生で進んだフレーム数をログに出す（判定には使わない）。
+
+#### 未解決: シークの最中に次のシークが来ると seeking のまま止まる
+
+前のシークのバッファが捨てられる前に次のシークが来ると、再生はシーク中のまま進まなくなる。player が次のシーク先をバッファの中と見て、読み直しを頼まないためである。
+
+player は、シーク先が `video.buffered` の中なら MSE に任せ、外なら worker に読み直しを頼む。worker は読み直しの前にバッファを全部捨てる。捨てた後には次のシーク先のデータが無く、video は `seeking` のまま止まる。
+
+CI（Linux の実 Chrome 158）では、追従中に末尾へシークした直後に 2 秒手前へシークすると、7 回中 1 回この状態になった。`readyState` は 1 で、ファイルが伸びた後の 30 秒も止まったままだった。手元の実 Chrome では、2 回のシークの間隔を 0〜100 ms にして 135 回試しても起きなかった。1 回目のシークの `seeking` のリスナーの中で 2 回目のシークを入れると、1 回目の試行で起きた。シーク前のバッファは 1.35〜8.94 秒、2 回目のシーク先は 7.81 秒だった。
+
+判定は、末尾へのシークがバッファを捨て終えてから次のシークをする。利用者がシークバーを続けて動かしたときに起きるかは未検証である。
 
 ### LivePlayer の 503 文言・離脱ヒント（`live-player-modes.mjs`）
 
-ライブの離脱ヒントと、ライブ・録画 HLS の 503 文言を、短い実メディアを再生する実ブラウザで測る。mirakc と実録画は要らない。
+ライブの離脱ヒントと、ライブの 503 文言を、短い実メディアを再生する実ブラウザで測る。mirakc と実録画は要らない。
 
 `/api/**` と HLS は `page.route` で差し替える。fixture は ffmpeg が作った 20 秒の HLS で、Chromium の hls.js が再生する。jsdom には `navigator.sendBeacon` が無く fetch に落ちるため、離脱ヒントの実送信は実ブラウザでしか測れない。
 
 - `visibilityState` を `visible` にした `visibilitychange` は、leave を 1 件も増やさない。hidden の判定を外す変異（visible でも送る）を落とす
-- `visibilityState` を `hidden` にした `visibilitychange` と `pagehide` は、ライブの `/live/leave` へ POST を 1 件ずつ送る。録画 HLS はセッションを作らないので離脱ヒントを持たない
-- playlist の 503 は、ライブがチューナー案内、録画 HLS が「いま録画を再生できません。」と再試行案内を表示し、録画 HLS にライブの案内を出さない
+- `visibilityState` を `hidden` にした `visibilitychange` と `pagehide` は、ライブの `/live/leave` へ POST を 1 件ずつ送る
+- playlist の 503 は、ライブがチューナー不足の見出し・本文・案内を表示する
 
 ```sh
 E2E_URL=http://localhost:4173 node e2e/run.mjs live-player-modes
 E2E_VALIDATE_FIXTURES_ONLY=1 node e2e/run.mjs live-player-modes
 ```
 
-`E2E_VALIDATE_FIXTURES_ONLY=1` は録画 fixture を Zod 契約で検査するだけでブラウザを起動しない。CI の `browser-e2e` ジョブが実ブラウザ判定を回す。
+`E2E_VALIDATE_FIXTURES_ONLY=1` は局と番組の fixture を Zod 契約で検査するだけでブラウザを起動しない。CI の `browser-e2e` ジョブが実ブラウザ判定を回す。
 
 ### 録画 HLS の再起動境界（`recording-segmented-vod.mjs`）
 
@@ -345,22 +397,26 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs seek-tiles
 - ④ 編集画面で境界を選ぶと、前後再生が 28 秒を経て 31 秒へ達する。境界そのものから始まる場合や、終端へ飛ぶ場合は NG にする
 - ⑤ 2 倍速でも前後再生が境界の 3 秒後で止まる。⑤-b は「境界まで」（30 秒で止まる）と「境界から」（33 秒で止まる）も 2 倍速で見る。実時間のタイマーで止める実装なら、「境界まで」は 33 秒付近まで進む
 
+⑪・⑫・⑲ は原本 TS の再生を測る。録画 API の `playbackUrl`（取り込み済み、encoded 無し）を、ffmpeg が作る MPEG-2 映像 + AAC 音声の 120 秒の TS で配り、`Mpeg2TsPlayer` が再生する。`Mpeg2TsPlayer` は MPEG-2 を H.264 へ変換するので、スクリプト全体を実 Chrome（`channel: 'chrome'`）で起動する。Playwright 同梱の Chromium は H.264 を再生できない。録画 HLS の画質（hd / sd）を替えて source を読み直す判定（⑬）は、原本 TS に画質の選択が無いので消した（欠番）。
+
 位置への到達と停止は最大 30 秒待ち、未到達は理由付きで NG にする。編集中の再生速度は、再生位置が進んだ `timeupdate` の間の位置差と実時間差の比で判定する。
 
 ローカルの Chromium では、再生開始を 500ms 遅らせると固定待ちの速度判定が位置 16.41 秒で落ち、位置待ちと比の測定では通った。通常 3 回と CPU 4 倍スロットリング 2 回で、比は 1.99996〜2.00033、測定区間は実時間 1.328 秒だった。
 
-⑩・⑫・⑬ は、再生位置が停止位置まで進まないときに止める保険タイマーを見る。保険タイマーは実時間の `setTimeout` なので、この 3 つは時計を入れた専用の BrowserContext で回し、待ちを `clock.runFor` で仮想時間に置き換える。時計は Context 全体に掛かるので、⑤ などの速度比を測る Context には入れない。`clock.install()` はページを作る前に呼ぶ。`clock.fastForward` は期限の来た timer を 1 回しか発火させないので使わない。手元の 3 回の実行では、9〜9.5 秒分の `runFor` が 4〜14 ms で返った。
+⑩・⑫ は、再生位置が停止位置まで進まないときに止める保険タイマーを見る。保険タイマーは実時間の `setTimeout` なので、この 2 つは時計を入れた専用の BrowserContext で回し、待ちを `clock.runFor` で仮想時間に置き換える。時計は Context 全体に掛かるので、⑤ などの速度比を測る Context には入れない。`clock.install()` はページを作る前に呼ぶ。`clock.fastForward` は期限の来た timer を 1 回しか発火させないので使わない。
 
-⑬ は、遅らせた master を解放する前から、video 要素の `play` の呼び出しを数える。canplay が届いた後に仮想時間を 1 秒進め、呼び出しが 0 回で一時停止のままであることを確かめる。
+⑩ は録画ファイル、⑫ は原本 TS の再生である。9 秒分の `runFor` は、どちらも実時間 8〜11 ms で返った（実 Chrome で 1 回）。
 
 保険タイマーの発火・取り消し・停止状態の解除は、次の Vitest のテストが仮想時間で検出する。
 
 - `recording-player.test.tsx`: 「前後再生中に再生が進まなくても、残り時間 + 2 秒後の保険タイマーで止める」「前後再生を押し直すと、前の保険タイマーを取り消して押し直しから測り直す」
-- `live-player.test.tsx`: 「前後再生が進まなくても保険タイマーで止め、止めた後は停止位置で止めない」「画質切替の読み込み待ちの間に保険タイマーが止めると、遅れた canplay で再生を再開しない」
+- `live-player.test.tsx`: 「前後再生が進まなくても保険タイマーで止め、止めた後は停止位置で止めない」「世代の切替の読み込み待ちの間に保険タイマーが止めると、遅れた canplay で再生を再開しない」。録画 TS の LivePlayer を使う
 
 **変異で落ちることを確認済み**: 目盛りの `left` を区間の終端にする変異は①（「実際 x=480.0 w=64.0 / 期待 x=416.0 w=64.0」）。飛び先を `currentTime` に代入しない変異は②で落ちた。文言は「再生中に 39 秒未満から終端付近への seeking が無い」だった。直前位置を常に 0 にする変異は③で落ちた。停止中・再生中のシークとも、追い出された位置は 40.0 秒だった。再生速度を 1.5 倍にする変異は比 1.5002 で NG になった。`stopIfReached` を呼ばず実時間タイマーだけで止める変異は、⑤と⑤-b の「境界から」が位置 37.00 秒で落ちた。
 
-保険タイマーの遅延に足す 2 秒（`chapter-playback.ts` の `+ 2000`）を 1000 倍にする変異では、⑩ と ⑫ が「再開: 30 秒以内に 34 秒への到達を確認できない」で落ちた。⑬ は「停止タイマー後の canplay が録画 HLS の再生を復活させた」で落ちた。LivePlayer の `onFinish` で再開の予定を消さない変異でも、⑬ が同じ文言で落ちた。タイマーが発火しなくても、⑬ の「遅延 source の待機中に境界再生のタイマーが止めない」は出ない。画質切替の後の待ちで、映像がすでに一時停止しているためである。
+保険タイマーの遅延に足す 2 秒（`chapter-playback.ts` の `+ 2000`）を 1000 倍にする変異では、⑩ と ⑫ が「再開: 30 秒以内に 34 秒への到達を確認できない」で落ちた。`live-player.test.tsx` の 2 件も「`pause` が 1 回呼ばれるはずが 0 回」で落ちた。
+
+LivePlayer の `onFinish` で再開の予定を消さない変異では、世代の切替の 1 件が「`play` が 1 回のはずが 2 回」で落ちた。⑫ は世代の切替を挟まないので、この変異を検出しない。
 
 未解決: ④ は編集画面で行うため自動スキップの区間が空で、前後再生中のスキップ抑止を外す変異を検出しない。
 

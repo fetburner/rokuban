@@ -7,10 +7,30 @@ import { requireValue } from '@/test/require-value'
 import type { LiveProfileSummary, Recording, Reservation, Tuner } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
 import { liveProfilesHold, pageHlsMockState, program, renderLive, service, stubFetch } from '@/test/live-page'
+import { emitTsPlayerError, tsPlayerInstances } from '@/test/ts-player'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
 import { liveStallTimeoutMs } from '@/lib/live'
 
-function recording(overrides: Partial<Recording> = {}): Recording {
+/** withPlaybackUrl は録画の原本 TS の再生元（`media.playbackUrl`）だけを差し替える。 */
+function withPlaybackUrl(target: Recording, playbackUrl: string | undefined): Recording {
+  return { ...target, media: { ...target.media, playbackUrl } }
+}
+
+/** controllableCurrentTime は jsdom の video に再生位置を持たせ、読み出し関数を返す。 */
+function controllableCurrentTime(video: HTMLVideoElement): () => number {
+  let seconds = 0
+  Object.defineProperty(video, 'currentTime', {
+    get: () => seconds,
+    set: (value: number) => { seconds = value },
+    configurable: true,
+  })
+  return () => seconds
+}
+
+/** recording は録画の既定値を作る。`playbackUrl` は原本 TS の再生元（録画の原本があるときだけ API が返す）。 */
+function recording(overrides: Partial<Recording> & { playbackUrl?: string } = {}): Recording {
+  const { playbackUrl, ...recordingOverrides } = overrides
+  const media = recordingMedia(recordingOverrides.id ?? 501, recordingOverrides.encodedAssets)
   return {
     id: 501,
     site: 'default',
@@ -27,10 +47,10 @@ function recording(overrides: Partial<Recording> = {}): Recording {
     status: 'recording',
     keepOriginal: 'always',
     hlsPlayback: [],
-    media: recordingMedia(overrides.id ?? 501, overrides.encodedAssets),
+    media: playbackUrl === undefined ? media : { ...media, playbackUrl },
     cmDetection: { state: 'disabled' },
     createdAt: '2026-10-02T10:00:00.000Z',
-    ...overrides,
+    ...recordingOverrides,
   }
 }
 
@@ -600,7 +620,7 @@ describe('LivePage', () => {
       durationMs: 60 * 60_000,
       recordingId: 501,
     })
-    const masterUrl = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+    const tsUrl = '/api/media/stores/media/recordings/501/ts/v1'
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
@@ -610,7 +630,7 @@ describe('LivePage', () => {
         startAt: new Date(Date.parse(startAt) - 60_000).toISOString(),
         durationMs: 61 * 60_000,
         startedAt,
-        hlsPlayback: [{ profile: 'hd', masterUrl }],
+        playbackUrl: tsUrl,
       }),
     })
     await renderLive('/live?service=100010')
@@ -941,7 +961,7 @@ describe('LivePage', () => {
 })
 
 describe('LivePage / 録画時間軸', () => {
-  it('番組軸の位置を録画 HLS の開始位置に変換する', async () => {
+  it('番組軸の位置を録画の開始位置に変換する', async () => {
     const user = userEvent.setup()
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()
@@ -954,7 +974,7 @@ describe('LivePage / 録画時間軸', () => {
       durationMs: 60 * 60_000,
       recordingId: 501,
     })
-    const masterUrl = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+    const tsUrl = '/api/media/stores/media/recordings/501/ts/v1'
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
@@ -963,7 +983,7 @@ describe('LivePage / 録画時間軸', () => {
         startAt: new Date(Date.parse(startAt) - 60_000).toISOString(),
         durationMs: 61 * 60_000,
         startedAt,
-        hlsPlayback: [{ profile: 'hd', masterUrl }],
+        playbackUrl: tsUrl,
       }),
     })
     await renderLive('/live?service=100010')
@@ -980,9 +1000,12 @@ describe('LivePage / 録画時間軸', () => {
     fireEvent.pointerDown(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
     fireEvent.pointerUp(slider, { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 12 })
 
-    await waitFor(() => expect(pageHlsMockState.instances).toContainEqual(
-      expect.objectContaining({ options: { startPosition: 300 }, sources: [masterUrl] }),
-    ))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrl))
+    // 録画の開始位置は、読み込み後の loadedmetadata で video の再生位置に写す。
+    const video = tsPlayerInstances().at(-1)!.video
+    const readSeconds = controllableCurrentTime(video)
+    fireEvent.loadedMetadata(video)
+    expect(readSeconds()).toBe(300)
     expect(screen.getByTestId('live-recording-source-label')).toHaveTextContent('● 録画から再生中')
     // 軸は番組基準のまま（右端は番組の予定 60 分）。録画の長さではない。
     expect(await screen.findByRole('slider', { name: 'シークバー' })).toHaveAttribute('aria-valuemax', '3600')
@@ -993,13 +1016,48 @@ describe('LivePage / 録画時間軸', () => {
     expect(screen.getByTestId('live-source-label')).toBeInTheDocument()
   })
 
-  it('410 後に録画詳細を再取得し、新しい世代と実際の録画済み尺を使う', async () => {
+  it.each([
+    ['playbackUrl がある録画は「最初から」で再生できる', '/api/media/stores/media/recordings/501/ts/v1'],
+    ['playbackUrl が無い録画は、hlsPlayback があっても「最初から」を出さない', undefined],
+  ])('%s', async (_label, playbackUrl) => {
     const user = userEvent.setup()
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()
     const endAt = new Date(now + 30 * 60_000).toISOString()
-    const masterV1 = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
-    const masterV2 = '/api/media/stores/media/recordings/501/hls/v2/hd/master.m3u8'
+    const airing = program({ serviceId: 10, startAt, endAt, durationMs: 60 * 60_000, recordingId: 501 })
+    const base = recording({ startAt, durationMs: 60 * 60_000, status: 'recording', startedAt: startAt, playbackUrl })
+    stubFetch({
+      services: [service({ serviceId: 10, name: 'チャンネル A' })],
+      programsByServiceId: { 10: [airing] },
+      recording: {
+        ...base,
+        hlsPlayback: playbackUrl === undefined
+          ? [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8' }]
+          : [],
+      },
+    })
+    const { queryClient } = await renderLive('/live?service=100010')
+
+    await startLivePlayback(user)
+    await screen.findByText(/接続できません/)
+    // 録画の応答が届いてから判定する（待たないと「出ない」が空虚に通る）。
+    await waitFor(() => expect(queryClient.getQueryData(recordingDetailQueryKey(501))).toBeDefined())
+
+    if (playbackUrl === undefined) {
+      expect(screen.queryByRole('button', { name: '最初から' })).not.toBeInTheDocument()
+      return
+    }
+    await user.click(await screen.findByRole('button', { name: '最初から' }))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(playbackUrl))
+  })
+
+  it('原本 TS のエラー後に録画詳細を再取得し、新しい世代と実際の録画済み尺を使う', async () => {
+    const user = userEvent.setup()
+    const now = Date.now()
+    const startAt = new Date(now - 30 * 60_000).toISOString()
+    const endAt = new Date(now + 30 * 60_000).toISOString()
+    const tsUrlV1 = '/api/media/stores/media/recordings/501/ts/v1'
+    const tsUrlV2 = '/api/media/stores/media/recordings/501/ts/v2'
     const airing = program({
       serviceId: 10,
       startAt,
@@ -1012,69 +1070,54 @@ describe('LivePage / 録画時間軸', () => {
       durationMs: 60 * 60_000,
       status: 'recording',
       startedAt: startAt,
-      hlsPlayback: [{ profile: 'hd', masterUrl: masterV1 }],
+      playbackUrl: tsUrlV1,
     })
-    const recordingHlsRequests: string[] = []
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
       recording: () => currentRecording,
-      recordingHlsResponse: (path) => {
-        recordingHlsRequests.push(path)
-        if (path === masterV1) {
-          currentRecording = {
-            ...currentRecording,
-            hlsPlayback: [{ profile: 'hd', masterUrl: masterV2 }],
-          }
-          return new Response('generation expired', { status: 410 })
-        }
-        return path === masterV2
-          ? new Response('#EXTM3U\n#EXTINF:2,\nsegments/0.ts', { status: 200 })
-          : new Response('not found', { status: 404 })
-      },
     })
-    const initialInstanceCount = pageHlsMockState.instances.length
     await renderLive('/live?service=100010')
 
     await startLivePlayback(user)
     await screen.findByText(/接続できません/)
     await user.click(await screen.findByRole('button', { name: '最初から' }))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlV1))
 
-    await waitFor(() => expect(recordingHlsRequests).toEqual([masterV1, masterV2]))
+    // 世代が替わったあとで失敗が届く。再取得した最新の世代へ移る。
+    currentRecording = withPlaybackUrl(currentRecording, tsUrlV2)
+    emitTsPlayerError(tsPlayerInstances().at(-1)!.video)
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlV2))
     const slider = await screen.findByRole('slider', { name: 'シークバー' })
     // 録画済みの尺は軸のライブ位置（番組開始から約 30 分）に出る。軸の右端は番組の予定 60 分のまま。
     expect(slider).toHaveAttribute('aria-valuemax', '3600')
     expect(screen.getByRole('button', { name: 'ライブへ戻る' }).getAttribute('title'))
       .toMatch(/^ライブ 30:0\d（押すとライブへ戻る）$/)
-    expect(pageHlsMockState.instances.slice(initialInstanceCount)).toContainEqual(
-      expect.objectContaining({ sources: [masterV2] }),
-    )
     expect(screen.getByTestId('live-recording-source-label')).toBeInTheDocument()
   })
 
-  // 410 の後の再取得で hlsPlayback が空のとき、待つのは世代の作り直し（録画中）だけ。
+  // 失敗の後の再取得で playbackUrl が無いのとき、待つのは世代の作り直し（録画中）だけ。
   // 失敗した録画で待ち続けると、エラーも再試行も出ないまま止まる。
   describe.each([
     ['録画中の世代切替は待つ（エラーを出さない）', { status: 'recording' as const }, false],
     ['失敗した録画は待たずにプレイヤーを外す', { status: 'failed' as const }, true],
-  ])('410 後に hlsPlayback が空: %s', (_label, emptyOverrides, showsError) => {
+  ])('原本 TS のエラー後に playbackUrl が無い: %s', (_label, emptyOverrides, showsError) => {
     it(showsError ? '選択状態へ戻る' : 'エラーを出さず、プレイヤーを保つ', async () => {
       const user = userEvent.setup()
       const now = Date.now()
       const startAt = new Date(now - 30 * 60_000).toISOString()
       const endAt = new Date(now + 30 * 60_000).toISOString()
-      const masterV1 = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+      const tsUrlV1 = '/api/media/stores/media/recordings/501/ts/v1'
       const airing = program({ serviceId: 10, startAt, endAt, durationMs: 60 * 60_000, recordingId: 501 })
-      const withHls = recording({
+      const withTs = recording({
         startAt,
         durationMs: 60 * 60_000,
         status: 'recording',
         startedAt: startAt,
-        hlsPlayback: [{ profile: 'hd', masterUrl: masterV1 }],
+        playbackUrl: tsUrlV1,
       })
-      let currentRecording = withHls
+      let currentRecording = withTs
       let recordingFetches = 0
-      let fetchesAtExpiry = -1
       stubFetch({
         services: [service({ serviceId: 10, name: 'チャンネル A' })],
         programsByServiceId: { 10: [airing] },
@@ -1082,22 +1125,19 @@ describe('LivePage / 録画時間軸', () => {
           recordingFetches += 1
           return currentRecording
         },
-        recordingHlsResponse: (path) => {
-          if (path !== masterV1) return new Response('not found', { status: 404 })
-          // 410 を返すと同時に、世代が無い状態（hlsPlayback が空）へ切り替える。
-          currentRecording = { ...withHls, ...emptyOverrides, hlsPlayback: [] }
-          fetchesAtExpiry = recordingFetches
-          return new Response('generation expired', { status: 410 })
-        },
       })
       await renderLive('/live?service=100010')
 
       await startLivePlayback(user)
       await screen.findByText(/接続できません/)
       await user.click(await screen.findByRole('button', { name: '最初から' }))
-      await waitFor(() => expect(fetchesAtExpiry).toBeGreaterThanOrEqual(0))
-      // 410 の後の REST 再取得が起きたことを待ってから判定する（待たないと空虚に通る）。
-      await waitFor(() => expect(recordingFetches).toBeGreaterThan(fetchesAtExpiry))
+      await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlV1))
+      // 失敗の時点で、世代が無い状態（playbackUrl が無い）へ切り替わっている。
+      currentRecording = { ...withPlaybackUrl(withTs, undefined), ...emptyOverrides }
+      const fetchesAtFailure = recordingFetches
+      emitTsPlayerError(tsPlayerInstances().at(-1)!.video)
+      // 失敗の後の REST 再取得が起きたことを待ってから判定する（待たないと空虚に通る）。
+      await waitFor(() => expect(recordingFetches).toBeGreaterThan(fetchesAtFailure))
 
       if (showsError) {
         // 次の世代は来ないので、古い URL を保たずプレイヤーを外して選択状態へ戻る。
@@ -1116,18 +1156,17 @@ describe('LivePage / 録画時間軸', () => {
     const now = Date.now()
     const startAt = new Date(now - 30 * 60_000).toISOString()
     const endAt = new Date(now + 30 * 60_000).toISOString()
-    const masterV1 = '/api/media/stores/media/recordings/501/hls/v1/hd/master.m3u8'
+    const tsUrlV1 = '/api/media/stores/media/recordings/501/ts/v1'
     const airing = program({ serviceId: 10, startAt, endAt, durationMs: 60 * 60_000, recordingId: 501 })
-    const withHls = recording({
+    const withTs = recording({
       startAt,
       durationMs: 60 * 60_000,
       status: 'recording',
       startedAt: startAt,
-      hlsPlayback: [{ profile: 'hd', masterUrl: masterV1 }],
+      playbackUrl: tsUrlV1,
     })
-    let currentRecording = withHls
+    let currentRecording = withTs
     let recordingFetches = 0
-    let fetchesAtExpiry = -1
     stubFetch({
       services: [service({ serviceId: 10, name: 'チャンネル A' })],
       programsByServiceId: { 10: [airing] },
@@ -1135,25 +1174,22 @@ describe('LivePage / 録画時間軸', () => {
         recordingFetches += 1
         return currentRecording
       },
-      recordingHlsResponse: (path) => {
-        if (path !== masterV1) return new Response('not found', { status: 404 })
-        currentRecording = { ...withHls, hlsPlayback: [] }
-        fetchesAtExpiry = recordingFetches
-        return new Response('generation expired', { status: 410 })
-      },
     })
     const { queryClient } = await renderLive('/live?service=100010')
 
     await startLivePlayback(user)
     await screen.findByText(/接続できません/)
     await user.click(await screen.findByRole('button', { name: '最初から' }))
-    await waitFor(() => expect(fetchesAtExpiry).toBeGreaterThanOrEqual(0))
-    await waitFor(() => expect(recordingFetches).toBeGreaterThan(fetchesAtExpiry))
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlV1))
+    currentRecording = withPlaybackUrl(withTs, undefined)
+    const fetchesAtFailure = recordingFetches
+    emitTsPlayerError(tsPlayerInstances().at(-1)!.video)
+    await waitFor(() => expect(recordingFetches).toBeGreaterThan(fetchesAtFailure))
     // 録画中の空きは待つ（プレイヤーは残る）。
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(screen.getByTestId('live-recording-source-label')).toBeInTheDocument()
 
-    currentRecording = { ...withHls, status: 'failed', hlsPlayback: [] }
+    currentRecording = { ...withPlaybackUrl(withTs, undefined), status: 'failed' }
     await queryClient.invalidateQueries({ queryKey: recordingDetailQueryKey(501) })
 
     await waitFor(() => expect(screen.queryByTestId('live-recording-source-label')).not.toBeInTheDocument())

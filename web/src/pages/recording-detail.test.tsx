@@ -17,7 +17,6 @@ import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
 import { recordingMedia } from '@/test/recording-media'
 import {
   createFakeServer,
-  emitRecordingHlsError,
   expandKeepOriginalEditor,
   jsonResponse,
   openRecordingMenu,
@@ -27,6 +26,7 @@ import {
   selectDetailTab,
   setMediaProps,
 } from '@/test/recording-detail-page'
+import { emitTsPlayerError, tsPlayerInstances } from '@/test/ts-player'
 
 describe('RecordingDetailPage', () => {
   // 受け入れ基準: /recordings/{id} で録画単体が開き、再生・操作が機能する
@@ -358,11 +358,11 @@ describe('RecordingDetailPage', () => {
       { encodedAssets: [{ profile: 'web', sizeBytes: 500_000 }], sizeBytes: 1_000_000 },
       barToggle,
     ],
-    ['録画 HLS のみ（プレイヤー内）', {
+    ['原本 TS のみ（プレイヤー内）', {
       sizeBytes: 1_000_000,
-      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+      playbackUrl: '/api/media/stores/media/recordings/3/ts/v1',
     }, barToggle],
-    ['HLS URL が無い原本 TS（プレイヤー外）', { sizeBytes: 1_000_000 }, outsideButton],
+    ['playbackUrl が無い原本 TS（プレイヤー外）', { sizeBytes: 1_000_000 }, outsideButton],
     ['資産なし（プレイヤー外）', {}, outsideButton],
   ] as [string, Partial<Recording>, (watched: boolean) => { name: string; pressed?: boolean }][])(
     '視聴済みボタン: %s',
@@ -374,7 +374,7 @@ describe('RecordingDetailPage', () => {
         const user = userEvent.setup()
         await renderAt('/recordings/3')
 
-        if (_name === '録画 HLS のみ（プレイヤー内）') {
+        if (_name === '原本 TS のみ（プレイヤー内）') {
           await user.click(await screen.findByTestId('recording-playback-start'))
           await screen.findByRole('button', { name: '再生設定' })
           expect(screen.queryByRole('button', { name: '視聴済みにする' })).not.toBeInTheDocument()
@@ -653,10 +653,9 @@ describe('RecordingDetailPage', () => {
     expect(router.state.location.pathname).toBe('/recordings/4')
   })
 
-  it('録画 HLS の次の回も自動再生し、再生元を替えても全画面コンテナを保つ', async () => {
+  it('原本 TS の次の回も自動再生し、再生元を替えても全画面コンテナを保つ', async () => {
     const user = userEvent.setup()
     const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe')
     const origin = sampleRecording({
       id: 3,
       title: '作品X 第1話',
@@ -670,7 +669,7 @@ describe('RecordingDetailPage', () => {
       series: '作品X',
       sizeBytes: 1_000_000,
       encodedAssets: [],
-      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/4/hls/v1/hd/master.m3u8' }],
+      playbackUrl: '/api/media/stores/media/recordings/4/ts/v1',
       startAt: '2026-01-08T12:00:00Z',
     })
     createFakeServer({
@@ -710,7 +709,7 @@ describe('RecordingDetailPage', () => {
       expect(document.fullscreenElement).toBe(fullscreenContainer)
       expect(fullscreenContainer.querySelector('[data-testid="recording-player-frame"]')).not.toBeNull()
 
-      await waitFor(() => expect(nextVideo.getAttribute('data-hls-source')).toBe('/api/media/stores/media/recordings/4/hls/v1/hd/master.m3u8'))
+      await waitFor(() => expect(nextVideo.getAttribute('data-ts-source')).toBe('/api/media/stores/media/recordings/4/ts/v1'))
       fireEvent.canPlay(nextVideo)
       await waitFor(() => expect(playSpy).toHaveBeenCalled())
       expect(screen.getByRole('button', { name: '全画面を終了' })).toBeInTheDocument()
@@ -2232,10 +2231,10 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
     expect(screen.queryByRole('button', { name: 'このまま確認' })).not.toBeInTheDocument()
   })
 
-  it('cut-only asset がある録画も録画 HLS から編集でき、編集開始で player を作り直さない', async () => {
+  it('cut-only asset がある録画も原本 TS から編集でき、編集開始で player を作り直さない', async () => {
     const user = userEvent.setup()
     const chapters: RecordingChapters = {
-      version: 'recording-hls-v1',
+      version: 'recording-ts-v1',
       detectionPending: false,
       source: 'auto',
       spans: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
@@ -2245,32 +2244,32 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
         sizeBytes: 1_000_000,
         encodeProfiles: ['cut-only'],
         encodedAssets: [{ profile: 'cut-only', cut: true, sizeBytes: 500_000 }],
-        hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+        playbackUrl: '/api/media/stores/media/recordings/3/ts/v1',
       }),
       chapters,
     })
     await renderAt('/recordings/3')
     await user.click(await screen.findByTestId('recording-playback-start'))
     const video = (await screen.findByLabelText('録画映像')) as HTMLVideoElement
-    const masterUrl = '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8'
-    await waitFor(() => expect(video.getAttribute('data-hls-source')).toBe(masterUrl))
+    const tsUrl = '/api/media/stores/media/recordings/3/ts/v1'
+    await waitFor(() => expect(video.getAttribute('data-ts-source')).toBe(tsUrl))
 
     await user.click(screen.getByRole('button', { name: '再生設定' }))
     await user.click(await screen.findByRole('menuitem', { name: 'チャプターを直す' }))
     await screen.findByTestId('chapter-edit-layout')
 
     expect(screen.getByLabelText('録画映像')).toBe(video)
-    expect(video.getAttribute('data-hls-source')).toBe(masterUrl)
+    expect(video.getAttribute('data-ts-source')).toBe(tsUrl)
   })
 
-  it('録画 HLS の reset API が失敗したら編集画面と下書きを保つ', async () => {
+  it('原本 TS の reset API が失敗したら編集画面と下書きを保つ', async () => {
     const user = userEvent.setup()
     const { fetchMock } = createFakeServer({
       recording: sampleRecording({
         sizeBytes: 1_000_000,
         encodeProfiles: ['cut-only'],
         encodedAssets: [{ profile: 'cut-only', cut: true, sizeBytes: 500_000 }],
-        hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+        playbackUrl: '/api/media/stores/media/recordings/3/ts/v1',
       }),
       chapters: {
         version: 'user-v1',
@@ -2297,20 +2296,20 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
     expect(within(screen.getByTestId('chapter-edit-layout')).getByLabelText('ラベル')).toHaveValue('直した')
   })
 
-  it('版タブからカット版と録画 HLS を切り替え、再生中表示を追従させる', async () => {
+  it('版タブからカット版と原本 TS を切り替え、再生中表示を追従させる', async () => {
     const user = userEvent.setup()
     createFakeServer({
       recording: sampleRecording({
         sizeBytes: 1_000_000,
         encodeProfiles: ['cut-only'],
         encodedAssets: [{ profile: 'cut-only', cut: true, sizeBytes: 500_000, cutStale: true }],
-        hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+        playbackUrl: '/api/media/stores/media/recordings/3/ts/v1',
       }),
     })
     await renderAt('/recordings/3')
     await selectDetailTab('版')
 
-    const originalButton = await screen.findByRole('button', { name: '録画 HLS を再生' })
+    const originalButton = await screen.findByRole('button', { name: '原本 TS を再生' })
     await user.click(screen.getByRole('button', { name: 'カット版 (cut-only)を再生' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'カット版 (cut-only)を再生' })).toBeDisabled())
     const cutRow = screen.getByTestId('recording-version-row')
@@ -2318,8 +2317,8 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
     expect(screen.getByRole('button', { name: '作り直す' })).toBeInTheDocument()
 
     await user.click(originalButton)
-    await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-hls-source'))
-      .toBe('/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8'))
+    await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-ts-source'))
+      .toBe('/api/media/stores/media/recordings/3/ts/v1'))
     await waitFor(() => expect(within(screen.getByTestId('recording-original-row')).getByText('再生中')).toBeInTheDocument())
     expect(within(cutRow).queryByText('再生中')).not.toBeInTheDocument()
   })
@@ -2422,46 +2421,81 @@ describe('RecordingDetailPage メニューと版タブの細部 (#1018)', () => 
   })
 })
 
-// 世代付き録画 HLS の選択と世代切替を固定する。
-describe('RecordingDetailPage 録画 HLS', () => {
-  const urlFor = (generation: number, profile = 'hd') =>
-    `/api/media/stores/media/recordings/3/hls/v${generation}/${profile}/master.m3u8`
+// 録画の原本 TS の選択と世代切替を固定する。
+describe('RecordingDetailPage 録画の原本 TS', () => {
+  const tsUrlFor = (generation: number) => `/api/media/stores/media/recordings/3/ts/v${generation}`
 
-  it('録画 HLS はポスター操作後にのみ選択した世代の URL を player に渡す', async () => {
+  /** controllableVideo は jsdom の video に再生位置・一時停止・readyState の状態を持たせる。 */
+  function controllableVideo(video: HTMLVideoElement) {
+    const state = { currentTime: 0, paused: true, readyState: 0 }
+    Object.defineProperty(video, 'currentTime', {
+      get: () => state.currentTime,
+      set: (value: number) => { state.currentTime = value },
+      configurable: true,
+    })
+    Object.defineProperty(video, 'paused', { get: () => state.paused, configurable: true })
+    Object.defineProperty(video, 'readyState', { get: () => state.readyState, configurable: true })
+    return state
+  }
+
+  /**
+   * resetByPlayer は error の時点の video の状態を作る。実 Chrome では、
+   * paused が true、readyState と currentTime が 0 に戻っていた（観測）。
+   */
+  function resetByPlayer(media: ReturnType<typeof controllableVideo>) {
+    media.paused = true
+    media.readyState = 0
+    media.currentTime = 0
+  }
+
+  /** tsRecording は playbackUrl を世代の URL にした録画を作る（null なら再生元なし）。 */
+  function tsRecording(overrides: Partial<Recording>, generation: number | null): Recording {
+    const base = sampleRecording(overrides)
+    return {
+      ...base,
+      media: { ...base.media, playbackUrl: generation === null ? undefined : tsUrlFor(generation) },
+    }
+  }
+
+  it('原本 TS はポスター操作後にのみ選択した世代の URL を player に渡す', async () => {
     const user = userEvent.setup()
-    const url = urlFor(1)
-    const fake = createFakeServer({
-      recording: sampleRecording({
-        sizeBytes: 1_000_000,
-        encodedAssets: [],
-        hlsPlayback: [{ profile: 'hd', masterUrl: url }],
-      }),
+    const url = tsUrlFor(1)
+    createFakeServer({
+      recording: tsRecording({ sizeBytes: 1_000_000, encodedAssets: [] }, 1),
     })
     await renderAt('/recordings/3')
 
     await screen.findByTestId('recording-playback-start')
     expect(document.querySelector('video')).toBeNull()
-    expect(fake.fetchMock.mock.calls.some(([input]) => String(input).includes('/hls/'))).toBe(false)
+    // player を作らないので、原本 TS の配信を要求しない（偽 player は fetch しないので、生成の有無で見る）。
+    expect(tsPlayerInstances()).toHaveLength(0)
 
     await user.click(screen.getByTestId('recording-playback-start'))
-    await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-hls-source')).toBe(url))
+    await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-ts-source')).toBe(url))
     // 録画詳細は再生元のラベル（「● 録画から再生中」はライブ画面だけ）を出さない。
-    expect(screen.queryByText('● 録画 HLS')).not.toBeInTheDocument()
     expect(screen.queryByText('● 録画から再生中')).not.toBeInTheDocument()
   })
 
-  it('410 になった世代は最新世代へ切り替え、保存位置から再生する', async () => {
+  it('原本 TS の再生は画質と字幕の操作を出さず、音声と再生速度は出す', async () => {
     const user = userEvent.setup()
-    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe')
-    const first = sampleRecording({
-      sizeBytes: 1_000_000,
-      encodedAssets: [],
-      hlsPlayback: [{ profile: 'hd', masterUrl: urlFor(1) }],
-    })
-    const latest = sampleRecording({
-      ...first,
-      hlsPlayback: [{ profile: 'hd', masterUrl: urlFor(2) }],
-    })
+    createFakeServer({ recording: tsRecording({ sizeBytes: 1_000_000, encodedAssets: [] }, 1) })
+    await renderAt('/recordings/3')
+    await user.click(await screen.findByTestId('recording-playback-start'))
+
+    await user.click(await screen.findByRole('button', { name: '再生設定' }))
+    const menu = await screen.findByRole('menu', { name: '再生設定' })
+    // 行が描かれてから「無い」ことを見る（描かれる前に見ると空虚に通る）。
+    expect(within(menu).getByRole('menuitem', { name: /再生速度/ })).toBeInTheDocument()
+    expect(within(menu).getByRole('menuitem', { name: /音声/ })).toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitem', { name: /画質/ })).not.toBeInTheDocument()
+    expect(within(menu).queryByRole('menuitemcheckbox', { name: /字幕/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '字幕' })).not.toBeInTheDocument()
+  })
+
+  it('再生元の TS がエラーになったら、最新の世代へ切り替え、保存位置から再生する', async () => {
+    const user = userEvent.setup()
+    const first = tsRecording({ sizeBytes: 1_000_000, encodedAssets: [] }, 1)
+    const latest = tsRecording({ sizeBytes: 1_000_000, encodedAssets: [] }, 2)
     const fake = createFakeServer({
       recording: first,
       playbackState: { positionMs: 12_500 },
@@ -2469,75 +2503,56 @@ describe('RecordingDetailPage 録画 HLS', () => {
     await renderAt('/recordings/3')
 
     await screen.findByText('単体ページの録画')
-    fake.setRecording(latest)
-    fake.failRecordingHLS(1)
     await user.click(await screen.findByTestId('recording-playback-start'))
+    await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-ts-source')).toBe(tsUrlFor(1)))
 
-    await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-hls-source')).toBe(urlFor(2)))
-    const video = document.querySelector('video')!
-    let currentTime = 0
-    Object.defineProperty(video, 'currentTime', {
-      get: () => currentTime,
-      set: (value: number) => { currentTime = value },
-      configurable: true,
-    })
+    fake.setRecording(latest)
+    // REST の最新（v2）が取れたら、同じ再生元の再試行を挟まず v2 へ移る。
+    emitTsPlayerError(document.querySelector('video')!)
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlFor(2)))
+    const video = tsPlayerInstances().at(-1)!.video
+    const media = controllableVideo(video)
     fireEvent.loadedMetadata(video)
     fireEvent.canPlay(video)
-    expect(currentTime).toBe(12.5)
-    expect(fake.fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('/hls/')))
-      .toEqual(expect.arrayContaining([urlFor(1), urlFor(2)]))
+    expect(media.currentTime).toBe(12.5)
   })
 
   /**
-   * 世代を替える間（temp を捨てて取り込みをやり直す間）は、API の hlsPlayback が v1 → 空 → v2 と動く。
-   * 空の間も再生元を選び直さず、最後の URL を保って v2 で最後の再生位置から続けることを固定する。
+   * 世代を替える間（temp を捨てて取り込みをやり直す間）は、API の playbackUrl が v1 → 無し → v2 と動く。
+   * 無い間も再生元を選び直さず、最後の URL を保って v2 で最後の再生位置から続けることを固定する。
    */
-  describe('世代の切り替え中（hlsPlayback が一時的に空）', () => {
+  describe('世代の切り替え中（playbackUrl が一時的に無い）', () => {
     const base = {
       status: 'finished' as const,
       endedAt: '2026-01-01T12:02:00Z',
       encodedAssets: [],
       resumePositionMs: 12_500,
     }
-    const v1 = sampleRecording({
+    const v1 = tsRecording({
       ...base,
       ingest: { state: 'transferring', writtenBytes: 500, observedAt: '2026-01-01T12:03:00Z' },
-      hlsPlayback: [{ profile: 'hd', masterUrl: urlFor(1) }],
-    })
-    const empty = sampleRecording({ ...base, ingest: { state: 'pending' }, hlsPlayback: [] })
-    const v2 = sampleRecording({
+    }, 1)
+    const empty = tsRecording({ ...base, ingest: { state: 'pending' } }, null)
+    const v2 = tsRecording({
       ...base,
       ingest: { state: 'transferring', writtenBytes: 100, observedAt: '2026-01-01T12:04:00Z' },
-      hlsPlayback: [{ profile: 'hd', masterUrl: urlFor(2) }],
-    })
-
-    /** controllableVideo は jsdom の video に再生位置と一時停止の状態を持たせる。 */
-    function controllableVideo(video: HTMLVideoElement) {
-      const state = { currentTime: 0, paused: true }
-      Object.defineProperty(video, 'currentTime', {
-        get: () => state.currentTime,
-        set: (value: number) => { state.currentTime = value },
-        configurable: true,
-      })
-      Object.defineProperty(video, 'paused', { get: () => state.paused, configurable: true })
-      return state
-    }
+    }, 2)
 
     /** playV1 は v1 の URL で再生を始め、40 秒まで進めた状態を返す（セッション開始は 12.5 秒）。 */
     async function playV1() {
-      vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe')
       vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
       const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
       const user = userEvent.setup()
       const fake = createFakeServer({ recording: v1 })
       const rendered = await renderAt('/recordings/3')
       await user.click(await screen.findByTestId('recording-playback-start'))
-      await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-hls-source')).toBe(urlFor(1)))
+      await waitFor(() => expect(document.querySelector('video')?.getAttribute('data-ts-source')).toBe(tsUrlFor(1)))
       const video = document.querySelector('video')!
       const media = controllableVideo(video)
       fireEvent.loadedMetadata(video)
       fireEvent.canPlay(video)
       expect(media.currentTime).toBe(12.5)
+      media.readyState = 4
       media.paused = false
       fireEvent.playing(video)
       media.currentTime = 40
@@ -2545,40 +2560,38 @@ describe('RecordingDetailPage 録画 HLS', () => {
       return { ...fake, ...rendered, video, media, play }
     }
 
-    it('空の間の 410 でエラー表示に落ちた後でも、v2 の URL が来れば操作なしで最後の位置から再生を続ける', async () => {
+    it('無い間に player がエラーになっても、v2 の URL が来れば操作なしで最後の位置から再生を続ける', async () => {
       const server = await playV1()
       server.setRecording(empty)
-      // 作り直した 2 回とも v1 の master が 410 になり、3 回目で作り直しの上限に当たる。
-      server.failRecordingHLS(2)
-      emitRecordingHlsError(server.video)
-      expect(await screen.findByRole('button', { name: '再読み込み' })).toBeInTheDocument()
-      const failed = document.querySelector('video')!
+      emitTsPlayerError(server.video)
+      // URL が無い間は最後の URL（v1）で同じ位置から再試行し、失敗の表示は出さない。
+      await waitFor(() => expect(tsPlayerInstances()).toHaveLength(2))
+      await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(tsUrlFor(1)))
+      expect(screen.queryByRole('button', { name: '再読み込み' })).not.toBeInTheDocument()
+      const retried = tsPlayerInstances()[1]!.video
+      const retriedMedia = controllableVideo(retried)
+      fireEvent.loadedMetadata(retried)
+      expect(retriedMedia.currentTime).toBe(40)
 
       server.setRecording(v2)
       await server.queryClient.invalidateQueries({ queryKey: recordingDetailQueryKey(3) })
-      await waitFor(() => expect(failed.getAttribute('data-hls-source')).toBe(urlFor(2)))
-      await waitFor(() => expect(screen.queryByRole('button', { name: '再読み込み' })).not.toBeInTheDocument())
-      const media = controllableVideo(failed)
-      fireEvent.loadedMetadata(failed)
-      expect(media.currentTime).toBe(40)
-      const playsBefore = server.play.mock.calls.length
-      fireEvent.canPlay(failed)
-      expect(server.play.mock.calls.length).toBe(playsBefore + 1)
+      await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlFor(2)))
     })
 
-    it('空になってもプレイヤーを外さず、v2 の URL で同じ要素のまま最後の位置から続ける', async () => {
+    it('無くなってもプレイヤーを外さず、v2 の URL で同じ要素のまま最後の位置から続ける', async () => {
       const server = await playV1()
       server.setRecording(empty)
       await server.queryClient.invalidateQueries({ queryKey: recordingDetailQueryKey(3) })
-      await waitFor(() => expect(server.queryClient.getQueryData(recordingDetailQueryKey(3))).toMatchObject({
-        data: { hlsPlayback: [] },
-      }))
+      // 再取得の応答が cache に届いてから、URL が無いことを確かめる。
+      await waitFor(() =>
+        expect(JSON.stringify(server.queryClient.getQueryData(recordingDetailQueryKey(3)))).not.toContain('/ts/v1'),
+      )
       expect(document.querySelector('video')).toBe(server.video)
-      expect(server.video.getAttribute('data-hls-source')).toBe(urlFor(1))
+      expect(server.video.getAttribute('data-ts-source')).toBe(tsUrlFor(1))
 
       server.setRecording(v2)
       await server.queryClient.invalidateQueries({ queryKey: recordingDetailQueryKey(3) })
-      await waitFor(() => expect(server.video.getAttribute('data-hls-source')).toBe(urlFor(2)))
+      await waitFor(() => expect(server.video.getAttribute('data-ts-source')).toBe(tsUrlFor(2)))
       expect(document.querySelector('video')).toBe(server.video)
       fireEvent.loadedMetadata(server.video)
       expect(server.media.currentTime).toBe(40)
@@ -2587,11 +2600,39 @@ describe('RecordingDetailPage 録画 HLS', () => {
       expect(server.play.mock.calls.length).toBe(playsBefore + 1)
     })
 
+    it('再生中に player がエラーになって v2 へ替わったら、新しい player でも操作なしで再生を続ける', async () => {
+      const server = await playV1()
+      const playsBefore = server.play.mock.calls.length
+      server.setRecording(v2)
+      resetByPlayer(server.media)
+      emitTsPlayerError(server.video)
+      await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlFor(2)))
+      const next = tsPlayerInstances().at(-1)!.video
+      fireEvent.loadedMetadata(next)
+      fireEvent.canPlay(next)
+      expect(server.play.mock.calls.length).toBe(playsBefore + 1)
+    })
+
+    it('停止中に player がエラーになって v2 へ替わったら、新しい player は再生を始めない', async () => {
+      const server = await playV1()
+      server.media.paused = true
+      fireEvent.pause(server.video)
+      const playsBefore = server.play.mock.calls.length
+      server.setRecording(v2)
+      resetByPlayer(server.media)
+      emitTsPlayerError(server.video)
+      await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(tsUrlFor(2)))
+      const next = tsPlayerInstances().at(-1)!.video
+      fireEvent.loadedMetadata(next)
+      fireEvent.canPlay(next)
+      expect(server.play.mock.calls.length).toBe(playsBefore)
+    })
+
     it.each([
       ['失敗', { status: 'failed' as const }],
       ['キャンセル', { status: 'canceled' as const }],
       ['ごみ箱', { deletedAt: '2026-01-01T13:00:00Z' }],
-    ])('空の間に%sになったらプレイヤーを出さない', async (_label, overrides) => {
+    ])('無い間に%sになったらプレイヤーを出さない', async (_label, overrides) => {
       const server = await playV1()
       server.setRecording(sampleRecording({ ...empty, ...overrides }))
       await server.queryClient.invalidateQueries({ queryKey: recordingDetailQueryKey(3) })
@@ -2617,7 +2658,7 @@ describe('RecordingDetailPage 再生状態遷移', () => {
     const staleLatest = sampleRecording({
       ...initial,
       ingest: { state: 'transferring', writtenBytes: 100, observedAt: '2026-01-01T12:01:00Z' },
-      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+      playbackUrl: '/api/media/stores/media/recordings/3/ts/v1',
     })
     const fake = createFakeServer({
       recording: initial,
@@ -2699,11 +2740,11 @@ describe('RecordingDetailPage 再生状態遷移', () => {
       encodedAssets: [{ profile: 'h264', sizeBytes: 900_000 }],
       startAt: '2026-01-08T12:00:00Z',
     })
-    // 適用されれば録画 HLS を選ぶ応答（録画 3 の単体取得への古い応答）。
+    // 適用されれば原本 TS を選ぶ応答（録画 3 の単体取得への古い応答）。
     const staleLatest = sampleRecording({
       ...origin,
       ingest: { state: 'transferring', writtenBytes: 100, observedAt: '2026-01-01T12:01:00Z' },
-      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+      playbackUrl: '/api/media/stores/media/recordings/3/ts/v1',
     })
     createFakeServer({
       recording: origin,
@@ -2953,25 +2994,25 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
 
   const lastEncodedRemovalCases: Array<{
     label: string
-    hlsPlayback: Recording['hlsPlayback']
+    playbackUrl: string | undefined
     expected: 'poster' | 'unavailable'
   }> = [
     {
-      label: 'HLS が残る',
-      hlsPlayback: [{ profile: 'hd', masterUrl: '/api/media/stores/media/recordings/3/hls/v1/hd/master.m3u8' }],
+      label: '原本 TS が残る',
+      playbackUrl: '/api/media/stores/media/recordings/3/ts/v1',
       expected: 'poster',
     },
-    { label: 'HLS も無い', hlsPlayback: [], expected: 'unavailable' },
+    { label: '原本 TS も無い', playbackUrl: undefined, expected: 'unavailable' },
   ]
 
-  it.each(lastEncodedRemovalCases)('最後のエンコード版を消すと、$label の状態へ移る', async ({ hlsPlayback, expected }) => {
+  it.each(lastEncodedRemovalCases)('最後のエンコード版を消すと、$label の状態へ移る', async ({ playbackUrl, expected }) => {
     const user = userEvent.setup()
     createFakeServer({
       recording: sampleRecording({
         sizeBytes: 3_000_000,
         encodeProfiles: ['h264'],
         encodedAssets: [{ profile: 'h264', sizeBytes: 2_000_000 }],
-        hlsPlayback,
+        playbackUrl,
       }),
     })
     await renderAt('/recordings/3')

@@ -1,5 +1,5 @@
 import {
-  isRecordingHlsGenerationGap,
+  isRecordingTsGenerationGap,
   selectRecordingPlaybackSource,
   type RecordingPlaybackSource,
   type RecordingPlaybackSourceInput,
@@ -17,10 +17,10 @@ type PlaybackStateBase = {
   generation: number
 }
 
-/** PlaybackHlsTarget は録画 HLS の player の開始位置。読み込み時に固定するので resume を持たない。 */
-export type PlaybackHlsTarget = Exclude<PlaybackStartTarget, { kind: 'resume' }>
+/** PlaybackFixedTarget は録画の player の開始位置。読み込み時に固定するので resume を持たない。 */
+export type PlaybackFixedTarget = Exclude<PlaybackStartTarget, { kind: 'resume' }>
 
-type RecordingHlsPlayerState = Extract<PlaybackState, { kind: 'player'; source: 'recording-hls' }>
+type RecordingTsPlayerState = Extract<PlaybackState, { kind: 'player'; source: 'recording-ts' }>
 
 /** PlaybackState は詳細画面が所有する再生元選択とプレイヤー接続状態を表す。 */
 export type PlaybackState =
@@ -31,15 +31,15 @@ export type PlaybackState =
       autoPlay: boolean
     })
   | (PlaybackStateBase & {
-      /** HLS の開始ポスターを表示し、利用者の開始操作を待つ。 */
+      /** 開始ポスターを表示し、利用者の開始操作を待つ。 */
       kind: 'poster'
-      source: 'recording-hls'
+      source: 'recording-ts'
     })
   | (PlaybackStateBase & {
-      /** HLS player の開始位置は固定し、進捗の更新で変えない。 */
+      /** 録画の player の開始位置は固定し、進捗の更新で変えない。 */
       kind: 'player'
-      source: 'recording-hls'
-      target: PlaybackHlsTarget
+      source: 'recording-ts'
+      target: PlaybackFixedTarget
       /** autoPlay は読み込み時に渡す意図で、video の実際の再生状態ではない。 */
       autoPlay: boolean
     })
@@ -76,16 +76,16 @@ function savedResumeTarget(
   }
 }
 
-function fixedHlsTarget(target: PlaybackStartTarget): PlaybackHlsTarget {
+function fixedStartTarget(target: PlaybackStartTarget): PlaybackFixedTarget {
   return target.kind === 'resume' ? { kind: 'offset', seconds: 0 } : target
 }
 
-function recordingHlsPlayerState(
+function recordingTsPlayerState(
   target: PlaybackStartTarget,
   autoPlay: boolean,
   generation: number,
-): RecordingHlsPlayerState {
-  return { kind: 'player', source: 'recording-hls', target: fixedHlsTarget(target), autoPlay, generation }
+): RecordingTsPlayerState {
+  return { kind: 'player', source: 'recording-ts', target: fixedStartTarget(target), autoPlay, generation }
 }
 
 function playerState(
@@ -94,7 +94,7 @@ function playerState(
   autoPlay: boolean,
   generation: number,
 ): Extract<PlaybackState, { kind: 'player' }> {
-  if (source === 'recording-hls') return recordingHlsPlayerState(target, autoPlay, generation)
+  if (source === 'recording-ts') return recordingTsPlayerState(target, autoPlay, generation)
   return { kind: 'player', source, target, autoPlay, generation }
 }
 
@@ -105,7 +105,7 @@ function stateForSource(
   generation: number,
 ): PlaybackState {
   if (source === 'none') return { kind: 'unavailable', source, target, autoPlay, generation }
-  if (source === 'recording-hls' && !autoPlay) return { kind: 'poster', source, target, generation }
+  if (source === 'recording-ts' && !autoPlay) return { kind: 'poster', source, target, generation }
   return playerState(source, target, autoPlay, generation)
 }
 
@@ -116,7 +116,7 @@ export function createPlaybackState(
 ): PlaybackState {
   const source = selectRecordingPlaybackSource(selection)
   let target: PlaybackStartTarget = options.startAtBeginning ? { kind: 'beginning' } : { kind: 'resume' }
-  if (source === 'recording-hls' && options.autoPlay && !options.startAtBeginning) {
+  if (source === 'recording-ts' && options.autoPlay && !options.startAtBeginning) {
     target = savedResumeTarget(options.resumePositionMs)
   }
   return stateForSource(source, target, options.autoPlay, 0)
@@ -126,11 +126,11 @@ function selectedErrorSource(
   current: Extract<PlaybackState, { kind: 'player' }>,
   selection: RecordingPlaybackSourceInput,
 ): RecordingPlaybackSource {
-  const keepCurrentHlsDuringGenerationGap = current.source === 'recording-hls' &&
-    isRecordingHlsGenerationGap(selection)
+  const keepCurrentTsDuringGenerationGap = current.source === 'recording-ts' &&
+    isRecordingTsGenerationGap(selection)
   return selectRecordingPlaybackSource({
     ...selection,
-    hasHlsPlayback: selection.hasHlsPlayback || keepCurrentHlsDuringGenerationGap,
+    hasPlaybackUrl: selection.hasPlaybackUrl || keepCurrentTsDuringGenerationGap,
   })
 }
 
@@ -168,22 +168,22 @@ export function reconcilePlaybackState(
   }
 }
 
-/** startPlayback は HLS ポスターから、保存位置または既存の目標位置で再生を始める。 */
+/** startPlayback はポスターから、保存位置または既存の目標位置で再生を始める。 */
 export function startPlayback(
   current: Extract<PlaybackState, { kind: 'poster' }>,
   resumePositionMs: number | undefined,
-): RecordingHlsPlayerState {
+): RecordingTsPlayerState {
   const target = current.target.kind === 'beginning' || current.target.kind === 'offset'
     ? current.target
     : savedResumeTarget(resumePositionMs)
-  return recordingHlsPlayerState(target, true, current.generation)
+  return recordingTsPlayerState(target, true, current.generation)
 }
 
-/** startPlaybackFromBeginning は HLS ポスターから先頭を再生する。 */
+/** startPlaybackFromBeginning はポスターから先頭を再生する。 */
 export function startPlaybackFromBeginning(
   current: Extract<PlaybackState, { kind: 'poster' }>,
-): RecordingHlsPlayerState {
-  return recordingHlsPlayerState({ kind: 'beginning' }, true, current.generation + 1)
+): RecordingTsPlayerState {
+  return recordingTsPlayerState({ kind: 'beginning' }, true, current.generation + 1)
 }
 
 function targetAtCurrentPosition(
@@ -193,7 +193,7 @@ function targetAtCurrentPosition(
   resumePositionMs: number | undefined,
 ): PlaybackStartTarget {
   const position = positionSeconds ?? (current.target.kind === 'offset' ? current.target.seconds : undefined) ?? (
-    source === 'recording-hls' && current.target.kind !== 'beginning'
+    source === 'recording-ts' && current.target.kind !== 'beginning'
       ? savedResumeTarget(resumePositionMs).seconds
       : undefined
   )
@@ -225,8 +225,8 @@ export function playbackResumePositionMs(
   return savedPositionMs
 }
 
-/** recordingHlsStartSeconds は録画 HLS player の開始目標を録画 HLS の時間軸へ変換する。 */
-export function recordingHlsStartSeconds(target: PlaybackHlsTarget): number {
+/** recordingStartPositionSeconds は録画の player の開始目標を録画の時間軸へ変換する。 */
+export function recordingStartPositionSeconds(target: PlaybackFixedTarget): number {
   return target.kind === 'beginning' ? 0 : target.seconds
 }
 
@@ -257,14 +257,14 @@ export function transitionPlaybackSourceError(
     }
   }
 
-  if (!input.allowSameSourceRetry || current.source !== 'recording-hls' || input.retry.count >= 2) {
+  if (!input.allowSameSourceRetry || current.source !== 'recording-ts' || input.retry.count >= 2) {
     return { state: current }
   }
 
   return {
     state: {
       ...current,
-      target: fixedHlsTarget(targetAtCurrentPosition(current, source, position, input.resumePositionMs)),
+      target: fixedStartTarget(targetAtCurrentPosition(current, source, position, input.resumePositionMs)),
       autoPlay: input.wasPlaying,
       generation: current.generation + 1,
     },

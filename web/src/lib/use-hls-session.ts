@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { LiveDiagnostics, LiveLoadError, LiveLoadErrorClassifier } from '@/lib/live'
 import { probeLivePlaylist } from '@/lib/live'
-import type { PlaybackErrorMessages, PlaybackMode } from '@/lib/playback-mode'
+import type { PlaybackErrorMessages } from '@/lib/playback-mode'
 import type { PlaybackPositionSession } from '@/lib/use-playback-position'
 import type { usePlaybackPosition } from '@/lib/use-playback-position'
 import type { usePlaybackRecovery } from '@/lib/use-playback-recovery'
 import type { HlsLike } from '@/lib/hls-player'
 import { applyHlsAudioTrack, readHlsDiagnostics } from '@/lib/hls-session-decisions'
-import { shouldHandlePlaybackHlsError } from '@/lib/playback-recovery'
 
 type PlaybackPositionController = ReturnType<typeof usePlaybackPosition>
 type PlaybackRecoveryController = ReturnType<typeof usePlaybackRecovery>
@@ -18,12 +17,15 @@ type HlsSessionRuntime = {
   preservedSubtitles: boolean | null
 }
 
-/** useHlsSession は probe、hls.js とその listener / timer の lifetime を所有する。 */
+/**
+ * useHlsSession はライブの probe、hls.js とその listener / timer の lifetime を所有する。
+ *
+ * `url` が空のときは何もしない。LivePlayer は live と録画の hook を両方呼ぶので（hook は条件付きで
+ * 呼べない）、使わない側には空の URL を渡す。録画の原本 TS は useTsSession が扱う。
+ */
 export function useHlsSession(options: {
   sessionKey: string
-  mode: PlaybackMode
   url: string
-  recordingId?: number
   videoRef: RefObject<HTMLVideoElement | null>
   position: PlaybackPositionController
   recovery: PlaybackRecoveryController
@@ -33,15 +35,13 @@ export function useHlsSession(options: {
   onDiagnostics?: (diagnostics: LiveDiagnostics | null) => void
   onSessionStart: (sessionKey: string) => HlsSessionRuntime
   onSessionEnd: (session: HlsSessionRuntime, video: HTMLVideoElement | null) => void
-  onPositionSettled: (seconds: number) => void
-  setMediaPlaying: (playing: boolean) => void
 }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<LiveLoadError | null>(null)
   const currentHlsRef = useRef<HlsLike | null>(null)
   const audioTrackIndexRef = useRef(options.audioTrackIndex)
   const renderedSessionKeyRef = useRef(options.sessionKey)
-  const { audioTrackIndex, mode, position, recovery, sessionKey: renderedSessionKey, url, videoRef } = options
+  const { audioTrackIndex, position, recovery, sessionKey: renderedSessionKey, url, videoRef } = options
 
   useLayoutEffect(() => {
     renderedSessionKeyRef.current = renderedSessionKey
@@ -51,8 +51,6 @@ export function useHlsSession(options: {
   const endSession = useEffectEvent((session: HlsSessionRuntime, video: HTMLVideoElement | null) => {
     options.onSessionEnd(session, video)
   })
-  const setMediaPlaying = useEffectEvent((playing: boolean) => options.setMediaPlaying(playing))
-  const reportPositionSettled = useEffectEvent((seconds: number) => options.onPositionSettled(seconds))
   const reportDiagnostics = useEffectEvent((read?: () => LiveDiagnostics) => {
     if (options.onDiagnostics) options.onDiagnostics(read ? read() : null)
   })
@@ -70,23 +68,23 @@ export function useHlsSession(options: {
   }, [])
 
   useEffect(() => {
+    // 録画の hook と live の hook の片方は URL が空で呼ばれる。その側では session を始めない。
+    // 始めると、一度きりの自動再生の予約を空の側が消費してしまう。
+    if (url === '') return undefined
     let cancelled = false
     // 切替の render 後から passive cleanup までの間も旧 listener を止める。
     const sessionKey = renderedSessionKey
     const video = videoRef.current
     const session = beginSession(sessionKey)
-    const isRecordingHLS = mode === 'recording-hls'
     const isCurrent = () =>
       !cancelled &&
       !hlsDestroyed &&
       renderedSessionKeyRef.current === sessionKey &&
-      recovery.isCurrent(sessionKey) &&
-      position.isCurrent(session.positionSession)
+      recovery.isCurrent(sessionKey)
     const teardown: Array<() => void> = []
     const controller = new AbortController()
     let hls: HlsLike | null = null
     let hlsDestroyed = false
-    let fatalCompletionStarted = false
     let diagnosticsStopped = false
 
     // oxlint-disable-next-line react/set-state-in-effect -- each resource session starts a new loading state
@@ -107,47 +105,7 @@ export function useHlsSession(options: {
       reportDiagnostics()
     }
 
-    const markLoaded = () => {
-      if (isCurrent()) position.markMetadataLoaded(sessionKey)
-    }
-    if (video && isRecordingHLS) {
-      video.addEventListener('loadedmetadata', markLoaded, { once: true })
-      teardown.push(() => video.removeEventListener('loadedmetadata', markLoaded))
-    }
-
-    if (video && session.positionSession.startAt !== null) {
-      const startAt = session.positionSession.startAt
-      const apply = () => {
-        if (isCurrent() && Math.abs(video.currentTime - startAt) > 0.5) video.currentTime = startAt
-      }
-      const settle = () => {
-        if (!isCurrent()) return
-        const settledAt = position.settleResumePosition(sessionKey, video)
-        if (settledAt === null) return
-        reportPositionSettled(settledAt)
-      }
-      video.addEventListener('loadedmetadata', apply, { once: true })
-      video.addEventListener('canplay', settle, { once: true })
-      teardown.push(() => {
-        video.removeEventListener('loadedmetadata', apply)
-        video.removeEventListener('canplay', settle)
-      })
-    }
-
     let stopStallDiagnostics: (() => void) | null = null
-
-    async function handOffRecordingError(media: HTMLVideoElement | null): Promise<boolean> {
-      if (!isRecordingHLS || !isCurrent()) return false
-      const result = recovery.handoffRecordingError({
-        key: sessionKey,
-        recordingId: options.recordingId,
-        sourceURL: url,
-        media,
-        positionSeconds: position.readRecoveryPosition(sessionKey, media),
-        allowSameSourceRetry: true,
-      })
-      return await result
-    }
 
     async function start() {
       let probe: Awaited<ReturnType<typeof probeLivePlaylist>>
@@ -159,10 +117,7 @@ export function useHlsSession(options: {
       }
       if (!isCurrent()) return
       if (!probe.ok) {
-        const handedOff = await handOffRecordingError(video)
-        if (!isCurrent() || handedOff) return
-        if (!isRecordingHLS) recovery.clearResumePending(sessionKey)
-        if (isRecordingHLS) setMediaPlaying(false)
+        recovery.clearResumePending(sessionKey)
         setError(probe.error)
         setLoading(false)
         return
@@ -184,17 +139,13 @@ export function useHlsSession(options: {
       if (session.resumePlayback) {
         const resume = () => {
           if (!isCurrent() || !recovery.consumeResumeOnCanPlay(sessionKey)) return
-          void video.play().catch(() => {
-            if (isCurrent() && isRecordingHLS) setMediaPlaying(false)
-          })
+          void video.play().catch(() => {})
         }
         video.addEventListener('canplay', resume, { once: true })
         teardown.push(() => video.removeEventListener('canplay', resume))
       }
 
-      hls = new Hls(isRecordingHLS
-        ? { startPosition: session.positionSession.startAt ?? 0 }
-        : undefined)
+      hls = new Hls()
       hls.subtitleDisplay = true
       if (session.preservedSubtitles !== null) {
         const visible = session.preservedSubtitles
@@ -208,7 +159,7 @@ export function useHlsSession(options: {
       })
       currentHlsRef.current = hls
 
-      const canDowngrade = !probe.bundlesProfiles && !isRecordingHLS
+      const canDowngrade = !probe.bundlesProfiles
       const tick = () => {
         if (!isCurrent()) return
         reportDiagnostics(() => readHlsDiagnostics(hls!))
@@ -231,30 +182,19 @@ export function useHlsSession(options: {
       }
       teardown.push(() => stopStallDiagnostics?.())
 
-      if (isRecordingHLS) {
-        hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
-          if (isCurrent() && data.details?.live === false) position.markFinalized(sessionKey)
-        })
-      }
-
+      let fatalCompletionStarted = false
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!isCurrent() || !shouldHandlePlaybackHlsError(mode, data.fatal, data.response?.code)) return
+        if (!isCurrent() || !data.fatal) return
         if (fatalCompletionStarted) return
-        const finishFatalError = (handled: boolean) => {
-          if (fatalCompletionStarted || !isCurrent()) return
-          fatalCompletionStarted = true
-          position.markReportingBlocked(sessionKey, video)
-          destroyHls()
-          stopStallDiagnostics?.()
-          if (handled) return
-          setError({
-            kind: 'other',
-            status: 0,
-            message: errorMessages().fatalTitle,
-          })
-        }
-        const handedOff = handOffRecordingError(video)
-        void handedOff.then(finishFatalError, () => finishFatalError(false))
+        fatalCompletionStarted = true
+        position.markReportingBlocked(sessionKey, video)
+        destroyHls()
+        stopStallDiagnostics?.()
+        setError({
+          kind: 'other',
+          status: 0,
+          message: errorMessages().fatalTitle,
+        })
       })
 
       if (!isCurrent()) return
@@ -276,7 +216,7 @@ export function useHlsSession(options: {
         video.load()
       }
     }
-  }, [renderedSessionKey, url, mode, options.recordingId, videoRef, position, recovery])
+  }, [renderedSessionKey, url, videoRef, position, recovery])
 
   return { error, loading, setSubtitleDisplay }
 }

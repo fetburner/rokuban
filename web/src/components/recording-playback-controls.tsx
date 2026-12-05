@@ -301,7 +301,7 @@ export function RecordingPlaybackControls(props: RecordingPlaybackControlsProps)
               time={playbackTime}
               chapterButton={menus.chapterButton}
               episode={{ nextEpisode, onNavigate: onNextEpisodeNavigate }}
-              subtitles={{ enabled: subtitlesEnabled, onToggle: onToggleSubtitles }}
+              subtitles={onToggleSubtitles && { enabled: subtitlesEnabled ?? false, onToggle: onToggleSubtitles }}
               watched={{
                 visible: showWatched,
                 value: watched,

@@ -15,18 +15,9 @@ export function shouldResumePlayback(input: {
   autoPlay: boolean
 }): boolean {
   const { mode, recordingId, preserved, autoPlay } = input
-  const sameRecording = mode !== 'recording-hls' ||
+  const sameRecording = mode !== 'recording-ts' ||
     preserved?.recordingId === undefined || preserved.recordingId === recordingId
-  return (preserved?.playing === true && sameRecording) || (mode === 'recording-hls' && autoPlay)
-}
-
-/** shouldHandlePlaybackHlsError は fatal と録画世代切れだけを回復対象にする。 */
-export function shouldHandlePlaybackHlsError(
-  mode: PlaybackMode,
-  fatal: boolean,
-  statusCode: number | undefined,
-): boolean {
-  return fatal || (mode === 'recording-hls' && statusCode === 410)
+  return (preserved?.playing === true && sameRecording) || (mode === 'recording-ts' && autoPlay)
 }
 
 /** isPlaybackSessionCurrent は遅れて届いた通知の適用可否を判定する。 */

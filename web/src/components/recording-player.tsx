@@ -458,7 +458,7 @@ export function RecordingPlayer({
     chapterEditing && !playingCut && chapterVersion !== undefined &&
     onSaveChapters !== undefined && onResetChapters !== undefined
 
-  // 同じキーバインドと frame 操作を HLS / ファイルの両方で使い、シークの意味だけを
+  // 同じキーバインドと frame 操作を TS / ファイルの両方で使い、シークの意味だけを
   // この player の章境界・CM 区間つき jumpTo に委ねる。
   const frame = usePlayerFrame(videoRef, frameRef, videoKey, {
     fullscreenContainerRef,

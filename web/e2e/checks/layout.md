@@ -11,37 +11,6 @@ E2E_URL=http://localhost:4173 E2E_BROWSER=webkit node e2e/run.mjs home-resume-fr
 
 ffmpeg / ffprobe / Go と Chromium / WebKit を使うローカル判定である。Safari / iPhone は確認対象にしない。動く根拠は Chrome と同じ hls.js 経路を通ることで、Playwright WebKit は hls.js 経路の診断に使う。
 
-編集モード（チャプターを直す）の境界操作も、同じ目印フレームで判定する。非カット MP4 と原本 HLS（offset 0 / 10）で次を見る。原本 HLS は押す前に境界の 0.1 秒手前へ置く（MP4 は 0.5 秒手前）。原本 HLS offset 0 は、0.5 秒手前から境界を選んだ後に最初に表示されるフレームと「境界まで」も見る。
-
-- 境界を選ぶと一時停止して、境界の目印フレームが映り、「境界の直後」の説明が出る
-- ±1 フレーム: 区間の終端の境界を選んで +1 / -1 し、次に表示されたフレームの `mediaTime` が隣のフレームの PTS に一致する。**開始境界で測らない**。1 フレームの区間の開始境界を進めると区間が空になって消え、選択が別の境界へ移る（目印 9 個のうち消えない目印は 1 個だけだった）
-- 「境界まで」が目印のコマで止まる。「境界から」が、`play()` を呼んだ瞬間の `currentTime` が選んだフレームの中に居る状態で始まり、約 3 秒で止まる
-- ±1 フレームボタンの長押し 1.5 秒で 5〜8 フレーム動き、離した後に最後の境界のコマ中央へ移る。元に戻す 1 回で押す前の境界へ戻る。送った回数と seek 時間はログに出る
-- 400×800 の帯の中で、再生ボタン・時刻・3 つのモードボタン・速度ボタンが映像の枠内に収まり、互いに重ならない
-
-**WebKit の原本 HLS も表示フレームで判定する。** 原本 HLS は WebKit でも hls.js で再生するので、Chrome と同じ判定を通す。2026-10-30 に Playwright WebKit で 1 回回し、NG は 0 件で exit 0 だった。落ちたときは、同じ位置へ `+0.0001` 秒の seek をもう一度行った結果を「診断:」としてログに出す（判定には使わない）。
-
-境界の選択だけを回すなら `E2E_TIMELINE_BOUNDARY_SEEK_ONLY=1` を使う。 ±1 フレームの判定は rVFC の `mediaTime` で行い、ログの `SRC` 行に捕捉経路（`rvfc` / `paint`）を出す。補助経路（seeked 後の二重 rAF）は `mediaTime` を読めないので NaN を返し、時刻の判定は NG になる。
-
-一時停止中の seek の後に映像が前のフレームのまま残るかは、素の `currentTime` 代入でも `E2E_TIMELINE_RAW_SEEK_DIAGNOSTICS=1` で測れる。製品のボタンを通さず、編集モードの同じページで代入だけを行う。診断だけを回すなら `E2E_TIMELINE_RAW_SEEK_ONLY=1` を使う。hls.js 経路では未測定である。
-
-実録画でも測るときは、`E2E_TIMELINE_REAL_HLS_URL` に localhost の HLS playlist を渡す。非 loopback の URL はスクリプトが拒否する。目印が無いので、連続再生で得たフレームの画素 fingerprint と、境界を選んだ後に表示されたフレームの fingerprint を比べる。画像や動画は保存しない。境界は `E2E_TIMELINE_REAL_HLS_BOUNDARY_SECONDS`（既定 1 秒）で選ぶ。
-
-```sh
-E2E_URL=http://localhost:4173 E2E_BROWSER=webkit E2E_TIMELINE_RAW_SEEK_ONLY=1 node e2e/run.mjs recording-playback-timeline
-E2E_URL=http://127.0.0.1:4173 E2E_BROWSER=webkit E2E_TIMELINE_RAW_SEEK_ONLY=1 \
-  E2E_TIMELINE_REAL_HLS_URL=http://127.0.0.1:<port>/playlist.m3u8 node e2e/run.mjs recording-playback-timeline
-```
-
-**変異で落ちることを確認済み**（Chrome）。WebKit の変異は hls.js 経路では未測定である。
-
-- ±ボタン・`,` / `.` の境界移動からシークを外す（`moveBoundary` が `selectBoundary` の代わりに選択だけを更新する）。
-  - Chrome は 6 件落ちる（2026-10-06 に再測定）。非カット MP4 と原本 HLS offset 0 / 10 の +1 フレームと、長押しを離した後の到達位置である。
-  - 例は「非カット MP4: +1フレーム後に隣のフレームへ seek しない」で、`mediaTime` は 2.235567、期待は 2.268933 だった。
-- 「境界まで」の停止後のシークし直しを外す（`finishPlayAround` の境界変換シークを無効化する）。
-  - Chrome は MP4 と原本 HLS offset 0 / 10 の 3 か所で落ちる。
-  - 例は「非カット MP4: 「境界まで」が境界のコマで止まらない (目印 frame 181 slot=2 が映らない)」。このとき `t=6.872716` で slot=-1 だった。
-
 ### ボトムタブの高さと本文の下パディング（`programs-bottom-nav.mjs`）
 
 `--bottom-nav-height`（`web/src/index.css`）がボトムタブの実際の描画高さと一致しているかを 390×844 の実ブラウザで見る。jsdom は `getBoundingClientRect` を計算しない（常に 0 を返す）ので、ここで見る値はどれもユニットテストでは原理的に取れない。

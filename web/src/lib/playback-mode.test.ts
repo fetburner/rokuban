@@ -30,8 +30,8 @@ describe('playbackStrategy', () => {
     expect(strategy.errorMessages.capacity.title).toContain('チューナー不足')
   })
 
-  it('recording HLS uses recording time and clamps seeks to both duration and playlist end', () => {
-    const strategy = playbackStrategy({ mode: 'recording-hls', recordingDurationMs: 45_000 })
+  it('recording TS uses recording time and clamps seeks to both duration and seekable end', () => {
+    const strategy = playbackStrategy({ mode: 'recording-ts', recordingDurationMs: 45_000 })
 
     expect(strategy.axis(null)).toEqual({
       kind: 'fixed',
@@ -44,12 +44,12 @@ describe('playbackStrategy', () => {
     expect(strategy.recording?.seekTarget(80)).toBe(45)
     expect(strategy.recording?.seekTarget(80, 20)).toBe(20)
     expect(strategy.recording?.seekTarget(-2)).toBe(0)
-    expect(strategy.errorMessages.otherTitle).toBe('録画 HLS の再生でエラーが発生しました。')
+    expect(strategy.errorMessages.otherTitle).toBe('録画の再生でエラーが発生しました。')
   })
 
   it('ライブ画面の録画軸は番組基準で、軸上の秒から録画先頭の位置を引いて丸める', () => {
     const strategy = playbackStrategy({
-      mode: 'recording-hls',
+      mode: 'recording-ts',
       recordingDurationMs: 1_500_000,
       liveRecording: { recordingHeadSeconds: 1200, plannedSeconds: 3600, recordedSeconds: 1500 },
     })
@@ -69,7 +69,7 @@ describe('playbackStrategy', () => {
   })
 
   it('0 以下または不明の長さでは録画時間軸を作らない', () => {
-    expect(playbackStrategy({ mode: 'recording-hls', recordingDurationMs: 0 }).recording?.seekTarget(10)).toBeUndefined()
-    expect(playbackStrategy({ mode: 'recording-hls', recordingDurationMs: Number.NaN }).recording?.seekTarget(10)).toBeUndefined()
+    expect(playbackStrategy({ mode: 'recording-ts', recordingDurationMs: 0 }).recording?.seekTarget(10)).toBeUndefined()
+    expect(playbackStrategy({ mode: 'recording-ts', recordingDurationMs: Number.NaN }).recording?.seekTarget(10)).toBeUndefined()
   })
 })
