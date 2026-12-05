@@ -1049,14 +1049,26 @@ async function openChapterEditor(page, viewport) {
 
 // 止めたまま currentTime を代入し、連番のフレーム `frame` が映って止まるのを待つ。
 async function seekPausedToFrame(page, frame) {
-  await page.locator('video').evaluate((v, seconds) => {
+  // 画面に出たフレームの通知（requestVideoFrameCallback）も待つ。drawImage はデコード済みのフレームを読むので、
+  // 通知より先に番号が合うことがある。通知の前に I を押すと、アプリは表示中のフレームを知らず currentTime に戻る
+  // （CI で、フレーム 110 の代わりに 109 の境界を保存した）。待ち受けはシークより前に登録する。
+  const presentedRange = [frame * FRAME_SECONDS - 0.001, (frame + 1) * FRAME_SECONDS - 0.001]
+  await page.locator('video').evaluate((v, { seconds, range }) => {
+    window.__presentedMediaTime = null
+    const onFrame = (_now, metadata) => {
+      window.__presentedMediaTime = metadata.mediaTime
+      if (metadata.mediaTime < range[0] || metadata.mediaTime >= range[1]) v.requestVideoFrameCallback(onFrame)
+    }
+    v.requestVideoFrameCallback(onFrame)
     v.pause()
     v.currentTime = seconds
-  }, (frame + 0.5) * FRAME_SECONDS)
-  await page.waitForFunction((want) => {
+  }, { seconds: (frame + 0.5) * FRAME_SECONDS, range: presentedRange })
+  await page.waitForFunction(({ want, range }) => {
     const v = document.querySelector('video')
-    return v && v.paused && !v.seeking && window.__displayedFrameNumber() === want
-  }, frame, { timeout: 8000 })
+    const presented = window.__presentedMediaTime
+    return v && v.paused && !v.seeking && window.__displayedFrameNumber() === want &&
+      presented !== null && presented >= range[0] && presented < range[1]
+  }, { want: frame, range: presentedRange }, { timeout: 8000 })
 }
 
 const displayedState = (page) => page.evaluate(() => {
