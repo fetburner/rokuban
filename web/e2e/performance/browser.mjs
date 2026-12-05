@@ -5,6 +5,8 @@ import { performance } from 'node:perf_hooks'
 import lighthouse, { desktopConfig } from 'lighthouse'
 import puppeteer from 'puppeteer-core'
 import { command } from './environment.mjs'
+import { chromeTLSOptions } from './transport.mjs'
+import { readTLSProgramSample } from './transport-protocol.mjs'
 import { FIXTURE, RENDER_MARK, cases, readSample, settings, validateRenderTiming } from './protocol.mjs'
 
 const READY_TIMEOUT = 15_000
@@ -31,7 +33,7 @@ export async function describeChrome(executable, version, diagnostic) {
   return { path, version: actualVersion, versionOutput }
 }
 
-async function withChrome(chrome, work, headless, fn) {
+async function withChrome(chrome, work, headless, fn, transport) {
   const profile = await mkdtemp(join(work, 'chrome-'))
   let browser
   try {
@@ -43,7 +45,8 @@ async function withChrome(chrome, work, headless, fn) {
       timeout: 20_000,
       protocolTimeout: 60_000,
       handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
-      args: ['--no-proxy-server', '--lang=ja-JP'],
+      ...(transport ? { env: { ...transport.env, XDG_CACHE_HOME: join(profile, 'xdg-cache') } } : {}),
+      args: ['--no-proxy-server', '--lang=ja-JP', ...(transport?.args ?? [])],
       dumpio: false,
     })
     const product = await browser.version()
@@ -321,9 +324,115 @@ export async function checkInteractions({ env, chrome, headless, work, out }) {
   return evidence
 }
 
-export async function preflightChrome(chrome, headless, work) {
+export async function preflightChrome(chrome, headless, work, transport) {
   return withChrome(chrome, work, headless, async (page, running) => ({
     ...running,
     media: await page.evaluate(() => ({ h264: document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"') })),
-  }))
+  }), transport)
+}
+
+const tlsViewport = { width: 412, height: 823, deviceScaleFactor: 1.75, isMobile: true, hasTouch: true }
+const tlsLink = { offline: false, latency: 150, downloadThroughput: 204800, uploadThroughput: 96000 }
+export const TLS_MOBILE_SETTINGS = { viewport: tlsViewport, link: tlsLink, cpuSlowdown: 4 }
+
+function startProgramControlObserver(documentURL) {
+  if (window.top !== window || location.href !== documentURL) return
+  const selector = 'li[data-site][data-program-id] [data-testid="program-row"] button[aria-expanded]'
+  let previous
+  const until = performance.now() + 15_000
+  function scan() {
+    if (performance.now() > until) return
+    const visible = []
+    for (const button of document.querySelectorAll(selector)) {
+      const rect = button.getBoundingClientRect()
+      const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right)
+      const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom)
+      if ((right - left) < 4 || (bottom - top) < 4 || !button.checkVisibility() || button.disabled || button.tabIndex < 0) continue
+      if (!button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) continue
+      const row = button.closest('li[data-site][data-program-id]')
+      visible.push({ id: row.dataset.site + ':' + row.dataset.programId, text: button.textContent.trim() })
+    }
+    const identity = JSON.stringify(visible.map(p => p.id))
+    const t = performance.now()
+    if (previous?.identity === identity && visible.length > 1 && visible.some(x => x.text.includes('雲の向こうへ'))) {
+      window.__tlsProgramsReady = { firstFrameMs: previous.t, readyMs: t, visible }
+      return
+    }
+    previous = { identity, t }
+    requestAnimationFrame(scan)
+  }
+  requestAnimationFrame(scan)
+}
+
+export async function checkUntrustedChrome(chrome, work, headless, proxy) {
+  return withChrome(chrome, work, headless, async (page) => {
+    await assert.rejects(() => page.goto(proxy.origin + '/readyz'), /ERR_CERT_AUTHORITY_INVALID/,
+      'isolated Chrome without the fixture leaf must reject it')
+    return true
+  }, chromeTLSOptions(proxy.untrustedHome, 'h2'))
+}
+
+export async function measureTLSPrograms({ proxy, protocol, chrome, work, headless, env, iteration }) {
+  const result = { protocol, iteration }
+  try {
+    await withChrome(chrome, work, headless, async (page, running) => {
+      const cdp = await page.createCDPSession()
+      const requests = new Map()
+      const errors = []
+      result.browser = running.product
+      result.requests = []
+      const documentURL = proxy.origin + '/programs?view=list'
+      page.on('pageerror', (error) => errors.push(error.message))
+      await page.setViewport(tlsViewport)
+      await page.evaluateOnNewDocument(startProgramControlObserver, documentURL)
+      cdp.on('Network.requestWillBeSent', ({ request, requestId, timestamp, type }) => {
+        if (!request.url.startsWith(proxy.origin + '/')) return
+        requests.set(requestId, { url: request.url, type, issue: timestamp, priority: request.initialPriority })
+      })
+      cdp.on('Network.responseReceived', ({ response, requestId }) => {
+        const item = requests.get(requestId)
+        if (item) Object.assign(item, { status: response.status, protocol: response.protocol,
+          connectionId: response.connectionId, tls: response.securityDetails?.protocol, timing: response.timing,
+          fromDiskCache: response.fromDiskCache, fromServiceWorker: response.fromServiceWorker })
+      })
+      cdp.on('Network.loadingFailed', ({ requestId, errorText }) => {
+        const item = requests.get(requestId)
+        if (item) item.failure = errorText
+      })
+      cdp.on('Network.loadingFinished', ({ requestId, timestamp, encodedDataLength }) => {
+        const item = requests.get(requestId)
+        if (item) Object.assign(item, { end: timestamp, encodedDataLength })
+      })
+      try {
+        await cdp.send('Network.enable')
+        await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
+        await cdp.send('Network.emulateNetworkConditions', tlsLink)
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: TLS_MOBILE_SETTINGS.cpuSlowdown })
+        await page.goto(documentURL, { waitUntil: 'domcontentloaded' })
+        await page.waitForFunction(() => window.__tlsProgramsReady !== undefined)
+        const snapshot = await page.evaluate(() => ({
+          ready: window.__tlsProgramsReady,
+          navigation: performance.getEntriesByType('navigation')[0]?.toJSON(),
+          resources: performance.getEntriesByType('resource').map(x => x.toJSON()),
+        }))
+        result.requests = [...requests.values()]
+        result.render = snapshot.ready
+        const entry = proxy.origin + new URL(env.bundle.scriptURL).pathname
+        Object.assign(result, readTLSProgramSample(snapshot, result.requests, { documentURL, entry, protocol }))
+
+        const first = 'li[data-site][data-program-id] [data-testid="program-row"] button[aria-expanded]'
+        await page.focus(first)
+        await page.keyboard.press('Enter')
+        await page.waitForFunction((selector) => document.querySelector(selector)?.getAttribute('aria-expanded') === 'true', {}, first)
+        assert.deepEqual(errors, [], 'transport sample page errors')
+        result.keyboard = true
+      } finally {
+        if (!result.requests.length) result.requests = [...requests.values()]
+        await cdp.detach().catch(() => {})
+      }
+    }, chromeTLSOptions(proxy.home, protocol))
+  } catch (error) {
+    result.error = String(error?.stack ?? error)
+  }
+  return result
 }

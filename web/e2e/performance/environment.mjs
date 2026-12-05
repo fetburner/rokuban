@@ -261,8 +261,9 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
   console.log('Fixture: checking the embedded bundle, API, media and SSE')
   const bundle = await fingerprint(origin, dist)
   const api = await verifyAPI(origin, anchor, assets)
-  api.sse = await verifySSE(origin, () => psql(['-c', "SELECT pg_notify('rokuban', 'recordings')"]))
+  const notifyRecordings = () => psql(['-c', "SELECT pg_notify('rokuban', 'recordings')"])
+  api.sse = await verifySSE(origin, notifyRecordings)
   assert.equal(api.sse, 'recordings', 'SSE notification through Go notifier')
-  return { origin, anchor, bundle, versions: { go: goVersion, postgres: pgVersion, ffmpeg: ffmpegVersion }, locale, counts, api, assets,
+  return { origin, anchor, bundle, versions: { go: goVersion, postgres: pgVersion, ffmpeg: ffmpegVersion }, locale, counts, api, assets, notifyRecordings,
     changeRecording: () => psql(['-c', "UPDATE recordings SET title = title || ' ＳＳＥ更新済み' WHERE id = 1"]) }
 }
