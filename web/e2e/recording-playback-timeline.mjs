@@ -1003,7 +1003,7 @@ async function runLiveRecordingGenerationRecoveryCheck() {
 
 // 編集モードの判定が使う録画の状態。取り込み済み（follow なし）と取り込み中（follow あり）の両方で測る。
 // 取り込み中は、見えている長さを全体の半分（約 11 秒）にする。
-function useCounterRecording(state, spans) {
+function serveCounterRecording(state, spans) {
   setServedTs(counterTs)
   setTsVisible(state === 'finished' ? 1 : 0.5)
   const startAtMs = now - 120_000
@@ -1069,7 +1069,7 @@ const displayedState = (page) => page.evaluate(() => {
 async function runChapterBoundaryOpsCheck(label, state) {
   log(`\n=== チャプター編集（${label}）: 境界の選択・±1 フレーム・長押し・境界まで / から ===`)
   // 区間は [60, 150] と [200, 250]。境界のフレームは 60 / 150 / 200 / 250（約 2.0 / 5.0 / 6.7 / 8.3 秒）。
-  useCounterRecording(state, [[60, 150], [200, 250]])
+  serveCounterRecording(state, [[60, 150], [200, 250]])
   const page = await context.newPage()
   activePage = page
   try {
@@ -1230,7 +1230,7 @@ async function runChapterBoundaryOpsCheck(label, state) {
 // I キーで保存される CM の終わりが、表示されているフレームの境界になることを見る。止めたままシークした後と、再生中の両方。
 async function runChapterInKeyCheck(label, state) {
   log(`\n=== チャプター編集（${label}）: I で表示中のフレームを CM の終わりにする ===`)
-  useCounterRecording(state, [])
+  serveCounterRecording(state, [])
   const page = await context.newPage()
   activePage = page
   try {
@@ -1281,7 +1281,7 @@ async function runChapterInKeyCheck(label, state) {
   const playing = await context.newPage()
   activePage = playing
   try {
-    useCounterRecording(state, [])
+    serveCounterRecording(state, [])
     await openChapterEditor(playing, { width: 1280, height: 900 })
     await seekPausedToFrame(playing, 40)
     await playing.locator('video').evaluate((v) => { void v.play() })
@@ -1327,7 +1327,7 @@ await runLiveRecordingGenerationRecoveryCheck()
 async function runChapterInKeyOnStalledVideoCheck() {
   const label = 'インターレースの原本 TS・取り込み済み'
   log(`\n=== チャプター編集（${label}）: 止めたままシークした後の I が再生位置の近くを保存する ===`)
-  useCounterRecording('finished', [])
+  serveCounterRecording('finished', [])
   setServedTs(tsBytes)
   const page = await context.newPage()
   activePage = page
