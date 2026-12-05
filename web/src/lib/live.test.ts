@@ -332,7 +332,7 @@ describe('retryLiveFailure', () => {
     const cancel = vi.fn()
     const fetchMock = vi.fn(async () => new Response(new ReadableStream({ cancel }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
-    expect(await retryLiveFailure('/x')).toEqual({ kind: 'other', status: 200, message: '' })
+    expect(await retryLiveFailure('/x')).toEqual({ kind: 'other', status: 0, message: '' })
     expect(cancel).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })

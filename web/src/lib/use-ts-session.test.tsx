@@ -396,21 +396,72 @@ describe('useTsSession のライブ', () => {
     })
     await flush()
     expect(cancel).toHaveBeenCalledTimes(1)
-    expect(rendered.result.current.error).toEqual({ kind: 'other', status: 200, message: '' })
+    expect(rendered.result.current.error).toEqual({ kind: 'other', status: 0, message: '' })
   })
 
-  it('入力が終わった（statechange の completed）ら、取り直さずに中立のエラーにし、player を破棄する', async () => {
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-    const { rendered, players } = await setup({ live: true, url: LIVE_URL })
-    await act(async () => {
-      players[0]?.emit('statechange', { state: 'completed' })
-    })
-    await flush()
-    expect(rendered.result.current.error).toEqual({ kind: 'other', status: 0, message: '' })
-    expect(rendered.result.current.loading).toBe(false)
-    expect(players[0]?.destroy).toHaveBeenCalledTimes(1)
-    expect(fetchMock).not.toHaveBeenCalled()
+  it('入力が終わった（completed）後は、先読みが残るあいだ中立のエラーにせず、尽きた刻みで中立のエラーにして player を破棄する', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+      const { rendered, players, video } = await setup({ live: true, url: LIVE_URL })
+      // 再生は 0 秒のまま、受信済みは 3 秒先まで。completed は受信の終わりであり、再生の終わりではない。
+      let currentTime = 0
+      const bufferedEnd = 3
+      Object.defineProperty(video, 'currentTime', { configurable: true, get: () => currentTime })
+      Object.defineProperty(video, 'buffered', {
+        configurable: true,
+        get: () => ({ length: 1, start: () => 0, end: () => bufferedEnd }),
+      })
+      await act(async () => {
+        players[0]?.emit('statechange', { state: 'completed' })
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(3_000)
+      })
+      expect(rendered.result.current.error).toBeNull()
+      expect(players[0]?.destroy).not.toHaveBeenCalled()
+      // 先読みを再生し終えた（残りが 0）刻みで、停止として見せる。
+      currentTime = bufferedEnd
+      await act(async () => {
+        vi.advanceTimersByTime(1_000)
+      })
+      expect(rendered.result.current.error).toEqual({ kind: 'other', status: 0, message: '' })
+      expect(rendered.result.current.loading).toBe(false)
+      expect(players[0]?.destroy).toHaveBeenCalledTimes(1)
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('player の error の取り直しが保留のあいだに停滞の刻みが来ても、取り直しの結果（503 の容量エラー）を優先する', async () => {
+    vi.useFakeTimers()
+    let resolveFetch: (response: Response) => void = () => {}
+    try {
+      vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve })))
+      const { rendered, players, video } = await setup({ live: true, url: LIVE_URL })
+      Object.defineProperty(video, 'paused', { configurable: true, get: () => false })
+      Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 5 })
+      await act(async () => {
+        players[0]?.emit('error', { error: new Error('decode') })
+      })
+      // 取り直しの fetch は保留のまま。12 秒以上進まない映像を観測させる。
+      await act(async () => {
+        vi.advanceTimersByTime(14_000)
+      })
+      expect(rendered.result.current.error).toBeNull()
+      vi.useRealTimers()
+      await act(async () => {
+        resolveFetch(new Response('チューナーがありません', { status: 503 }))
+      })
+      await flush()
+      expect(rendered.result.current.error).toEqual({ kind: 'capacity', message: 'チューナーがありません' })
+      expect(rendered.result.current.loading).toBe(false)
+      expect(players[0]?.destroy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('映像が 12 秒進まなければ（停止中を除く）中立のエラーにする', async () => {

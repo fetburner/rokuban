@@ -492,8 +492,7 @@ export function LivePlayer(props: LivePlayerProps) {
     }
   }, [activePlaybackRate, chapterEditing, isRecordingTS, saveActivePlaybackRate, setActivePlaybackRate, videoRef])
 
-  // 録画と live の再生は hook を両方呼ぶ（hook は条件付きで呼べない）。使わない側には URL の空を渡し、
-  // その hook は何もしない（セッションも位置も張らない）。
+  // セッションの生存期間に合わせて呼ばれる callback（useTsSession が録画とライブの両方で使う）。
   const sessionCallbacks = {
     onSessionStart: (key: string) => {
       const positionSession = position.beginSession({
@@ -522,10 +521,10 @@ export function LivePlayer(props: LivePlayerProps) {
     },
     setMediaPlaying,
   }
-  // 録画と live は同じ player を使う。使わない側には URL の空を渡し、その hook は何もしない。
+  // 録画とライブは同じ player（`useTsSession`）で再生する。
   const { error, loading } = useTsSession({
     sessionKey,
-    url: isLive || isRecordingTS ? sessionUrl : '',
+    url: sessionUrl,
     recordingId: isRecordingTS ? recordingId : undefined,
     live: isLive,
     videoRef,

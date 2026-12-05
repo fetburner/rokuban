@@ -309,8 +309,11 @@ export type LiveLoadErrorInput =
   | { kind: 'network' }
   | { kind: 'http'; status: number; body: string }
 
-/** LiveLoadErrorClassifier は再生方式に応じて取得失敗を分類する関数。 */
-export type LiveLoadErrorClassifier = (result: LiveLoadErrorInput) => LiveLoadError
+/**
+ * liveNeutralError は失敗の種類が分からない、または停止・終了のときの表示。
+ * 文言は持たず、再試行を案内する（`LivePlayer` の表示）。
+ */
+export const liveNeutralError: LiveLoadError = { kind: 'other', status: 0, message: '' }
 
 /**
  * classifyLiveLoadError はプレイリスト取得の結果をエラー種別に分類する。
@@ -369,24 +372,20 @@ export function formatLiveDiagnostics(diagnostics: LiveDiagnostics): string {
  *
  * 503 のときは mirakc がストリームを開かないので、チューナーは使わない。
  */
-export async function retryLiveFailure(
-  url: string,
-  signal?: AbortSignal,
-  classifyError: LiveLoadErrorClassifier = classifyLiveLoadError,
-): Promise<LiveLoadError> {
+export async function retryLiveFailure(url: string, signal?: AbortSignal): Promise<LiveLoadError> {
   let response: Response
   try {
     response = await fetch(url, { signal })
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err
-    return classifyError({ kind: 'network' })
+    return classifyLiveLoadError({ kind: 'network' })
   }
   if (response.ok) {
     // 200 の本文は読まない。伸び続けるストリームを受け取り続けないよう、ここで中断する。
     await response.body?.cancel().catch(() => {})
-    return { kind: 'other', status: response.status, message: '' }
+    return liveNeutralError
   }
   const body = await response.text().catch(() => '')
-  return classifyError({ kind: 'http', status: response.status, body })
+  return classifyLiveLoadError({ kind: 'http', status: response.status, body })
 }
 

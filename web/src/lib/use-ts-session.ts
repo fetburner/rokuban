@@ -4,6 +4,7 @@ import { createDeinterlacer } from '@/lib/deinterlace'
 import {
   createStallTracker,
   liveBufferAheadSeconds,
+  liveNeutralError,
   observeStall,
   retryLiveFailure,
   type LiveAudioChoice,
@@ -64,18 +65,17 @@ async function createDefaultPlayer(video: HTMLVideoElement, options: Mpeg2TsPlay
  * useTsSession は放送 TS を再生する player の生存期間（生成・load・音声・follow・破棄）を所有する。
  * 録画の原本と、ライブの中継（`live: true`）の両方を扱う。
  *
- * `url` が空のときは何もしない。LivePlayer は録画と live の hook を両方呼ぶので（hook は条件付きで
- * 呼べない）、使わない側には空の URL を渡す。
+ * `url` が空のときは何もしない（録画の再生元がまだ決まっていないとき）。
  *
- * **ライブ（`live: true`）は、player の `error` と、入力の終わり（`statechange` の `completed`）を
- * 失敗として扱う。** 失敗の後に同じ URL を 1 回取り直し（`retryLiveFailure`）、503 は容量エラー、
- * 200 は要求を中断して中立のエラーにする。録画の回復（`handoffRecordingError`）は使わない。
- * 映像の停滞（`liveStallTimeoutMs` の間 `currentTime` が進まない。停止・非表示を除く）も
- * 同じ中立のエラーにする。下げられる画質は無いので、ここで止めて再試行を出す。
+ * **ライブ（`live: true`）の失敗と終わりは、どれも一度だけ扱う。** player の `error` の後は、同じ URL を
+ * 1 回取り直して分類する（`retryLiveFailure`）。中継の応答が終わる（`statechange` の `completed`）と、
+ * 先読みを再生し終えた時点で中立のエラーにする。契約では `completed` の後も再生は続きうるので、受けた時点では
+ * 止めない。映像が `liveStallTimeoutMs` の間進まないとき（停止中・非表示を除く）も中立のエラーにする。
+ * 録画の回復（`handoffRecordingError`）は使わない。
  *
- * **ライブの follow は false。** 実 Chrome の観測では、応答が閉じると follow の値に関わらず
- * `statechange` が `completed` になり、映像は終端で止まる（follow=true でも同じ）。follow の値は
- * 終わりの扱いを変えない。ライブは `completed` を停止として中立のエラーにする。
+ * ライブは follow を false で作る。契約（`Mpeg2TsPlayerOptions.follow`）では、true は「サーバーにまだ無い先も
+ * 変換を続け、バイトを待つ」、false は「その時点の最後のバイトで変換を終える」である。中継の応答は終わったら
+ * 伸びないので、待つ理由が無い。
  *
  * follow は player の生成時に渡し、その後の変化は代入だけで反映する（セッションを作り直さない。
  * 作り直すと再生位置がセッションの開始へ戻る）。
@@ -159,7 +159,6 @@ export function useTsSession(options: {
   }, [follow, recovery])
 
   useEffect(() => {
-    // 録画の hook と live の hook の片方は URL が空で呼ばれる。その側では何もしない。
     if (url === '') return undefined
     let cancelled = false
     // 切替の render 後から passive cleanup までの間も旧 listener を止める。
@@ -169,6 +168,8 @@ export function useTsSession(options: {
     let player: TsPlayerLike | null = null
     let playerDestroyed = false
     let failed = false
+    // 中継の応答が終わった（`completed`）。先読みを再生し終えるまでは止めない。
+    let inputEnded = false
     const isCurrent = () =>
       !cancelled &&
       !playerDestroyed &&
@@ -249,8 +250,6 @@ export function useTsSession(options: {
       })
     }
 
-    // ライブの中立のエラー（失敗の種類が分からない、または停止・終了）。
-    const neutralError: LiveLoadError = { kind: 'other', status: 0, message: '' }
     const abort = new AbortController()
     teardown.push(() => abort.abort())
     let stopLiveWatch = () => {}
@@ -266,13 +265,20 @@ export function useTsSession(options: {
       setLoading(false)
     }
 
+    // ライブの停滞・終了は一度だけ扱う。取り直しの結果を待つ間に来ても、表示を先に奪わない（結果を待つ）。
+    const endLive = () => {
+      if (failed) return
+      failed = true
+      showLiveError(liveNeutralError)
+    }
+
     // 失敗は一度だけ扱う（error イベントと load の reject が両方来うる）。
     const fail = () => {
       if (failed || !isCurrent()) return
       failed = true
       if (live) {
         // 取り直しの結果が来る前に止まった（cleanup）ときは、isCurrent が false で何もしない。
-        retryLiveFailure(url, abort.signal).then(showLiveError, () => showLiveError(neutralError))
+        retryLiveFailure(url, abort.signal).then(showLiveError, () => showLiveError(liveNeutralError))
         return
       }
       const finish = (handled: boolean) => {
@@ -280,17 +286,24 @@ export function useTsSession(options: {
         destroyPlayer()
         if (handled) return
         setMediaPlaying(false)
-        setError({ kind: 'other', status: 0, message: '' })
+        setError(liveNeutralError)
         setLoading(false)
       }
       void handOff(video).then(finish, () => finish(false))
     }
 
-    // ライブの 1 秒の刻み。映像が止まったら中立のエラーにし、止まっていなければ先読みを渡す。
+    // ライブの 1 秒の刻み。入力が終わって先読みが尽きたら、映像が止まったら中立のエラーにする。
+    // 止まっていなければ先読みを渡す。
     if (live && video) {
       const stall = createStallTracker()
       const timer = window.setInterval(() => {
         if (!isCurrent()) return
+        const bufferSec = liveBufferAheadSeconds(video.buffered, video.currentTime)
+        // 0.5 秒未満は再生し終えたと見なす（先読みは刻みの間に減るので、ぴったり 0 は待たない）。
+        if (inputEnded && (bufferSec === null || bufferSec < 0.5)) {
+          endLive()
+          return
+        }
         const stalled = observeStall(
           stall,
           {
@@ -301,10 +314,10 @@ export function useTsSession(options: {
           Date.now(),
         )
         if (stalled) {
-          showLiveError(neutralError)
+          endLive()
           return
         }
-        reportDiagnostics({ bufferSec: liveBufferAheadSeconds(video.buffered, video.currentTime) })
+        reportDiagnostics({ bufferSec })
       }, 1000)
       stopLiveWatch = () => {
         window.clearInterval(timer)
@@ -351,8 +364,8 @@ export function useTsSession(options: {
       })
       created.addEventListener('error', () => fail())
       created.addEventListener('statechange', (event) => {
-        // ライブは中継の応答が終わると入力が終わる。終わりを停止として見せる（再試行を出す）。
-        if (live && event.detail.state === 'completed') showLiveError(neutralError)
+        // ライブは中継の応答が終わると入力が終わる。先読みを再生し終えた刻みで停止として見せる。
+        if (live && event.detail.state === 'completed') inputEnded = true
       })
 
       try {
