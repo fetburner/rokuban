@@ -123,3 +123,68 @@ func TestLiveStreamReleaseUnderRecording(t *testing.T) {
 	t.Logf("mirakc live tuner release: 2 tuners + 1 recording, Close -> next live response = %s (%d attempt(s))",
 		time.Since(closedAt), attempts)
 }
+
+// TestLiveStreamSameServiceSharesTuner は、同じサービスを 2 本開いたときに mirakc が
+// チューナーを 1 本で共有するかを測る。
+//
+// 手順: 102 を 2 本開く。その後に 103（別の波）が開くこと（2 本で 1 台しか使わない）を
+// 確かめる。最後に 101（3 つ目の波）を要求し、2 台とも使用中で拒まれることを確かめる。
+// 拒まれれば、102 の 2 本は 1 台に収まっており、2 台が埋まっている。
+//
+// 観測値（この構成・この mirakc 版）: 102 の 2 本の後に 103 が開き、3 つ目の波（101）は 404 で拒まれた。
+// docs/api/media/live.md の「チューナーの共有」は、この手順で確かめた 2 本の共有を書く。
+func TestLiveStreamSameServiceSharesTuner(t *testing.T) {
+	dir := harness.TestDir(t)
+	tunerBin := harness.BuildFixtureTuner(t, dir)
+	container := harness.StartMirakcWithConfig(t, dir, tunerBin, "",
+		harness.MirakcLiveReleaseConfigYAML("/fixtures/fixturetuner {{{channel}}}"))
+	client := mirakc.NewClient(container.BaseURL, nil)
+	ctx := context.Background()
+
+	serviceID := func(siServiceID int) int64 {
+		return programid.ServiceID(fixture.NetworkID, siServiceID)
+	}
+	const (
+		sharedLiveService = 102
+		otherWaveService  = 103
+		thirdWaveService  = 101
+	)
+	for _, siServiceID := range []int{sharedLiveService, otherWaveService, thirdWaveService} {
+		harness.WaitForService(t, ctx, client, serviceID(siServiceID))
+	}
+
+	first, err := client.StreamService(ctx, serviceID(sharedLiveService), 1)
+	if err != nil {
+		t.Fatalf("StreamService(first): %v", err)
+	}
+	defer func() { _ = first.Close() }()
+	second, err := client.StreamService(ctx, serviceID(sharedLiveService), 1)
+	if err != nil {
+		t.Fatalf("StreamService(second, same service): %v", err)
+	}
+	defer func() { _ = second.Close() }()
+
+	// 102 の 2 本の後も 103 が開く。開かなければ 102 の 2 本は 2 台を使っている。
+	// 103 は最後まで開いたままにする。閉じると 2 台目が空いて、後段の検査が成り立たない。
+	other, err := client.StreamService(ctx, serviceID(otherWaveService), 1)
+	if err != nil {
+		t.Fatalf("StreamService(other wave) after two streams of service %d: %v; the two streams must share one tuner", sharedLiveService, err)
+	}
+	defer func() { _ = other.Close() }()
+
+	// 2 台とも使用中（102 と 103）なので、3 つ目の波 101 は拒まれる。
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 10*time.Second)
+	probe, err := client.StreamService(probeCtx, serviceID(thirdWaveService), 1)
+	cancelProbe()
+	if err == nil {
+		_ = probe.Close()
+		t.Fatalf("StreamService(third wave, service %d) opened while service %d (two streams) and service %d occupied both tuners",
+			thirdWaveService, sharedLiveService, otherWaveService)
+	}
+	var apiErr *mirakc.APIError
+	if !errors.As(err, &apiErr) || (apiErr.StatusCode != http.StatusNotFound && apiErr.StatusCode != http.StatusServiceUnavailable) {
+		t.Fatalf("StreamService(third wave) error = %v, want mirakc capacity response (404 or 503)", err)
+	}
+	t.Logf("mirakc same-service tuner sharing: 2 streams on service %d; other wave (service %d) opened; third wave (service %d) rejected with HTTP %d",
+		sharedLiveService, otherWaveService, thirdWaveService, apiErr.StatusCode)
+}
