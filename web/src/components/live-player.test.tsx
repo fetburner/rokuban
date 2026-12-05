@@ -960,4 +960,58 @@ describe('LivePlayer / ライブの中継（放送 TS の 1 本）', () => {
     expect(onDiagnostics.mock.calls.length).toBe(calls)
     vi.useRealTimers()
   })
+
+  it('再生中に局を替えた後、新しい中継が 200 のまま映像が進まないと、video が paused でも停滞として数える', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('', { status: 503 })))
+    vi.stubGlobal('fetch', fetchMock)
+    const { rerender } = render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+    const video = document.querySelector('video')!
+    let paused = false
+    Object.defineProperty(video, 'paused', { configurable: true, get: () => paused })
+
+    rerender(<LivePlayer {...liveProps} serviceId={3} />)
+    await waitFor(() => expect(tsPlayerInstances().at(-1)?.load).toHaveBeenCalledWith(liveStreamURL('default', 1, 3)))
+    // 新しい読み込みは paused から始まる。canplay が来ないので resumePending のまま残る。
+    paused = true
+    await act(async () => { vi.advanceTimersByTime(11_000) })
+    expect(screen.queryByText(capacityTitle)).not.toBeInTheDocument()
+    // 停滞の基準は 1 秒の観測で始まるので、閾値 12 秒は 13 秒目の観測で満たされる。
+    await act(async () => { vi.advanceTimersByTime(2_000) })
+    await screen.findByText(capacityTitle)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
+  it('paused のまま 13 秒進めても停滞にせず、取り直しもしない（自動再生の無い開始）', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('', { status: 503 })))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+
+    await act(async () => { vi.advanceTimersByTime(13_000) })
+    expect(screen.queryByText(capacityTitle)).not.toBeInTheDocument()
+    expect(screen.queryByText(otherTitle)).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+    vi.useRealTimers()
+  })
+
+  it('非表示のタブでは 13 秒進めても停滞にしない', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const fetchMock = vi.fn(() => Promise.resolve(new Response('', { status: 503 })))
+    vi.stubGlobal('fetch', fetchMock)
+    render(<LivePlayer {...liveProps} />)
+    await waitFor(() => expect(tsPlayerInstances().length).toBeGreaterThan(0))
+    const video = document.querySelector('video')!
+    Object.defineProperty(video, 'paused', { configurable: true, get: () => false })
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+
+    await act(async () => { vi.advanceTimersByTime(13_000) })
+    expect(screen.queryByText(capacityTitle)).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+    delete (document as unknown as Record<string, unknown>).hidden
+    vi.useRealTimers()
+  })
 })

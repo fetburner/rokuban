@@ -292,7 +292,8 @@ export function useTsSession(options: {
       if (!video || !isCurrent()) return
       const stalled = observeStall(
         stall,
-        { paused: video.paused, hidden: document.hidden, currentTime: video.currentTime },
+        // 再生の復帰を待つ間（canplay 前）は video が paused のままなので、数えない側から外す。
+        { paused: video.paused && !recovery.isResumePending(sessionKey), hidden: document.hidden, currentTime: video.currentTime },
         Date.now(),
       )
       if (stalled) {
