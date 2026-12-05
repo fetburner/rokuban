@@ -1071,6 +1071,9 @@ async function startVideoEventLog(page) {
     }
     v.requestVideoFrameCallback(onFrame)
     window.__markVideoEvent = (type) => push(type)
+    // I の押下は、ページへの問い合わせを足さずにキー入力の待ち受けで記録する。問い合わせを 2 回足した形では、
+    // CI で 4 回とも通った（足す前は 2 回とも落ちた）。問い合わせの待ちで症状が隠れた疑いがある（未検証）。
+    document.addEventListener('keydown', (event) => push(`keydown:${event.key}`), true)
   })
 }
 
@@ -1265,9 +1268,9 @@ async function runChapterInKeyCheck(label, state) {
     // 表示フレームを保ち、currentTime だけをずらす。currentTime の floor に戻す変異を、ブラウザ差に依存せず検出する）。
     await startVideoEventLog(page)
     await seekPausedToFrame(page, 110)
-    await page.evaluate(() => window.__markVideoEvent('wait-done'))
     const earlierSeconds = (110 - 0.5) * FRAME_SECONDS
     await video.evaluate((v, seconds) => {
+      window.__markVideoEvent('wait-done')
       Object.defineProperty(v, 'currentTime', { configurable: true, get: () => seconds })
       v.dispatchEvent(new Event('timeupdate', { bubbles: true }))
     }, earlierSeconds)
@@ -1277,7 +1280,6 @@ async function runChapterInKeyCheck(label, state) {
       return time && Number(time[1]) * 60000 + Number(time[2]) * 1000 + Number(time[3]) === ms
     }, Math.round(earlierSeconds * 1000), { timeout: 5000 })
     await video.focus()
-    await page.evaluate(() => window.__markVideoEvent('press-i'))
     await page.keyboard.press('i')
     await video.evaluate((v) => { delete v.currentTime })
     const [response] = await Promise.all([
