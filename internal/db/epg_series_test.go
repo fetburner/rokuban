@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/fetburner/rokuban/internal/db/dbtest"
 	"github.com/fetburner/rokuban/internal/db/sqlcgen"
 	"github.com/fetburner/rokuban/internal/store"
 )
@@ -129,4 +130,156 @@ WHERE p.site = $1 AND p.program_id = $2`, store.DefaultSite, tc.programID).Scan(
 			t.Errorf("epg_program_series for %q = %q, label_rule_winner says %q", tc.name, got, *want)
 		}
 	}
+}
+
+// 予約の単体取得（GetReservationFullBySiteAndProgramID）・予約一覧（ListReservationsFull）・
+// 番組ハブのビュー（epg_program_series）は、同じ表の番組で同じ実効シリーズを返す。
+// 表の期待値はリテラルで書き、ルールの id は使わない（値で見る）。
+//
+// 表には、罠の境界を並べる: LIKE の % と _、バックスラッシュ、全角と半角、大文字と小文字、
+// 同順位で id の小さい方、包含するキーワード、priority が id に勝つ、どれも当たらない（自動キー）、
+// 自動キーも NULL、EPG 行が無い予約。ルールは最初に全部作り、途中で変えない。
+func TestReservationSeries_QueryMatchesTheWinnerBoundaries(t *testing.T) {
+	pool := setupTestDB(t)
+	ctx := context.Background()
+
+	createLabelRule(t, pool, "バックスラッシュ枠", `Q\R`, 0)
+	createLabelRule(t, pool, "進捗", "100%", 0)
+	createLabelRule(t, pool, "アニメ枠", "アニメ_", 0)
+	createLabelRule(t, pool, "英字", "ABC", 0)
+	// 同じキーワードは id の小さい方が勝つ。「作品X」は「作品」を包含し、後から作る。
+	createLabelRule(t, pool, "作品枠", "作品", 0)
+	createLabelRule(t, pool, "作品枠2", "作品", 0)
+	createLabelRule(t, pool, "作品X枠", "作品X", 0)
+	// priority の高い方は、id が大きくても勝つ。
+	createLabelRule(t, pool, "ドラマ枠", "ドラマ", 0)
+	createLabelRule(t, pool, "優先枠", "ドラマ", 1)
+
+	cases := []struct {
+		programID int64
+		name      string
+		// want は実効シリーズ。nil は NULL。
+		want *string
+	}{
+		{1, `Q\R特集`, ptr("バックスラッシュ枠")},
+		{2, "QR特集", ptr("QR特集")},
+		{3, "特集 100% 達成", ptr("進捗")},
+		{4, "特集 100x 達成", ptr("特集")},
+		{5, "アニメ_特別編", ptr("アニメ枠")},
+		{6, "アニメX特別編", ptr("アニメX特別編")},
+		{7, "ＡＢＣ特集", ptr("英字")},
+		{8, "abc特集", ptr("英字")},
+		{9, "作品X第1話", ptr("作品枠")},
+		{10, "ドラマ特集", ptr("優先枠")},
+		{11, "！！！", nil},
+		{12, "無関係な番組", ptr("無関係な番組")},
+	}
+	// EPG 行の無い予約（スナップショットだけがある）。
+	const missingEPG int64 = 13
+
+	for _, tc := range cases {
+		dbtest.ProgramSnapshot(t, pool, tc.programID, func(p *dbtest.ProgramSnapshotParams) {
+			p.Title = tc.name
+		})
+		dbtest.ManualReservation(t, pool, tc.programID)
+		createEpgProgram(t, pool, tc.programID, tc.name)
+	}
+	dbtest.ProgramSnapshot(t, pool, missingEPG, func(p *dbtest.ProgramSnapshotParams) {
+		p.Title = "作品X第2話"
+	})
+	dbtest.ManualReservation(t, pool, missingEPG)
+
+	// 別の site に同じ program_id の EPG 行がある。予約の結合は (site, program_id) で限定するので、
+	// 一覧の行数は予約の数のままで、別 site の番組名を拾わない。
+	if _, err := pool.Exec(ctx, `
+INSERT INTO epg_programs (site, program_id, network_id, service_id, event_id, start_at, duration_ms, end_at,
+                          is_free, name, description)
+VALUES ('osaka', 1, 1, 1, 1, now(), 1000, now() + interval '1 second', true, '別番組', '')`); err != nil {
+		t.Fatalf("inserting a same-id EPG row at another site: %v", err)
+	}
+
+	q := sqlcgen.New(pool)
+	list, err := q.ListReservationsFull(ctx)
+	if err != nil {
+		t.Fatalf("listing reservations: %v", err)
+	}
+	listSeries := map[int64]*string{}
+	for _, row := range list {
+		if row.Reservation.Site == store.DefaultSite {
+			listSeries[row.Reservation.ProgramID] = row.Series
+		}
+	}
+	if want := len(cases) + 1; len(list) != want {
+		t.Errorf("ListReservationsFull returned %d rows, want %d (one per reservation)", len(list), want)
+	}
+
+	for _, tc := range cases {
+		checkReservationAndHubSeries(t, pool, q, tc.programID, tc.name, true, listSeries, tc.want)
+	}
+	checkReservationAndHubSeries(t, pool, q, missingEPG, "（EPG 行なし）", false, listSeries, nil)
+}
+
+// checkReservationAndHubSeries は、1 番組の実効シリーズを単体取得・一覧・番組ハブの 3 経路で読み、
+// 予約は want と一致し、ハブは EPG 行があるときだけ want と一致する行を持つことを確かめる。
+func checkReservationAndHubSeries(t *testing.T, pool *pgxpool.Pool, q *sqlcgen.Queries,
+	programID int64, name string, hasEPG bool, listSeries map[int64]*string, want *string) {
+	t.Helper()
+	row, err := q.GetReservationFullBySiteAndProgramID(context.Background(), sqlcgen.GetReservationFullBySiteAndProgramIDParams{
+		Site: store.DefaultSite, ProgramID: programID,
+	})
+	if err != nil {
+		t.Fatalf("reading reservation %d (%q): %v", programID, name, err)
+	}
+	if got := seriesText(row.Series); got != seriesText(want) {
+		t.Errorf("GetReservationFullBySiteAndProgramID %q = %s, want %s", name, got, seriesText(want))
+	}
+	if got := seriesText(listSeries[programID]); got != seriesText(want) {
+		t.Errorf("ListReservationsFull %q = %s, want %s", name, got, seriesText(want))
+	}
+	hub, found := hubSeriesRow(t, pool, programID)
+	if !hasEPG {
+		if found {
+			t.Errorf("epg_program_series %q has a row without an EPG row, want none", name)
+		}
+		return
+	}
+	if !found {
+		t.Errorf("epg_program_series %q has no row, want one", name)
+		return
+	}
+	if got := seriesText(hub); got != seriesText(want) {
+		t.Errorf("epg_program_series %q = %s, want %s", name, got, seriesText(want))
+	}
+}
+
+// hubSeriesRow は番組ハブのビューから、既定の site の番組の行を読む。行が無いときは found が false。
+func hubSeriesRow(t *testing.T, pool *pgxpool.Pool, programID int64) (value *string, found bool) {
+	t.Helper()
+	rows, err := pool.Query(context.Background(),
+		"SELECT value FROM epg_program_series WHERE site = $1 AND program_id = $2", store.DefaultSite, programID)
+	if err != nil {
+		t.Fatalf("reading epg_program_series for %d: %v", programID, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if found {
+			t.Fatalf("epg_program_series has more than one row for %d", programID)
+		}
+		if err := rows.Scan(&value); err != nil {
+			t.Fatalf("scanning epg_program_series for %d: %v", programID, err)
+		}
+		found = true
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("reading epg_program_series rows for %d: %v", programID, err)
+	}
+	return value, found
+}
+
+// seriesText は実効シリーズを比べる形にする。NULL は空文字ではなく "<NULL>" で表す。
+func seriesText(v *string) string {
+	if v == nil {
+		return "<NULL>"
+	}
+	return *v
 }

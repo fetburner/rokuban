@@ -141,6 +141,12 @@ func TestLabelRuleWinner_PriorityThenIDOrder(t *testing.T) {
 		t.Errorf("winner = %v, want the smaller id %d (same priority must resolve by id ASC)", got, lowID)
 	}
 
+	// 包含するキーワード「作品X」は「作品」を含む。同順位では id の小さい「作品」が勝つ。
+	createLabelRule(t, pool, "作品X枠", "作品X", 0)
+	if got := labelRuleWinner(t, pool, "作品X第1話"); got == nil || *got != lowID {
+		t.Errorf("winner for 作品X第1話 = %v, want the smaller id %d: 作品, which 作品X contains, wins by id ASC", got, lowID)
+	}
+
 	// priority が高い方が id に関わらず勝つ。
 	newer := createLabelRule(t, pool, "作品C", "作品", 5)
 	if got := labelRuleWinner(t, pool, "アニメ　作品　第1話"); got == nil || *got != newer {
@@ -177,6 +183,57 @@ func TestLabelRuleWinner_KeywordMetacharactersAreLiteral(t *testing.T) {
 	// `アニメX` は `アニメ_` に当たってはならない。
 	if got := labelRuleWinner(t, pool, "アニメX特別編"); got != nil {
 		t.Errorf("winner = %v, want nil: _ must not match アニメX", *got)
+	}
+
+	// キーワード `Q\R` のバックスラッシュは文字として照合する。`QR特集` には当たってはならない
+	// （like_escape を外すと `\R` が `R` になり、`QR特集` に当たる）。
+	backslash := createLabelRule(t, pool, "バックスラッシュ枠", `Q\R`, 0)
+	if got := labelRuleWinner(t, pool, `Q\R特集`); got == nil || *got != backslash {
+		t.Errorf("winner for a literal backslash keyword = %v, want %d", got, backslash)
+	}
+	if got := labelRuleWinner(t, pool, "QR特集"); got != nil {
+		t.Errorf("winner = %v, want nil: a backslash in the keyword must not match QR特集", *got)
+	}
+}
+
+// label_rule_match は、当たる番組名に対して勝者の id と value_key を 1 行返す。
+// 当たらない番組名には 0 行を返す。境界の表は epg_series_test.go の予約の表が持つ。
+func TestLabelRuleMatch_ReturnsWinnerRowOrNone(t *testing.T) {
+	pool := setupTestDB(t)
+	ctx := context.Background()
+
+	winner := createLabelRule(t, pool, "作品枠", "作品", 0)
+
+	var id int64
+	var valueKey string
+	rows, err := pool.Query(ctx, "SELECT id, value_key FROM public.label_rule_match($1)", "アニメ　作品　第1話")
+	if err != nil {
+		t.Fatalf("label_rule_match for a matching title: %v", err)
+	}
+	var count int
+	for rows.Next() {
+		count++
+		if err := rows.Scan(&id, &valueKey); err != nil {
+			t.Fatalf("scanning label_rule_match: %v", err)
+		}
+	}
+	rows.Close()
+	if count != 1 || id != winner || valueKey != "作品枠" {
+		t.Errorf("label_rule_match for a matching title = %d rows (%d, %q), want 1 row (%d, %q)",
+			count, id, valueKey, winner, "作品枠")
+	}
+
+	rows, err = pool.Query(ctx, "SELECT id FROM public.label_rule_match($1)", "無関係な番組")
+	if err != nil {
+		t.Fatalf("label_rule_match for a non-matching title: %v", err)
+	}
+	count = 0
+	for rows.Next() {
+		count++
+	}
+	rows.Close()
+	if count != 0 {
+		t.Errorf("label_rule_match for a non-matching title = %d rows, want 0", count)
 	}
 }
 

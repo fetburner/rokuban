@@ -242,20 +242,30 @@ CREATE FUNCTION public.genre_lv1_of(g jsonb) RETURNS smallint[]
 $_$;
 
 --
+-- Name: label_rule_match(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.label_rule_match(title text) RETURNS TABLE(id bigint, value_key text)
+    LANGUAGE sql STABLE
+    AS $$
+  SELECT lr.id, lr.value_key
+  FROM public.label_rules lr
+  CROSS JOIN LATERAL (
+    SELECT public.normalize_search_text(title) AS t OFFSET 0
+  ) norm
+  WHERE norm.t LIKE ('%' || lr.keyword_key || '%') ESCAPE '\'
+  ORDER BY lr.priority DESC, lr.id ASC
+  LIMIT 1
+$$;
+
+--
 -- Name: label_rule_winner(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
 CREATE FUNCTION public.label_rule_winner(title text) RETURNS bigint
     LANGUAGE sql STABLE
     AS $$
-  WITH norm AS MATERIALIZED (
-    SELECT public.normalize_search_text(title) AS t
-  )
-  SELECT lr.id
-  FROM public.label_rules lr, norm n
-  WHERE n.t LIKE ('%' || lr.keyword_key || '%') ESCAPE '\'
-  ORDER BY lr.priority DESC, lr.id ASC
-  LIMIT 1
+  SELECT m.id FROM public.label_rule_match(title) m
 $$;
 
 --
