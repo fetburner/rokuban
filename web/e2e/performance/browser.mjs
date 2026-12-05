@@ -7,6 +7,7 @@ import puppeteer from 'puppeteer-core'
 import { command } from './environment.mjs'
 import { chromeTLSOptions } from './transport.mjs'
 import { readTLSProgramSample } from './transport-protocol.mjs'
+import { readLighthouseTransport } from './lighthouse-transport-protocol.mjs'
 import { FIXTURE, RENDER_MARK, cases, readSample, settings, validateRenderTiming } from './protocol.mjs'
 
 const READY_TIMEOUT = 15_000
@@ -166,7 +167,7 @@ async function verifySurface(page, condition) {
   }, condition.surface, { heroImage, heroVideo, gridCell, programRow })
 }
 
-export async function measureSample({ env, chrome, headless, work, out, condition, iteration }) {
+export async function measureSample({ env, chrome, headless, work, out, condition, iteration, tls }) {
   const id = `${condition.device}-${condition.surface}-${String(iteration).padStart(2, '0')}`
   const result = { ...condition, iteration }
   try {
@@ -174,8 +175,12 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
       const pageErrors = []
       page.on('pageerror', (error) => pageErrors.push(error.message))
       const url = env.origin + condition.path
-      const args = JSON.stringify([condition.surface, selectors, FIXTURE, titleMarker, false])
-      await page.evaluateOnNewDocument(`(${observeReadiness})(${surfaceReady}, ${args}, ${JSON.stringify(url)}, ${JSON.stringify(RENDER_MARK)})`)
+      if (tls) {
+        await page.evaluateOnNewDocument(startProgramControlObserver, url, RENDER_MARK, env.bundle.scriptURL)
+      } else {
+        const args = JSON.stringify([condition.surface, selectors, FIXTURE, titleMarker, false])
+        await page.evaluateOnNewDocument(`(${observeReadiness})(${surfaceReady}, ${args}, ${JSON.stringify(url)}, ${JSON.stringify(RENDER_MARK)})`)
+      }
       const flags = { output: ['html', 'json'], logLevel: 'error', ...settings(condition.device) }
       const lh = await lighthouse(url, flags, condition.device === 'desktop' ? desktopConfig : undefined, page)
       assert.ok(lh && Array.isArray(lh.report) && lh.report.length === 2, 'Lighthouse returned no HTML/JSON')
@@ -204,8 +209,10 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
       assert.ok(lh.lhr.audits['network-requests'].details.items.some(
         ({ url: request, statusCode }) => statusCode === 200 && request.split('?')[0] === env.origin + expectedAPI),
       `Lighthouse sample did not exercise ${expectedAPI}`)
+      if (tls) result.tls = readLighthouseTransport(lh.lhr, result.render,
+        { url, scriptURL: env.bundle.scriptURL, protocol: tls.protocol, readyMs: result.renderTrace.readyMs })
       result.sample = { ...metrics, product }
-    })
+    }, tls && chromeTLSOptions(tls.home, tls.protocol))
   } catch (error) {
     result.error = String(error?.stack ?? error)
   }
@@ -335,7 +342,7 @@ const tlsViewport = { width: 412, height: 823, deviceScaleFactor: 1.75, isMobile
 const tlsLink = { offline: false, latency: 150, downloadThroughput: 204800, uploadThroughput: 96000 }
 export const TLS_MOBILE_SETTINGS = { viewport: tlsViewport, link: tlsLink, cpuSlowdown: 4 }
 
-function startProgramControlObserver(documentURL) {
+function startProgramControlObserver(documentURL, mark, scriptURL) {
   if (window.top !== window || location.href !== documentURL) return
   const selector = 'li[data-site][data-program-id] [data-testid="program-row"] button[aria-expanded]'
   let previous
@@ -356,6 +363,22 @@ function startProgramControlObserver(documentURL) {
     const t = performance.now()
     if (previous?.identity === identity && visible.length > 1 && visible.some(x => x.text.includes('雲の向こうへ'))) {
       window.__tlsProgramsReady = { firstFrameMs: previous.t, readyMs: t, visible }
+      if (mark) {
+        const navigation = performance.getEntriesByType('navigation')
+        const resources = performance.getEntriesByType('resource').filter(x => {
+          const path = new URL(x.name).pathname
+          return path === '/api/sites' || path === '/api/sites/default/services' ||
+            path === '/api/sites/default/programs' || x.name === scriptURL || /^\/assets\/[^/]+\.css$/.test(path)
+        })
+        const timings = [...navigation, ...resources].map(r => ({
+          url: r.name, protocol: r.nextHopProtocol, transferSize: r.transferSize,
+          encodedBodySize: r.encodedBodySize, decodedBodySize: r.decodedBodySize, responseEnd: r.responseEnd,
+        }))
+        performance.mark(mark + ':' + JSON.stringify({
+          surface: 'programs-list', viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
+          ids: visible.map(x => x.id), timings,
+        }))
+      }
       return
     }
     previous = { identity, t }

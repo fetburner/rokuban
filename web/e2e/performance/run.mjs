@@ -11,6 +11,7 @@ import { command, launchEnvironment } from './environment.mjs'
 import { cases, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize } from './protocol.mjs'
 import { chromeTLSOptions, launchTLSProxy, tlsProtocols, verifyTLSProxy } from './transport.mjs'
 import { pairStartDelay, summarizeTLSProfile } from './transport-protocol.mjs'
+import { summarizeLighthouseTransport } from './lighthouse-transport-protocol.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 // A pair took about 10 s on GitHub Actions ubuntu-24.04 (2026-12-05).
@@ -24,6 +25,7 @@ const help = `Usage: npm run measure -- --chrome /path/to/GoogleChrome --chrome-
   --diagnostic                non-acceptance run, allows other Chrome executables and fewer samples
   --fixture-only              verify production Go/PostgreSQL/media without Chrome (no scores)
   --tls-pair                  mobile transport diagnostic (H1 vs H2, no Lighthouse score); combine with --fixture-only for wire preflight
+  --tls-lighthouse-pair       scratch mobile H1 vs H2 comparison using Lighthouse simulation, not performance acceptance
   --help                      display this text
 
 Environment: PG_BIN_DIR optionally selects the PostgreSQL 17 executables.
@@ -40,9 +42,13 @@ function options() {
     diagnostic: { type: 'boolean' },
     'fixture-only': { type: 'boolean' },
     'tls-pair': { type: 'boolean' },
+    'tls-lighthouse-pair': { type: 'boolean' },
     help: { type: 'boolean' },
   } })
   if (values.help) return null
+  assert.ok(!values['tls-lighthouse-pair'] ||
+    !['tls-pair', 'fixture-only', 'diagnostic'].some(key => values[key]),
+  '--tls-lighthouse-pair is separate and requires pinned full Chrome')
   const sampleCount = Number(values.samples)
   const diagnostic = Boolean(values.diagnostic || values['fixture-only'])
   assert.ok(!(values['tls-pair'] && values.diagnostic), '--tls-pair requires pinned full Chrome; use --fixture-only for proxy preflight')
@@ -57,7 +63,9 @@ function options() {
 }
 
 async function run(config) {
-  const tlsPair = Boolean(config['tls-pair'])
+  const tlsLighthouse = Boolean(config['tls-lighthouse-pair'])
+  const tlsCDP = Boolean(config['tls-pair'])
+  const tlsPair = tlsLighthouse || tlsCDP
   const out = config.out ? resolve(config.out) :
     await mkdtemp(join(tmpdir(), tlsPair ? 'rokuban-transport-report-' : 'rokuban-lighthouse-report-'))
   if (config.out) await mkdir(out, { mode: 0o700 })
@@ -70,16 +78,17 @@ async function run(config) {
       logicalCPUs: cpus().length, availableParallelism: availableParallelism(), totalMemory: totalmem(),
     },
     measurement: {
-      browserCache: tlsPair ? 'fresh profile and CDP cache disabled for each sample' : 'fresh profile for each cold Lighthouse navigation',
+      browserCache: tlsCDP ? 'fresh profile and CDP cache disabled for each sample' : 'fresh profile for each cold Lighthouse navigation',
       databaseAndFiles: 'same seeded cluster and files; warmed with production preflight requests; no cache purge',
       application: 'Go embedded production web build + real PostgreSQL API, notifier SSE, local FS streamer',
-      lighthouseCPUAndNetwork: tlsPair ? undefined : 'simulated, not actual wall clock; no worker or competing perf tasks',
-      transportCDP: tlsPair ? TLS_MOBILE_SETTINGS : undefined,
-      transportLatency: tlsPair ? 'CDP per-request latency from request sent to response headers; ' +
+      lighthouseCPUAndNetwork: tlsCDP ? undefined : 'simulated, not actual wall clock; no worker or competing perf tasks',
+      transportCDP: tlsCDP ? TLS_MOBILE_SETTINGS : undefined,
+      transportLatency: tlsCDP ? 'CDP per-request latency from request sent to response headers; ' +
         'TCP and TLS connection setup on loopback is not delayed' : undefined,
       timezone: 'Asia/Tokyo in Chrome, UTC in PostgreSQL',
       liveTuner: 'disabled; stored H.264/AAC MP4 Range playback is enabled',
-      lighthouseVersion: tlsPair ? undefined : LIGHTHOUSE_VERSION,
+      lighthouseVersion: tlsCDP ? undefined : LIGHTHOUSE_VERSION,
+      lighthouseTLS: tlsLighthouse ? 'two-frame readiness and observed LCP are unthrottled; performance score and primary metrics use Lighthouse simulation' : undefined,
       headless: Boolean(config.headless), diagnostic: tlsPair || config.diagnostic,
     },
   }
@@ -98,7 +107,9 @@ async function run(config) {
     if (interrupted) throw new Error(`interrupted by ${interrupted}`)
   }
   async function report() {
-    const total = tlsPair ? summarizeTLSProfile(requested, { sampleCount: config.sampleCount,
+    const total = tlsLighthouse ? summarizeLighthouseTransport(requested,
+      { sampleCount: config.sampleCount, preflight: transportPreflight, chromeTrustChecked, fatal }) :
+      tlsCDP ? summarizeTLSProfile(requested, { sampleCount: config.sampleCount,
       fixtureOnly: config['fixture-only'], preflight: transportPreflight, chromeTrustChecked, fatal }) :
       summarize(requested, { sampleCount: config.sampleCount,
         diagnostic: config.diagnostic, interactionsOK: Boolean(interactions), failed: Boolean(fatal) })
@@ -144,7 +155,7 @@ async function run(config) {
         const dirs = { 'http/1.1': 'tls-h1', h2: 'tls-h2' }
         for (const dir of Object.values(dirs)) await mkdir(join(out, dir), { mode: 0o700 })
         for (let iteration = 1; iteration <= config.sampleCount; iteration++) {
-          const delay = pairStartDelay(Date.now(), TLS_PAIR_BUDGET_MS)
+          const delay = pairStartDelay(Date.now(), tlsLighthouse ? 180_000 : TLS_PAIR_BUDGET_MS)
           if (delay) {
             console.log('Waiting ' + delay + 'ms so pair ' + iteration + ' does not cross the hour')
             await wait(delay)
@@ -152,14 +163,24 @@ async function run(config) {
           const order = iteration % 2 ? tlsProtocols : tlsProtocols.slice().reverse()
           for (const protocol of order) {
             checkInterrupt()
-            const result = await measureTLSPrograms({ proxy, protocol, chrome, work,
-              headless: Boolean(config.headless), env, iteration })
+            let result
+            if (tlsLighthouse) {
+              const condition = cases.find(c => c.device === 'mobile' && c.surface === 'programs-list')
+              const bundle = { ...env.bundle, scriptURL: proxy.origin + new URL(env.bundle.scriptURL).pathname }
+              result = await measureSample({ env: { ...env, origin: proxy.origin, bundle }, chrome,
+                work, headless: Boolean(config.headless), out: join(out, dirs[protocol]),
+                condition, iteration, tls: { home: proxy.home, protocol } })
+              result.protocol = protocol
+            } else {
+              result = await measureTLSPrograms({ proxy, protocol, chrome, work,
+                headless: Boolean(config.headless), env, iteration })
+            }
             const artifact = dirs[protocol] + '/sample-' + iteration + '.json'
             result.artifact = artifact
             requested.push(result)
             await writeFile(join(out, artifact), JSON.stringify(result, null, 2) + '\n')
             console.log(protocol + ' mobile/programs-list ' + iteration + '/' + config.sampleCount + ': ' +
-              (result.error ? 'INVALID' : result.readyMs + 'ms'))
+              (result.error ? 'INVALID' : tlsLighthouse ? 'score ' + result.sample.score : result.readyMs + 'ms'))
             if (result.error) console.error(result.error)
             await report()
           }
@@ -197,7 +218,7 @@ async function run(config) {
   }
   const total = await report()
   console.log(`Verdict: ${total.verdict}; ${join(out, 'summary.json')}`)
-  if (tlsPair ? !['transport-diagnostic', 'transport-fixture-only'].includes(total.verdict) :
+  if (tlsPair ? !['transport-diagnostic', 'transport-fixture-only', 'lighthouse-tls-diagnostic'].includes(total.verdict) :
     fatal || requested.some((r) => !r.sample) || !['pass', 'diagnostic'].includes(total.verdict)) process.exitCode = 1
 }
 

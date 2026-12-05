@@ -1,6 +1,8 @@
 name: Lighthouse benchmark (opt-in)
 
 on:
+  push:
+    branches: [dot/bench-lighthouse-tls-pair-2392]
   workflow_dispatch:
     inputs:
       profile:
@@ -15,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lighthouse-benchmark
+  group: ${{ github.event_name == 'push' && 'lighthouse-https-pair-scratch' || 'lighthouse-benchmark' }}
   cancel-in-progress: false
 
 jobs:
@@ -102,11 +104,11 @@ jobs:
         run: npm --prefix web/e2e/performance ci
 
       - name: Install isolated TLS trust tooling
-        if: ${{ inputs.profile == 'tls-transport' }}
+        if: ${{ github.event_name == 'push' || inputs.profile == 'tls-transport' }}
         run: sudo apt-get install -y --no-install-recommends libnss3-tools
 
       - name: Measure seven conditions on full Chrome
-        if: ${{ inputs.profile != 'tls-transport' }}
+        if: ${{ github.event_name != 'push' && inputs.profile != 'tls-transport' }}
         shell: bash
         run: |
           reports="$RUNNER_TEMP/lighthouse-reports"
@@ -145,7 +147,7 @@ jobs:
           exit "$exit_status"
 
       - name: Upload Lighthouse evidence even when below target
-        if: ${{ always() && inputs.profile != 'tls-transport' }}
+        if: ${{ always() && github.event_name != 'push' && inputs.profile != 'tls-transport' }}
         uses: actions/upload-artifact@v7
         with:
           name: lighthouse-${{ github.run_id }}-${{ github.run_attempt }}
@@ -196,5 +198,44 @@ jobs:
             ${{ runner.temp }}/transport-reports/
             ${{ runner.temp }}/lighthouse-runner.txt
             ${{ runner.temp }}/transport-console.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Scratch paired Lighthouse H1 vs H2 diagnostic
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dot/bench-lighthouse-tls-pair-2392' }}
+        shell: bash
+        run: |
+          set +e
+          reports="$RUNNER_TEMP/lighthouse-tls-pair"
+          xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure -- \
+            --tls-lighthouse-pair --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" \
+            2>&1 | tee "$RUNNER_TEMP/lighthouse-tls-pair.log"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          summary="$reports/summary.json"
+          verdict=invalid
+          if [[ -f "$summary" ]]; then
+            verdict=$(jq -er '.verdict | strings' "$summary") || verdict=invalid
+          fi
+          {
+            printf '## Mobile programs list: matched Lighthouse HTTPS diagnostic (%s)\n\n' "$verdict"
+            printf 'Score and standard metrics use Lighthouse simulation. The actual control readiness and observed LCP are unthrottled. This is not seven-condition acceptance.\n\n'
+            if [[ "$verdict" == lighthouse-tls-diagnostic ]]; then
+              jq -r '"| Pair | H1 score | H2 score | H1 simulated LCP ms | H2 simulated LCP ms | H1 actual ready ms | H2 actual ready ms |", "|---|---:|---:|---:|---:|---:|---:|", (.pairs[] | "| \(.iteration) | \(.h1.score) | \(.h2.score) | \(.h1.lcpMs) | \(.h2.lcpMs) | \(.h1.readyMs) | \(.h2.readyMs) |")' "$summary"
+            elif [[ -f "$summary" ]]; then
+              jq -r '.errors[]? | "- \(.)"' "$summary" || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "${statuses[0]}:${statuses[1]}:$verdict" = 0:0:lighthouse-tls-diagnostic
+
+      - name: Upload scratch paired Lighthouse HTTPS evidence
+        if: ${{ always() && github.event_name == 'push' && github.ref == 'refs/heads/dot/bench-lighthouse-tls-pair-2392' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse-tls-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lighthouse-tls-pair/
+            ${{ runner.temp }}/lighthouse-runner.txt
+            ${{ runner.temp }}/lighthouse-tls-pair.log
           if-no-files-found: warn
           retention-days: 30
