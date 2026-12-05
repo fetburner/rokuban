@@ -1,5 +1,4 @@
-// Package ffargs は VOD エンコード（internal/worker）とライブ HLS
-// トランスコード（internal/streamer）が共有する ffmpeg / ffprobe の引数の断片と、
+// Package ffargs は、ffmpeg / ffprobe を起動するパッケージが共有する引数の断片と、
 // 実行名の既定値を返す純関数だけを持つ（issue #321）。
 //
 // **ここには ffmpeg/ffprobe の exec は一切無い。** []string の argv 断片を返すだけで、
