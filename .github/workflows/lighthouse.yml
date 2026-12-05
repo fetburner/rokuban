@@ -1,21 +1,14 @@
-name: Lighthouse benchmark (opt-in)
+name: TLS transport preflight (one-use test ref)
 
 on:
-  workflow_dispatch:
-    inputs:
-      profile:
-        description: Measurement profile (TLS transport is a separate diagnostic)
-        type: choice
-        default: lighthouse
-        options:
-          - lighthouse
-          - tls-transport
+  push:
+    branches: [dot/verify-tls-benchmark-20261205]
 
 permissions:
   contents: read
 
 concurrency:
-  group: lighthouse-benchmark
+  group: dot-tls-verify-20261205
   cancel-in-progress: false
 
 jobs:
@@ -102,11 +95,11 @@ jobs:
         run: npm --prefix web/e2e/performance ci
 
       - name: Install isolated TLS trust tooling
-        if: ${{ inputs.profile == 'tls-transport' }}
+        if: ${{ github.ref == 'refs/heads/dot/verify-tls-benchmark-20261205' }}
         run: sudo apt-get install -y --no-install-recommends libnss3-tools
 
       - name: Measure seven conditions on full Chrome
-        if: ${{ inputs.profile != 'tls-transport' }}
+        if: ${{ github.ref != 'refs/heads/dot/verify-tls-benchmark-20261205' }}
         shell: bash
         run: |
           reports="$RUNNER_TEMP/lighthouse-reports"
@@ -145,7 +138,7 @@ jobs:
           exit "$exit_status"
 
       - name: Upload Lighthouse evidence even when below target
-        if: ${{ always() && inputs.profile != 'tls-transport' }}
+        if: ${{ always() && github.ref != 'refs/heads/dot/verify-tls-benchmark-20261205' }}
         uses: actions/upload-artifact@v7
         with:
           name: lighthouse-${{ github.run_id }}-${{ github.run_attempt }}
@@ -157,7 +150,7 @@ jobs:
           retention-days: 30
 
       - name: Compare TLS transports for the mobile programs list
-        if: ${{ inputs.profile == 'tls-transport' }}
+        if: ${{ github.ref == 'refs/heads/dot/verify-tls-benchmark-20261205' }}
         shell: bash
         run: |
           reports="$RUNNER_TEMP/transport-reports"
@@ -173,7 +166,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload mobile TLS transport evidence
-        if: ${{ always() && inputs.profile == 'tls-transport' }}
+        if: ${{ always() && github.ref == 'refs/heads/dot/verify-tls-benchmark-20261205' }}
         uses: actions/upload-artifact@v7
         with:
           name: transport-${{ github.run_id }}-${{ github.run_attempt }}
