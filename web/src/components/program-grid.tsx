@@ -72,7 +72,7 @@ type Viewport = {
   height: number
 }
 
-/** 未計測の viewport。幅・高さが 0 のとき仮想化は「全部描く」に倒れる（lib/epg-grid.ts）。 */
+/** 初回計測までの間に使う viewport。この間は visibleServices を空にして、セルとサービス見出しを描かない。 */
 const emptyViewport: Viewport = { top: 0, left: 0, width: 0, height: 0 }
 
 /** フォーカス移動後に目的セルを DOM から探すための identity。 */
