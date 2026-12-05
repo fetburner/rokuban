@@ -20,7 +20,7 @@
 
 ```sh
 pnpm install
-pnpm exec playwright install chromium webkit  # webkit は live.mjs の⑥に要る
+pnpm exec playwright install chromium webkit  # webkit は E2E_BROWSER=webkit の診断に使う
 ```
 
 通常の E2E 判定は各スクリプトの `/api/**` をフィクスチャへ差し替えるため、実 EPG の状態は使わない。ただし、⓪で配信中の bundle と `dist/` の一致を確かめるため、`dist/` を埋め込んだ API サーバーが要る。スクリプトごとの既定 URL は揃っていないため、まとめて回すときは `E2E_URL` で接続先を指定する。
@@ -76,6 +76,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | 参照バッジのリンク（`badge-links.mjs`） | [checks/programs.md](checks/programs.md) |
 | シリーズ一覧の分割（`shelves-split.mjs`） | [checks/programs.md](checks/programs.md) |
 | ライブ視聴（`live.mjs`） | [checks/live.md](checks/live.md) |
+| ライブの音声切替（`live-audio.mjs`） | [checks/live.md](checks/live.md) |
 
 ### 録画再生
 
@@ -83,7 +84,6 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 
 | 節 | ファイル |
 |---|---|
-| LivePlayer の 503 文言・離脱ヒント（`live-player-modes.mjs`） | [checks/playback.md](checks/playback.md) |
 | 録画の原本 TS の時間軸・追従・世代切替・再開（`recording-playback-timeline.mjs`） | [checks/playback.md](checks/playback.md) |
 | 放送 TS のインターレース解除（`ts-deinterlace.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の署名付き URL への 302（`s3-302.mjs`） | [checks/playback.md](checks/playback.md) |

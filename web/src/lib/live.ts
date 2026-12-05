@@ -1,50 +1,36 @@
 /**
- * ライブ視聴（M4-4）の純関数群。
+ * ライブ視聴の純関数群。
  *
- * URL 組み立て・エラー分類・初期チャンネル選択は DOM にも hls.js にも依存しないので
- * ここに集約してテストする。実再生（`<video>` / hls.js の初期化）は jsdom で測れない
- * ため `lib/use-hls-session.ts` 側にとどめ、状態遷移の判定だけをここに置く
- * （CLAUDE.md「jsdom が測れないものは実装より先に判定手段を作る」の対称形 ---
- * ここでは判定できる部分とできない部分を先に切り分けている）。
+ * URL 組み立て・エラー分類・停滞の判定・計器の値は DOM にも player にも依存しないので
+ * ここに集約してテストする。実再生（`<video>` と Mpeg2TsPlayer）は jsdom で測れない
+ * ため `lib/use-ts-session.ts` 側にとどめる。
  */
 
-import type { LiveProfileSummary, Service } from '@/api/generated'
+import type { Service } from '@/api/generated'
 import { recordingTimeline } from '@/lib/recording-timeline'
 
 /**
- * livePlaylistURL はストリーマーが配るプレイリスト URL を組み立てる（OpenAPI 外。
- * [docs/api.md](../../../docs/api.md) §ライブ視聴の HLS）。
+ * liveStreamURL はライブの放送 TS の中継 URL を組み立てる（OpenAPI 外。
+ * [docs/api.md](../../../docs/api.md) §ライブ視聴）。1 リクエストが mirakc の 1 ストリームに対応する。
  *
  * パスの `networkId` / `serviceId` は **SI の値そのもの** ---
  * `GET /api/sites/{site}/services` が返すのと同じ id 空間である。mirakc が要求する
- * 合成 id（`networkId * 100000 + serviceId`）への変換は streamer 側で行う
- * （`internal/streamer/live.go` の `resolveRequest`）。合成をここで行っていた形
- * （issue #208）は、mirakc の id 規則を TypeScript にも複製したうえで、URL の
- * `services/{...}` が一覧 API と違う id を指す状態を作っていた（issue #217）。
+ * 合成 id への変換は streamer 側で行う（`internal/streamer/live.go` の `Stream`）。
  */
-export function livePlaylistURL(
-  site: string,
-  networkId: number,
-  serviceId: number,
-  profile?: string,
-): string {
-  const base =
+export function liveStreamURL(site: string, networkId: number, serviceId: number): string {
+  return (
     `/api/sites/${encodeURIComponent(site)}` +
-    `/networks/${networkId}/services/${serviceId}/live/playlist.m3u8`
-  return profile ? `${base}?profile=${encodeURIComponent(profile)}` : base
+    `/networks/${networkId}/services/${serviceId}/live/stream`
+  )
 }
 
 /**
  * LiveAudioChoice は再生の音声（ISDB の二重音声の主 / 副）。`undefined` は標準
  * （二重音声なら主と副が左右に分かれて聞こえる、今までと同じ音声）。
  *
- * **選択はプレイヤーの中だけで効き、サーバーには送らない。** ライブでは streamer が標準 /
- * 主 / 副の 3 本を HLS の代替音声レンディションとして常に出しており、プレイヤーが
- * そのどれを取るかを選ぶ（docs/api/media.md §音声）。ライブで二重音声でない番組の主 / 副を選ぶと、
- * 片側のチャンネルだけになる。
- *
- * 録画の TS は player の音声選択で替える（`applyTsAudio`）。二重音声なら主 / 副を、そうでなく音声が
- * 2 本あれば 1 本目 / 2 本目を選ぶ。音声が 1 本だけなら、主 / 副を選んでも変わらない。
+ * **選択はプレイヤーの中だけで効き、サーバーには送らない。** ライブも録画も TS の player の
+ * 音声選択で替える（`applyTsAudio`）。二重音声なら主 / 副を、そうでなく音声が 2 本あれば
+ * 1 本目 / 2 本目を選ぶ。音声が 1 本だけなら、主 / 副を選んでも変わらない。
  */
 export type LiveAudioChoice = 'main' | 'sub'
 
@@ -54,75 +40,9 @@ export function validLiveAudio(requested: unknown): LiveAudioChoice | undefined 
 }
 
 /**
- * liveAudioTrackIndex は選択に対応する音声トラックの位置を返す。
+ * liveStallTimeoutMs は「映像が進んでいない」と見なすまでの猶予（ミリ秒）。
  *
- * **音声グループ内の並び順（0 = 標準 / 1 = 主 / 2 = 副）が streamer との契約である**
- * （`internal/streamer/hls_args.go` の `audioRenditionEntries`）。トラック名（master の
- * `NAME`）は ffmpeg が `audio_<n>` で固定し、n はプロファイル数でずれるので使えない。
- * hls.js の `audioTracks` は master の音声グループの順に並ぶ。
- */
-export function liveAudioTrackIndex(choice: LiveAudioChoice | undefined): number {
-  return choice === 'main' ? 1 : choice === 'sub' ? 2 : 0
-}
-
-/**
- * validLiveProfile は `?profile=` の要求値を一覧に照らして検証し、使える名前だけを返す。
- *
- * **未知の名前をそのまま流してはならない。** streamer は `?profile=` が空なら既定
- * （`live.profiles` の先頭）に落とすが、**未知の名前は 400**（`unknown live profile`。
- * `internal/streamer/live.go` の `Playlist`）を返す。綴り違いの共有リンク・古い
- * ブックマークをエラー画面にしないため、フロントが先に落として既定へ倒す。
- *
- * 一覧は実行時に来るデータなので、この検査は `validateSearch` では書けない
- * （あちらは同期・クエリ文字列だけを見る）。`?site=` と同じ分担である ---
- * 形は `validateSearch`、実在の判定は一覧を読める場所。
- */
-export function validLiveProfile(
-  profiles: readonly LiveProfileSummary[],
-  requested: string | undefined,
-): string | undefined {
-  if (requested === undefined) return undefined
-  return profiles.some((p) => p.name === requested) ? requested : undefined
-}
-
-/**
- * liveProfileLabel は画質セレクタに出す 1 件分の表示名。
- *
- * 名前は設定者が付けた文字列（`h264` 等）で、それだけでは画質として読めないことが
- * あるため、`height`（= 実際の出力高）を添える。**0 を「0p」と書かない** ---
- * 0 は「スケールしない」（元の解像度）の表現である。
- */
-export function liveProfileLabel(profile: LiveProfileSummary): string {
-  return profile.height !== undefined && profile.height > 0
-    ? `${profile.name}（${profile.height}p）`
-    : profile.name
-}
-
-/**
- * readSubtitleVisibility は字幕トラックの表示状態を読む（issue #869 の画質切替）。
- *
- * **トラックが 1 本も無いときは `null`（不明）を返す。** 「トラックはあるが全て
- * 切ってある」（`false`）と「まだトラックが無い」を潰すと、切替時に
- * 「字幕は切ってあった」と誤読して、既定（表示）を勝手に切ってしまう ---
- * 再生前の切替（probe 失敗からの再試行など）でこれが起きる。
- *
- * 引数を `HTMLMediaElement` ではなくトラックの配列にするのは、jsdom が
- * `TextTrackList` を実装しておらず（`video.textTracks` は常に空）、
- * 判定を純関数としてテストできるようにするため。
- */
-export function readSubtitleVisibility(
-  tracks: readonly { mode: string }[],
-): boolean | null {
-  if (tracks.length === 0) return null
-  return tracks.some((t) => t.mode === 'showing')
-}
-
-/**
- * liveStallTimeoutMs は「映像が進んでいない」と見なすまでの猶予（ミリ秒。
- * 停滞時の自動降格。issue #871。テストから参照するので export する）。
- *
- * 12 秒は、2 秒単位のセグメントが連続して遅れたと判断するまで余裕を持たせる。
- * hls.js が再生位置を進めるかを計器と同じ 1 秒の刻みで観測する。
+ * 停滞はエラー表示に落とす（下げる先の画質は無い）。計器と同じ 1 秒の刻みで観測する。
  */
 export const liveStallTimeoutMs = 12_000
 
@@ -167,34 +87,15 @@ export function stalledForMs(watch: ProgressWatch | null, nowMs: number): number
   return watch === null ? 0 : nowMs - watch.progressedAtMs
 }
 
-/**
- * StallTracker は停滞の観測状態（issue #871）。
- *
- * `done` は「一度停滞と判定して、呼び出し側が下げられなかった」ことを表す ---
- * 現行の hls.js 経路に停滞の失敗経路は無いので、下げられないと分かった後に
- * 同じ判定を毎秒繰り返しても何も変わらない。
- */
-export type StallTracker = { watch: ProgressWatch | null; done: boolean }
-
-/**
- * StallHandling は停滞の後に呼び出し側が返す扱い。
- *
- * `true` は降格を引き取った、`false` はこの再生では下げない、`'wait'` は
- * 実行時のプロファイル一覧がまだ無く判断材料が足りない、を表す。
- */
-export type StallHandling = boolean | 'wait'
-
-/** createStallTracker は観測の初期状態を返す（`observeStall` の入力）。 */
-export function createStallTracker(): StallTracker {
-  return { watch: null, done: false }
-}
+/** StallTracker は observeStall の観測状態（進捗の基準。無ければ `null`）。 */
+export type StallTracker = { watch: ProgressWatch | null }
 
 /**
  * observeStall は観測を 1 回反映し、**停滞と見なすかどうか**を返す。
- * `true` を返したら呼び出し側が下げるかどうかを決める（この関数は下げない）。
+ * `true` を返したら呼び出し側がエラー表示に落とす。
  *
  * **DOM を読まない。** 判定に要るのは「一時停止しているか」「タブが見えているか」
- * 「いまの再生位置」「いまの時刻」だけなので、呼び出し側（`lib/use-hls-session.ts`）
+ * 「いまの再生位置」「いまの時刻」だけなので、呼び出し側（`lib/use-ts-session.ts`）
  * が読んで `sample` として渡す。こうすると閾値（`liveStallTimeoutMs`）を含む
  * 判定の本体がここに来て、実時間を使わずにテストできる
  * （jsdom のタイマーで 12 秒を作る必要が無い）。
@@ -209,136 +110,12 @@ export function observeStall(
   sample: { paused: boolean; hidden: boolean; currentTime: number },
   nowMs: number,
 ): boolean {
-  if (tracker.done) return false
   if (sample.paused || sample.hidden) {
     tracker.watch = null
     return false
   }
   tracker.watch = nextProgressWatch(tracker.watch, nowMs, sample.currentTime)
-  if (stalledForMs(tracker.watch, nowMs) < liveStallTimeoutMs) return false
-  tracker.done = true
-  return true
-}
-
-/**
- * effectiveProfileHeight は帯域の重さを比べるための高さを返す。
- *
- * **`height` が 0（または省略）なら `Infinity`** --- 0 は「スケールしない」
- * = 元の解像度 = **最も重い**段である（`liveProfileLabel` が 0 に「0p」を
- * 書かないのと同じ意味の読み替え）。
- */
-function effectiveProfileHeight(profile: LiveProfileSummary): number {
-  return profile.height !== undefined && profile.height > 0
-    ? profile.height
-    : Number.POSITIVE_INFINITY
-}
-
-/**
- * nextLowerProfile は停滞時に自動で下げる次の 1 段を選ぶ（issue #871）。
- * 下げ先が無ければ `undefined`。
- *
- * **設定順（一覧 API の配列順）で前方へ走査し、実効高さが現在より小さい最初の段を
- * 返す。** 「配列は後ろほど軽い」という新しい契約は置かない --- 置くと
- * `[sd 480, hd 720]` の構成（先頭が既定で最も軽い）で停滞時に**重い方へ上げて**
- * しまう。`height` は「上がってしまう段」への拒否権としてだけ使う。
- *
- * 帰結（`config.example.yml` の形を含む）:
- *
- * | 一覧 | 選択 |
- * |---|---|
- * | `[hd 720, sd 480]`（`current` 未指定 = 先頭） | `sd` |
- * | `[sd 480, hd 720]` | 下げない（軽い段が後ろに無い） |
- * | `[h264 0, h264_720 720]` | `h264_720` |
- * | `[h264 720, h264_vaapi 720]` | 下げない（同高さを飛ばして後ろにも無い） |
- *
- * **`height` は帯域の完全な代理ではない**（同じ高さでも crf / codec で重さが違う）。
- * それでも拒否権としてなら誤りが「下げない」側に倒れるので、測っていない数値を
- * 装飾として出すより安全である。
- *
- * `current` が一覧に無いときは `undefined`（判断材料が無いので下げない）。
- * `current` を省略したときは先頭（= サーバー側の既定。`?profile=` を省略したときの
- * 意味。`pages/live.tsx` の既定（一覧の先頭）と同じ解決）。
- */
-export function nextLowerProfile(
-  profiles: readonly LiveProfileSummary[],
-  current: string | undefined,
-): string | undefined {
-  const index = current === undefined ? 0 : profiles.findIndex((p) => p.name === current)
-  if (index < 0 || profiles[index] === undefined) return undefined
-  const currentHeight = effectiveProfileHeight(profiles[index])
-  for (let i = index + 1; i < profiles.length; i++) {
-    const candidate = profiles[i]
-    if (candidate !== undefined && effectiveProfileHeight(candidate) < currentHeight) {
-      return candidate.name
-    }
-  }
-  return undefined
-}
-
-/**
- * bundlesProfiles は probe が読んだプレイリスト本文が **全プロファイルを束ねた
- * master playlist か**を判定する（issue #871）。
- *
- * **`live.captions: true` のデプロイでは自動降格を動かしてはならない。** そのとき
- * `Playlist` ハンドラは `?profile=` に関わらず全プロファイルの variant を並べた
- * master（`playlist.m3u8`）を返すので（`internal/streamer/live.go` の `Playlist`）、降格は
- * **何も下げないのに「下げました」と表示する**ことになる。その master の中では
- * hls.js が自前で variant を選ぶ。
- *
- * **master かどうかでは判定できない。** captions 無効時も、`Playlist` は音声
- * レンディションを載せるためにプロファイルごとの master（`<profile>.m3u8`）を返す。
- * 違いは video variant の本数で、プロファイルごとの master は 1 本
- * （`#EXT-X-STREAM-INF` が 1 行。ffmpeg 9.0 の `-var_stream_map` で実測。
- * 音声は `#EXT-X-MEDIA` になる）、束ねた master はプロファイルの数だけ持つ。
- * だから 2 行以上で判定する（プロファイルが 1 件なら下げ先がそもそも無い）。
- *
- * 判定材料を **API ではなく本文**にするのは、本文が権威だからである ---
- * api ロールと streamer ロールに別の config を配る構成では、`GET /api/live-profiles`
- * の一覧（api の config の写し）が streamer の実際の出力と食い違いうる。
- */
-export function bundlesProfiles(body: string): boolean {
-  return body.split('#EXT-X-STREAM-INF').length > 2
-}
-
-/**
- * liveLeaveURL は「このチャンネルを見るのをやめた」というヒントの宛先。
- *
- * プレイリスト / セグメントと同じ `(site, networkId, serviceId)` の固定深さ
- * （セッション ID は URL にもクッキーにも持たない）。id は `livePlaylistURL` と
- * 同じく **SI の値そのもの**を置く（合成は streamer 側。issue #217）。
- */
-export function liveLeaveURL(site: string, networkId: number, serviceId: number): string {
-  return (
-    `/api/sites/${encodeURIComponent(site)}` +
-    `/networks/${networkId}/services/${serviceId}/live/leave`
-  )
-}
-
-/**
- * sendPlaybackLeaveHint は離脱先 URL へ離脱のヒントを 1 回 fire-and-forget の POST で送る（失敗は無視する）。
- *
- * **これは停止命令ではない。** サーバー側はこれを受けてもセッションを止めず、
- * idle 期限を短い猶予まで詰めるだけ --- 同じセッションを見ている別の視聴者が
- * いれば、その人の次のセグメント要求が期限を元に戻す。したがって「送れなかった」
- * も「余計に送った」も壊れない：前者は従来どおり `live.idle_timeout` で回収され、
- * 後者は自分の次の要求が期限を戻す。
- *
- * **`navigator.sendBeacon` を優先する。** ページ離脱の瞬間（`pagehide` /
- * `visibilitychange`）に投げる必要があり、その時点の `fetch` はドキュメントの
- * 破棄で中断されうる。`sendBeacon` はブラウザが送信を引き取るのでこの窓を持たない
- * （POST しか出せないので、サーバー側もこの口を POST にしてある）。無い環境
- * （jsdom・古いブラウザ）では `keepalive: true` の `fetch` に落とす。
- */
-export function sendPlaybackLeaveHint(url: string): void {
-  if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-    // 本文は無い（宛先の URL が全ての情報を持つ）。戻り値の false（キュー拒否）は
-    // 無視する --- 送れなくても idle GC が従来どおり回収する
-    navigator.sendBeacon(url)
-    return
-  }
-  void fetch(url, { method: 'POST', keepalive: true }).catch(() => {
-    // 離脱時の失敗はユーザーに見せる意味がない（見せる画面がもう無い）
-  })
+  return stalledForMs(tracker.watch, nowMs) >= liveStallTimeoutMs
 }
 
 /**
@@ -509,7 +286,7 @@ export function nextProgramRefreshMs(
   return nextProgramBoundaryMs(programs, nowMs) ?? Math.max(nowMs, windowEndMs)
 }
 
-/** LiveLoadError はプレイリスト読み込み失敗の分類。 */
+/** LiveLoadError は中継の読み込み失敗の分類。 */
 export type LiveLoadError =
   // streamer に到達できない（fetch 自体が reject）。ハイブリッド構成では
   // 自宅側が落ちているときに起きる正常状態（docs/overview.md §サーバーレスデプロイ）
@@ -520,7 +297,7 @@ export type LiveLoadError =
   // 想定外のステータス
   | { kind: 'other'; status: number; message: string }
 
-/** LiveLoadErrorInput はプレイリスト取得に失敗したときの HTTP / network 情報。 */
+/** LiveLoadErrorInput は中継の取得に失敗したときの HTTP / network 情報。 */
 export type LiveLoadErrorInput =
   | { kind: 'network' }
   | { kind: 'http'; status: number; body: string }
@@ -529,7 +306,7 @@ export type LiveLoadErrorInput =
 export type LiveLoadErrorClassifier = (result: LiveLoadErrorInput) => LiveLoadError
 
 /**
- * classifyLiveLoadError はプレイリスト取得の結果をエラー種別に分類する。
+ * classifyLiveLoadError は中継の取得結果をエラー種別に分類する。
  *
  * 503 は `capacity` に分類する。
  * 本文は必ずそのまま運ぶ（docs/frontend.md「エラーの本文も UI まで運ぶ」）。
@@ -540,100 +317,72 @@ export function classifyLiveLoadError(result: LiveLoadErrorInput): LiveLoadError
   return { kind: 'other', status: result.status, message: result.body.trim() }
 }
 
-/** LiveDiagnostics は hls.js から読み取った遅延・バッファの計器値（issue #476）。 */
-export type LiveDiagnostics = {
-  latencySec: number | null
-  bufferSec: number | null
-}
-
-/** liveDiagnosticsMissingLabel はまだ値が定まっていないときの表示。 */
-const liveDiagnosticsMissingLabel = '—'
-
 /**
- * missingOr は欠損値（`null` / `NaN`）なら `liveDiagnosticsMissingLabel` を、
- * そうでなければ `format` の結果を返す。
+ * classifyLiveFailure は player が失敗した後に、中継の URL を 1 回だけ取り直して今の状態を分類する。
  *
- * 呼び出し側（`lib/hls-session-decisions.ts` の `readHlsDiagnostics`）が
- * 既に欠損を `null` に正規化して渡す前提だが、
- * `NaN` もここで弾く --- `hls.latency` はライブ同期点が決まる前は `NaN` では
- * なく `0` を返す（`LatencyController.get latency()` が `this._latency || 0`。
- * `node_modules/hls.js` 1.7.1 で確認済み）ため呼び出し側が `0` を欠損として
- * 弾いているが、ここでの `NaN` チェックはそれをすり抜けた場合の保険。
+ * player の `error` は HTTP のステータスも本文も運ばず、文言は契約ではない（不変条件 14）。
+ * そこで失敗の後に `fetch` を 1 回だけ行い、その応答で分類する。取り直しで分かるのは今の状態で、
+ * 最初の失敗の原因とは限らない（案内の目的は「今また試せるか」なので、今の状態で足りる）。
+ *
+ * - 503 は `capacity`（mirakc はストリームを開かないので、チューナーも使わない）
+ * - 200 は本文を読まずに接続を切り、`other`（status 0・本文なし）。再試行を案内する中立の文言になる
+ * - それ以外は本文付きで `other`。届かなければ `unreachable`
+ *
+ * `signal` が中断されたら（チャンネル切替・離脱）取り直しも中断し、結果は捨てるため `null` を返す。
+ * 呼び出し側は `null` のときエラーを表示しない。
  */
-function missingOr(value: number | null, format: (n: number) => string): string {
-  return value === null || !Number.isFinite(value) ? liveDiagnosticsMissingLabel : format(value)
-}
-
-/**
-/** formatLiveDiagnostics は計器 1 行ぶんの表示文字列。 */
-export function formatLiveDiagnostics(diagnostics: LiveDiagnostics): string {
-  const buffer = `先読み${missingOr(diagnostics.bufferSec, (n) => `${Math.round(n)}秒`)}`
-  const latency = `放送から${missingOr(diagnostics.latencySec, (n) => `約${Math.round(n)}秒`)}`
-  return `${latency} / ${buffer}`
-}
-
-/**
- * LivePlaylistProbeResult は probeLivePlaylist の結果。
- *
- * 成功時は `bundlesProfiles` も返す（issue #871）。`live.captions: true` の
- * デプロイでは `?profile=` が何も選ばないので、自動降格を止める判断が要る。
- */
-export type LivePlaylistProbeResult =
-  | { ok: true; bundlesProfiles: boolean }
-  | { ok: false; error: LiveLoadError }
-
-/**
- * probeLivePlaylist はプレイリスト URL への GET を 1 回行い、実際に再生を試す前に
- * 到達可能性とステータスを確認する。
- *
- * hls.js のエラーイベントは HTTP ステータスや本文を持たない。再生前に `fetch` で
- * 1 回取得し、失敗理由を分類してから hls.js に URL を渡す。この GET 自体も
- * セグメント要求と同じ経路（`internal/streamer` のアプリ配信）を通るので、idle GC の
- * last-access 更新にも自然に乗る。
- *
- * **成功時は本文も読む**（issue #871）。読むのは全プロファイルを束ねた master かどうかの
- * 判定だけで（`bundlesProfiles`）、そのために要求を増やしはしない（同じ 1 回の GET の本文を
- * 読む）。プレイリストは数 KB なので、`response.ok` のときだけ読む費用は無視できる。
- *
- * **代償として、200 を返したまま本文が終わらない応答では probe が返らない**
- * （base はヘッダの時点で再生層へ進んでいた）。probe が返らないと `<video>` /
- * hls.js のセットアップに入らず、`stalled` の検出も再読み込み表示も働かないので、
- * 「読み込み中…」のまま止まる。**実配線では起きない** --- streamer は
- * `Content-Length` を付けて有限長を書き切る（`internal/streamer/live.go` の
- * `Playlist`）。ここを塞ぐなら本文の読み取りに上限（時間かバイト数）を設けることになる。
- */
-export async function probeLivePlaylist(
+export async function classifyLiveFailure(
   url: string,
-  signal?: AbortSignal,
-  classifyError: LiveLoadErrorClassifier = classifyLiveLoadError,
-): Promise<LivePlaylistProbeResult> {
-  let response: Response
+  signal: AbortSignal,
+): Promise<LiveLoadError | null> {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal.addEventListener('abort', abort)
   try {
-    response = await fetch(url, { signal })
-  } catch (err) {
-    // 呼び出し側が明示的に中断した場合（チャンネル切り替え・破棄）はそのまま
-    // 再 throw する --- 呼び出し側は `cancelled` フラグで結果を捨てるので、
-    // ここで「到達できない」と誤分類してもいずれ捨てられるが、意図的な中断を
-    // ネットワーク障害と同じ形で返すのは紛らわしい。中断は呼び出し側の
-    // AbortController が起点なので、その意図をそのまま伝える
-    if (err instanceof DOMException && err.name === 'AbortError') throw err
-    return { ok: false, error: classifyError({ kind: 'network' }) }
-  }
-  if (response.ok) {
-    // 本文が読めなくても成功として扱う（既定 = 束ねていない）。読めない理由が
-    // 転送中の切断なら、メディア層の失敗として hls.js の ERROR が拾う ---
-    // ここで probe を失敗にすると、共通の
-    // エラー表示が「本文が読めなかった」という別の原因を語ることになる
+    let response: Response
+    try {
+      response = await fetch(url, { signal: controller.signal })
+    } catch {
+      if (signal.aborted) return null
+      return classifyLiveLoadError({ kind: 'network' })
+    }
+    if (response.ok) {
+      controller.abort()
+      return { kind: 'other', status: 0, message: '' }
+    }
     const body = await response.text().catch(() => '')
-    return { ok: true, bundlesProfiles: bundlesProfiles(body) }
+    if (signal.aborted) return null
+    return classifyLiveLoadError({ kind: 'http', status: response.status, body })
+  } finally {
+    signal.removeEventListener('abort', abort)
   }
-  const body = await response.text().catch(() => '')
-  return {
-    ok: false,
-    error: classifyError({
-      kind: 'http',
-      status: response.status,
-      body,
-    }),
-  }
+}
+
+/**
+ * LiveDiagnostics は計器に出す値。先読み（秒）だけを持つ。
+ *
+ * `bufferSec` は `<video>` の `buffered` の最後の範囲の終端から `currentTime` を引いた値。
+ * 範囲が無ければ `null`。「放送から」の遅延は載せない（player はそれを公開しておらず、
+ * 放送の時刻を読むと不変条件 6 に反する）。
+ */
+export type LiveDiagnostics = { bufferSec: number | null }
+
+/** LiveBufferedRanges は `HTMLMediaElement.buffered` の読む面（テストで差し替えられるように）。 */
+export type LiveBufferedRanges = { readonly length: number; end(index: number): number }
+
+/**
+ * liveBufferSeconds は先読みの秒数を返す。範囲が無ければ `null`。
+ * 再生位置より前で終わる範囲しか無いときは 0 にする（先読みは負にならない）。
+ */
+export function liveBufferSeconds(buffered: LiveBufferedRanges, currentTime: number): number | null {
+  if (buffered.length === 0) return null
+  return Math.max(0, buffered.end(buffered.length - 1) - currentTime)
+}
+
+/** formatLiveDiagnostics は計器 1 行ぶんの表示文字列（「先読みN秒」。値が無いときは「先読み—」）。 */
+export function formatLiveDiagnostics(diagnostics: LiveDiagnostics): string {
+  const value = diagnostics.bufferSec
+  return value === null || !Number.isFinite(value)
+    ? '先読み—'
+    : `先読み${Math.round(value)}秒`
 }

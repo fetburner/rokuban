@@ -1,7 +1,15 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { AudioTracks, Mpeg2TsPlayer, Mpeg2TsPlayerOptions } from '@mpeg2toh264/player'
 import { createDeinterlacer } from '@/lib/deinterlace'
-import type { LiveAudioChoice, LiveLoadError } from '@/lib/live'
+import {
+  classifyLiveFailure,
+  liveBufferSeconds,
+  observeStall,
+  type LiveAudioChoice,
+  type LiveDiagnostics,
+  type LiveLoadError,
+  type StallTracker,
+} from '@/lib/live'
 import type { PlaybackPositionSession } from '@/lib/use-playback-position'
 import type { usePlaybackPosition } from '@/lib/use-playback-position'
 import type { usePlaybackRecovery } from '@/lib/use-playback-recovery'
@@ -77,6 +85,11 @@ export function useTsSession(options: {
   audio: LiveAudioChoice | undefined
   /** 入力がまだ伸びる間 true（録画中、または取り込みの pending / transferring）。 */
   follow: boolean
+  /**
+   * ライブ（中継）のときだけ渡す。失敗は録画の回復に渡さず、中継を 1 回取り直して分類した
+   * エラーを表示する（`classifyLiveFailure`）。1 秒ごとに停滞と計器を観測する。
+   */
+  live?: { onDiagnostics: (diagnostics: LiveDiagnostics | null) => void }
   createPlayer?: TsPlayerFactory
   onSessionStart: (sessionKey: string) => TsSessionRuntime
   onSessionEnd: (session: TsSessionRuntime, video: HTMLVideoElement | null) => void
@@ -111,6 +124,10 @@ export function useTsSession(options: {
     options.onSessionEnd(session, video)
   })
   const setMediaPlaying = useEffectEvent((playing: boolean) => options.setMediaPlaying(playing))
+  const reportDiagnostics = useEffectEvent((diagnostics: LiveDiagnostics | null) => {
+    options.live?.onDiagnostics(diagnostics)
+  })
+  const liveMode = options.live !== undefined
   const reportPositionSettled = useEffectEvent((seconds: number) => options.onPositionSettled(seconds))
   const finalizeSession = useEffectEvent((sessionKey: string) => position.markFinalized(sessionKey))
 
@@ -160,6 +177,22 @@ export function useTsSession(options: {
       playerDestroyed = true
       if (currentPlayerRef.current === player) currentPlayerRef.current = null
       player.destroy()
+    }
+
+    // live の停滞と計器。1 秒ごとに観測し、失敗の後と cleanup で止める（null は 1 回だけ届ける）。
+    // 取り直しの中断は cleanup の abort で行う（destroyPlayer の後も `isCurrent` は使わない）。
+    const liveAbort = new AbortController()
+    const stall: StallTracker = { watch: null }
+    let liveTimer: ReturnType<typeof setInterval> | null = null
+    let liveStopped = false
+    const stopLive = () => {
+      if (liveTimer !== null) {
+        clearInterval(liveTimer)
+        liveTimer = null
+      }
+      if (!liveMode || liveStopped) return
+      liveStopped = true
+      reportDiagnostics(null)
     }
 
     const markLoaded = () => {
@@ -222,10 +255,27 @@ export function useTsSession(options: {
       })
     }
 
-    // 失敗は一度だけ扱う（error イベントと load の reject が両方来うる）。
+    // ライブの失敗は録画の回復に渡さない。player を破棄してから中継を 1 回取り直し、分類したエラーを出す。
+    // 取り直しが中断されたとき（cleanup）は結果を捨てる。
+    const failLive = () => {
+      stopLive()
+      destroyPlayer()
+      setMediaPlaying(false)
+      void classifyLiveFailure(url, liveAbort.signal).then((classified) => {
+        if (classified === null || liveAbort.signal.aborted) return
+        setError(classified)
+        setLoading(false)
+      })
+    }
+
+    // 失敗は一度だけ扱う（error イベントと load の reject、ライブの completed が来うる）。
     const fail = () => {
       if (failed || !isCurrent()) return
       failed = true
+      if (liveMode) {
+        failLive()
+        return
+      }
       const finish = (handled: boolean) => {
         position.markReportingBlocked(sessionKey, video)
         destroyPlayer()
@@ -236,6 +286,23 @@ export function useTsSession(options: {
       }
       void handOff(video).then(finish, () => finish(false))
     }
+
+    // 1 秒ごとの観測（ライブだけ）。停滞はエラー表示に落とし、計器の値を届ける。
+    const tickLive = () => {
+      if (!video || !isCurrent()) return
+      const stalled = observeStall(
+        stall,
+        // 再生の復帰を待つ間（canplay 前）は video が paused のままなので、数えない側から外す。
+        { paused: video.paused && !recovery.isResumePending(sessionKey), hidden: document.hidden, currentTime: video.currentTime },
+        Date.now(),
+      )
+      if (stalled) {
+        fail()
+        return
+      }
+      reportDiagnostics({ bufferSec: liveBufferSeconds(video.buffered, video.currentTime) })
+    }
+    if (liveMode && video) liveTimer = setInterval(tickLive, 1000)
 
     async function start() {
       if (!video || !isCurrent()) return
@@ -275,6 +342,11 @@ export function useTsSession(options: {
         if (!followRef.current) finalizeSession(sessionKey)
       })
       created.addEventListener('error', () => fail())
+      created.addEventListener('statechange', (event) => {
+        // 入力（ライブは中継の応答）が終わると completed になる。ライブは follow: false なので、
+        // これは「入力が尽きた」ことであり、ライブでは失敗として扱う（契約: player.d.ts の protocol）。
+        if (liveMode && event.detail.state === 'completed') fail()
+      })
 
       try {
         await created.load(url)
@@ -293,6 +365,8 @@ export function useTsSession(options: {
 
     return () => {
       cancelled = true
+      liveAbort.abort()
+      stopLive()
       endSession(session, video)
       for (const fn of teardown) fn()
       destroyPlayer()
@@ -301,7 +375,7 @@ export function useTsSession(options: {
         video.load()
       }
     }
-  }, [createPlayer, recordingId, renderedSessionKey, url, videoRef, position, recovery])
+  }, [createPlayer, liveMode, recordingId, renderedSessionKey, url, videoRef, position, recovery])
 
   return { error, loading }
 }

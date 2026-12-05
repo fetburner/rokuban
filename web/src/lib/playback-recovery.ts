@@ -1,8 +1,7 @@
 import type { PlaybackMode } from '@/lib/playback-mode'
 
-/** PreservedPlaybackState は再生元の張り直しを跨いで持ち越す字幕・再生意図・録画 id。 */
+/** PreservedPlaybackState は再生元の張り直しを跨いで持ち越す再生意図・録画 id。 */
 export type PreservedPlaybackState = {
-  subtitles: boolean | null
   playing: boolean
   recordingId?: number
 }

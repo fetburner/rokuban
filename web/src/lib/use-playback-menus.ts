@@ -18,9 +18,8 @@ export type PlaybackMenusConfig = {
   chapterEditing?: boolean
   canEditChapters?: boolean
   onEnterChapterEditing?: () => void
-  profile: string
+  profile?: string
   encodedAssets: EncodedAsset[]
-  profileOptions?: readonly { name: string; label?: string }[]
   audioOptions?: readonly PlaybackAudioOption[]
   audioChoice?: LiveAudioChoice
   onSelectAudio?: (choice: LiveAudioChoice | undefined) => void
@@ -31,7 +30,7 @@ export type PlaybackMenusConfig = {
   subtitlesEnabled?: boolean
   skipEnabled: boolean
   pictureInPicture: boolean
-  onSelectProfile: (profile: string) => void
+  onSelectProfile?: (profile: string) => void
   onRateChange: (rate: number) => void
   onToggleSubtitles?: () => void
   onToggleSkip: (enabled: boolean) => void

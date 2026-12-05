@@ -1,31 +1,21 @@
-// e2e-needs: webkit
-// ライブの音声切替（二重音声の主 / 副。issue #870）の受け入れ判定。jsdom では
-// 測れないものだけをここで見る（e2e/README.md）: 実ブラウザがアプリのセレクタに
-// 従って代替音声レンディションを本当に切り替えること、そして**前に聴いたトラックへ
-// ライブの窓より後で戻っても止まらないこと**。後者は、ライブの playlist に
-// EXT-X-PROGRAM-DATE-TIME が無いと hls.js が止まる（`internal/streamer/hls_args.go` の
-// hlsFlags）。窓がスライドした後でだけ起きるので、**ffmpeg に実際のライブ HLS を
-// 書かせ続ける**。
+// 音声の主 / 副の切替（issue #870）の受け入れ判定。フィクスチャは音声 2 本で、二重音声（1 本の中の主 / 副）の切替は見ない。jsdom では測れないものだけを
+// ここで見る（e2e/README.md）。放送 TS の中継（`/live/stream`）を実時間の速度で配り、実 Chrome で
+// 「アプリのセレクタに従って音声トラックが本当に替わること」を WebAudio の周波数で見る。
 //
-// **mirakc も DB も要らない。** `/api/**` とライブの HLS は page.route で差し替える
-// （subtitles.mjs と同じ手）。ffmpeg の引数は `BuildLiveFFmpegArgs` の既定経路を
-// 1 プロファイルぶん写したもの。Go 側の引数が本当にこの形の出力（音声 3 本 +
-// PDT）になることは `TestBuildLiveFFmpegArgs_RealFFmpegAudioRenditions` が
-// 実 ffmpeg で固定する。入力は L = 440Hz / R = 880Hz のステレオで、二重音声を
-// 既定でデコードした形（L = 主 / R = 副）の代わり。
+// フィクスチャ: 映像 MPEG-2 + 音声 AAC 2 本の TS。1 本目は 440 Hz、2 本目は 880 Hz で、どちらも
+// 左右同じ音。標準と主は 1 本目（440）、副は 2 本目（880）を聴く。
 //
 // 判定:
-//   ① Chromium（hls.js）: 主 → 副 → 標準 → 主 と選び、WebAudio で左右の周波数が
-//      期待値（主 440/440・副 880/880・標準 440/880）に届くこと、再生が止まらない
-//      こと、プレイリストを取り直さないこと（切替はトラックの選択だけ）
-//   ② Playwright WebKit（hls.js）: 副を選んだ後、hls.js が副の音声セグメントを
-//      取りに行くこと。Playwright WebKit の WebAudio 出力解析は判定に使わない
+//   ① 主 → 副 → 標準 → 主 と選び、それぞれ左右の周波数が 440 / 880 / 440 / 440 に届くこと
+//      （期待の周波数になるまで待つ。上限は数秒）。切替の後 3 秒聴いても保たれること
+//   ② 切替の間に中継の要求が増えないこと（切替はトラックの選択だけで、中継を開き直さない）
 //
-//   cd web && pnpm build
-//   pnpm preview --port 4173 --strictPort &
+// 使い方（サーバーも DB も要らない。API は page.route で差し替える）:
 //   E2E_URL=http://localhost:4173 node e2e/run.mjs live-audio
-import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import os from 'node:os'
 import path from 'node:path'
 import { ListServicesResponseItem } from '../src/api/zod.ts'
@@ -43,11 +33,10 @@ const SITE = 'default'
 const NETWORK_ID = 1
 const SERVICE_ID = 9201
 const COMPOSITE_ID = NETWORK_ID * 100_000 + SERVICE_ID
-const PROFILE = 'hd'
-// 1 つのトラックを聴き続ける時間。ライブの窓（hls_list_size 6 × hls_time 2 = 12 秒）より長くする
-const DWELL_MS = 15_000
+const RELAY_PORT = Number(process.env.E2E_LIVE_AUDIO_RELAY_PORT ?? 18492)
+const DWELL_MS = 3000
 const ng = []
-const skipped = []
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const liveService = {
   id: COMPOSITE_ID,
@@ -65,118 +54,50 @@ log('\n=== 契約検証: フィクスチャの zod parse ===')
 await validateFixturesOrExit([['service', ListServicesResponseItem, liveService]], ng)
 await verifyBundleMatchesOrExit(URL_BASE, ng)
 
-let ffmpegAvailable = true
-try {
-  execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' })
-} catch {
-  ffmpegAvailable = false
+// フィクスチャ: 映像 + 音声 2 本（440 / 880 Hz、左右同じ）。キャッシュする。
+const FIXTURE_DIR = path.join(os.tmpdir(), 'rokuban-e2e-live-audio')
+const FIXTURE = path.join(FIXTURE_DIR, 'dual-audio-120s.ts')
+if (!existsSync(FIXTURE) || statSync(FIXTURE).size === 0) {
+  mkdirSync(FIXTURE_DIR, { recursive: true })
+  execFileSync('ffmpeg', [
+    '-hide_banner', '-nostats', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30000/1001',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+    '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000',
+    '-map', '0:v', '-map', '1:a', '-map', '2:a',
+    '-t', '120',
+    '-c:v', 'mpeg2video', '-b:v', '500k', '-g', '15', '-bf', '2', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '64k', '-ac', '2',
+    '-f', 'mpegts', FIXTURE,
+  ], { stdio: 'ignore' })
 }
-if (!ffmpegAvailable) {
-  skipped.push('①② ffmpeg が無いためライブ HLS を生成できず測れない')
-  log('\n=== 測れなかった項目 ===')
-  skipped.forEach((s) => log('  SKIP: ' + s))
-  await finish(ng, null)
-}
+const FIXTURE_BYTES = statSync(FIXTURE).size
+const FIXTURE_FD = openSync(FIXTURE, 'r')
+const CHUNK = 47000
+const BYTES_PER_MS = FIXTURE_BYTES / 120_000
 
-const liveDir = mkdtempSync(path.join(os.tmpdir(), 'rokuban-e2e-live-audio-'))
-const input = ensureStereoInput(path.join(os.tmpdir(), 'rokuban-e2e-live-audio-input.ts'))
-const ffmpeg = startLiveFFmpeg(input, liveDir)
-try {
-  await waitForFile(path.join(liveDir, `${PROFILE}.m3u8`), 20_000)
-
-  log('\n=== ① Chromium（hls.js）: セレクタに従って音声が替わり、戻る切替でも止まらない ===')
-  {
-    const browser = await launchBrowser('chromium', {
-      args: ['--autoplay-policy=no-user-gesture-required'],
-    })
-    const page = await openLivePage(browser)
-    const masterFetches = countRequests(page, /\/live\/playlist\.m3u8/)
-    await startPlaybackWithAnalyser(page)
-
-    // 期待値は (L, R) の周波数。標準へ戻る・主へ戻るの 2 回が「一度聴いたトラックへ
-    // 戻る切替」で、PDT が無いとここで止まる。**各トラックをライブの窓
-    // （6 セグメント × 2 秒 = 12 秒）より長く聴いてから次へ進む** --- すぐ戻ると
-    // hls.js が持っている古いトラックの playlist がまだ今の窓と重なっていて、PDT が
-    // 無くても揃えられてしまう（実測: 1 秒ずつで切り替えると PDT 無しでも通った）
-    const steps = [
-      ['main', '主音声', [440, 440]],
-      ['sub', '副音声', [880, 880]],
-      ['', '標準', [440, 880]],
-      ['main', '主音声（戻る）', [440, 440]],
-    ]
-    const before = masterFetches.count
-    for (const [value, label, [wantL, wantR]] of steps) {
-      await selectLiveAudio(page, value)
-      const got = await waitForChannels(page, wantL, wantR, 12_000)
-      if (!got.ok) {
-        ng.push(
-          `① ${label}: 12 秒待っても L/R = ${got.last.L}/${got.last.R} Hz（want ${wantL}/${wantR}）、` +
-            `currentTime ${got.startTime} → ${got.last.t}${got.stalled ? '（再生が止まっている）' : ''}`,
-        )
-        continue
-      }
-      await new Promise((r) => setTimeout(r, DWELL_MS))
-      const held = await page.evaluate(() => window.__measure())
-      if (Math.abs(held.L - wantL) > 12 || Math.abs(held.R - wantR) > 12 || held.t - got.last.t < DWELL_MS / 2000) {
-        ng.push(`① ${label}: 切り替わった後 ${DWELL_MS} ms で L/R = ${held.L}/${held.R} Hz、currentTime ${got.last.t} → ${held.t}（保てていない）`)
-        continue
-      }
-      log(`  OK: ${label} → L/R = ${got.last.L}/${got.last.R} Hz（${got.elapsed} ms）、${DWELL_MS} ms 保持`)
-    }
-    if (masterFetches.count !== before) {
-      ng.push(`① 音声の切替でプレイリストを取り直した（${masterFetches.count - before} 回）。切替はトラックの選択だけのはず`)
-    } else {
-      log('  OK: 切替の間にプレイリストの取り直しは無い')
-    }
-    await browser.close()
+// 中継: 実時間の速度で配り、最後まで行っても閉じない。要求は数える。
+const requests = []
+const relay = createServer(async (req, res) => {
+  requests.push({ path: req.url.split('?')[0], closed: false })
+  const entry = requests.at(-1)
+  res.on('close', () => { entry.closed = true })
+  res.writeHead(200, { 'content-type': 'video/MP2T', 'cache-control': 'no-store' })
+  const start = Date.now()
+  for (let off = 0; off < FIXTURE_BYTES && !res.destroyed; off += CHUNK) {
+    const wait = start + off / BYTES_PER_MS - Date.now()
+    if (wait > 0) await sleep(wait)
+    // 後始末で接続を閉じたあとは、ファイルを読まずに抜ける（閉じた fd の読み出しを防ぐ）
+    if (res.destroyed) break
+    const len = Math.min(CHUNK, FIXTURE_BYTES - off)
+    const buf = Buffer.alloc(len)
+    readSync(FIXTURE_FD, buf, 0, len, off)
+    if (!res.write(buf)) await once(res, 'drain')
   }
+})
+await new Promise((resolve) => relay.listen(RELAY_PORT, '127.0.0.1', resolve))
 
-  log('\n=== ② Playwright WebKit（hls.js）: 副音声レンディションを要求する ===')
-  {
-    let browser
-    try {
-      browser = await launchBrowser('webkit')
-    } catch (err) {
-      skipped.push(`② Playwright WebKit を起動できない（pnpm exec playwright install webkit）: ${err}`)
-    }
-    if (browser) {
-      const page = await openLivePage(browser)
-      const segmentRequests = []
-      page.on('request', (request) => {
-        const pathname = new URL(request.url()).pathname
-        if (pathname.includes('/segments/')) segmentRequests.push(pathname)
-      })
-      await page.getByRole('button', { name: /再生/ }).click()
-      await waitForVisibleVideo(page)
-      await page.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) > 0, undefined, { timeout: 15_000 })
-      await selectLiveAudio(page, 'sub')
-      const requested = await page
-        .waitForRequest(
-          (request) => /\/segments\/hd\.3_seg\d+\.ts$/.test(new URL(request.url()).pathname),
-          { timeout: 12_000 },
-        )
-        .catch((error) => ({ error }))
-      if ('error' in requested) {
-        ng.push(
-          `② 副音声を選んで 12 秒以内に副音声セグメントを要求しない: ${requested.error} ` +
-            `(observed: ${JSON.stringify(segmentRequests.slice(-8))})`,
-        )
-      } else {
-        log(`  OK: 副音声を選ぶと hls.js が副音声セグメントを要求する（${new URL(requested.url()).pathname}）`)
-      }
-      await browser.close()
-    }
-  }
-} finally {
-  ffmpeg.kill('SIGKILL')
-  rmSync(liveDir, { recursive: true, force: true })
-}
-
-log('\n=== 測れなかった項目 ===')
-if (skipped.length === 0) log('  なし')
-else skipped.forEach((s) => log('  SKIP: ' + s))
-
-await finish(ng, null)
+const liveBase = `/api/sites/${SITE}/networks/${NETWORK_ID}/services/${SERVICE_ID}/live`
 
 async function openLivePage(browser) {
   const page = await browser.newPage()
@@ -188,36 +109,15 @@ async function openLivePage(browser) {
     if (p === `/api/sites/${SITE}/services`) return json([liveService])
     return json([])
   })
-  const liveBase = `/api/sites/${SITE}/networks/${NETWORK_ID}/services/${SERVICE_ID}/live`
-  const serve = (route, file, contentType) => {
-    if (!existsSync(file)) return route.fulfill({ status: 404 })
-    return route.fulfill({ status: 200, contentType, body: readFileSync(file), headers: { 'cache-control': 'no-store' } })
-  }
-  await page.route(`**${liveBase}/leave`, (route) => route.fulfill({ status: 204 }))
-  await page.route(`**${liveBase}/*.m3u8`, (route) => {
-    const name = new URL(route.request().url()).pathname.split('/').pop()
-    return serve(route, path.join(liveDir, name), 'application/vnd.apple.mpegurl')
-  })
-  // streamer の Playlist と同じく、?profile= のプロファイルの master を返す。
-  // **上の `*.m3u8` より後に登録する** --- Playwright は後から登録したルートを先に試す
-  await page.route(`**${liveBase}/playlist.m3u8*`, (route) =>
-    serve(route, path.join(liveDir, `${PROFILE}.m3u8`), 'application/vnd.apple.mpegurl'),
-  )
-  await page.route(`**${liveBase}/segments/*`, (route) => {
-    const name = new URL(route.request().url()).pathname.split('/').pop()
-    return serve(route, path.join(liveDir, 'segments', name), 'video/mp2t')
+  await page.route(/\/api\/sites\/[^/]+\/networks\/\d+\/services\/\d+\/live\/stream/, (route) => {
+    const u = new URL(route.request().url())
+    return route.continue({ url: `http://127.0.0.1:${RELAY_PORT}${u.pathname}` })
   })
   await page.goto(`${URL_BASE}/live?service=${COMPOSITE_ID}`, { waitUntil: 'networkidle' })
   return page
 }
 
-function countRequests(page, pattern) {
-  const counter = { count: 0 }
-  page.on('request', (req) => {
-    if (pattern.test(new URL(req.url()).pathname)) counter.count++
-  })
-  return counter
-}
+const streamRequestsOfService = () => requests.filter((r) => r.path === `${liveBase}/stream`).length
 
 async function selectLiveAudio(page, choice) {
   const label = choice === 'main' ? '主音声' : choice === 'sub' ? '副音声' : '標準'
@@ -231,7 +131,7 @@ async function selectLiveAudio(page, choice) {
 // startPlaybackWithAnalyser は再生を始め、<video> の音を左右別の AnalyserNode に通す。
 async function startPlaybackWithAnalyser(page) {
   await page.getByRole('button', { name: /再生/ }).click()
-  await waitForVisibleVideo(page)
+  await page.locator('video').waitFor({ timeout: 15_000 })
   await page.evaluate(async () => {
     const video = document.querySelector('video')
     const ctx = new AudioContext()
@@ -253,87 +153,67 @@ async function startPlaybackWithAnalyser(page) {
       for (let i = 1; i < b.length; i++) if (b[i] > m) [m, at] = [b[i], i]
       return Math.round((at * ctx.sampleRate) / an.fftSize)
     }
-    window.__measure = () => ({ L: peak(l), R: peak(r), t: Number(video.currentTime.toFixed(1)) })
+    window.__measure = () => ({ L: peak(l), R: peak(r), t: Number(video.currentTime.toFixed(2)) })
     await video.play()
   })
-  // 標準（440/880）が鳴り始めるまで待ってから切り替える
-  const got = await waitForChannels(page, 440, 880, 20_000)
-  if (!got.ok) throw new Error(`再生が始まらない: ${JSON.stringify(got.last)}`)
 }
 
-// waitForVisibleVideo はプレイヤーが読み込みを終えるのを待つ。失敗したらプレイヤーの
-// 表示（エラー文言）を添えて落とす --- タイムアウトだけでは原因が分からない。
-async function waitForVisibleVideo(page) {
-  try {
-    await page.locator('video').waitFor({ timeout: 15000 })
-  } catch (err) {
-    const text = await page.locator('main').innerText().catch(() => '')
-    throw new Error(`プレイヤーが再生状態にならない。画面: ${text.slice(0, 300)}`, { cause: err })
-  }
-}
-
-async function waitForChannels(page, wantL, wantR, timeoutMs) {
-  const start = Date.now()
-  const first = await page.evaluate(() => window.__measure())
-  let last = first
-  while (Date.now() - start < timeoutMs) {
+/** waitForFrequency は左右とも期待の周波数（±12 Hz）になるまで待つ。FFT のビン幅は約 5.9 Hz。 */
+async function waitForFrequency(page, want, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let last
+  while (Date.now() < deadline) {
     last = await page.evaluate(() => window.__measure())
-    // FFT のビン幅は 48000 / 8192 ≈ 5.9Hz
-    if (Math.abs(last.L - wantL) <= 12 && Math.abs(last.R - wantR) <= 12) {
-      return { ok: true, last, elapsed: Date.now() - start }
-    }
-    await new Promise((r) => setTimeout(r, 250))
+    if (Math.abs(last.L - want) <= 12 && Math.abs(last.R - want) <= 12) return { ok: true, last }
+    await sleep(250)
   }
-  return { ok: false, last, startTime: first.t, stalled: last.t - first.t < timeoutMs / 2000 }
+  return { ok: false, last }
 }
 
-async function waitForFile(file, timeoutMs) {
-  const startedAt = Date.now()
-  while (Date.now() - startedAt < timeoutMs) {
-    if (existsSync(file)) return
-    await new Promise((resolve) => setTimeout(resolve, 200))
-  }
-  if (!existsSync(file)) throw new Error(`${file} が ${timeoutMs} ms 以内に現れない（ffmpeg の出力を確認する）`)
-}
+async function runChecks(browser) {
+  const page = await openLivePage(browser)
+  await startPlaybackWithAnalyser(page)
+  const first = await waitForFrequency(page, 440, 20_000)
+  if (!first.ok) ng.push(`再生が始まらない（標準の 440 Hz にならない）: ${JSON.stringify(first.last)}`)
 
-// ensureStereoInput は L = 440Hz / R = 880Hz のステレオ AAC + 映像の TS を作る（キャッシュ）。
-function ensureStereoInput(file) {
-  if (existsSync(file)) return file
-  log(`入力 TS を生成中... (${file})`)
-  execFileSync('ffmpeg', [
-    '-hide_banner', '-nostats', '-loglevel', 'error', '-y',
-    '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30',
-    '-f', 'lavfi', '-i', 'sine=f=440:r=48000',
-    '-f', 'lavfi', '-i', 'sine=f=880:r=48000',
-    '-filter_complex', '[1:a][2:a]join=inputs=2:channel_layout=stereo[a]',
-    '-map', '0:v', '-map', '[a]', '-t', '20',
-    '-c:v', 'mpeg2video', '-b:v', '2M', '-c:a', 'aac', '-f', 'mpegts', file,
-  ])
-  return file
-}
-
-// startLiveFFmpeg は BuildLiveFFmpegArgs の既定経路（1 プロファイル）と同じ形のライブ
-// HLS を書き続ける。-re と -stream_loop で実時間のライブにする。
-function startLiveFFmpeg(inputFile, dir) {
-  mkdirSync(path.join(dir, 'segments'), { recursive: true })
-  const args = [
-    '-hide_banner', '-nostats', '-loglevel', 'error',
-    '-re', '-stream_loop', '-1', '-i', inputFile,
-    '-map', '0:v:0', '-map', '0:a:0', '-map', '0:a:0', '-map', '0:a:0',
-    '-c:v', 'libx264', '-c:a', 'aac',
-    '-filter:a:1', 'pan=stereo|c0=c0|c1=c0', '-filter:a:2', 'pan=stereo|c0=c1|c1=c1',
-    '-preset', 'veryfast', '-force_key_frames', 'expr:gte(t,n_forced*2)',
-    '-var_stream_map', 'v:0,agroup:aud a:0,agroup:aud,default:yes a:1,agroup:aud a:2,agroup:aud',
-    '-master_pl_name', `${PROFILE}.m3u8`,
-    '-f', 'hls', '-hls_time', '2', '-hls_list_size', '6',
-    '-hls_flags', 'delete_segments+temp_file+program_date_time',
-    '-hls_segment_filename', path.join(dir, 'segments', `${PROFILE}.%v_seg%05d.ts`),
-    '-hls_base_url', 'segments/',
-    path.join(dir, `${PROFILE}.%v.m3u8`),
+  const steps = [
+    { choice: 'main', want: 440 },
+    { choice: 'sub', want: 880 },
+    { choice: 'standard', want: 440 },
+    { choice: 'main', want: 440 },
   ]
-  const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'inherit'] })
-  proc.on('exit', (code, signal) => {
-    if (signal !== 'SIGKILL') log(`ffmpeg が終了した（code=${code} signal=${signal}）`)
-  })
-  return proc
+  log('\n=== ① 音声の切替（主 → 副 → 標準 → 主） ===')
+  for (const step of steps) {
+    await selectLiveAudio(page, step.choice)
+    const reached = await waitForFrequency(page, step.want, 8_000)
+    if (!reached.ok) {
+      ng.push(`① ${step.choice}: ${step.want} Hz にならない（L/R = ${reached.last.L}/${reached.last.R} Hz）`)
+      continue
+    }
+    const t0 = reached.last.t
+    await sleep(DWELL_MS)
+    const held = await waitForFrequency(page, step.want, 1_000)
+    const after = await page.evaluate(() => window.__measure())
+    if (!held.ok) ng.push(`① ${step.choice}: 切り替えた後に ${step.want} Hz が保たれない（L/R = ${after.L}/${after.R}）`)
+    if (after.t - t0 < 2) ng.push(`① ${step.choice}: 切り替えの後に再生が進まない（currentTime ${t0} → ${after.t}）`)
+    log(`  ${step.choice}: L/R = ${after.L}/${after.R} Hz、currentTime ${t0} → ${after.t}`)
+  }
+
+  log('\n=== ② 中継の要求（切替で開き直さない） ===')
+  const count = streamRequestsOfService()
+  log(`  中継の要求: ${count} 件`)
+  if (count !== 1) ng.push(`② 中継の要求が ${count} 件（1 件のはず。切替で開き直している）`)
+  await page.close()
 }
+
+const browser = await launchBrowser('chromium', { channel: 'chrome' })
+try {
+  await runChecks(browser)
+} catch (err) {
+  ng.push(`例外: ${err instanceof Error ? err.message : String(err)}`)
+} finally {
+  relay.closeAllConnections()
+  relay.close()
+  closeSync(FIXTURE_FD)
+}
+await finish(ng, browser)

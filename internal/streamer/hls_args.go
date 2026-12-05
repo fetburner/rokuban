@@ -188,9 +188,10 @@ func audioRenditionEntries(first int, group string) []string {
 // 前に聴いた音声レンディションへ**ライブの窓（list_size × hls_time）より後で**戻ると
 // 再生が止まる（バッファが空になり、音声は前のトラックのまま。手元に残った古い
 // playlist が今の窓と重ならず、PDT 無しでは揃えられない）。窓の内側ですぐ戻る分には
-// 止まらない。判定は `web/e2e/live-audio.mjs` の ①（各トラックを 15 秒聴いてから
-// 戻る。PDT を外すと標準へ戻る所で落ち、付けると通る。WebAudio で左右の周波数を
-// 測る）。
+// 止まらない。HLS を再生していたころの `web/e2e/live-audio.mjs` の ① で実測した
+// （各トラックを 15 秒聴いてから戻る。PDT を外すと標準へ戻る所で落ち、付けると通った。
+// WebAudio で左右の周波数を測る）。このスクリプトはライブの中継へ移したので、今は
+// 判定が無い。
 const hlsFlags = "delete_segments+temp_file+program_date_time"
 
 // buildLiveCaptionFFmpegArgs は HLS を 1 つの master playlist として出力する。

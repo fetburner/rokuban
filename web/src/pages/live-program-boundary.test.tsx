@@ -2,7 +2,7 @@
 //
 // この suite が検査するもの: 画面を通した窓の取得の順番と回数、境界ちょうどの表示切り替え、
 // 遅延した tick・旧窓のフォールバック、チャンネル切り替え直後の番組の出し分け。
-// 検査しないもの: LivePlayer 内部の HLS セッション・回復・録画位置（components/live-player.test.tsx）、
+// 検査しないもの: LivePlayer 内部の中継の再生・失敗の分類・録画位置（components/live-player.test.tsx）、
 // 窓と境界の純粋な計算（lib/live.test.ts の currentProgramWindow / nextProgramBoundaryMs /
 // nextProgramRefreshMs）、レイアウトと実ブラウザの再生（web/e2e/live*.mjs）。
 // 番組境界は時計・窓の取得・query cache が絡むため、画面全体の suite（live.test.tsx）から分けた。

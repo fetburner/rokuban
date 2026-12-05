@@ -3,10 +3,10 @@
   "questions": [
     {
       "heading": "実機確認について",
-      "question": "ライブ視聴で誰も確認していないものは何で、確認の手段はどこにあるか。",
+      "question": "ライブ視聴で確認する環境と、確認しない環境は何か。",
       "points": [
-        "iOS 実機（iPhone Safari）は誰も確認していない",
-        "手段・判定項目・回帰の記録は運用手順書と e2e の README にある"
+        "macOS の実 Chrome だけを確認する",
+        "Safari・iPhone・iPad と Windows の HW デコードは確認しない"
       ]
     }
   ]
