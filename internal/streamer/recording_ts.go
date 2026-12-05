@@ -332,7 +332,7 @@ func sameRecordingTSInput(root string, opened os.FileInfo, target, current store
 
 // parseCanonicalRecordingID accepts only the decimal spelling used by
 // recordings.id in URLs. Aliases such as 00123 are rejected so one recording
-// cannot have multiple cache or session identities.
+// cannot have multiple URL identities.
 func parseCanonicalRecordingID(raw string) (int64, bool) {
 	if raw == "" || (len(raw) > 1 && raw[0] == '0') {
 		return 0, false
