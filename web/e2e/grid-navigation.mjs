@@ -1,7 +1,8 @@
 // 番組表グリッドの空間的なキーボードナビゲーションの受け入れ判定。
 //
 // jsdom ではフォーカスとスクロール位置、仮想化後の DOM を同時に測れないため、
-// 実ブラウザで次の 4 点を見る:
+// 実ブラウザで次の点を見る:
+//   ⓪ viewport の初回計測まではセルをマウントせず、計測後は表示・操作できる
 //   ① セルにフォーカスして ArrowRight を押すと、開始時刻を含む隣列のセルへ移る
 //   ② セルにフォーカスして Alt+ArrowLeft を押しても、空間移動は起きない
 //      （修飾キー付きの矢印はブラウザ標準の挙動 --- 「戻る」等 --- に譲る）。
@@ -133,6 +134,23 @@ const browser = await launchBrowser()
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
 const page = await context.newPage()
 await page.clock.setFixedTime(FIXED_NOW)
+// マウント直後の全セルは、最初の paint より前に消える。通常の locator や
+// MutationObserver の通知から DOM を読むだけでは一時的な全セルを検出できない。
+await page.addInitScript(() => {
+  const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')
+  Object.defineProperty(Element.prototype, 'clientWidth', {
+    ...descriptor,
+    get() {
+      if (this.getAttribute('data-testid') === 'program-grid') {
+        window.__gridCellsBeforeFirstWidth = this.querySelectorAll(
+          '[data-testid="program-grid-cell"]',
+        ).length
+        Object.defineProperty(Element.prototype, 'clientWidth', descriptor)
+      }
+      return descriptor.get.call(this)
+    },
+  })
+})
 await installApiStubs(page, apiHandler)
 await page.goto(`${BASE}/programs?view=grid`, { waitUntil: 'domcontentloaded' })
 
@@ -156,6 +174,12 @@ await nearACell.waitFor({ timeout: 10000 }).catch(() => {
 await nearBCell.waitFor({ timeout: 10000 }).catch(() => {
   ng.push('近くの右番組のセルが描画されない')
 })
+
+const firstCellCount = await page.evaluate(() => window.__gridCellsBeforeFirstWidth ?? null)
+log(`  ⓪ 初回計測前のセル数: ${firstCellCount}`)
+if (firstCellCount !== 0) {
+  ng.push(`⓪ 初回の幅計測前にセルがある、または計測されなかった（${firstCellCount} 件）`)
+}
 
 // 遠い番組が最初から DOM にあると、③が仮想化境界を通らないので判定を止める。
 if ((await farACell.count()) !== 0) {
