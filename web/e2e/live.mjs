@@ -977,7 +977,11 @@ async function runChromiumChecks(browser) {
   if (!closedA) ng.push('D チャンネルを切り替えても、旧チャンネルの中継の要求が閉じられない')
   // ⓪' の判定（旧 ⓪'）をここで見る: 切り替えの直後に数えると、再レンダーが済む前に数えて
   // 合格になる。「再生」が出るのを待ってから、再生を押す前の B への新しい要求を数える
-  await page.getByRole('button', { name: /再生/ }).waitFor({ timeout: 10_000 })
+  // 切り替えただけで B の要求を出す実装では「再生」が出ないので、B の要求が出た時点でも待ちを終える（下の判定で落とす）
+  await Promise.race([
+    page.getByRole('button', { name: /再生/ }).waitFor({ timeout: 10_000 }),
+    waitUntil(() => countStreamRequests(streamPathOf(SERVICE_B)) > bBeforeSwitch, 10_000),
+  ]).catch(() => {})
   const bNewBeforePlay = countStreamRequests(streamPathOf(SERVICE_B)) - bBeforeSwitch
   log(`  切り替えて「再生」を押す前の B への中継の要求（新規）: ${bNewBeforePlay}`)
   if (bNewBeforePlay !== 0) {
