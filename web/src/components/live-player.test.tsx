@@ -1050,13 +1050,14 @@ describe('LivePlayer / ライブ画面の録画軸', () => {
   })
 })
 
-describe('LivePlayer / 録画 HLS のチャプター編集中の境界再生', () => {
+describe('LivePlayer / 録画 TS のチャプター編集中の境界再生', () => {
   const chapterEditProps = {
-    mode: 'recording-hls' as const,
+    mode: 'recording-ts' as const,
     site: 'default',
     recordingId: 42,
     recordingDurationMs: 120_000,
-    recordingHlsStartSeconds: 0,
+    recordingStartPositionSeconds: 0,
+    recordingInputGrowing: false,
     recordingSeekTilesUrl: '/api/media/recordings/42/seek-tiles?fixture=1',
     chapters: [{ startMs: 10_000, endMs: 20_000, label: 'CM', cut: true }],
     chapterVersion: 'v1',
@@ -1065,15 +1066,15 @@ describe('LivePlayer / 録画 HLS のチャプター編集中の境界再生', (
     onResetChapters: () => {},
   }
 
-  // 編集画面の動的 import と、最初の master の読み込みが済むまで実時計で待つ。
+  // 編集画面の動的 import と、最初の load が済むまで実時計で待つ。
   async function renderEditingRecording(url: string) {
-    const view = render(<LivePlayer {...chapterEditProps} recordingHlsUrl={url} />)
+    const view = render(<LivePlayer {...chapterEditProps} recordingTsUrl={url} />)
     await act(async () => {
       await import('@/components/recording-chapter-editor')
       await vi.dynamicImportSettled()
     })
     await view.findByTestId('chapter-span-list')
-    await waitFor(() => expect(mockHls.instances[0]?.loadSource).toHaveBeenCalledWith(url))
+    await waitFor(() => expect(tsPlayerInstances()[0]?.load).toHaveBeenCalledWith(url))
     return view
   }
 
@@ -1097,9 +1098,7 @@ describe('LivePlayer / 録画 HLS のチャプター編集中の境界再生', (
   }
 
   it('前後再生が進まなくても保険タイマーで止め、止めた後は停止位置で止めない', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okPlaylist()))
-    const url = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
-    await renderEditingRecording(url)
+    await renderEditingRecording('/api/media/stores/media/recordings/42/ts/v1')
     const video = screen.getByLabelText('録画映像') as HTMLVideoElement
     const { state, pause } = controlVideo(video)
     vi.useFakeTimers()
@@ -1116,14 +1115,9 @@ describe('LivePlayer / 録画 HLS のチャプター編集中の境界再生', (
     expect(pause).toHaveBeenCalledOnce()
   })
 
-  it('画質切替の読み込み待ちの間に保険タイマーが止めると、遅れた canplay で再生を再開しない', async () => {
-    const first = '/api/media/stores/media/recordings/42/hls/v1/hd/master.m3u8'
-    const second = '/api/media/stores/media/recordings/42/hls/v1/sd/master.m3u8'
-    let resolveSecond: (response: Response) => void = () => {}
-    const fetchMock = vi.fn((requested: string) => requested === second
-      ? new Promise<Response>((resolve) => { resolveSecond = resolve })
-      : Promise.resolve(okPlaylist()))
-    vi.stubGlobal('fetch', fetchMock)
+  it('世代の切替の読み込み待ちの間に保険タイマーが止めると、遅れた canplay で再生を再開しない', async () => {
+    const first = '/api/media/stores/media/recordings/42/ts/v1'
+    const second = '/api/media/stores/media/recordings/42/ts/v2'
     const { rerender } = await renderEditingRecording(first)
     const video = screen.getByLabelText('録画映像') as HTMLVideoElement
     const { pause, play } = controlVideo(video)
@@ -1131,17 +1125,14 @@ describe('LivePlayer / 録画 HLS のチャプター編集中の境界再生', (
 
     fireEvent.click(screen.getByRole('button', { name: /前後3秒を再生/ }))
     fireEvent.playing(video)
-    // 「やめる → 画質 sd」に相当する。2 本目の master は読み込みが返らないまま。
-    rerender(<LivePlayer {...chapterEditProps} chapterEditing={false} recordingHlsUrl={second} />)
+    // 「やめる → 新しい世代の URL」に相当する。2 本目の canplay はまだ届かない。
+    rerender(<LivePlayer {...chapterEditProps} chapterEditing={false} recordingTsUrl={second} />)
     await vi.advanceTimersByTimeAsync(0)
-    expect(fetchMock).toHaveBeenCalledWith(second, expect.any(Object))
+    expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second)
 
     await vi.advanceTimersByTimeAsync(10_000)
     expect(pause).toHaveBeenCalledOnce()
 
-    resolveSecond(okPlaylist())
-    vi.useRealTimers()
-    await waitFor(() => expect(mockHls.instances[1]?.loadSource).toHaveBeenCalledWith(second))
     fireEvent(video, new Event('canplay'))
     expect(play).toHaveBeenCalledOnce()
   })
