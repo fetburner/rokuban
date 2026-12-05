@@ -183,7 +183,9 @@ CM 検出を無効にすると、失敗表示からはすぐに外れ、試行�
 
 合成 fixture では、Chrome で -0.09〜-0.36 フレーム、WebKit で -0.41〜+0.14 フレームを測った。そのためフレーム番号を再生時刻の floor で求めると、1 つ前のフレームを返しうる。編集中は、最後に表示されたフレームの時刻を持ち、シークで捨てる。境界はその時刻をフレーム周期で割って丸めたフレーム番号から求め、取れないときは再生時刻の floor に戻す。
 
-表示フレーム時刻（`mediaTime`）は、`currentTime` と同じ録画先頭からの秒として、起点を足さずそのまま境界の計算に使う。player の時刻 0 を原本の最初の映像フレームに置くので、`currentTime` はこの秒になる。原本 TS の再生で `mediaTime` が `currentTime` と一致することは、実ブラウザで未検証である。
+表示フレーム時刻（`mediaTime`）は、`currentTime` と同じ録画先頭からの秒として、起点を足さずそのまま境界の計算に使う。player の時刻 0 を原本の最初の映像フレームに置くので、`currentTime` はこの秒になる。連番の原本 TS（プログレッシブ）では、`mediaTime` は `currentTime` から 1 フレーム以内だった。一時停止のシークの後も、表示中のフレームの時刻だった。実 Chrome 158 で、取り込み済みと取り込み中、MediaSource を worker に置いた場合と main に置いた場合の全部を測った。
+
+インターレースの原本 TS を `zeroAtFirstVideo` で読むと、映像が止まり、一時停止のシークの後の `mediaTime` が表示と離れた。未解決: 原因は player 側と見ている（[原本 TS の再生と世代](playback.md)）。離れた値を境界に使うと、再生位置から遠い境界を保存する。そのため `currentTime` との差が 0.5 秒を超える `mediaTime` は捨て、再生時刻の floor に戻す（`DISPLAYED_FRAME_MAX_SKEW_SECONDS`）。
 
 実ブラウザでは、表示されたフレームで操作結果を判定する。確認の対象は Mac の Chrome で、原本 TS の再生の WebKit・Firefox・59.94fps 出力は未検証である。
 
@@ -194,7 +196,7 @@ CM 検出を無効にすると、失敗表示からはすぐに外れ、試行�
 - フレームの floor: `floor(currentTime / T)`
 - 最後に表示されたフレームの時刻を持つ手段: `requestVideoFrameCallback`、`mediaTime`、`seeking`
 - 表示中フレームからの境界 ms: `displayedFrameBoundaryMs`、`round(mediaTime / T)`、`currentTime`
-- 目印フレームと境界操作の実ブラウザ判定: `web/e2e/recording-playback-timeline.mjs`、[web/e2e/README.md](../../../web/e2e/README.md)。Chrome / WebKit の両方で、非カット MP4 の全目印を編集カードから選び、表示フレームの画素を読む。押す前は境界の 0.5 秒手前に置き、目印が映っていないことも確かめる。目印のフレームで一時停止して「現在位置に合わせる」を押し、保存した PUT の ms が目印のフレームの境界であることも見る。再生時刻の判定をすべて終えた後、別の周回で行う。編集モードは非カット MP4 と録画 HLS で、境界選択・±1 フレーム・「境界まで」・「境界から」・長押し・400×800 の帯の重なりを測る。
+- 目印フレームと境界操作の実ブラウザ判定: `web/e2e/recording-playback-timeline.mjs`、[web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md)。連番の原本 TS で、境界選択・±1 フレーム・長押し・「境界まで」・「境界から」・400×800 の帯の重なり・止めたままと再生中の I キーを、取り込み済みと取り込み中の両方で測る。
 
 </details>
 

@@ -46,7 +46,7 @@
 
 原本 TS の player（`@mpeg2toh264/player` の Mpeg2TsPlayer）は `useTsSession` が生成から破棄まで所有する。録画中や取り込み中は入力がまだ伸びるため `follow` を立て、止まった時点で録画の終端として確定する。`follow` は player を作り直さず代入で切り替える。録画の完了や ingest の commit で作り直すと、位置がセッションの開始へ戻る。`usePlaybackPosition` は位置の持ち越しと保存条件を持ち、同じ録画の URL 切替だけに位置を渡す。別録画には現在の開始位置を使う。回復に渡す位置は、その録画で再生を始めたか、シーク（利用者の操作・チャプター移動・自動スキップ）で位置を移した後の位置だけである。再生もシークもしていない録画では `undefined` を渡す。
 
-player の error は文言を読まずに回復へ渡す。回復の位置は error の前に観測した位置を使う。Chrome が `MEDIA_ERR_DECODE` を出した後は要素の `currentTime` が 0 に戻る（測ったのはこの 1 種類だけで、他の error は未測定）。error を受けてから読むと先頭から再生し直すので、`timeupdate` と `seeking` で観測した位置をセッションごとに持つ。回復できなかった失敗は、詳細の失敗表示を出す。
+player の error は文言を読まずに回復へ渡す。回復の位置は error の前に観測した位置を使う。Chrome が `MEDIA_ERR_DECODE` を出した後は要素の `currentTime` が 0 に戻る（測ったのはこの 1 種類だけで、他の error は未測定）。player は error を出す前に video を作り直し、`paused` も true に戻す。error を受けてから読むと先頭から、しかも停止した状態で再生し直すので、`timeupdate`・`seeking`・`play`・`pause` で観測した位置と再生中だったかをセッションごとに持つ。回復できなかった失敗は、詳細の失敗表示を出す。
 
 error を受けたら、録画詳細を REST で再取得して再生元を選び直す（SSE の通知は使わない）。最新の `playbackUrl` で、観測した位置から player を作り直す。世代が替わっていれば新しい世代の URL で、替わっていなければ同じ URL で再開する。同じ URL での作り直しは 2 回までである。これは `recording-playback-state.test.ts` の「stops same-source TS retries at the existing two-attempt limit」で固定する。作り直した player は、error の時点で再生中だったときだけ操作なしで再生を続け、停止中だったときは再生を始めない。
 
@@ -62,6 +62,8 @@ error を受けたら、録画詳細を REST で再取得して再生元を選�
 
 player の時刻 0 は、原本の最初の映像フレームに置く（player の生成時に `zeroAtFirstVideo` を渡す）。章・再生位置・シークタイルの秒は同じ点を 0 とするので、これらの秒と player の秒は換算なしで一致する。
 
+未解決: インターレースの MPEG-2 と音声を `zeroAtFirstVideo` で読むと、実 Chrome 158 では映像が 17 フレーム前後で止まる（音声と `currentTime` は進む）。取り込み済みの録画では、一時停止のシークが冒頭の約 12 秒を超えるまで古い絵を出す。MediaSource を worker と main のどちらに置いても変わらない。`zeroAtFirstVideo` を外すか、映像だけにするか、プログレッシブにすると起きない。player が MSE へ渡す fMP4 では、15 番目の標本で video の DTS が逆行していた。player 側の不具合と見ているが、止まる機構は未確認である。
+
 原本 TS の再生では、音声（標準・主・副）・再生速度・PiP を共有操作バーから操作する。原本は 1 本なので画質の操作は無く、字幕は描かないので字幕の操作も出さない。未解決: 原本 TS の字幕。encoded ファイルの再生は画質と字幕も操作できる。原本 TS の速度は端末ごとの好みに保存し、ライブ視聴には適用しない。
 
 `useChapterPlayback` は章境界の seek・停止タイマーを、encoded 再生の `RecordingPlayer` と原本 TS の `LivePlayer` が共有する。章は録画詳細だけが渡す。原本 TS の位置復元とは独立しており、encoded 再生の位置処理には TS セッションを使わない。
@@ -72,7 +74,7 @@ player の時刻 0 は、原本の最初の映像フレームに置く（player 
 
 再生元の選択と `playbackUrl` が空のときのフォールバックは `recording-playback-source.test.ts` で固定する。世代切替の位置保持は `recording-detail.test.tsx` と `web/e2e/recording-playback-timeline.mjs` で固定する。録画 HLS の固定長 segment と変換再起動境界は `web/e2e/recording-segmented-vod.mjs` で測る。
 
-`recording-playback-timeline.mjs` は実 Chrome で、録画の時間軸と目印のフレームへのシークを測る。伸びるファイルへの追従と、ingest commit をまたぐ同じ URL の維持（player を作り直さず、位置が戻らない）も見る。世代切れの後は、停止直前の位置から操作なしで再生が進むことを見る。WebKit は対象にしない（理由は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md)）。
+`recording-playback-timeline.mjs` は実 Chrome で、録画の時間軸と目印のフレームへのシークを測る。編集モードの境界操作と I キーは、フレームの番号を焼いた原本 TS で、取り込み済みと取り込み中の両方を測る。伸びるファイルへの追従と、ingest commit をまたぐ同じ URL の維持（player を作り直さず、位置が戻らない）も見る。世代切れの後は、停止直前の位置から操作なしで再生が進むことを見る。WebKit は対象にしない（理由は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md)）。
 
 同じ録画で URL が替わるときの位置の持ち越しと別録画の開始位置は、`live-player.test.tsx` の「世代の切替中は同じ録画の位置を引き継ぎ、別録画は開始位置に戻す」で固定する。
 
