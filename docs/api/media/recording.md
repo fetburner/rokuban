@@ -2,7 +2,7 @@
 
 ## メディア配信（Range 対応・X-Accel-Redirect オプション）
 
-録画再生・ライブ視聴の HLS プレイリスト/セグメント・サムネイル画像は HTTP GET で配信する。
+録画再生・ライブの中継・サムネイル画像は HTTP GET で配信する。
 
 ### 録画済みファイルのストリーミング
 
@@ -54,7 +54,7 @@ HEAD /api/media/recordings/{id}/seek-tiles        →  ヘッダーのみ
 
 `originalUrl` と `frameUrl` は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）を使う。コピーが無ければ省く。置き場の移動（転送と削除）で原本の置き場が変わると URL も変わるので、クライアントは URL を保存しない。
 
-active な encoded のブラウザ VOD は MP4 progressive + Range を使う。家庭 LAN のオンデマンド再生では、単一ファイルの Range が十分である。原本の放送 TS も Range でそのまま配り、ブラウザの中で取り込んだライブラリが再生する（[原本の TS の URL](#原本の-ts-の-url)）。ライブ視聴の HLS は別経路（[live-hls.md](live-hls.md)「ライブ視聴の HLS」）のままである。
+active な encoded のブラウザ VOD は MP4 progressive + Range を使う。家庭 LAN のオンデマンド再生では、単一ファイルの Range が十分である。原本の放送 TS も Range でそのまま配り、ブラウザの中で取り込んだライブラリが再生する（[原本の TS の URL](#原本の-ts-の-url)）。ライブは別経路の中継で配る（[live.md](live.md)「ライブ視聴の中継」）。
 
 ##### 転送を持つロール
 

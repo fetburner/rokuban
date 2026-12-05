@@ -503,7 +503,7 @@ describe('LivePage', () => {
       // BS へ切り替わったら選択状態（再生ボタン）に戻り、GR のエラー表示は消える
       expect(screen.getByRole('button', { name: /再生/ })).toBeInTheDocument()
       expect(screen.queryByText(/接続できません/)).not.toBeInTheDocument()
-      // 押していない BS の playlist を一度も取りに行かない（引き継いでいれば
+      // 押していない BS の中継を一度も取りに行かない（引き継いでいれば
       // GR のときと同様に probe が飛び、この件数が増える）
       expect(streamFetchCallCount()).toBe(callsAfterGr)
     })
@@ -721,7 +721,7 @@ describe('LivePage', () => {
 
     await user.click(screen.getByRole('button', { name: 'チャンネル Aを再生' }))
     // LivePlayer がマウントされたことを、probe 失敗（stubFetch が
-    // playlist.m3u8 を reject する）後の終端状態で確認する。「読み込み中…」は
+    // 中継への要求を reject する）後の終端状態で確認する。「読み込み中…」は
     // reject が即座に解決すると一度も観測されない瞬間的な状態なので、判定には
     // 使わない（テスト規律「非同期の空虚な成功に注意する」の逆 --- 早すぎて
     // 見えない状態を待つと flaky になる）
@@ -729,10 +729,10 @@ describe('LivePage', () => {
       await screen.findByText(/接続できません/)
     expect(screen.queryByRole('button', { name: 'チャンネル Aを再生' })).not.toBeInTheDocument()
 
-    // A の再生で飛んだ playlist 要求の件数を基準値にする（0 件ではないことも確認 ---
+    // A の再生で飛んだ中継への要求の件数を基準値にする（0 件ではないことも確認 ---
     // 基準値が既に壊れていたら、以降の「増えていない」判定が何も守らなくなる）
-    const playlistCallsAfterA = streamFetchCallCount()
-    expect(playlistCallsAfterA).toBeGreaterThan(0)
+    const streamCallsAfterA = streamFetchCallCount()
+    expect(streamCallsAfterA).toBeGreaterThan(0)
 
     await user.click(screen.getByRole('link', { name: /チャンネル B/ }))
 
@@ -740,15 +740,15 @@ describe('LivePage', () => {
     // B に切り替わったら選択状態（再生ボタン）に戻り、プレイヤー（A のエラー表示）は消える
     expect(screen.getByRole('button', { name: 'チャンネル Bを再生' })).toBeInTheDocument()
     expect(screen.queryByText(/接続できません/)).not.toBeInTheDocument()
-    // **押していない B の playlist を一度も取りに行かない。** レビューでの指摘:
+    // **押していない B の中継を一度も取りに行かない。** レビューでの指摘:
     // 再生状態のリセットを `useEffect` で行うと、`selectedServiceId` が A→B に
     // 変わった直後の 1 コミットだけ古い再生中フラグが残っていて `LivePlayer` が
     // B の serviceId で透過的にマウントされ、その 1 回の probe が実際に飛ぶ
     // （実測: jsdom でもこの fetch モックに `/services/{B の serviceId}/live/
-    // playlist.m3u8` への呼び出しが記録される）。判定はレンダー中の調整で防ぐ
+    // stream` への呼び出しが記録される）。判定はレンダー中の調整で防ぐ
     // （`pages/live.tsx` の `playingKey` 参照）。件数が増えていなければ、
     // B 向けの LivePlayer が一度もマウントされなかったと言える
-    expect(streamFetchCallCount()).toBe(playlistCallsAfterA)
+    expect(streamFetchCallCount()).toBe(streamCallsAfterA)
   })
 
   it(

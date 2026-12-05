@@ -237,15 +237,11 @@ export function LivePage() {
   // （LivePage）の順に走るため、チャンネルを A→B へ切り替えた直後のコミットでは
   // 「`selectedServiceId` は B に変わっているが `isPlaying` はまだ前の値（true）」
   // という状態で一度レンダーされ、その 1 回だけ `<LivePlayer serviceId={B}>` が
-  // マウントされて probe（チューナー確保 + ffmpeg 起動）を投げてしまう ---
-  // その直後に `LivePage` 側の reset effect が走って `isPlaying` を false に戻し
-  // `LivePlayer` は unmount されるが、**このコミットで実際に飛んだネットワーク要求
-  // 自体は取り消せない**（`internal/streamer/session.go` のセッションは
-  // `context.WithCancel(context.Background())` で回るため、クライアント側の
-  // `AbortController.abort()` はセッション自体を止めない）。押していないチャンネルの
-  // チューナー + ffmpeg が idle GC まで 30〜45 秒残る（レビューでの指摘。jsdom と
-  // 実ブラウザ（`rokuban server --roles api` の実バイナリ）の両方で実際に
-  // `/live/playlist.m3u8` への fetch が飛ぶことを確認された）。
+  // マウントされて中継を要求してしまう --- その直後に `LivePage` 側の reset effect が
+  // 走って `isPlaying` を false に戻し `LivePlayer` は unmount される。押していない
+  // チャンネルのチューナーを一時的に取るので、直後に押したチャンネルの要求が 503 に
+  // なりうる（mirakc はチューナーを非同期に解放する。docs/api/media/live.md §失敗）。
+  // 中継への要求が飛ぶことは、jsdom の fetch モックの記録で live.test.tsx が見ている。
   //
   // レンダー中に判定すれば、`selectedServiceId` が変わった**その場のレンダーで**
   // 「再生中でない」が確定するので、`<LivePlayer>` が異なる serviceId で透過的に

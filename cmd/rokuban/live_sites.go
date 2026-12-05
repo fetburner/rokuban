@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/fetburner/rokuban/internal/config"
 	"github.com/fetburner/rokuban/internal/mirakc"
@@ -15,12 +14,13 @@ import (
 // newLiveStreamersBySite は束縛サイトごとに streamer.LiveStreamer を 1 つ作る
 // （issue #532 の「含むもの」4: streamer.NewLive を site ごとに作り、URL の
 // {site} で選ぶ）。それぞれ自分の site の mirakc.Client を持つ。bound が空
-// （0 サイト束縛）なら空の liveSites を返し、Mount/Run は何もしない。
-func newLiveStreamersBySite(bound []config.MirakcSite, cfg streamer.LiveConfig) liveSites {
+// （0 サイト束縛）なら空の liveSites を返し、Mount は何もしない。ctx が Done に
+// なると、進行中の中継の mirakc 接続を閉じる。
+func newLiveStreamersBySite(ctx context.Context, bound []config.MirakcSite, tunerPriority int) liveSites {
 	sites := make(liveSites, len(bound))
 	for _, s := range bound {
 		mc := mirakc.NewClient(s.URL, nil)
-		sites[s.Site] = streamer.NewLive(mc, s.Site, cfg)
+		sites[s.Site] = streamer.NewLive(ctx, mc, s.Site, tunerPriority)
 	}
 	return sites
 }
@@ -42,31 +42,20 @@ func newLiveStreamersBySite(bound []config.MirakcSite, cfg streamer.LiveConfig) 
 // LiveStreamer に委譲する。
 type liveSites map[string]*streamer.LiveStreamer
 
-// Mount はライブ視聴のルートを登録する。bound sites が 0 なら何も登録しない
-// （live.enabled かつ 0 サイト束縛の組み合わせは検査で弾いていないが、
-// 中央プロセスに「このサイト」は無いので登録するルートも無い）。
+// Mount はライブ視聴の中継のルートを登録する。bound sites が 0 なら何も登録しない
+// （中央プロセスに「このサイト」は無いので登録するルートも無い）。
 func (ls liveSites) Mount(r chi.Router) {
 	if len(ls) == 0 {
 		return
 	}
-	const base = streamer.LiveRoutePattern
-	// 中継は `/stream`。`/{name}`（variant）と同じ階層にある。chi の優先順位には
-	// 頼らず、TestLiveSites_DispatchesByURLSite と
+	// 中継は `/stream`。chi の優先順位には頼らず、TestLiveSites_DispatchesByURLSite と
 	// internal/streamer の TestLiveStream_RelaysBytesWithHeaders が固定する。
-	r.Get(base+"/stream", ls.dispatch((*streamer.LiveStreamer).Stream))
-	r.Get(base+"/playlist.m3u8", ls.dispatch((*streamer.LiveStreamer).Playlist))
-	r.Get(base+"/segments/{name}", ls.dispatch((*streamer.LiveStreamer).Segment))
-	// variant / 字幕 playlist ルート（`/{name}`）。master は常に variant を相対 URI で
-	// 指す。**ルート登録の可否を特定 site の設定に依存させない** --- `.vtt` の
-	// 可否は dispatch 先の LiveStreamer.Segment が `cfg.Captions` を見て判定する。
-	r.Get(base+"/{name}", ls.dispatch((*streamer.LiveStreamer).Segment))
-	r.Post(base+"/leave", ls.dispatch((*streamer.LiveStreamer).Leave))
+	r.Get(streamer.LiveRoutePattern+"/stream", ls.dispatch((*streamer.LiveStreamer).Stream))
 }
 
-// dispatch は method（LiveStreamer.Playlist/Segment/Leave のいずれか）を、
-// URL の {site} に対応する LiveStreamer に対して呼ぶ http.HandlerFunc を返す。
-// 対応する site が無ければ 404 にする（LiveStreamer.resolveRequest が
-// site 不一致を 404 にするのと同じ形に揃える）。
+// dispatch は method（LiveStreamer.Stream）を、URL の {site} に対応する
+// LiveStreamer に対して呼ぶ http.HandlerFunc を返す。対応する site が無ければ
+// 404 にする（LiveStreamer.resolveRequest が site 不一致を 404 にするのと同じ形に揃える）。
 func (ls liveSites) dispatch(method func(*streamer.LiveStreamer, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s, ok := ls[chi.URLParam(r, "site")]
@@ -76,15 +65,4 @@ func (ls liveSites) dispatch(method func(*streamer.LiveStreamer, http.ResponseWr
 		}
 		method(s, w, r)
 	}
-}
-
-// Run は束ねた全 LiveStreamer の idle GC ループ（LiveStreamer.Run）を並行に
-// 回す。ctx が Done になったら全員が後始末を終えるまで待って戻る
-// （streamer.LiveStreamer.Run のコメント参照。チューナー解放のため）。
-func (ls liveSites) Run(ctx context.Context) error {
-	eg, egCtx := errgroup.WithContext(ctx)
-	for _, s := range ls {
-		eg.Go(func() error { return s.Run(egCtx) })
-	}
-	return eg.Wait()
 }

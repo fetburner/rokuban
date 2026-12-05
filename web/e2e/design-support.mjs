@@ -2,7 +2,7 @@
 // デザイン判定が視覚的契約の唯一のオラクルになる（e2e/README.md、docs/frontend/design.md）。
 //
 // **mirakc も実チューナーも DB も要らない。** API は `page.route` でブラウザ側から
-// 丸ごと差し替える（e2e/live.mjs が HLS でやっているのと同じ手）。サーバーには
+// 丸ごと差し替える。サーバーには
 // SPA（index.html + dist の資産）を返す仕事しか残らないので、
 // `pnpm preview` でも rokuban 本体でもよい。
 //

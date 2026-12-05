@@ -324,7 +324,7 @@ export async function landingTime(target, timeout = 15000) {
 }
 
 /**
- * streamerSeekSeconds は HLS fixture の seek 入力を 29.97 fps のフレーム境界へ丸める。
+ * streamerSeekSeconds は fixture の seek 入力を 29.97 fps のフレーム境界へ丸める。
  */
 export function streamerSeekSeconds(offset) {
   return offset > 0 ? Math.floor(offset * 30_000 / 1_001) * 1_001 / 30_000 : 0

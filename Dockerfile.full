@@ -18,7 +18,7 @@
 # エンコードのカーネルを持つ。arm64 には Intel GPU が無いので入れない。
 # それ以外の HW エンコード（NVENC 等）が必要なら、ffmpeg パッケージを
 # 環境に合わせて差し替えること。
-# **ARIB 字幕（live.captions / encode profile の subtitles）を使うならこの
+# **ARIB 字幕（encode profile の subtitles）を使うならこの
 # Dockerfile では足りない。** apt の ffmpeg に libaribcaption は入っていない
 # ---- trixie の 7.1.5 でも入っていない（実測:
 # `ffmpeg -decoders | grep aribcaption` が 0 件）。Debian に他の ARIB
@@ -33,7 +33,7 @@
 # libsvtav1 / h264_vaapi / hevc_vaapi を持つ（実測）ので、HW エンコード
 # （config.example.yml の h264_vaapi 例）を併用するなら configure に
 # `--enable-vaapi` 等も足す必要がある。
-# Rokuban は captions / subtitles 有効時に起動時の `ffmpeg -decoders` 検査で
+# Rokuban は subtitles 有効時に起動時の `ffmpeg -decoders` 検査で
 # 不足を明示するので、字幕が黙って消えることはない。
 
 ARG BASE=ghcr.io/fetburner/rokuban:latest
