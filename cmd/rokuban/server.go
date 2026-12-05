@@ -81,7 +81,7 @@ const (
 	// httpIdleTimeout は keep-alive 接続がリクエストとリクエストの間で無期限に
 	// 張られたままにならないための上限。net/http の IdleTimeout は「次の
 	// リクエストの到着待ち」の間だけ働き、ハンドラが応答を書き続けている間
-	// （SSE の hub.Run や HLS のセグメント配信）は対象にならないため、WriteTimeout
+	// （SSE の hub.Run やライブ中継の配信）は対象にならないため、WriteTimeout
 	// を一律に設定する場合と異なり長寿命配信を切らない —— この主張は
 	// TestNewHTTPServer_LongRunningHandlerNotCutByIdleTimeout で、ハンドラが
 	// IdleTimeout を超えて書き続ける間も接続が切られないことを実測して確認して
@@ -179,7 +179,7 @@ func newProductionHTTPServer(addr string, handler http.Handler) *http.Server {
 // 数百 ms オーダーの値で通してタイムアウト動作を実測できるようにするため
 // （実装の定数をテストが直接参照すると、定数を変えても落ちないテストになる）。
 //
-// WriteTimeout は意図的に設定しない —— SSE（notifier）・HLS（streamer）は
+// WriteTimeout は意図的に設定しない —— SSE（notifier）・ライブ中継と録画 TS（streamer）は
 // レスポンスを長時間書き続けるため、一律の WriteTimeout はこれらを途中で
 // 切断してしまう（エンドポイント特性ごとの判断が要る。issue #368「罠」）。
 //
@@ -588,34 +588,6 @@ func installSignalHandler(parent context.Context) (context.Context, context.Canc
 	return ctx, stop
 }
 
-// liveProfileSummaries は config のプロファイル定義を公開用の一覧へ写す
-// （GET /api/live-profiles）。
-//
-// **写すのは name と height だけ。** video_codec / crf / qp / preset / extra_args /
-// ffmpeg パスは公開面に載せない --- 載せるとフロントがそれを再現する形に育つ
-// （`EncodeProfileSummary` と同じ規律。issue #869 の決定コメント）。
-//
-// **height は 0 なら省略する。** 0 は「スケールしない」の表現で、省略と 0 を
-// 潰すと「height が設定されていない」という事実が公開面から消える
-// （`json:"height,omitempty"` はポインタでは **nil のときだけ** 省略するので、
-// `&0` を詰めれば `"height":0` が出る）。フロントは 0 を「0p」とは表示しない
-// （`web/src/lib/live.ts` の `liveProfileLabel` は 0 なら名前だけを返す）ので、
-// 表示のためではなく**値の意味を保つため**のガードである。
-//
-// 順序は config の定義順のまま保つ（先頭が `?profile=` 省略時の既定）。
-func liveProfileSummaries(profiles []config.LiveProfile) []api.LiveProfileSummary {
-	out := make([]api.LiveProfileSummary, 0, len(profiles))
-	for _, p := range profiles {
-		summary := api.LiveProfileSummary{Name: p.Name}
-		if p.Height > 0 {
-			height := p.Height
-			summary.Height = &height
-		}
-		out = append(out, summary)
-	}
-	return out
-}
-
 // buildHTTPServer は HTTP ルーターとサーバーを構築する。
 //
 // HTTP リスナーはロールに関わらず 1 本立てる。ヘルスチェックと /metrics は
@@ -684,21 +656,8 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		LiveEnabled: cfg.Live.Enabled,
 		// CM 検出の有効/無効も config の値をそのまま出す（LiveEnabled と同じ理由でロールで囲わない）。
 		CMDetectEnabled: cfg.CMDetect.Enabled,
-		// GET /api/live-profiles に出す一覧（issue #869）。順序が既定の根拠に
-		// なるので、config の定義順をそのまま保つ。ffmpeg のパス・extra_args・
-		// 品質指定は載せない（name と表示用の height だけ）。
-		//
-		// **ロールで囲わない。** 理由は上の LiveEnabled と同じ ---
-		// config → 公開面の値なのに、答えがプロセスの役割で変わってはならない
-		// （`TestServerLiveProfiles_RoleIndependent` が api 以外のロールでも回す）。
-		//
-		// **`live.enabled` で絞らない。** 返すのは定義の写しそのもので、
-		// 無効でも profiles が書かれていれば返る（有効かどうかは capabilities）。
-		LiveProfiles: liveProfileSummaries(cfg.Live.Profiles),
-
-		// EncodeProfileNames と CutProfileNames もロールで囲わない。LiveProfiles と同じく、
-		// config 由来の値と入力検証が応答したプロセスのロールで変わってはならないため
-		// （`TestServerEncodeProfiles_RoleIndependent`）。
+		// EncodeProfileNames と CutProfileNames もロールで囲わない。config 由来の値と入力検証が
+		// 応答したプロセスのロールで変わってはならないため（`TestServerEncodeProfiles_RoleIndependent`）。
 		EncodeProfileNames: cfg.Encode.ProfileNames(),
 		CutProfileNames:    cfg.Encode.CutProfileNames(),
 		OriginalLocator:    mediaStore,
@@ -739,17 +698,8 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			FFprobe: cfg.Encode.FFprobe,
 		}))
 		if cfg.Live.Enabled {
-			// live.enabled が true のときだけ ffmpeg の検査（LookPath と、MPEG-2 /
-			// 字幕のデコーダ検査）を行う --- 公式イメージ（ffmpeg 無し）で streamer を
-			// 起動する構成（録画配信 / サムネイルのみ）を壊さない（不変条件 4）。
-			if err := cfg.Live.ValidateTools(); err != nil {
-				return nil, err
-			}
-			if err := streamer.ValidateFFmpegDecoders(egCtx, cfg.Live.FFmpeg, cfg.Live.Captions); err != nil {
-				return nil, err
-			}
-			liveConfig := convertLiveConfig(cfg.Live)
-			liveStreamers = newLiveStreamersBySite(bound, liveConfig)
+			// ライブの中継は ffmpeg を使わないので、ffmpeg 無しの公式イメージでも起動する。
+			liveStreamers = newLiveStreamersBySite(egCtx, bound, cfg.Live.TunerPriority)
 			mounters = append(mounters, liveStreamers)
 		}
 		// 原本の放送 TS は置き場ごとに変換せず Range で返す。
@@ -759,11 +709,6 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 			tsMounts[name] = streamer.RecordingTSMount{Media: pool.MediaInStoreWithoutPolicy(name), Root: root}
 		}
 		mounters = append(mounters, streamer.NewRecordingTS(tsMounts))
-	}
-	if liveStreamers != nil {
-		// idle GC ループ。egCtx が終わったら全セッションを止めて mirakc の
-		// 接続を閉じる（チューナー解放。crash-only の唯一の例外の後始末）。
-		eg.Go(func() error { return liveStreamers.Run(egCtx) })
 	}
 	if slices.Contains(roles, "notifier") {
 		hub := notifier.NewEventHub()

@@ -299,7 +299,7 @@ func (c *Client) HeadRecordStream(ctx context.Context, id string) (int64, error)
 // options.priority を同じ優先度スケールで扱ってチューナーを調停する
 // （docs/recording/delegation.md §2「チューナー調停」）。ライブは録画より低い
 // priority を渡し、チューナー枯渇時に録画側が常に勝つようにする（呼び出し側の
-// 責務。streamer.LiveConfig.TunerPriority が既定 1、ruler の schedule 既定 priority は 10）。
+// 責務。live.tuner_priority が既定 1、ruler の schedule 既定 priority は 10）。
 //
 // StreamRecord と同じ規約で、返す ReadCloser は呼び出し側が Close する。
 // streamClient を使うため全体タイムアウトが無く、ライブの間ずっと張り続けられる

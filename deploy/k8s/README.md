@@ -48,7 +48,7 @@ FS 置き場が 2 つ以上になると、`server` ロールの worker と strea
   - `overlays/e2e` は `sitea` / `siteb` のライブ Prefix と `/api/media/stores/main` を足す。
   - `overlays/e2e-two-stores` は 2 サイトのライブ Prefix と、置き場ごとの `/api/media/stores/<置き場>`（置き場ごとの配信 Service へ）を足す。
   - site 名を具体化しない live の catch-all は書かない
-- **sticky（session affinity）は使わない。** VOD は round-robin、ライブは URL の `(site, networkId, serviceId)` を鍵にした前段の consistent hash を使う
+- **sticky（session affinity）は使わない。** VOD もライブも素の round-robin でよい（どちらも要求をまたぐ状態を持たない）
 - 単体で base / site を apply する手順でも API / VOD / SSE は使える。ライブを含む入口までまとめて apply する場合は `overlays/kind` などの overlay を使う
 - **Prometheus の Operator 連携**（ServiceMonitor / PodMonitor）。常駐の Pod には `prometheus.io/scrape` の annotation を付けてあるが、**ScaledJob が起こす Job の Pod は数秒で消えるので scrape が間に合わない**。ジョブ側の観測は `river_job` を読む滞留メトリクス（どのロールの `/metrics` にも出る）で行う（docs/operations.md §1）
 

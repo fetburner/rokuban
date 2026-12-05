@@ -301,10 +301,6 @@ func defaults() Config {
 		CMDetect: CMDetectConfig{
 			BinaryDir: "/usr/local/bin",
 		},
-		Live: LiveConfig{
-			FFmpeg:  "ffmpeg",
-			FFprobe: "ffprobe",
-		},
 		Webhook: WebhookConfig{
 			Timeout: 5 * time.Second,
 		},
@@ -424,8 +420,7 @@ func loadFromString(raw string) (*Config, error) {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
 
-	// live.enabled が false のときは検査しない（未設定のプロファイルを検査対象に
-	// しない。LiveConfig.Enabled のコメント参照）。
+	// live の値域は enabled に関わらず検査する（LiveConfig.validate）。
 	cfg.Live.applyDefaults()
 	if err := cfg.Live.validate(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)

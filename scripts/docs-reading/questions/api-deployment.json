@@ -39,7 +39,7 @@
       "points": [
         "tRPC は Go なので使えない",
         "GraphQL の自由度は、自前の SPA 一つには要らない",
-        "Connect-RPC は HTTP キャッシュ・curl でのデバッグ・HLS との統一感で REST に劣る"
+        "Connect-RPC は HTTP キャッシュ・curl でのデバッグ・メディア配信との統一感で REST に劣る"
       ]
     },
     {

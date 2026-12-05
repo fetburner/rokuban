@@ -281,60 +281,10 @@ cm_detect:
 
 # ライブ視聴（streamer ロールのみ使う）
 live:
-  enabled: false                 # true のときだけライブのルートを登録し、ffmpeg の
-                                 # LookPath 検査も行う。公式イメージ（ffmpeg 無し）で
-                                 # streamer ロールを起動する構成を壊さないための既定 false
-  # ffmpeg: ffmpeg                # 既定は PATH 検索
-  # ffprobe: ffprobe              # captions 用の字幕ストリーム判定。既定は PATH 検索
-  # captions: false               # true で ARIB 字幕を HLS レンディションとして出力。
-                                 # libaribcaption 入り ffmpeg が必要（起動時に検査）
-  # segment_dir: /dev/shm/rokuban-live  # HLS セグメント/プレイリストの書き出し先。
-                                 # **既定値を持たない --- enabled: true なら必須**
-                                 # （空だと起動時エラー）。録画バッファとは別ディスク
-                                 # （tmpfs 前提）。起動時（HTTP リスナーが立つ前）に
-                                 # このディレクトリ全体を掃く --- tmpfs はノード再起動
-                                 # でしか消えないため、前回プロセスの残骸を毎起動で
-                                 # 必ず消す。**複数プロセス/レプリカで共有しないこと**
-                                 # ---共有すると後発の起動が先発のセッションディレクトリ
-                                 # を消し、視聴が一度途切れる（次のプレイリスト要求で
-                                 # 自己修復はする）。容量は playlist の窓、全 profile の
-                                 # bitrate、同時ライブセッション数から見積もる
-  # max_sessions: 4                # このプロセスの同時ライブセッション数上限
-                                 # （プロセスローカル。グローバルな天井はチューナー数）
-  # idle_timeout: 30s              # サービス単位の idle GC 猶予
+  enabled: false                 # true のときだけライブのルート（mirakc の放送 TS の中継）を登録する
   # tuner_priority: 1              # mirakc への X-Mirakurun-Priority。ruler の schedule
                                  # 既定 priority（10）より低く保ち、チューナー枯渇時に
                                  # 録画側を勝たせる
-  # hwaccel:                     # -i より前に出る唯一のブロック。**live セクション直下
-                                 # に置く（プロファイル毎ではない）** --- ライブは 1 回の
-                                 # ffmpeg で入力 1 本・出力 N 本なので、プロファイル毎に
-                                 # 持たせると「プロファイル 2 つが別の hwaccel を要求する」
-                                 # という表現できない設定が書けてしまう
-  #   kind: vaapi
-  #   device: /dev/dri/renderD128
-  #   output_format: vaapi
-  # input_extra_args: []         # 入力 `-f mpegts [-ss N] -i ...` の直前に足す許可済み引数
-                                 # （ライブは pipe:0）
-  # profiles:
-  #   - name: h264                 # `?profile=` から参照する名前
-  #     video_codec: libx264       # ISDB-T の映像は MPEG-2 なのでブラウザの HLS 経路
-                                 #   向けに H.264 へ変換する
-  #     audio_codec: aac
-  #     height: 720               # 0 or omit = スケールしない
-  #     deinterlace: true         # インターレース解除。scaler=software なら yadif
-  #     preset: veryfast          # optional
-  #     segment_seconds: 2        # 0 なら既定値 2
-  #     playlist_size: 6          # 0 なら既定値 6
-  #   # VAAPI（scaler/crf/qp はプロファイル毎 --- 出力側オプションなので出力ごとに違ってよい）
-  #   - name: h264_vaapi
-  #     video_codec: h264_vaapi
-  #     audio_codec: aac
-  #     height: 720
-  #     scaler: vaapi
-  #     deinterlace: true         # scaler から解除 filter を導出（vaapi なら deinterlace_vaapi）
-  #     qp: 26
-  #     segment_seconds: 2
-  #     playlist_size: 6
 
 # 汎用 webhook（EPGStation の複数種外部コマンドを 1 本の HTTP POST に置き換える）
 webhook:

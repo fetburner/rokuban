@@ -5,12 +5,10 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fetburner/rokuban/internal/config"
-	"github.com/fetburner/rokuban/internal/streamer"
 )
 
 // TestLiveSites_DispatchesByURLSite は issue #532 の受け入れ基準 5 を固定する:
@@ -26,18 +24,17 @@ import (
 // takamatsu のスタブには一切届かないこと（逆方向も見る）。
 //
 // mirakc への到達を StreamService の 1 呼び出しで確認できるところまでで
-// 止める --- 実際の ffmpeg 起動やセグメント配信までは検証しない
-// （そこは internal/streamer 自身のテストの責務。ffmpeg の exec は
-// worker/streamer パッケージのみという不変条件 4 の境界内で完結している）。
+// 止める --- 中継の本文（mirakc の放送 TS の流れ）は検証しない（そこは
+// internal/streamer のテストの責務）。
 //
 // このテストが検出すべき変異: liveSites.Mount が同じ *streamer.LiveStreamer を
 // 全 site 分登録する（重複 Mount に戻す）、または dispatch が
 // chi.URLParam(r, "site") を見ずに固定の 1 site を返す。いずれも
 // takamatsuRequests（または tokyoRequests）が意図せず増える形で検出できる。
 //
-// 検査は playlist.m3u8 と中継の stream の両方に掛ける。どちらも liveSites.dispatch を通る。
+// 検査は中継の stream に掛ける。liveSites.dispatch を通る。
 func TestLiveSites_DispatchesByURLSite(t *testing.T) {
-	for _, leaf := range []string{"playlist.m3u8", "stream"} {
+	for _, leaf := range []string{"stream"} {
 		t.Run(leaf, func(t *testing.T) {
 			var tokyoRequests, takamatsuRequests atomic.Int32
 			newStub := func(counter *atomic.Int32) *httptest.Server {
@@ -51,17 +48,10 @@ func TestLiveSites_DispatchesByURLSite(t *testing.T) {
 			takamatsuSrv := newStub(&takamatsuRequests)
 			defer takamatsuSrv.Close()
 
-			cfg := streamer.LiveConfig{
-				Enabled:     true,
-				SegmentDir:  t.TempDir(),
-				MaxSessions: 4,
-				IdleTimeout: time.Minute,
-				Profiles:    []streamer.LiveProfile{{Name: "default"}},
-			}
-			sites := newLiveStreamersBySite([]config.MirakcSite{
+			sites := newLiveStreamersBySite(t.Context(), []config.MirakcSite{
 				{Site: "tokyo", URL: tokyoSrv.URL},
 				{Site: "takamatsu", URL: takamatsuSrv.URL},
-			}, cfg)
+			}, 1)
 
 			r := chi.NewRouter()
 			sites.Mount(r)
@@ -110,7 +100,7 @@ func TestLiveSites_DispatchesByURLSite(t *testing.T) {
 // ライブのルートを一切登録しないことを確認する（issue #532 の「含むもの」4:
 // 旧「ちょうど 1 サイト」の事前検査を消した後もこの組み合わせが安全であること）。
 func TestLiveSites_MountRegistersNothingWhenUnbound(t *testing.T) {
-	sites := newLiveStreamersBySite(nil, streamer.LiveConfig{Enabled: true})
+	sites := newLiveStreamersBySite(t.Context(), nil, 1)
 	if len(sites) != 0 {
 		t.Fatalf("newLiveStreamersBySite(nil, ...) = %d streamers, want 0", len(sites))
 	}
@@ -120,7 +110,7 @@ func TestLiveSites_MountRegistersNothingWhenUnbound(t *testing.T) {
 	ts := httptest.NewServer(r)
 	defer ts.Close()
 
-	resp, err := http.Get(ts.URL + "/api/sites/tokyo/networks/1/services/2/live/playlist.m3u8")
+	resp, err := http.Get(ts.URL + "/api/sites/tokyo/networks/1/services/2/live/stream")
 	if err != nil {
 		t.Fatalf("GET: %v", err)
 	}

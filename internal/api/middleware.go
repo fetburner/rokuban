@@ -59,7 +59,7 @@ func (w *headerTrackingWriter) ReadFrom(r io.Reader) (int64, error) {
 // recoverPanic は HTTP handler の panic を境界で回収する。
 // panic の値と stack trace は運用ログへ残す。ヘッダー未送信ならクライアントへ
 // 内部情報を出さず、他の API エラーと同じ ErrorResponse の 500 だけを返す。
-// 送信済み（HLS セグメント・SSE・JSON の書き出し途中）に 500 の本文を足すと
+// 送信済み（中継・SSE・JSON の書き出し途中）に 500 の本文を足すと
 // 壊れた本体が正常完了に見えるので、http.ErrAbortHandler で再 panic して
 // net/http に接続を中断させる。
 func recoverPanic(next http.Handler) http.Handler {

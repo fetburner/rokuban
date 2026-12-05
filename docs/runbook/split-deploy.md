@@ -123,7 +123,7 @@ kubectl -n "$NS" get jobs,pods -l app.kubernetes.io/name=rokuban
 | 1 | 参照実装の受け入れ | [ハーネス](k8s.md#受け入れ判定ハーネスkind--keda) の通常実行が終了コード 0。部分実行を代用しない |
 | 2 | データの引き継ぎ | [切替の順序](#切替の順序) を終え、既存録画の再生と新しい録画の ingest・encode・再生を [cutover の確認](cutover.md#派生物の再生と-until_encoded項目-12) で確認できる |
 | 3 | worker が 0 でも投入 | [監視の見方](../operations/monitoring-scaled-jobs.md#停止を見分けるメトリクスと症状) で、消化を止めた間も CronJob の周期に沿った投入を確認する。再開後は滞留が消化され、DB 由来の成功時刻が進む |
-| 4 | ライブの配置 | [既定を 1 にする判断](../operations/k8s-streamer.md#既定を-1-にする根拠と増やす判定基準) に合わせて配置する。[ライブの確認](live.md) が通り、増設時も URL を変えずサービス同定子で振り分けられる |
+| 4 | ライブの配置 | [ライブの streamer の判断](../operations/k8s-streamer.md#ライブの-streamer-は状態を持たない) に合わせて配置する。[ライブの確認](live.md) が通る。増設しても URL は変わらず、前段は素の round-robin でよい |
 | 5 | 監視・アラート | [監視の集約と初回パス](../operations/monitoring-scaled-jobs.md#アラート式の集約と初回パス) と [アラート設計](../operations/alerts.md) に照らして系列・集約式を確認する。プロセス内の最終パスゲージを ScaledJob の成功判定に使わない |
 | 6 | 前段 | [nginx の受け入れ確認](nginx.md#受け入れ確認) が通る |
 | 7 | 復帰の準備 | [復帰手順](#--all-へ戻す) に使う config の `worker.periodic_jobs` が true。停止対象の CronJob・Deployment・ScaledJob を同手順のラベルで取得でき、配布物の対象と一致する |

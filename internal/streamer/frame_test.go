@@ -228,6 +228,21 @@ func TestRecordingFrameReportsExtractionFailure(t *testing.T) {
 	}
 }
 
+// lookPathFFmpeg は ffmpeg のパスを返す。無ければ skip するが、ROKUBAN_REQUIRE_FFMPEG
+// が設定されていれば落とす --- CI で ffmpeg の導入が壊れたときに、実経路の判定が
+// 黙って skip に戻らないようにする。
+func lookPathFFmpeg(t *testing.T) string {
+	t.Helper()
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		if os.Getenv("ROKUBAN_REQUIRE_FFMPEG") != "" {
+			t.Fatalf("ffmpeg not in PATH but ROKUBAN_REQUIRE_FFMPEG is set: %v", err)
+		}
+		t.Skip("ffmpeg not in PATH")
+	}
+	return ffmpeg
+}
+
 // 実物の ffmpeg / ffprobe で MPEG-2 1440x1080（SAR 4:3）の TS を配る。偽の runCmd では、
 // 実 ffprobe の -read_intervals と csv 出力から SAR を読めることを測れない。
 func TestRecordingFrameWithRealFFmpegOnAnamorphicMPEG2(t *testing.T) {

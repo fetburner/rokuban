@@ -3,9 +3,9 @@
 # **ライブ視聴の streamer は site/ にある。** 同じロール・同じバイナリで
 # デプロイのパラメータだけが違う（docs/operations/k8s-streamer.md §5「streamer のスケール」）。
 # config は全 Pod で共有するため `live.enabled: true` だが、中央 Deployment は
-# `--sites=` なので liveSites が空でライブのルートを登録しない。ffmpeg の起動検査
-# を通すため、中央 streamer も full image を使う（Service の selector は site 側と
-# 分離する）。
+# `--sites=` なので liveSites が空でライブのルートを登録しない。`--stores=` で原本を
+# 持たず、ffmpeg を使うコマの切り出しも配らないので、公式イメージで足りる（Service の
+# selector は site 側と分離する）。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -73,10 +73,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: streamer
-          # live.enabled は共有 config なので、中央 streamer も起動時の ffmpeg
-          # 検査を通す full image を使う。中央 Pod は --sites= のため ffmpeg を
-          # 実際のライブ要求には使わない。
-          image: ghcr.io/fetburner/rokuban-full:latest
+          image: ghcr.io/fetburner/rokuban:latest
           # **録画配信は site 非依存**（docs/operations.md §5）。`recordings.id` は
           # surrogate でサイト間で曖昧にならないので、どの Pod でもどの録画を配れる。
           #
