@@ -301,6 +301,19 @@ async function runConsentCheck() {
   }
 }
 
+/** programWindowKey は site、service の全値、start/end の全値を保つ。重複パラメーターも別の要求として検出する。 */
+function programWindowKey(site, services, starts, ends) {
+  return JSON.stringify([site, services, starts, ends])
+}
+
+function programRequestKey(request) {
+  if (request.method() !== 'GET') return null
+  const url = new URL(request.url())
+  const site = /^\/api\/sites\/([^/]*)\/programs$/.exec(url.pathname)?.[1]
+  if (site === undefined) return null
+  return programWindowKey(site, url.searchParams.getAll('service'), url.searchParams.getAll('start'), url.searchParams.getAll('end'))
+}
+
 /**
  * runIssue1022Acceptance fixes the visual and data contract for the live player.
  * It runs before any product changes are applied so that the same assertions can
@@ -313,13 +326,17 @@ async function runIssue1022Acceptance() {
     const page = await browser.newPage({ viewport: { width: 1182, height: 942 } })
     const requestLog = []
     const programRequests = []
+    let checkingFirstDocument = false
     page.on('request', (request) => {
       requestLog.push({ method: request.method(), url: request.url() })
-      if (request.url().includes('/programs')) programRequests.push({ method: request.method(), url: request.url() })
+      if (checkingFirstDocument && programRequestKey(request) !== null) {
+        programRequests.push(request)
+      }
     })
 
-    // 番組の窓は Date.now() で作り、ページの時計も同じ時刻に固定する（タイマーは進む）。
-    // 実 TS の再生で判定が長引くと、番組の 1 分窓が途中で替わって要求の件数が 1 回を超える。
+    // 実 TS の再生中も番組の時刻は固定し、タイマーは動かす。番組窓の要求は最初の
+    // ページだけを数える。時刻を進めたときに現在時刻の窓へ追いつくことは、ユニットテストが検査する
+    // （`pages/live-program-boundary.test.tsx`「他局に長時間番組が残っていても、遅延後の各局の放送中番組を一覧に出す」）。
     const now = Date.now()
     await page.clock.setFixedTime(new Date(now))
     log(`  #1022 基準時刻: node=${new Date(now).toISOString()} page=${await page.evaluate(() => new Date(Date.now()).toISOString())}`)
@@ -408,56 +425,34 @@ async function runIssue1022Acceptance() {
       fulfillRange(route, recordingTs, 'video/MP2T'),
     )
 
-    // Arm one response waiter per site before navigation. This replaces a fixed
-    // sleep and ensures the request log is complete before cardinality checks.
-    const unfilteredProgramResponses = ['default', 'secondary'].map((site) =>
-      page.waitForResponse((response) => {
-        const url = new URL(response.url())
-        return response.request().method() === 'GET' && url.pathname === `/api/sites/${site}/programs` && !url.searchParams.has('service')
-      }, { timeout: 15000 }).catch(() => null),
-    )
+    const minute = 60_000
+    const currentStart = Math.floor(now / minute) * minute
+    const selectedSide = 6 * 60 * minute
+    const expectedWindows = new Map()
+    const expectWindow = (site, services, start, end, required) => {
+      const startAt = new Date(start).toISOString()
+      const endAt = new Date(end).toISOString()
+      const key = programWindowKey(site, services, [startAt], [endAt])
+      expectedWindows.set(key, { required, description: `${site} service=[${services}] ${startAt}〜${endAt}` })
+    }
+    // 現在窓と番組の予定境界を先行取得する。予定がまだ不明な間だけ、
+    // 現在窓の終了を使う先行取得が入りうる。応答順に依存しないよう任意とする。
+    for (const [anchor, required] of [[currentStart, true], [programEnd, true], [currentStart + minute, false]]) {
+      for (const site of Object.keys(servicesBySite)) {
+        expectWindow(site, [], anchor, anchor + minute, required)
+      }
+      expectWindow('default', [String(servicesBySite.default[0].id)], anchor - selectedSide, anchor + selectedSide, required)
+    }
 
+    // ナビゲーションの前に、予定境界も含む必須窓の応答待ちを張る。
+    const requiredResponses = [...expectedWindows].filter(([, window]) => window.required).map(([key]) =>
+      page.waitForResponse((response) => response.ok() && programRequestKey(response.request()) === key, { timeout: 15_000 })
+        .then(() => [key, true], () => [key, false]),
+    )
+    checkingFirstDocument = true
     await page.goto(`${BASE_URL}/live?site=default&service=109001`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('link', { name: /放送局 A/ }).waitFor({ timeout: 15000 })
-    const siteProgramResponses = await Promise.all(unfilteredProgramResponses)
-    for (const [index, response] of siteProgramResponses.entries()) {
-      if (!response) ng.push(`#1022 ${['default', 'secondary'][index]} の全局番組レスポンスが返らない`)
-    }
-    log(`  #1022 observed program requests: ${JSON.stringify(programRequests)}`)
-
-    const unfilteredBySite = Object.fromEntries(['default', 'secondary'].map((site) => [
-      site,
-      programRequests.filter(({ method, url: raw }) => {
-        const url = new URL(raw)
-        return method === 'GET' && url.pathname === `/api/sites/${site}/programs` && !url.searchParams.has('service')
-      }),
-    ]))
-    log(`  #1022 unfiltered programs requests per site: ${JSON.stringify(Object.fromEntries(Object.entries(unfilteredBySite).map(([site, rows]) => [site, rows.length])))}`)
-    // 判定は「同じ時間窓の要求が 1 回」。ページは 1 分ごとに窓を進めるので、実 TS の再生で
-    // 判定が 1 分を超えると、窓が替わった分だけ要求が増える（窓ごとに数えれば増えない）。
-    const perWindow = (rows) => Object.values(Object.groupBy(rows, ({ url: raw }) => new URL(raw).searchParams.get('start')))
-    for (const site of ['default', 'secondary']) {
-      const windows = perWindow(unfilteredBySite[site])
-      if (windows.length === 0 || windows.some((rows) => rows.length !== 1)) {
-        ng.push(`#1022 ${site} の番組一覧要求が同じ時間窓で 1 回ではない（窓ごとの件数 ${JSON.stringify(windows.map((rows) => rows.length))}）`)
-      }
-      for (const { url: raw } of unfilteredBySite[site]) {
-        const url = new URL(raw)
-        const start = Date.parse(url.searchParams.get('start') ?? '')
-        const end = Date.parse(url.searchParams.get('end') ?? '')
-        if (!Number.isFinite(start) || !Number.isFinite(end) || end - start > 2 * 60_000 || end <= start) {
-          ng.push(`#1022 ${site} の番組一覧要求が短い正の時間窓ではない (${raw})`)
-        }
-      }
-    }
-    const selectedProgramRequests = programRequests.filter(({ method, url: raw }) => {
-      const url = new URL(raw)
-      return method === 'GET' && url.pathname === '/api/sites/default/programs' && url.searchParams.getAll('service').includes('109001')
-    })
-    const selectedWindows = perWindow(selectedProgramRequests)
-    if (selectedWindows.length === 0 || selectedWindows.some((rows) => rows.length !== 1)) {
-      ng.push(`#1022 選択局 service=109001 の番組要求が同じ時間窓で 1 回ではない（窓ごとの件数 ${JSON.stringify(selectedWindows.map((rows) => rows.length))}）`)
-    }
+    const respondedWindows = new Map(await Promise.all(requiredResponses))
 
     for (const [serviceId, name] of [[109001, '番組 A（予定）'], [109002, '番組 B（予定）'], [109003, '番組 C（予定）']]) {
       const row = page.locator(`nav[aria-label="チャンネル一覧"] a[href*="service=${serviceId}"]`)
@@ -634,6 +629,23 @@ async function runIssue1022Acceptance() {
           if (!(await pickedMasterWaiter)) ng.push('#1022 番組軸の過去位置から録画の playbackUrl を要求しない')
         }
       }
+    }
+
+    // 再生や「最初から」の検証中に遅れて出た要求まで数えてから、
+    // 次の文書へ進む。固定時計・同じ局の間は同じ窓を要求し直さない。
+    checkingFirstDocument = false
+    log(`  #1022 observed program requests: ${JSON.stringify(programRequests.map((request) => ({ method: request.method(), url: request.url() })))}`)
+    const seenWindows = new Set()
+    for (const request of programRequests) {
+      const key = programRequestKey(request)
+      if (!expectedWindows.has(key)) ng.push(`#1022 予期しない番組窓を要求した (${request.url()})`)
+      else if (seenWindows.has(key)) ng.push(`#1022 同じ番組窓を複数回要求した (${expectedWindows.get(key).description})`)
+      seenWindows.add(key)
+    }
+    for (const [key, window] of expectedWindows) {
+      if (!window.required) continue
+      if (!seenWindows.has(key)) ng.push(`#1022 必須の番組窓を要求しない (${window.description})`)
+      else if (!respondedWindows.get(key)) ng.push(`#1022 必須の番組窓の応答が返らない (${window.description})`)
     }
 
     // A programme without a recording still has its scheduled live axis, but
