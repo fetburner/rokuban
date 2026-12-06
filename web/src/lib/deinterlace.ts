@@ -70,45 +70,6 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
     this.#canvas.addEventListener('webglcontextlost', this.#onContextLost)
     video.addEventListener('seeking', this.#forgetHistory)
     video.addEventListener('emptied', this.#forgetHistory)
-    installDiag(this, video)
-  }
-
-  diagSize: [number, number] = [0, 0]
-  // 検証用（#2504）。本番の差分には入れない。
-  diagTextures(): unknown {
-    const state = this.#gl
-    if (!state) return null
-    const { gl, textures } = state
-    const [w, h] = this.diagSize
-    const fb = gl.createFramebuffer()
-    const read = (tex: WebGLTexture) => {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
-      const buf = new Uint8Array(w * h * 4)
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      return buf
-    }
-    const cur = read(textures[0])
-    const prev = read(textures[1])
-    let diffBytes = 0
-    let sumAbs = 0
-    let evenDiff = 0
-    let oddDiff = 0
-    for (let i = 0; i < cur.length; i++) {
-      const d = Math.abs(cur[i]! - prev[i]!)
-      if (d !== 0) {
-        diffBytes++
-        sumAbs += d
-        const row = Math.floor(i / (w * 4))
-        if (row % 2 === 0) evenDiff += d
-        else oddDiff += d
-      }
-    }
-    let curSum = 0
-    for (let i = 0; i < cur.length; i += 4) curSum += cur[i]!
-    gl.deleteFramebuffer(fb)
-    return { w, h, diffBytes, sumAbs, evenDiff, oddDiff, curMean: curSum / (cur.length / 4), hasHistory: this.#hasHistory, drawnFrame: this.#drawnFrame }
   }
 
   get running(): boolean {
@@ -197,13 +158,8 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
       this.#canvas.style.visibility = 'hidden'
       return
     }
-    const legacy = (globalThis as unknown as { __deintLegacy?: boolean }).__deintLegacy === true
-    if (!legacy && (this.#drawnFrame === null || metadata.presentedFrames !== this.#drawnFrame + 1)) this.#hasHistory = false
-    this.diagSize = [metadata.width, metadata.height]
-    const usedHistory = this.#hasHistory
-    const drew = this.#draw(state, scan?.topFieldFirst ?? true)
-    if (drew) this.#drawnFrame = metadata.presentedFrames
-    diagLog({ k: 'draw', pf: metadata.presentedFrames, mt: metadata.mediaTime, ct: this.#video.currentTime, paused: this.#video.paused, hist: usedHistory, drew, w: metadata.width, h: metadata.height })
+    if (this.#drawnFrame === null || metadata.presentedFrames !== this.#drawnFrame + 1) this.#hasHistory = false
+    if (this.#draw(state, scan?.topFieldFirst ?? true)) this.#drawnFrame = metadata.presentedFrames
   }
 
   #draw({ gl, program, textures, keep, history, out }: GLState, topFieldFirst: boolean): boolean {
@@ -273,18 +229,5 @@ function setUpGL(canvas: HTMLCanvasElement): GLState | null {
     keep: gl.getUniformLocation(program, 'uKeep'),
     history: gl.getUniformLocation(program, 'uHistory'),
     out: gl.getUniformLocation(program, 'uOut'),
-  }
-}
-
-// 検証用（#2504）。
-function diagLog(entry: Record<string, unknown>): void {
-  const g = globalThis as unknown as { __deintDiag?: unknown[] }
-  ;(g.__deintDiag ??= []).push({ t: Math.round(performance.now()), ...entry })
-}
-
-function installDiag(self: MotionAdaptiveDeinterlacer, video: HTMLVideoElement): void {
-  ;(globalThis as unknown as { __deint?: unknown }).__deint = self
-  for (const name of ['play', 'playing', 'pause', 'seeking', 'seeked', 'emptied', 'waiting', 'stalled', 'canplay', 'ended', 'error', 'loadeddata']) {
-    video.addEventListener(name, () => diagLog({ k: 'ev', name, ct: video.currentTime }))
   }
 }

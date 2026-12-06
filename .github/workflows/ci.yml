@@ -1,4 +1,5 @@
-# 検証用（#2504）。マージしない。ts-deinterlace を落ちていた並びと単独で、同じ手順で繰り返し回す。
+# 検証用（#2504）。マージしない。ts-deinterlace を落ちていた並びで、同じ手順で繰り返し回す。
+# mutated は、履歴を使うかの判定から presentedFrames の連続の確認を外した版（変異）。
 name: CI
 
 on:
@@ -13,24 +14,28 @@ jobs:
       fail-fast: false
       matrix:
         rep: [1, 2, 3, 4, 5, 6]
-        variant: [seq13, solo]
-        mode: [legacy, current]
+        variant: [seq13]
+        mode: [final, mutated]
         include:
           - variant: seq13
             scripts: confirmation-dialog-focus,design-layout,design-screenshots,personalization,programs-dialog,programs-empty-window,programs-view,recording-row-font-stability,recordings-selection-shortcuts,safe-area-inline,seek-tiles,sidebar-tooltips,ts-deinterlace
-          - variant: solo
-            scripts: ts-deinterlace
     env:
       E2E_URL: http://localhost:40773
       E2E_SCRIPTS: ${{ matrix.scripts }}
       E2E_SHARD: 4/5
-      DEINT_LEGACY: ${{ matrix.mode == 'legacy' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-web
       - uses: ./.github/actions/install-apt-cached
         with:
           playwright-browser: chromium
+      - name: Apply mutation
+        if: matrix.mode == 'mutated'
+        run: |
+          sed -i 's/if (this.#drawnFrame === null || metadata.presentedFrames !== this.#drawnFrame + 1) this.#hasHistory = false/if (this.#drawnFrame === null) this.#hasHistory = false/' web/src/lib/deinterlace.ts
+          git diff --stat
+          git diff --quiet web/src/lib/deinterlace.ts && { echo "mutation did not apply"; exit 1; }
+          grep -n "this.#drawnFrame === null" web/src/lib/deinterlace.ts
       - run: pnpm build
         working-directory: web
       - name: Run browser E2E
