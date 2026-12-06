@@ -4,13 +4,14 @@ Rokuban の Web 本番依存として、MPEG-2 放送 TS を扱う [@mpeg2toh264
 
 ## 入手元と理由
 
-Rokuban fork の `rokuban` ブランチは [tsukumijima/mpeg2toh264](https://github.com/tsukumijima/mpeg2toh264) の `main` を土台にしている。otya128 版では、パケット欠けで途切れた AAC フレームの後続バイトが次の PES と結合し、Chrome の音声デコーダーが `PIPELINE_ERROR_DECODE` で停止することがあった。tsukumijima 版はこの欠けをまたぐ再生を改善している。ビルド対象は [commit `e3fdf9c8bd4c83babfbcb61a409c8e23253b994c`](https://github.com/fetburner/mpeg2toh264/commit/e3fdf9c8bd4c83babfbcb61a409c8e23253b994c) に固定する。
+Rokuban fork の `rokuban` ブランチは [tsukumijima/mpeg2toh264](https://github.com/tsukumijima/mpeg2toh264) の `main` を土台にしている。otya128 版では、パケット欠けで途切れた AAC フレームの後続バイトが次の PES と結合し、Chrome の音声デコーダーが `PIPELINE_ERROR_DECODE` で停止することがあった。tsukumijima 版はこの欠けをまたぐ再生を改善している。ビルド対象は [commit `d1c19daf4162a6d06deb7a810239f0893eba670f`](https://github.com/fetburner/mpeg2toh264/commit/d1c19daf4162a6d06deb7a810239f0893eba670f) に固定する。
 
 ### Rokuban の変更
 
 - `follow`: 録画中のファイルに追従する。`follow: true` のとき、応答終端や HTTP 416 で読み取りを終えず、再度開いて読み続ける。長さも更新する。`follow: false` の挙動は変えない。
 - `zeroAtFirstVideo`: 時刻 0 を、選んだサービスの最初の映像 PES の PTS に置く。章の境界と再生位置は、この点からのミリ秒である。`currentTime`、`seekable`、シーク、`private_stream_1/2` の `pts`、deinterlacer の時刻表がこの時間軸にそろう。0 より前の音声と private PES は出さない。既定の `false` では原点が今までどおりで、ライブはこちらを使う。
 - シーク中のシーク: worker に読み直しを頼んでから、その読み直しの最初のメディアがバッファに入るまでは、`video.buffered` の中へのシークでも読み直しを頼む。その間に見えるバッファは、これから捨てられるためである。捨てられたメディアに着地したシークが、最初のメディアが入ってもまだ終わっていなければ、同じ時刻へもう一度シークする。ただし、その時刻がバッファの中にある場合に限る。実 Chrome 158 では、途中でメディアを捨てられたシークは、同じメディアが入り直しても `seeking` のまま止まる（`smoke/seek-during-seek.mjs` で測定）。
+- `PrivateStream.pts` の契約: PTS を持たない `private_stream_2`（文字スーパー）の PES に添える時刻の規則を、doc comment と README に書いた。規則は otya128 版の `65d2a7b` が実装したもので、挙動は変えていない。
 
 ## 同梱しないもの
 

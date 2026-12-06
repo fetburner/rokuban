@@ -57,7 +57,7 @@
 
 player は、選んだサービスの字幕と文字スーパーの PES を `private_stream_1` と `private_stream_2` のイベントで渡す。どちらのイベントも、字幕の層と文字スーパーの層の両方に渡す。どちらの層に描くかは、aribb24.js が PES の中身から決める。`pts` が `null` の PES は渡さない。受け取った時点の `video.currentTime` で時刻を埋めると、変換が再生より先読みする分だけ早く出るためである。
 
-未解決: 文字スーパーの PES の時刻は、player の契約に無い。文字スーパーは独立 PES（`private_stream_2`）で送られ、この形の PES は PTS を持たない。`player.d.ts` は、PTS の無い PES の `pts` を `null` とする。実際は、固定している版の player が直前の音声の時刻（音声が無ければ映像の時刻）を添える。この挙動が無くなると、文字スーパーの PES はすべて `null` になって渡らず、文字スーパーは描かれない。
+文字スーパーは独立 PES（`private_stream_2`）で送られ、PES 自身は PTS を持たない。player は、この PES の `pts` に直前の音声の時刻を添える。サービスに音声が無ければ、映像の時刻を添える。
 
 aribb24.js の読み込みは、player を作るときに始める。読み終えるまでに届いた PES は 256 件まで溜め、読み終えたら渡す。読み込みに失敗しても、映像は止めない。
 
@@ -69,6 +69,7 @@ aribb24.js は、player の枠の中に置いた canvas に描く。この canva
 
 - 両方の層に渡す・`pts` が `null` の PES を渡さない・読み込み前の PES を溜める: `lib/captions.test.ts`
 - 購読するイベント: `player.d.ts` の `private_stream_1`・`private_stream_2`
+- 文字スーパーの PES に添える時刻: `protocol.d.ts` の `PrivateStream.pts`
 - 文字スーパーの PES に時刻が付く: `web/e2e/ts-captions.mjs` が出す `private_stream_2` の、`pts` が `null` の件数（実録画で 0 件）
 - 描画と重ね順の判定: `web/e2e/ts-captions.mjs`（判定の中身は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md)）
 
