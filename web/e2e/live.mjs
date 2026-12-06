@@ -334,8 +334,9 @@ async function runIssue1022Acceptance() {
       }
     })
 
-    // 実 TS の再生中も番組の時刻は固定し、タイマーは動かす。最初のページだけを
-    // 数え、以降の再読み込みや時刻を進めたときの追いつきは別の判定に任せる。
+    // 実 TS の再生中も番組の時刻は固定し、タイマーは動かす。番組窓の要求は最初の
+    // ページだけを数える。時刻を進めたときに現在時刻の窓へ追いつくことは、ユニットテストが検査する
+    // （`pages/live-program-boundary.test.tsx`「他局に長時間番組が残っていても、遅延後の各局の放送中番組を一覧に出す」）。
     const now = Date.now()
     await page.clock.setFixedTime(new Date(now))
     log(`  #1022 基準時刻: node=${new Date(now).toISOString()} page=${await page.evaluate(() => new Date(Date.now()).toISOString())}`)
