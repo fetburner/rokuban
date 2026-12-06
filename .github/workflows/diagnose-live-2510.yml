@@ -28,16 +28,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
       - name: Verify exact baseline and reviewed diagnostics
         shell: bash
         run: |
-          test "$(git rev-parse HEAD^)" = 7cca8374b1a4c7f0ee08dc2db0ca976c68322979
-          diff -u <(printf '%s\n' .github/workflows/diagnose-live-2510.yml .github/workflows/publish-sha.yml web/e2e/live-b1-trace.mjs web/e2e/live.mjs) <(git diff --name-only HEAD^ HEAD)
-          test "$(git rev-parse HEAD:web/e2e/live.mjs)" = 98ebf42239e8ac20a9b67e9ad4fb805b8ffe10c6
-          test "$(git rev-parse HEAD:web/e2e/live-b1-trace.mjs)" = 3464edae5b41b315349c1f1e7757fbcda321250e
+          test "$(git rev-parse HEAD^)" = 0383eaf39a4ae5c0886e9b98de43b9a91a58cf7c
+          test "$(git rev-parse HEAD^^)" = 7cca8374b1a4c7f0ee08dc2db0ca976c68322979
+          diff -u <(printf '%s\n' .github/workflows/diagnose-live-2510.yml web/e2e/live-b1-trace.mjs web/e2e/live.mjs) <(git diff --name-only HEAD^ HEAD)
+          test "$(git rev-parse HEAD:web/e2e/live.mjs)" = 97ad8178bc4d7d67058aa4ec9bf7642e52028f94
+          test "$(git rev-parse HEAD:web/e2e/live-b1-trace.mjs)" = d49cea1d5421feced4c22642872881f073ef4fae
           test "$(git rev-parse HEAD:.github/workflows/publish-sha.yml)" = 6384f30ec93894659a33ec9c5ca596d5e3dd915e
 
       - uses: actions/setup-go@v7
@@ -133,8 +134,11 @@ jobs:
             if jq -e --argjson e2e_rc "${rc[0]}" '. as $t | .snapshots[0] as $s | .bounds[0] as $start | .bounds[1] as $end |
                 .schemaVersion == 1 and (.requests | type == "array") and (.network | type == "array") and
                 ($start.label == "90s-start-after-original-play-action") and ($start.at | type == "number") and
+                (.installation.installed == true) and (.installation.readyState == "complete") and
+                (.installation.url | startswith("http://127.0.0.1:40773/live?")) and
+                (.installation.at | type == "number") and (.installation.at <= $start.at) and
                 ($end.at | type == "number") and ($end.at >= $start.at) and
-                ($s.browser | type == "object" and (.at | type == "number") and (.events | type == "array") and
+                ($s.browser | type == "object" and (.at | type == "number") and (.started | type == "number") and (.events | type == "array") and
                   (.samples | type == "array") and has("media") and
                   (.media == null or (.media | has("currentTime") and has("duration") and has("paused") and has("readyState")))) and
                 (($t.outcome == "success" and $s.label == "visible-error" and $s.verdict == true and $end.label == "visible-other-error") or

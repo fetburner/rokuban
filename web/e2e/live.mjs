@@ -898,8 +898,9 @@ async function runIssue1022FrameChecks(engine = 'chromium') {
   }
 }
 /** openLive は選択画面から「再生」を押し、映像が動く状態まで進める。 */
-async function openLive(page, serviceId) {
+async function openLive(page, serviceId, beforePlay) {
   await page.goto(`${BASE_URL}/live?service=${serviceId}`, { waitUntil: 'networkidle' })
+  if (beforePlay) await beforePlay()
   await clickPlay(page)
   // 選択の「再生」は中継の要求とプレイヤーを作るだけで、映像は止まったまま始まる（現仕様。
   // 利用者はプレイヤーの「再生」を押す。報告事項）。
@@ -934,7 +935,7 @@ async function runChromiumChecks(browser) {
   log('\n=== B1 中継の応答が正常に終わる（completed） ===')
   relay.mode = 'end'
   const b1 = await traceB1(page, streamPathOf(SERVICE_A))
-  await openLive(page, SERVICE_ID_A)
+  await openLive(page, SERVICE_ID_A, b1?.install)
   b1?.bound('90s-start-after-original-play-action')
   // 中継は全体を一度に配る。失敗表示は再生が合成 TS の末尾（約 60 秒）まで進んでから出るので待ち時間を長くとる
   const endedWithError = await page.getByText(TITLE_OTHER).waitFor({ timeout: 90_000 }).then(() => true, () => false)

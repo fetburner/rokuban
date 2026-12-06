@@ -23,6 +23,8 @@ export function addRelayTrace(res, mode, path, expectedBytes) {
 }
 
 function observeDocument() {
+  if (window.__rokubanB1Trace) throw new Error('B1 observer already installed')
+  const listeners = new AbortController()
   const started = performance.timeOrigin + performance.now()
   const clock = () => performance.timeOrigin + performance.now()
   const media = new WeakMap()
@@ -57,7 +59,13 @@ function observeDocument() {
       matchingLines: (document.body?.textContent ?? '').match(/(?:ライブ視聴でエラーが発生しました。|いま視聴できません[（(][^)）]*[)）]。?|録画サーバーの自宅側に接続できません。|再読み込み|先読み\d+秒)/g),
       events, samples,
     }),
-    stop: () => clearInterval(timer),
+    stop: () => {
+      clearInterval(timer)
+      listeners.abort()
+      if (EventTarget.prototype.dispatchEvent === dispatch) EventTarget.prototype.dispatchEvent = original
+      if (mse && mse.prototype.endOfStream === endOfStream) mse.prototype.endOfStream = end
+      delete window.__rokubanB1Trace
+    },
   }
   let stats = null, progress = null
   const timer = setInterval(() => record(samples, { video: mediaSnapshot(), stats, progress }, 2_000), 2_000)
@@ -66,13 +74,13 @@ function observeDocument() {
       if (event.target instanceof HTMLVideoElement) {
         record(events, { kind: 'media', event: name, video: mediaSnapshot(event.target) }, 256)
       }
-    }, { capture: true, passive: true })
+    }, { capture: true, passive: true, signal: listeners.signal })
   }
-  document.addEventListener('visibilitychange', () => record(events, { kind: 'visibility', visibility: document.visibilityState }, 256), { passive: true })
+  document.addEventListener('visibilitychange', () => record(events, { kind: 'visibility', visibility: document.visibilityState }, 256), { passive: true, signal: listeners.signal })
 
   // Capture public player events, including before the synchronous completed handler destroys the media.
   const original = EventTarget.prototype.dispatchEvent
-  EventTarget.prototype.dispatchEvent = function(event) {
+  const dispatch = function(event) {
     try {
       if (event instanceof CustomEvent && ['statechange', 'error', 'progress', 'stats', 'mark'].includes(event.type)
           && this.video instanceof HTMLVideoElement && event.detail) {
@@ -98,23 +106,23 @@ function observeDocument() {
     return Reflect.apply(original, this, [event])
   }
 
+  EventTarget.prototype.dispatchEvent = dispatch
+
   // Worker-owned MSE is not observed by this main-realm hook.
-  if (typeof MediaSource !== 'undefined') {
-    const end = MediaSource.prototype.endOfStream
-    MediaSource.prototype.endOfStream = function(...args) {
-      try { record(events, { kind: 'mse', event: 'endOfStream-main', readyState: this.readyState, video: mediaSnapshot() }, 256) } catch {}
-      return Reflect.apply(end, this, args)
-    }
+  const mse = typeof MediaSource === 'undefined' ? null : MediaSource
+  const end = mse?.prototype.endOfStream
+  const endOfStream = function(...args) {
+    try { record(events, { kind: 'mse', event: 'endOfStream-main', readyState: this.readyState, video: mediaSnapshot() }, 256) } catch {}
+    return Reflect.apply(end, this, args)
   }
+  if (mse) mse.prototype.endOfStream = endOfStream
+  return { installed: true, at: clock(), readyState: document.readyState, url: location.href }
 }
 
 export async function traceB1(page, streamPath) {
   if (!tracePath) return null
   relayActive = true
   const protocol = await page.context().newCDPSession(page)
-  const { identifier } = await protocol.send('Page.addScriptToEvaluateOnNewDocument', {
-    source: '(' + observeDocument.toString() + ')()',
-  })
   await protocol.send('Network.enable')
   const cdpIds = new Set()
   const network = []
@@ -163,6 +171,11 @@ export async function traceB1(page, streamPath) {
   const bound = (label) => trace.bounds.push({ label, at: wall() })
   return {
     bound,
+    install: async () => {
+      // Same URL can still reload. Install only in the actual B1 document, after goto and before play.
+      trace.installation = await page.evaluate(observeDocument)
+        .catch((err) => ({ installed: false, error: String(err) }))
+    },
     save: async (label, verdict, reloadVisible = null) => {
       trace.outcome ??= verdict ? 'success' : 'timeout'
       const browser = await page.evaluate((tag) => window.__rokubanB1Trace?.sample(tag) ?? null, label)
@@ -174,7 +187,6 @@ export async function traceB1(page, streamPath) {
       relayActive = false
       await page.evaluate(() => window.__rokubanB1Trace?.stop()).catch(() => {})
       for (const [type, hook] of Object.entries(callbacks)) page.off(type, hook)
-      await protocol.send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
       await protocol.detach()
     },
   }
