@@ -115,7 +115,14 @@ export interface PrivateStream {
     pid: number;
     /** Payload after the PES header. Ownership belongs to the event receiver. */
     data: ArrayBuffer;
-    /** Presentation time in media seconds, or null when the PES form has no PTS. */
+    /**
+     * Presentation time in media seconds, or null when none is known.
+     *
+     * A private_stream_2 PES (character superimpose) has no PTS of its own, so
+     * it takes the latest audio PTS of the selected service, or the latest video
+     * PTS when the service has no audio stream. It is null until that PTS is
+     * available.
+     */
     pts: number | null;
 }
 export type PlayerState = "idle" | "loading" | "converting"
