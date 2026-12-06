@@ -18,6 +18,7 @@ import {
   PictureInPicture2,
   Scissors,
   SlidersHorizontal,
+  Type,
   Volume2,
 } from 'lucide-react'
 import { chapterBoundaryMsToSeekSeconds, type chapterEntries } from '@/lib/chapters'
@@ -218,6 +219,8 @@ function PlaybackSettingsMenu({
     onSelectProfile,
     onRateChange,
     onToggleSubtitles,
+    superimposeEnabled,
+    onToggleSuperimpose,
     onToggleSkip,
     onTogglePictureInPicture,
     onToolbarFocus: onFocusCapture,
@@ -381,6 +384,8 @@ function PlaybackSettingsMenu({
   )
   const subtitlesRow = onToggleSubtitles !== undefined &&
     switchRow(<Captions className={icon} aria-hidden />, '字幕', subtitlesEnabled === true, onToggleSubtitles)
+  const superimposeRow = onToggleSuperimpose !== undefined &&
+    switchRow(<Type className={icon} aria-hidden />, '文字スーパー', superimposeEnabled === true, onToggleSuperimpose)
   const skipRow = showSkip && switchRow(
     <Activity className={icon} aria-hidden />,
     'CM を飛ばす',
@@ -425,12 +430,13 @@ function PlaybackSettingsMenu({
         <div aria-hidden className="mx-auto mt-1 mb-2 h-1 w-9 rounded-full bg-border md:hidden" />
         {view === 'main' && (
           <>
-            {/* デスクトップは CM・字幕・再生速度・（音声）・画質の順で、画質を歯車に近い最下段に置く。
+            {/* デスクトップは CM・字幕・文字スーパー・再生速度・（音声）・画質の順で、画質を歯車に近い最下段に置く。
                 スマホのシートは画質を一番上に置く（ラフ）。並びだけを CSS で逆にするので、音声は
                 どちらでも画質の隣（デスクトップは直前、スマホは直後）に入る。 */}
             <div role="none" className="flex flex-col-reverse md:flex-col">
               {skipRow}
               {subtitlesRow}
+              {superimposeRow}
               {speedRow}
               {audioRow}
               {qualityRow}

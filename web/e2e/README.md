@@ -86,6 +86,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 |---|---|
 | 録画の原本 TS の時間軸・追従・世代切替・再開（`recording-playback-timeline.mjs`） | [checks/playback.md](checks/playback.md) |
 | 放送 TS のインターレース解除（`ts-deinterlace.mjs`） | [checks/playback.md](checks/playback.md) |
+| 字幕と文字スーパー（`ts-captions.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の署名付き URL への 302（`s3-302.mjs`） | [checks/playback.md](checks/playback.md) |
 | S3 の streamer 中継（`s3-proxy.mjs`） | [checks/playback.md](checks/playback.md) |
 | 暗号化した S3 の streamer 中継（`s3-crypt-proxy.mjs`） | [checks/playback.md](checks/playback.md) |
