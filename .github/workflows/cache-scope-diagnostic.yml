@@ -19,12 +19,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Verify inputs and reserve scratch
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          test "$(git rev-parse HEAD^)" = fe428d5bf6fb7baf1f4926acf71c8987c215d9d7
+          test "$(git rev-parse HEAD^^)" = "$SOURCE"
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/cache-scope-diagnostic.yml'
           test "$(git rev-parse "$SOURCE^")" = "$SEED"
           git diff --exit-code "$SOURCE" HEAD -- . ':!.github/workflows/cache-scope-diagnostic.yml' ':!.github/workflows/publish-sha.yml'
           mkdir "$RUNNER_TEMP/scope2409" "$RUNNER_TEMP/scope2409-metrics"
@@ -67,7 +69,7 @@ jobs:
       - name: Compare two cache histories on one host without GHA or registry writes
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/scope2409"
+          root=$(realpath -e -- "$RUNNER_TEMP/scope2409")
           evidence="$RUNNER_TEMP/scope2409-metrics"
           export GITHUB_ACTIONS="" GHA_CACHE_WRITE=false BUILDX_NO_DEFAULT_ATTESTATIONS=1
           unset ACTIONS_RUNTIME_TOKEN ACTIONS_CACHE_URL ACTIONS_RESULTS_URL
@@ -164,7 +166,7 @@ jobs:
                       continue
                   for row in event.get("vertexes", []):
                       vertices.setdefault(row["digest"], {}).update(row)
-              rows = [{key: row[key] for key in ("name", "started", "completed", "cached") if key in row}
+              rows = [{key: row[key] for key in ("name", "started", "completed", "cached", "error") if key in row}
                       for row in vertices.values() if "name" in row]
               assert rows and any("backend-deps" in row["name"] for row in rows), "no readable build vertices"
               pins = {}
@@ -215,8 +217,8 @@ jobs:
           solve() {
             local phase=$1 revision=$2 version=$3 from=$4 to=$5 output=$6
             local platform="linux/amd64,linux/arm64" target tag ci=false start before after complete dest cfrom cto
-            local override="$root/override.hcl"
-            local -a mode=()
+            local override="$root/override.hcl" path
+            local -a mode=() fs_allow=()
             cd "$root/$revision-src"
             if [[ "$output" == docker ]]; then
               ci=true
@@ -235,11 +237,32 @@ jobs:
               if [[ "$target" == full ]]; then tag=rokuban:test-full; fi
               if [[ "$ci" != true ]]; then tag="rokuban-diagnostic-$target:local"; fi
               cfrom=
-              if [[ "$from" != "-" ]]; then cfrom="\"type=local,src=$root/$from/$target\""; fi
+              if [[ "$from" != "-" ]]; then
+                path="$root/$from/$target"
+                test "$(realpath -e -- "$path")" = "$path"
+                test -f "$path/index.json"
+                test ! -L "$path/index.json"
+                test -s "$path/index.json"
+                cfrom="\"type=local,src=$path\""
+                fs_allow+=(--allow="fs.read=$path")
+              fi
               cto=
-              if [[ "$to" != "-" ]]; then cto="\"type=local,dest=$root/$to/$target,mode=max,image-manifest=true,oci-mediatypes=true,compression=gzip\""; fi
+              if [[ "$to" != "-" ]]; then
+                # Bake validates existing paths; create the exact destination, not a shared parent grant.
+                path="$root/$to/$target"
+                mkdir -p -- "$path"
+                test "$(realpath -e -- "$path")" = "$path"
+                cto="\"type=local,dest=$path,mode=max,image-manifest=true,oci-mediatypes=true,compression=gzip\""
+                fs_allow+=(--allow="fs.write=$path")
+              fi
               dest="type=$output"
-              if [[ "$output" == oci ]]; then dest+=",dest=$root/$phase-output/$target,tar=false,compression=gzip"; fi
+              if [[ "$output" == oci ]]; then
+                path="$root/$phase-output/$target"
+                mkdir -p -- "$path"
+                test "$(realpath -e -- "$path")" = "$path"
+                dest+=",dest=$path,tar=false,compression=gzip"
+                fs_allow+=(--allow="fs.write=$path")
+              fi
               cat >>"$override" <<HCL
           target "$target" {
             cache-from = [$cfrom]
@@ -255,7 +278,7 @@ jobs:
             docker buildx create --name "$builder" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
             docker buildx inspect "$builder" --bootstrap | tee "$evidence/$phase-worker.txt"
             grep -E 'BuildKit( version)?:[[:space:]]*v0\.35\.1' "$evidence/$phase-worker.txt"
-            local -a bake=(docker buildx bake --builder "$builder" -f docker-bake.hcl -f "$override" image full "${mode[@]}")
+            local -a bake=(docker buildx bake --builder "$builder" -f docker-bake.hcl -f "$override" image full "${mode[@]}" "${fs_allow[@]}")
             VERSION="$version" "${bake[@]}" --print >"$evidence/$phase-plan.json"
             jq -e --arg version "$version" --arg platform "$platform" --arg from "$from" --arg to "$to" \
               --arg output "$output" --arg root "$root" --arg phase "$phase" '
