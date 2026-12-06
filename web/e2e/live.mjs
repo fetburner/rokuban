@@ -28,6 +28,7 @@ import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { once } from 'node:events'
+import { addRelayTrace, failureGrace, traceB1 } from './live-b1-trace.mjs'
 import {
   ensureBroadcastTs,
   fulfillRange,
@@ -96,12 +97,16 @@ const LIVE_BYTES_PER_MS = FIXTURE_BYTES / 60_000
 /** relay は中継サーバーの状態。mode を変えると次の要求から効く。requests は要求の記録（閉じたものを含む）。 */
 const relay = { mode: 'live', requests: [], stopping: false }
 
-async function sendRange(res, from, to) {
+async function sendRange(res, from, to, diagnostic = null) {
   for (let off = from; off < to && !res.destroyed && !relay.stopping; off += CHUNK) {
     const len = Math.min(CHUNK, to - off)
     const buf = Buffer.alloc(len)
     readSync(FIXTURE_FD, buf, 0, len, off)
-    if (!res.write(buf)) await once(res, 'drain')
+    if (diagnostic) diagnostic.bytesWritten += len
+    if (!res.write(buf)) {
+      if (diagnostic) diagnostic.drainWaits++
+      await once(res, 'drain')
+    }
   }
 }
 
@@ -117,8 +122,12 @@ const relayServer = createServer(async (req, res) => {
   res.writeHead(200, { 'content-type': 'video/MP2T', 'cache-control': 'no-store' })
   if (relay.mode === 'end') {
     // 正常な終わり: 全体を配って閉じる（player は completed になる）
-    await sendRange(res, 0, FIXTURE_BYTES)
-    if (!res.destroyed) res.end()
+    const diagnostic = addRelayTrace(res, relay.mode, request.path, FIXTURE_BYTES)
+    await sendRange(res, 0, FIXTURE_BYTES, diagnostic)
+    if (!res.destroyed) {
+      if (diagnostic) diagnostic.sentEnd = true
+      res.end()
+    }
     return
   }
   if (relay.mode === 'cut') {
@@ -924,12 +933,25 @@ async function runChromiumChecks(browser) {
   // --- B1 正常な終わり（completed）は失敗 ---
   log('\n=== B1 中継の応答が正常に終わる（completed） ===')
   relay.mode = 'end'
+  const b1 = await traceB1(page, streamPathOf(SERVICE_A))
   await openLive(page, SERVICE_ID_A)
+  b1?.bound('90s-start-after-original-play-action')
   // 中継は全体を一度に配る。失敗表示は再生が合成 TS の末尾（約 60 秒）まで進んでから出るので待ち時間を長くとる
   const endedWithError = await page.getByText(TITLE_OTHER).waitFor({ timeout: 90_000 }).then(() => true, () => false)
   if (!endedWithError) ng.push('B1 中継の応答が終わっても（completed）エラー表示が出ない')
-  if (endedWithError && !(await page.getByRole('button', { name: '再読み込み' }).isVisible())) {
+  const reloadVisible = endedWithError ? await page.getByRole('button', { name: '再読み込み' }).isVisible() : null
+  if (endedWithError && !reloadVisible) {
     ng.push('B1 エラー表示に「再読み込み」が無い')
+  }
+  if (b1) {
+    b1.bound(endedWithError ? 'visible-other-error' : '90s-ng')
+    await b1.save(endedWithError ? 'visible-error' : 'deadline', endedWithError, reloadVisible)
+    if (!endedWithError && failureGrace) {
+      // Optional observation only: NG above is irrevocable and B2 is not started yet.
+      const late = await page.getByText(TITLE_OTHER).waitFor({ timeout: failureGrace }).then(() => true, () => false)
+      await b1.save('failure-only-grace', late, late ? await page.getByRole('button', { name: '再読み込み' }).isVisible() : null)
+    }
+    await b1.finish()
   }
 
   // --- B2 応答が途中で切れる（error） ---

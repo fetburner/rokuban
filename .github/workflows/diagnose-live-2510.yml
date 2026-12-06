@@ -1,0 +1,160 @@
+name: Live E2E B1 2510 (diagnostic)
+
+on:
+  push:
+    branches: [dot/diagnose-live-2510]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: live_e2e
+          POSTGRES_PASSWORD: live_e2e
+          POSTGRES_DB: live_e2e
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U live_e2e -d live_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify exact baseline and reviewed diagnostics
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = 7cca8374b1a4c7f0ee08dc2db0ca976c68322979
+          diff -u <(printf '%s\n' .github/workflows/diagnose-live-2510.yml .github/workflows/publish-sha.yml web/e2e/live-b1-trace.mjs web/e2e/live.mjs) <(git diff --name-only HEAD^ HEAD)
+          test "$(git rev-parse HEAD:web/e2e/live.mjs)" = 98ebf42239e8ac20a9b67e9ad4fb805b8ffe10c6
+          test "$(git rev-parse HEAD:web/e2e/live-b1-trace.mjs)" = 3464edae5b41b315349c1f1e7757fbcda321250e
+          test "$(git rev-parse HEAD:.github/workflows/publish-sha.yml)" = 6384f30ec93894659a33ec9c5ca596d5e3dd915e
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Install locked dependencies and build
+        shell: bash
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client
+          google-chrome --version
+          ffmpeg -version | sed -n '1p'
+          pnpm -C web install --frozen-lockfile
+          pnpm -C web exec playwright install --with-deps --only-shell chromium
+          pnpm -C web build
+          go build -o "$RUNNER_TEMP/rokuban-live" ./cmd/rokuban
+
+      - name: Migrate a disposable database and run all live checks
+        shell: bash
+        env:
+          PGPASSWORD: live_e2e
+          E2E_URL: http://127.0.0.1:40773
+          E2E_LIVE_NETWORK_ID: '1'
+          E2E_LIVE_SERVICE_A: '9001'
+          E2E_LIVE_SERVICE_B: '9002'
+        run: |
+          for run in {1..5}; do (
+            cfg="$RUNNER_TEMP/live-config.yml"
+            mkdir -p "$RUNNER_TEMP/live-2510-$run/media"
+            cat >"$cfg" <<EOF
+          server:
+            listen: 127.0.0.1:40773
+            allowed_hosts: []
+          db:
+            host: 127.0.0.1
+            port: 5432
+            user: live_e2e
+            password: live_e2e
+            database: live_2510_$run
+            sslmode: disable
+          mirakcs:
+            - site: default
+              url: http://127.0.0.1:40799
+          storage:
+            media_dir: "$RUNNER_TEMP/live-2510-$run/media"
+          worker:
+            periodic_jobs: false
+          EOF
+            createdb -h 127.0.0.1 -U live_e2e "live_2510_$run"
+            "$RUNNER_TEMP/rokuban-live" migrate up --config "$cfg"
+            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U live_e2e -d "live_2510_$run" <<'SQL'
+          INSERT INTO epg_services (site, network_id, service_id, type, logo_id, remote_control_key_id, name, channel_type, channel, has_logo_data)
+          VALUES ('default', 1, 9001, 1, 0, 1, 'E2E チャンネル A', 'GR', '13', false),
+                 ('default', 1, 9002, 1, 0, 2, 'E2E チャンネル B', 'GR', '15', false);
+          INSERT INTO epg_programs (site, program_id, network_id, service_id, event_id, start_at, duration_ms, end_at, name, description)
+          VALUES ('default', 900101, 1, 9001, 1, now() - interval '5 minutes', 3600000, now() + interval '55 minutes', 'テスト番組 A', ''),
+                 ('default', 900201, 1, 9002, 1, now() - interval '5 minutes', 3600000, now() + interval '55 minutes', 'テスト番組 B', '');
+          SQL
+            "$RUNNER_TEMP/rokuban-live" server --roles api --config "$cfg" >"$RUNNER_TEMP/live-2510-$run/api.log" 2>&1 &
+            api_pid=$!
+            trap 'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" 2>/dev/null || true' EXIT
+            for attempt in {1..30}; do
+              if curl --fail --silent "$E2E_URL/readyz" >/dev/null; then break; fi
+              kill -0 "$api_pid"
+              sleep 1
+            done
+            curl --fail --silent --show-error "$E2E_URL/readyz" >/dev/null
+            curl --fail --silent --show-error "$E2E_URL/api/sites/default/services" |
+              jq -e '[.[] | select(.networkId == 1 and .hasPrograms) | .id] | sort == [109001,109002]'
+            export TMPDIR
+            TMPDIR=$(mktemp -d "$RUNNER_TEMP/live-2510-$run/fixture.XXXXXX")
+            test -z "$(find "$TMPDIR" -mindepth 1 -print -quit)"
+            unset E2E_VALIDATE_FIXTURES_ONLY
+            cd web
+            set +e
+            E2E_LIVE_B1_TRACE_FILE="$RUNNER_TEMP/live-2510-$run/b1-trace.json" \
+              E2E_LIVE_B1_FAILURE_GRACE_MS=15000 \
+              timeout --kill-after=10s 240s node e2e/run.mjs live 2>&1 | tee "$RUNNER_TEMP/live-2510-$run/e2e.log"
+            rc=( "${PIPESTATUS[@]}" )
+            set -e
+            test "${rc[1]}" = 0
+            trace_status=invalid
+            if jq -e --argjson e2e_rc "${rc[0]}" '. as $t | .snapshots[0] as $s | .bounds[0] as $start | .bounds[1] as $end |
+                .schemaVersion == 1 and (.requests | type == "array") and (.network | type == "array") and
+                ($start.label == "90s-start-after-original-play-action") and ($start.at | type == "number") and
+                ($end.at | type == "number") and ($end.at >= $start.at) and
+                ($s.browser | type == "object" and (.at | type == "number") and (.events | type == "array") and
+                  (.samples | type == "array") and has("media") and
+                  (.media == null or (.media | has("currentTime") and has("duration") and has("paused") and has("readyState")))) and
+                (($t.outcome == "success" and $s.label == "visible-error" and $s.verdict == true and $end.label == "visible-other-error") or
+                 ($t.outcome == "timeout" and $e2e_rc != 0 and $s.label == "deadline" and $s.verdict == false and $end.label == "90s-ng"))' "$RUNNER_TEMP/live-2510-$run/b1-trace.json" >/dev/null; then
+              trace_status=valid
+            fi
+            printf '%s\t%s\t%s\n' "$run" "${rc[0]}" "$trace_status" | tee -a "$RUNNER_TEMP/live-2510-results.tsv"
+          ); done
+          test "$(wc -l < "$RUNNER_TEMP/live-2510-results.tsv")" = 5
+          awk -F '\t' '$2 != 0 || $3 != "valid" {bad=1} END {exit bad}' "$RUNNER_TEMP/live-2510-results.tsv"
+
+      - name: Retain logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-e2e-2510-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/live-2510-*/b1-trace.json
+            ${{ runner.temp }}/live-2510-*/e2e.log
+            ${{ runner.temp }}/live-2510-*/api.log
+            ${{ runner.temp }}/live-2510-results.tsv
+          if-no-files-found: warn
+          retention-days: 7
