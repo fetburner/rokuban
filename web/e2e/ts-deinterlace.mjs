@@ -164,6 +164,8 @@ const browser = await launchBrowser('chromium', { channel: 'chrome', args: ['--a
 // 1080 行を縮めて写すと縞がぼけるので、映像の行数より多い画素で写す。
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
 const page = await context.newPage()
+if (process.env.DEINT_LEGACY === '1') await page.addInitScript(() => { window.__deintLegacy = true })
+log('DIAG legacy ' + process.env.DEINT_LEGACY)
 await installApiStubs(page, apiHandler)
 await page.goto(`${URL_BASE}/recordings/${RECORDING_ID}`, { waitUntil: 'domcontentloaded' })
 await page.getByRole('button', { name: '再生', exact: true }).first().click({ timeout: 15000 })
@@ -173,24 +175,6 @@ await page.waitForFunction(() => {
 }, undefined, { timeout: 30000 })
 await page.evaluate(() => document.querySelector('video')?.pause())
 await page.waitForTimeout(500)
-{
-  const d = await page.evaluate(() => {
-    const v = document.querySelector('video')
-    const q = v.getVideoPlaybackQuality()
-    return {
-      quality: { total: q.totalVideoFrames, dropped: q.droppedVideoFrames },
-      ct: v.currentTime,
-      paused: v.paused,
-      log: window.__deintDiag ?? null,
-      tex: window.__deint?.diagTextures?.() ?? null,
-      ua: navigator.userAgent,
-    }
-  })
-  log('DIAG ua ' + d.ua)
-  log('DIAG quality ' + JSON.stringify(d.quality) + ' ct ' + d.ct + ' paused ' + d.paused)
-  log('DIAG tex ' + JSON.stringify(d.tex))
-  for (const e of d.log ?? []) log('DIAG ' + JSON.stringify(e))
-}
 
 log('① 解除の canvas が映像と同じ矩形で上に出る')
 const rects = await page.evaluate(() => {
@@ -225,6 +209,24 @@ const raw = await combOf(page, await page.screenshot({ clip: combClip }))
 const rawProfile = await profileOf(page, await page.screenshot({ clip: profileClip }))
 const profileDiff = rawProfile.reduce((sum, v, i) => sum + Math.abs(v - shownProfile[i]), 0) / rawProfile.length
 log(`  縞の量: 素の映像 ${raw.toFixed(2)}、解除後 ${shown.toFixed(2)}`)
+{
+  const d = await page.evaluate(() => {
+    const v = document.querySelector('video')
+    const q = v.getVideoPlaybackQuality()
+    return {
+      quality: { total: q.totalVideoFrames, dropped: q.droppedVideoFrames },
+      ct: v.currentTime,
+      paused: v.paused,
+      log: window.__deintDiag ?? null,
+      tex: window.__deint?.diagTextures?.() ?? null,
+      ua: navigator.userAgent,
+    }
+  })
+  log('DIAG ua ' + d.ua)
+  log('DIAG quality ' + JSON.stringify(d.quality) + ' ct ' + d.ct + ' paused ' + d.paused)
+  log('DIAG tex ' + JSON.stringify(d.tex))
+  for (const e of d.log ?? []) log('DIAG ' + JSON.stringify(e))
+}
 
 log('② 素の映像は縞が出ている')
 if (raw < MIN_RAW_COMB) ng.push(`② 素の映像の縞が ${raw.toFixed(2)} で ${MIN_RAW_COMB} 未満（fixture が縞を作れていない）`)

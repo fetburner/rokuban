@@ -197,7 +197,8 @@ class MotionAdaptiveDeinterlacer implements PlayerDeinterlacer {
       this.#canvas.style.visibility = 'hidden'
       return
     }
-    if (this.#drawnFrame === null || metadata.presentedFrames !== this.#drawnFrame + 1) this.#hasHistory = false
+    const legacy = (globalThis as unknown as { __deintLegacy?: boolean }).__deintLegacy === true
+    if (!legacy && (this.#drawnFrame === null || metadata.presentedFrames !== this.#drawnFrame + 1)) this.#hasHistory = false
     this.diagSize = [metadata.width, metadata.height]
     const usedHistory = this.#hasHistory
     const drew = this.#draw(state, scan?.topFieldFirst ?? true)
@@ -285,12 +286,5 @@ function installDiag(self: MotionAdaptiveDeinterlacer, video: HTMLVideoElement):
   ;(globalThis as unknown as { __deint?: unknown }).__deint = self
   for (const name of ['play', 'playing', 'pause', 'seeking', 'seeked', 'emptied', 'waiting', 'stalled', 'canplay', 'ended', 'error', 'loadeddata']) {
     video.addEventListener(name, () => diagLog({ k: 'ev', name, ct: video.currentTime }))
-  }
-  if (typeof video.requestVideoFrameCallback === 'function') {
-    const probe = (_now: number, m: VideoFrameCallbackMetadata) => {
-      diagLog({ k: 'probe', pf: m.presentedFrames, mt: m.mediaTime, ct: video.currentTime, paused: video.paused })
-      video.requestVideoFrameCallback(probe)
-    }
-    video.requestVideoFrameCallback(probe)
   }
 }
