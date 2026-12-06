@@ -216,7 +216,7 @@ describe('LivePage / live.enabled が false のとき（issue #209）', () => {
 
     expect(await screen.findByRole('navigation', { name: 'チャンネル一覧' })).toBeInTheDocument()
     expect(screen.queryByText('この環境ではライブ視聴が無効です')).not.toBeInTheDocument()
-    // 選択状態（再生ボタン）で止まる --- 有効なだけでは probe しない
+    // 選択状態（再生ボタン）で止まる --- 有効なだけでは中継を読まない
     expect(screen.getByRole('button', { name: /再生/ })).toBeInTheDocument()
   })
 
@@ -504,7 +504,7 @@ describe('LivePage', () => {
       expect(screen.getByRole('button', { name: /再生/ })).toBeInTheDocument()
       expect(screen.queryByText(/接続できません/)).not.toBeInTheDocument()
       // 押していない BS の中継を一度も取りに行かない（引き継いでいれば
-      // GR のときと同様に probe が飛び、この件数が増える）
+      // GR のときと同様に中継への要求が飛び、この件数が増える）
       expect(streamFetchCallCount()).toBe(callsAfterGr)
     })
   })
@@ -608,8 +608,8 @@ describe('LivePage', () => {
 
   /**
    * デバウンスは M7-1（issue #234）で削除した --- 以前は「通り過ぎたチャンネル」の
-   * probe / セッションを起こさないための緩和として 400ms 挟んでいたが、選択自体が
-   * probe もセッションも起こさなくなった今、デバウンスする対象が消えた。ここでは
+   * 再生を起こさないための緩和として 400ms 挟んでいたが、選択自体が
+   * 再生を起こさなくなった今、デバウンスする対象が消えた。ここでは
    * 「クリック直後に URL 側の選択（`aria-current`）が即座に切り替わる」ことで
    * デバウンスが再導入されていないことを確認する。
    */
@@ -649,7 +649,7 @@ describe('LivePage', () => {
       await renderLive()
 
       expect(await screen.findByText('A の番組')).toBeInTheDocument()
-      // 選択（チャンネル一覧の描画・now/next の取得）だけでは probe しない
+      // 選択（チャンネル一覧の描画・now/next の取得）だけでは中継を読まない
       expect(streamFetchCalled()).toBe(false)
       // プレイヤー本体（読み込み中の表示）はまだ無く、この局のプレビュー再生ボタンだけがある
       expect(screen.queryByText('読み込み中…')).not.toBeInTheDocument()
@@ -720,7 +720,7 @@ describe('LivePage', () => {
     await screen.findByText('A の番組')
 
     await user.click(screen.getByRole('button', { name: 'チャンネル Aを再生' }))
-    // LivePlayer がマウントされたことを、probe 失敗（stubFetch が
+    // LivePlayer がマウントされたことを、中継の失敗（stubFetch が
     // 中継への要求を reject する）後の終端状態で確認する。「読み込み中…」は
     // reject が即座に解決すると一度も観測されない瞬間的な状態なので、判定には
     // 使わない（テスト規律「非同期の空虚な成功に注意する」の逆 --- 早すぎて
@@ -743,7 +743,7 @@ describe('LivePage', () => {
     // **押していない B の中継を一度も取りに行かない。** レビューでの指摘:
     // 再生状態のリセットを `useEffect` で行うと、`selectedServiceId` が A→B に
     // 変わった直後の 1 コミットだけ古い再生中フラグが残っていて `LivePlayer` が
-    // B の serviceId で透過的にマウントされ、その 1 回の probe が実際に飛ぶ
+    // B の serviceId で透過的にマウントされ、その 1 回の中継への要求が実際に飛ぶ
     // （実測: jsdom でもこの fetch モックに `/services/{B の serviceId}/live/
     // stream` への呼び出しが記録される）。判定はレンダー中の調整で防ぐ
     // （`pages/live.tsx` の `playingKey` 参照）。件数が増えていなければ、

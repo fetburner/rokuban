@@ -114,7 +114,7 @@ func TestNewRegistry_ExposesRequiredMetrics(t *testing.T) {
 		"rokuban_ingest_scrambled_packets_total",
 		// プロセス内の最終パス時刻は DB の印（loop_success_markers）に置き換えた。
 		// ScaledJob では scrape できず、常駐 Pod では成功時刻を表さないため登録しない。
-		// ライブ視聴の HLS 系のメトリクスは、中継がセッションを持たないので登録しない。
+		// ライブ HLS のセッションのメトリクスは、中継がセッションを持たないので登録しない。
 		"rokuban_live_active_sessions",
 		"rokuban_live_session_start_failures_total",
 		"rokuban_live_session_evictions_total",
