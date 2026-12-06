@@ -1,0 +1,320 @@
+name: "Cache scope diagnostic (#2409)"
+
+on:
+  push:
+    branches: [dot/diagnose-cache-2409]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SEED: 34b6c5cb80e3067d024459d50f702f8a3e53bfb6
+      SOURCE: 2c2478bcfdf44a6ee5a6d2a1130bcc00baf2ef26
+      BUILDKIT_IMAGE: moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify inputs and reserve scratch
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$SOURCE"
+          test "$(git rev-parse "$SOURCE^")" = "$SEED"
+          git diff --exit-code "$SOURCE" HEAD -- . ':!.github/workflows/cache-scope-diagnostic.yml' ':!.github/workflows/publish-sha.yml'
+          mkdir "$RUNNER_TEMP/scope2409" "$RUNNER_TEMP/scope2409-metrics"
+          git worktree add --detach "$RUNNER_TEMP/scope2409/seed-src" "$SEED"
+          git worktree add --detach "$RUNNER_TEMP/scope2409/current-src" "$SOURCE"
+      - name: Read cache totals and main index ages (optional)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="/repos/$GITHUB_REPOSITORY/actions"
+          out="$RUNNER_TEMP/scope2409-metrics/cache-snapshot.json"
+          # Aggregate metadata only, never download, restore, save or delete a cache.
+          total=$(gh api "$repo/cache/usage" --jq '{active_caches_count,active_caches_size_in_bytes}')
+          main=$(gh api --paginate --slurp "$repo/caches?ref=refs%2Fheads%2Fmain&per_page=100" |
+            jq '[.[].actions_caches[]] | {
+              main_blob_count: (map(select(.key | startswith("buildkit-blob-1-"))) | length),
+              main_blob_bytes: (map(select(.key | startswith("buildkit-blob-1-")) | .size_in_bytes) | add // 0),
+              index_times: [ .[] | select(.key | test("^index-(full|image)-1-")) |
+                {scope: (.key | split("-")[1]), size_in_bytes, created_at, last_accessed_at} ]
+            }')
+          jq -n --arg snapshot "$(date -u +%FT%TZ)" --argjson repo "$total" --argjson main "$main" \
+            '{snapshot_utc:$snapshot, repository:$repo, main:$main}' >"$out"
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+          cache-image: false
+          image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - uses: docker/setup-buildx-action@v4
+        with:
+          version: v0.39.1
+          cache-binary: false
+          use: false
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Compare two cache histories on one host without GHA or registry writes
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/scope2409"
+          evidence="$RUNNER_TEMP/scope2409-metrics"
+          export GITHUB_ACTIONS="" GHA_CACHE_WRITE=false BUILDX_NO_DEFAULT_ATTESTATIONS=1
+          unset ACTIONS_RUNTIME_TOKEN ACTIONS_CACHE_URL ACTIONS_RESULTS_URL
+          export EXPERIMENTAL_BUILDKIT_SOURCE_POLICY="$root/source-policy.json"
+          cat >"$EXPERIMENTAL_BUILDKIT_SOURCE_POLICY" <<'JSON'
+          {
+            "rules": [
+              {"action":"CONVERT","selector":{"identifier":"docker-image://docker.io/library/debian:trixie-slim"},"updates":{"identifier":"docker-image://docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"}},
+              {"action":"CONVERT","selector":{"identifier":"docker-image://docker.io/library/node:24.20.0"},"updates":{"identifier":"docker-image://docker.io/library/node:24.20.0@sha256:be23f54a88d34e8824c741b19b91064094f92c1c97b194144bfc8b50d67258e2"}},
+              {"action":"CONVERT","selector":{"identifier":"docker-image://docker.io/library/golang:1.27.1"},"updates":{"identifier":"docker-image://docker.io/library/golang:1.27.1@sha256:162be5298a40ed317005c8339c6de4d10d3eef336d66dc8e9259b03ab9d3a6d2"}}
+            ]
+          }
+          JSON
+          # Pin and enumerate the immutable index and both real platform digests.
+          : >"$root/base-refs.jsonl"
+          while IFS= read -r ref; do
+            docker buildx imagetools inspect --raw "$ref" | jq -ce --arg ref "$ref" '
+              {ref:$ref, platforms:[.manifests[] | select(.platform.os == "linux" and
+                (.platform.architecture == "amd64" or .platform.architecture == "arm64")) |
+                {arch:.platform.architecture,digest}]} |
+              select(([.platforms[].arch] | sort) == ["amd64","arm64"])' >>"$root/base-refs.jsonl"
+          done < <(jq -r '.rules[].updates.identifier | sub("^docker-image://"; "")' "$EXPERIMENTAL_BUILDKIT_SOURCE_POLICY")
+          jq -se 'select(length == 3)' "$root/base-refs.jsonl" >"$evidence/base-refs.json"
+          cat >"$root/inspect.py" <<'PY'
+          import json, pathlib, re, struct, sys, tarfile
+
+          def read(path):
+              return json.loads(path.read_text())
+
+          def blobs(layout):
+              known = {}
+              def visit(item):
+                  digest = item["digest"]
+                  assert re.fullmatch(r"sha256:[a-f0-9]{64}", digest), item
+                  if digest in known:
+                      assert known[digest] == item["size"], item
+                      return
+                  blob = layout / "blobs/sha256" / digest[7:]
+                  size = blob.stat().st_size
+                  assert size == item["size"], item
+                  known[digest] = size
+                  if item["mediaType"].endswith(("manifest.v1+json", "index.v1+json", "manifest.v2+json", "list.v2+json")):
+                      obj = read(blob)
+                      for child in obj.get("manifests", []) + obj.get("layers", []) + ([obj["config"]] if "config" in obj else []):
+                          visit(child)
+              for desc in read(layout / "index.json")["manifests"]:
+                  visit(desc)
+              assert known, layout
+              return known
+
+          def check_image(layout):
+              blobs(layout)
+              machines = {"amd64": 62, "arm64": 183}
+              def get(desc):
+                  return layout / "blobs/sha256" / desc["digest"][7:]
+              def leaves(obj):
+                  if "manifests" in obj:
+                      for desc in obj["manifests"]:
+                          yield from leaves(read(get(desc)))
+                  else:
+                      yield obj
+              report = {}
+              for manifest in leaves(read(layout / "index.json")):
+                  config = read(get(manifest["config"]))
+                  arch = config["architecture"]
+                  assert config["os"] == "linux" and arch in machines and arch not in report, config
+                  assert config["config"]["Entrypoint"] == ["rokuban"]
+                  for layer in reversed(manifest["layers"]):
+                      with tarfile.open(get(layer), "r|*") as tar:
+                          binary = None
+                          for member in tar:
+                              path = member.name.removeprefix("./")
+                              assert path not in {"usr/.wh.local", "usr/local/.wh.bin", "usr/local/bin/.wh.rokuban",
+                                                  ".wh.usr", "usr/.wh..wh..opq", "usr/local/.wh..wh..opq",
+                                                  "usr/local/bin/.wh..wh..opq"}
+                              if path == "usr/local/bin/rokuban":
+                                  assert member.isfile()
+                                  binary = tar.extractfile(member).read(20)
+                          if binary is not None:
+                              assert len(binary) == 20 and binary[:6] == b"\x7fELF\x02\x01", binary
+                              machine = struct.unpack("<H", binary[18:20])[0]
+                              assert machine == machines[arch], (arch, machine)
+                              report[arch] = machine
+                              break
+              assert report == machines, (layout, report)
+              return report
+
+          def trace(trace_path, base_refs):
+              vertices = {}
+              for line in trace_path.read_text().splitlines():
+                  try:
+                      event = json.loads(line)
+                  except ValueError:
+                      continue
+                  for row in event.get("vertexes", []):
+                      vertices.setdefault(row["digest"], {}).update(row)
+              rows = [{key: row[key] for key in ("name", "started", "completed", "cached") if key in row}
+                      for row in vertices.values() if "name" in row]
+              assert rows and any("backend-deps" in row["name"] for row in rows), "no readable build vertices"
+              pins = {}
+              for item in read(base_refs):
+                  ref, index = item["ref"].split("@")
+                  pins[ref] = {index, *(p["digest"] for p in item["platforms"])}
+              observed = set(re.findall(r"docker.io/library/[a-z]+:[a-z0-9.-]+@sha256:[a-f0-9]{64}",
+                                        "\n".join(row["name"] for row in rows)))
+              tags = set()
+              for pin in observed:
+                  ref, digest = pin.split("@")
+                  assert digest in pins.get(ref, set()), pin
+                  tags.add(ref)
+              assert tags == set(pins), (observed, pins)
+              return {"resolved_sources": sorted(observed), "vertices": rows}
+
+          mode, *args = sys.argv[1:]
+          paths = list(map(pathlib.Path, args))
+          if mode == "cache":
+              unique = {}
+              for path in paths:
+                  unique.update(blobs(path))
+              result = {"reachable_blobs": len(unique), "reachable_bytes": sum(unique.values())}
+          elif mode == "image":
+              result = {path.name: check_image(path) for path in paths}
+          else:
+              assert mode == "trace"
+              result = trace(*paths)
+          print(json.dumps(result, indent=2))
+          PY
+          docker buildx version | tee "$evidence/buildx.txt"
+          grep -F 'v0.39.1 334b63fe2bb0f0e89a8fd067704a0d113f57ec25' "$evidence/buildx.txt"
+          jq -n --arg seed "$SEED" --arg source "$SOURCE" --arg buildkit "$BUILDKIT_IMAGE" \
+            --arg runner "${ImageOS:-unknown}/${ImageVersion:-unknown}" \
+            '{seed:$seed,source:$source,buildkit:$buildkit,runner:$runner}' >"$evidence/input.json"
+          # Both stock CI smoke arms start with the same already-pulled database image.
+          docker pull postgres:17
+          postgres_image() { docker image inspect --format '{{.Id}} {{json .RepoDigests}}' postgres:17; }
+          postgres_image | tee "$evidence/postgres-image.txt"
+          grep -Eq 'postgres@sha256:[a-f0-9]{64}' "$evidence/postgres-image.txt"
+          printf 'phase\tsetup_ms\tbake_ms\tsmoke_ms\tbuild_and_smoke_ms\n' >"$evidence/timing.tsv"
+
+          builder=
+          cleanup() {
+            if [[ -n "$builder" ]]; then docker buildx rm "$builder" || true; fi
+          }
+          trap cleanup EXIT
+          solve() {
+            local phase=$1 revision=$2 version=$3 from=$4 to=$5 output=$6
+            local platform="linux/amd64,linux/arm64" target tag ci=false start before after complete dest cfrom cto
+            local override="$root/override.hcl"
+            local -a mode=()
+            cd "$root/$revision-src"
+            if [[ "$output" == docker ]]; then
+              ci=true
+              platform="linux/amd64"
+              mode=(--load)
+              test "$(postgres_image)" = "$(cat "$evidence/postgres-image.txt")"
+            fi
+            df -h "$RUNNER_TEMP" /var/lib/docker
+            # Fail closed on low disk. Never prune the runner or other repositories.
+            for dest in "$RUNNER_TEMP" /var/lib/docker; do
+              test "$(df --output=avail -B1 "$dest" | tail -1)" -ge 6442450944
+            done
+            : >"$override"
+            for target in image full; do
+              tag=rokuban:test
+              if [[ "$target" == full ]]; then tag=rokuban:test-full; fi
+              if [[ "$ci" != true ]]; then tag="rokuban-diagnostic-$target:local"; fi
+              cfrom=
+              if [[ "$from" != "-" ]]; then cfrom="\"type=local,src=$root/$from/$target\""; fi
+              cto=
+              if [[ "$to" != "-" ]]; then cto="\"type=local,dest=$root/$to/$target,mode=max,image-manifest=true,oci-mediatypes=true,compression=gzip\""; fi
+              dest="type=$output"
+              if [[ "$output" == oci ]]; then dest+=",dest=$root/$phase-output/$target,tar=false,compression=gzip"; fi
+              cat >>"$override" <<HCL
+          target "$target" {
+            cache-from = [$cfrom]
+            cache-to = [$cto]
+            output = ["$dest"]
+            tags = ["$tag"]
+            platforms = ["${platform//,/\",\"}"]
+          }
+          HCL
+            done
+            builder="cache2409-$phase"
+            start=$(date +%s%N)
+            docker buildx create --name "$builder" --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
+            docker buildx inspect "$builder" --bootstrap | tee "$evidence/$phase-worker.txt"
+            grep -E 'BuildKit( version)?:[[:space:]]*v0\.35\.1' "$evidence/$phase-worker.txt"
+            local -a bake=(docker buildx bake --builder "$builder" -f docker-bake.hcl -f "$override" image full "${mode[@]}")
+            VERSION="$version" "${bake[@]}" --print >"$evidence/$phase-plan.json"
+            jq -e --arg version "$version" --arg platform "$platform" --arg from "$from" --arg to "$to" \
+              --arg output "$output" --arg root "$root" --arg phase "$phase" '
+              def specs: [(. // [])[] | if type == "object" then . as $a | del(.attrs) + ($a.attrs // {})
+                else split(",") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries end];
+              .target as $t | ($t | keys) == ["full","image"] and
+              $t.image.args.VERSION == $version and $t.full.contexts.base == "target:image" and
+              all($t | to_entries[]; .key as $name | .value |
+                .platforms == ($platform | split(",")) and .context == "." and
+                (."cache-from" | specs) == (if $from == "-" then [] else
+                  [{type:"local",src:($root+"/"+$from+"/"+$name)}] end) and
+                (."cache-to" | specs) == (if $to == "-" then [] else
+                  [{type:"local",dest:($root+"/"+$to+"/"+$name),mode:"max",compression:"gzip",
+                    "image-manifest":"true","oci-mediatypes":"true"}] end) and
+                (.output | specs) == (if $output == "oci" then
+                  [{type:"oci",dest:($root+"/"+$phase+"-output/"+$name),tar:"false",compression:"gzip"}]
+                  else [{type:$output}] end)
+              )' "$evidence/$phase-plan.json" >/dev/null
+            before=$(date +%s%N)
+            if ! VERSION="$version" "${bake[@]}" --progress=rawjson >"$root/$phase.log" 2>&1; then
+              tail -n 35 "$root/$phase.log"
+              return 1
+            fi
+            after=$(date +%s%N)
+            if [[ "$ci" == true ]]; then
+              scripts/image-smoke.sh | tee "$evidence/$phase-smoke.txt"
+              grep -Fx 'image smoke checks passed' "$evidence/$phase-smoke.txt"
+            fi
+            complete=$(date +%s%N)
+            printf '%s\t%d\t%d\t%d\t%d\n' "$phase" "$(((before-start)/1000000))" "$(((after-before)/1000000))" \
+              "$(((complete-after)/1000000))" "$(((complete-before)/1000000))" | tee -a "$evidence/timing.tsv"
+            python3 "$root/inspect.py" trace "$root/$phase.log" "$evidence/base-refs.json" >"$evidence/$phase-vertices.json"
+            if [[ "$ci" == true ]]; then
+              test "$(postgres_image)" = "$(cat "$evidence/postgres-image.txt")"
+              docker image rm rokuban:test rokuban:test-full
+            fi
+            if [[ "$output" == oci ]]; then
+              python3 "$root/inspect.py" image "$root/$phase-output"/{image,full} >"$evidence/$phase-elf.json"
+              rm -rf -- "$root/$phase-output"
+            fi
+            docker buildx rm "$builder"
+            builder=
+          }
+          solve seed seed "$SEED" - seed cacheonly
+          solve ci-write current dev seed amd64 docker
+          solve ci-readonly current dev seed - docker
+          solve after-write current "$SOURCE" amd64 - oci
+          solve after-readonly current "$SOURCE" seed - oci
+
+          jq -e -s 'map(.resolved_sources) | .[0] == .[1]' "$evidence/"ci-{write,readonly}-vertices.json >/dev/null
+          jq -e -s 'map(.resolved_sources) | (unique | length) == 1' \
+            "$evidence/seed-vertices.json" "$evidence/"after-{write,readonly}-vertices.json >/dev/null
+          python3 "$root/inspect.py" cache "$root/seed"/{image,full} >"$evidence/cache-seed.json"
+          python3 "$root/inspect.py" cache "$root/amd64"/{image,full} >"$evidence/cache-amd64.json"
+          python3 "$root/inspect.py" cache "$root/seed"/{image,full} "$root/amd64"/{image,full} >"$evidence/cache-union.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cache-scope-2409-metrics
+          path: ${{ runner.temp }}/scope2409-metrics/
+          if-no-files-found: warn
+          retention-days: 7
