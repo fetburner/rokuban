@@ -20,7 +20,7 @@ const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /** 放送 TS の再生・MPEG-2 変換・ARIB 字幕・データ放送の関連依存を名前で拾う。 */
 const broadcastTsPackage = /mpegts|mpeg2|arib|b24|bml/i
-const allowedBroadcastTsPackages = new Set(['@mpeg2toh264/player'])
+const allowedBroadcastTsPackages = new Set(['@mpeg2toh264/player', 'aribb24.js'])
 
 describe('放送 TS を解釈するライブラリ', () => {
   it('許可リストにないものが本番の依存に入っていない', () => {

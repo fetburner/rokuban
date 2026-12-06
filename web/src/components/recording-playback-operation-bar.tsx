@@ -53,7 +53,7 @@ type PlaybackOperationBarProps = {
     nextEpisode?: { id: number; title: string; startAt: string }
     onNavigate?: () => void
   }
-  /** 字幕の操作。省略すると字幕のボタンを出さない（録画の TS は字幕を出さない）。 */
+  /** 字幕の操作。省略すると字幕のボタンを出さない。 */
   subtitles?: {
     enabled: boolean
     onToggle: () => void

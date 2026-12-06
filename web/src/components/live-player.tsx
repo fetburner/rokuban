@@ -341,6 +341,10 @@ export function LivePlayer(props: LivePlayerProps) {
     set: boolean
     value: LiveAudioChoice | undefined
   }>({ set: false, value: undefined })
+  // 字幕の既定は mode ごとに決める（ライブは切、録画は入）。切替は端末に保存しない。
+  const [captionsChoice, setCaptionsChoice] = useState<{ mode: PlaybackMode; enabled: boolean } | null>(null)
+  const captionsEnabled = captionsChoice?.mode === mode ? captionsChoice.enabled : isRecordingTS
+  const [superimposeEnabled, setSuperimposeEnabled] = useState(true)
   const sessionUrl = mode === 'recording-ts'
     ? recordingTsUrl ?? ''
     : liveStreamURL(site, props.networkId, props.serviceId)
@@ -530,6 +534,8 @@ export function LivePlayer(props: LivePlayerProps) {
     position,
     recovery,
     audio: playbackAudio,
+    captions: captionsEnabled,
+    superimpose: superimposeEnabled,
     follow: isRecordingTS && recordingInputGrowing === true,
     live: isLive ? { onDiagnostics: onDiagnostics ?? noopDiagnostics } : undefined,
     ...sessionCallbacks,
@@ -782,6 +788,10 @@ export function LivePlayer(props: LivePlayerProps) {
         else if (isLive) setLiveAudioOverrideState({ set: true, value: choice })
         else if (isRecordingTS) setRecordingAudioOverrideState({ recordingId, set: true, value: choice })
       }}
+      subtitlesEnabled={captionsEnabled}
+      onToggleSubtitles={() => setCaptionsChoice({ mode, enabled: !captionsEnabled })}
+      superimposeEnabled={superimposeEnabled}
+      onToggleSuperimpose={() => setSuperimposeEnabled((enabled) => !enabled)}
       {...frame.controls}
       video={<>{video}{playerOverlay}</>}
       currentSeconds={currentAxisSeconds}

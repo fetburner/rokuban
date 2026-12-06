@@ -8,7 +8,7 @@
 |---|---|---|
 | ライブの操作バー・番組軸・チャンネル行 | 操作バー・番組軸・チャンネル一覧 | [controls.md](controls.md) |
 | サイトとサービスの同定・選択・リンク | site と service の同定、選択、リンク、能力 API | [selection.md](selection.md) |
-| 音声・音量・キー操作 | 音声・音量・キー操作 | [audio.md](audio.md) |
+| 音声・音量・キー操作 | 音声・字幕・音量・キー操作 | [audio.md](audio.md) |
 | ブラウザ再生とエラー処理 | player の所有と cleanup、エラーの分類、失敗と停滞 | [playback.md](playback.md) |
 | 離脱とチャンネル選択 | 離脱時の中継の中断、視聴開始の分離、503 の案内 | [sessions.md](sessions.md) |
 | いま放送中は予定であって観測ではない / 録画予約による中断予測 | 予定番組と予約による割り込み | [planning.md](planning.md) |
