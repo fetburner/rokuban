@@ -6,14 +6,15 @@ on:
 
 jobs:
   e2e:
-    name: e2e ${{ matrix.variant }} #${{ matrix.rep }}
+    name: e2e ${{ matrix.variant }} ${{ matrix.mode }} #${{ matrix.rep }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        rep: [1, 2, 3, 4]
+        rep: [1, 2, 3, 4, 5, 6]
         variant: [seq13, solo]
+        mode: [legacy, current]
         include:
           - variant: seq13
             scripts: confirmation-dialog-focus,design-layout,design-screenshots,personalization,programs-dialog,programs-empty-window,programs-view,recording-row-font-stability,recordings-selection-shortcuts,safe-area-inline,seek-tiles,sidebar-tooltips,ts-deinterlace
@@ -23,6 +24,7 @@ jobs:
       E2E_URL: http://localhost:40773
       E2E_SCRIPTS: ${{ matrix.scripts }}
       E2E_SHARD: 4/5
+      DEINT_LEGACY: ${{ matrix.mode == 'legacy' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-web
