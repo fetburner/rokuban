@@ -219,7 +219,7 @@ CREATE TABLE recording_ingest_progress (
 
 `temp_rel_path` は media root からの相対パスで、`temp_store` は一時ファイルがある置き場を示す。`temp_store` はコピー表と同じ名前の CHECK を持ち、既定値は無い。空文字の行が残る DB は中継版で adopt してから更新する（[導入手順](../../runbook/setup.md#空文字を持つ旧-db)）。
 
-`temp_generation` は `ingest_temp_generation_seq` から採番する。HLS が配るバイト列の同一性を表し、writer lease の世代とは別である。
+`temp_generation` は `ingest_temp_generation_seq` から採番する。[原本の TS の URL](../../api/media/recording.md#原本の-ts-の-url) で配るバイト列の同一性を表し、writer lease の世代とは別である。
 
 writer が異常終了して Range 0 から取り直す間は、旧 `temp_rel_path`・`written_bytes`・`temp_generation` を保つ。新 temp が旧い表示中の offset（旧 `written_bytes`）に追いついたトランザクションで path だけを切り替える。writer の作り直しだけでは `temp_generation` を進めない。
 
@@ -276,7 +276,7 @@ slice の終わりは temp の fsync と close の後に lease を照合して o
 <details><summary>根拠</summary>
 
 - lease と clean handoff: `recording_ingest_checkpoints`
-- 表示中の path と HLS の `temp_generation`: `recording_ingest_progress`
+- 表示中の path と `temp_generation`: `recording_ingest_progress`
 - writer lease / file name の writer 世代: `writer_generation`
 - 再開可能なバイト位置と SHA-256 state: `offset_bytes` / `hash_state`
 - clean handoff の所有権と再開 state: `TestIngestCheckpointCleanHandoffResumesAndFencesZombie`

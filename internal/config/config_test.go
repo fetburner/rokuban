@@ -1713,7 +1713,7 @@ storage:
 	}
 }
 
-// ライブ視聴の HLS 系のキー（profiles / segment_dir など）を消した。旧キーを書いた
+// ライブ HLS の撤去で、そのためのキー（profiles / segment_dir など）を消した。旧キーを書いた
 // config は struct に対応するフィールドが無いため、strict パースの未知キー検出で落ちる
 // （黙って無視されない）。壊し方: loadFromString から yaml.Strict() を外す。
 func TestLoad_LiveLegacyKeys(t *testing.T) {
