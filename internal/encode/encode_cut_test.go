@@ -106,6 +106,8 @@ func TestCutEncode_RealFFmpeg_LengthAndAVSync(t *testing.T) {
 	wantSeconds := float64(frames) * frameSeconds
 
 	videoDur, audioEnd, formatDur, videoPTS, videoTick := probeCutTimeline(t, ffprobe, out)
+	t.Logf("frames=%d want=%.6fs video track=%.6fs audio end=%.6fs format=%.6fs",
+		frames, wantSeconds, videoDur, audioEnd, formatDur)
 	if int64(len(videoPTS)) != frames {
 		t.Fatalf("decoded video frames = %d, want %d", len(videoPTS), frames)
 	}
@@ -120,16 +122,10 @@ func TestCutEncode_RealFFmpeg_LengthAndAVSync(t *testing.T) {
 			t.Fatalf("video frame %d: PTS %.9fs is off the fixture grid %.9fs by more than one tick (%.9fs)", i, got, want, videoTick)
 		}
 	}
-	lastVideoPTS := float64(videoPTS[len(videoPTS)-1]) * videoTick
-	// FFmpeg 7.1.5 は 897 枚を出すが、MP4 の映像トラック長は最後の表示 PTS と同じになる
-	// （stts の復号順の最後のサンプルの長さが 0）。8.0.1 では最後の PTS より 1 フレーム長い。
-	// 同期は CFR の合成素材に限り、実測した最後の PTS + 1 フレームを映像の終端とみなす。
-	// MP4 の宣言長とは区別し、プレイヤーが最後のフレームを表示する時間は保証しない。
-	videoEnd := lastVideoPTS + frameSeconds
-	t.Logf("frames=%d want=%.6fs video track=%.6fs last video PTS=%.6fs nominal video end=%.6fs audio end=%.6fs format=%.6fs",
-		frames, wantSeconds, videoDur, lastVideoPTS, videoEnd, audioEnd, formatDur)
 
-	// MP4 に記録された映像トラックとコンテナの長さも別に照合する。
+	// MP4 に記録された映像トラックとコンテナの長さも別に照合する。許容が 2 フレームなのは、
+	// FFmpeg 7.1.5 では映像トラックがちょうど 1 フレーム短く、その差が 1 フレームの許容を
+	// 浮動小数の誤差で超えるため。
 	tolerance := 2 * frameSeconds
 	if math.Abs(videoDur-wantSeconds) > tolerance {
 		t.Errorf("video duration %.6fs differs from the keep total %.6fs by more than two frames (%.6fs)",
@@ -139,9 +135,12 @@ func TestCutEncode_RealFFmpeg_LengthAndAVSync(t *testing.T) {
 		t.Errorf("container duration %.6fs differs from the keep total %.6fs by more than two frames (%.6fs)",
 			formatDur, wantSeconds, tolerance)
 	}
+	// 映像は枚数と表示時刻を keep の格子と照合済みなので、音声の終端は keep の合計と比べる。
+	// 映像トラックの宣言長を使わないのは、FFmpeg 7.1.5 が最後のサンプルの長さを 0 と書くため。
 	// 生の ms で音声を切ると、6 区間ぶんで約 110ms（3 フレーム以上）開く。
-	if diff := videoEnd - audioEnd; math.Abs(diff) > frameSeconds {
-		t.Errorf("audio drifted %.6fs from nominal video end, which is more than one frame (%.6fs)", diff, frameSeconds)
+	if diff := audioEnd - wantSeconds; math.Abs(diff) > frameSeconds {
+		t.Errorf("audio end %.6fs drifted %.6fs from the keep total %.6fs, which is more than one frame (%.6fs)",
+			audioEnd, diff, wantSeconds, frameSeconds)
 	}
 }
 
@@ -226,7 +225,7 @@ func probeCutTimeline(t *testing.T, ffprobe, path string) (video, audioEnd, form
 				t.Fatalf("audio start PTS = %d, want 0", *stream.StartPTS)
 			}
 			// edit list 適用後の有効範囲を読み、AAC の負の時刻の priming は含めない。
-			audioEnd = (float64(*stream.StartPTS) + float64(*stream.DurationTS)) * tick
+			audioEnd = float64(*stream.DurationTS) * tick
 		}
 	}
 	format, err := strconv.ParseFloat(metadata.Format.Duration, 64)
