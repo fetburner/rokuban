@@ -4,7 +4,7 @@ on:
   # 全ブランチの commit で公式イメージ（ffmpeg 非同梱）を SHA タグで ghcr へ公開する。
   # tag は release.yml が持つので、この workflow では対象にしない。
   push:
-    branches: ['**']
+    branches: ['**', '!dot/diagnose-live-2430']
 
 jobs:
   # amd64 runner 1 台で両 arch を組む。Dockerfile / Dockerfile.full の重いステージは

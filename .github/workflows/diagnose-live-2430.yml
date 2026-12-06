@@ -1,0 +1,131 @@
+name: Live E2E 2430 baseline (diagnostic)
+
+on:
+  push:
+    branches: [dot/diagnose-live-2430]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: live_e2e
+          POSTGRES_PASSWORD: live_e2e
+          POSTGRES_DB: live_e2e
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd "pg_isready -U live_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify exact main parent and diagnostic-only diff
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = c022597a4b570bd074177e20b508b3471b46e773
+          diff -u <(printf '%s\n' .github/workflows/diagnose-live-2430.yml .github/workflows/publish-sha.yml) <(git diff --name-only HEAD^ HEAD)
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Install locked dependencies and build
+        shell: bash
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client
+          google-chrome --version
+          ffmpeg -version | sed -n '1p'
+          pnpm -C web install --frozen-lockfile
+          pnpm -C web exec playwright install --with-deps --only-shell chromium
+          pnpm -C web build
+          go build -o "$RUNNER_TEMP/rokuban-live" ./cmd/rokuban
+
+      - name: Migrate a disposable database and run all live checks
+        shell: bash
+        env:
+          PGPASSWORD: live_e2e
+          E2E_URL: http://127.0.0.1:40773
+          E2E_LIVE_NETWORK_ID: '1'
+          E2E_LIVE_SERVICE_A: '9001'
+          E2E_LIVE_SERVICE_B: '9002'
+        run: |
+          cfg="$RUNNER_TEMP/live-config.yml"
+          mkdir -p "$RUNNER_TEMP/live-media"
+          cat >"$cfg" <<EOF
+          server:
+            listen: 127.0.0.1:40773
+            allowed_hosts: []
+          db:
+            host: 127.0.0.1
+            port: 5432
+            user: live_e2e
+            password: live_e2e
+            database: live_e2e
+            sslmode: disable
+          mirakcs:
+            - site: default
+              url: http://127.0.0.1:40799
+          storage:
+            media_dir: "$RUNNER_TEMP/live-media"
+          worker:
+            periodic_jobs: false
+          EOF
+          "$RUNNER_TEMP/rokuban-live" migrate up --config "$cfg"
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U live_e2e -d live_e2e <<'SQL'
+          INSERT INTO epg_services (site, network_id, service_id, type, logo_id, remote_control_key_id, name, channel_type, channel, has_logo_data)
+          VALUES ('default', 1, 9001, 1, 0, 1, 'E2E チャンネル A', 'GR', '13', false),
+                 ('default', 1, 9002, 1, 0, 2, 'E2E チャンネル B', 'GR', '15', false);
+          INSERT INTO epg_programs (site, program_id, network_id, service_id, event_id, start_at, duration_ms, end_at, name, description)
+          VALUES ('default', 900101, 1, 9001, 1, now() - interval '5 minutes', 3600000, now() + interval '55 minutes', 'テスト番組 A', ''),
+                 ('default', 900201, 1, 9002, 1, now() - interval '5 minutes', 3600000, now() + interval '55 minutes', 'テスト番組 B', '');
+          SQL
+          "$RUNNER_TEMP/rokuban-live" server --roles api --config "$cfg" >"$RUNNER_TEMP/live-api.log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --fail --silent "$E2E_URL/readyz" >/dev/null; then break; fi
+            kill -0 "$api_pid"
+            sleep 1
+          done
+          curl --fail --silent --show-error "$E2E_URL/readyz" >/dev/null
+          curl --fail --silent --show-error "$E2E_URL/api/sites/default/services" |
+            jq -e '[.[] | select(.networkId == 1 and .hasPrograms) | .id] | sort == [109001,109002]'
+          export TMPDIR
+          TMPDIR=$(mktemp -d "$RUNNER_TEMP/live-fixture.XXXXXX")
+          test -z "$(find "$TMPDIR" -mindepth 1 -print -quit)"
+          unset E2E_VALIDATE_FIXTURES_ONLY
+          cd web
+          node e2e/run.mjs live 2>&1 | tee "$RUNNER_TEMP/live-e2e.log"
+
+      - name: Retain logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: live-e2e-2430-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/live-e2e.log
+            ${{ runner.temp }}/live-api.log
+          if-no-files-found: warn
+          retention-days: 7
