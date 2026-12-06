@@ -173,6 +173,24 @@ await page.waitForFunction(() => {
 }, undefined, { timeout: 30000 })
 await page.evaluate(() => document.querySelector('video')?.pause())
 await page.waitForTimeout(500)
+{
+  const d = await page.evaluate(() => {
+    const v = document.querySelector('video')
+    const q = v.getVideoPlaybackQuality()
+    return {
+      quality: { total: q.totalVideoFrames, dropped: q.droppedVideoFrames },
+      ct: v.currentTime,
+      paused: v.paused,
+      log: window.__deintDiag ?? null,
+      tex: window.__deint?.diagTextures?.() ?? null,
+      ua: navigator.userAgent,
+    }
+  })
+  log('DIAG ua ' + d.ua)
+  log('DIAG quality ' + JSON.stringify(d.quality) + ' ct ' + d.ct + ' paused ' + d.paused)
+  log('DIAG tex ' + JSON.stringify(d.tex))
+  for (const e of d.log ?? []) log('DIAG ' + JSON.stringify(e))
+}
 
 log('① 解除の canvas が映像と同じ矩形で上に出る')
 const rects = await page.evaluate(() => {
