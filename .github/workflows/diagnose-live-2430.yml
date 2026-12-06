@@ -1,4 +1,4 @@
-name: Live E2E 2430 baseline (diagnostic)
+name: Live E2E 2430 candidate (diagnostic)
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  baseline:
+  candidate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -28,14 +28,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
 
-      - name: Verify exact main parent and diagnostic-only diff
+      - name: Verify exact baseline and reviewed live E2E blob
         shell: bash
         run: |
-          test "$(git rev-parse HEAD^)" = c022597a4b570bd074177e20b508b3471b46e773
-          diff -u <(printf '%s\n' .github/workflows/diagnose-live-2430.yml .github/workflows/publish-sha.yml) <(git diff --name-only HEAD^ HEAD)
+          test "$(git rev-parse HEAD^)" = 9d429cc8bb99834a2085980a74b2c4fbd1aecd53
+          test "$(git rev-parse HEAD^^)" = c022597a4b570bd074177e20b508b3471b46e773
+          diff -u <(printf '%s\n' .github/workflows/diagnose-live-2430.yml web/e2e/live.mjs) <(git diff --name-only HEAD^ HEAD)
+          test "$(git rev-parse HEAD:web/e2e/live.mjs)" = 9b6e827dee18f93c50ddd235aae37d536f30b296
 
       - uses: actions/setup-go@v7
         with:
