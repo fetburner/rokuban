@@ -55,10 +55,8 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 //     まま `sqlc.narg` で受けた形（staticFilteredShelfQuery）で、prepared statement 経由で回す
 //   - (q) / (q_static) 同じ 2 形をキーワード 1 つで絞った形
 //
-// 本番の 3 形（(a) / (f) / (q)）以外の比較形と期待値の集計は、再生可能な録画を本番と違う判定で数える
-// （コピーを直接 JOIN し、原本は deleted 以外のコピーを数え、世代を照合しない）。seed のコピーは
-// すべて active で世代も合っているので、件数は本番と一致する。ただし、本番形との速さの差には
-// この判定の差が含まれる。
+// 比較形と期待値も、本番と同じく全置き場の現行世代にある active なコピーを数える。
+// 比較形はコピー表を直接 JOIN し、本番形とはクエリの組み立てと実行方式が違う。
 //
 // 各形を同じ接続で、形を交互に回すラウンド 12 回ずつ実行し（実行順の偏りを消す）、
 // 7 回目以降の中央値を t.Logf に出す。prepared statement は同じ文の 6 回目から汎用プランに
@@ -71,6 +69,7 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 // (c) も (a) の全列と一致する。(a) の未視聴件数は、独立に集計した「再生可能な live 放送イベントのうち、
 // 全録画行を通じて watched 印が無いイベント数」と棚ごとに一致し、合計は 64,600 である。
 // (f) / (q) は、Go で別に集計した期待値（checkFilteredShelves）と全列が一致し、静的な形とも一致する。
+// 測定後だけ、コピーの状態と世代を違えた 4 棚を足し、全形の件数をリテラルと照合する。
 //
 // 既知の 617 ms（playable の MATERIALIZED を外すと数倍遅い）は、現スキーマ・この合成
 // seed では再現しない。617 ms の再現条件は未検証なので (o') が遅いことはアサートしない。
@@ -113,10 +112,10 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 		{name: "(a) production buildRecordingShelvesQuery", run: func() (map[string]shelfResult, error) {
 			return queryProductionShelves(ctx, pool, store.RecordingFilter{})
 		}},
-		{name: "(o) previous playable-only shape", run: func() (map[string]shelfResult, error) {
+		{name: "(o) previous playable-only shape", playableOnly: true, run: func() (map[string]shelfResult, error) {
 			return queryShelves(ctx, pool, previousShelfQuery)
 		}},
-		{name: "(o') previous shape without playable MATERIALIZED", run: func() (map[string]shelfResult, error) {
+		{name: "(o') previous shape without playable MATERIALIZED", playableOnly: true, run: func() (map[string]shelfResult, error) {
 			return queryShelves(ctx, pool, previousUnmaterializedShelfQuery)
 		}},
 		{name: "(b') production shape with live MATERIALIZED", run: func() (map[string]shelfResult, error) {
@@ -125,7 +124,7 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 		{name: "(c) production shape with playable_assets MATERIALIZED", run: func() (map[string]shelfResult, error) {
 			return queryFullShelves(ctx, pool, materializedAssetsShelfQuery)
 		}},
-		{name: "(o_inline) previous shape with the effective series written inline", run: func() (map[string]shelfResult, error) {
+		{name: "(o_inline) previous shape with the effective series written inline", playableOnly: true, run: func() (map[string]shelfResult, error) {
 			return queryShelves(ctx, pool, previousInlineShelfQuery)
 		}},
 		{name: "(f) production filtered by genre and period", run: func() (map[string]shelfResult, error) {
@@ -227,11 +226,15 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 		float64(medians[6])/float64(medians[5]), float64(medians[7])/float64(medians[5]),
 		float64(medians[8])/float64(medians[5]), float64(medians[9])/float64(medians[5]), 200.0/141.0)
 
+	t.Run("copy_visibility", func(t *testing.T) {
+		checkShelfCopyVisibility(t, ctx, pool, shapes)
+	})
 }
 
 type shelfShape struct {
-	name string
-	run  func() (map[string]shelfResult, error)
+	name         string
+	playableOnly bool
+	run          func() (map[string]shelfResult, error)
 }
 
 // shelfResult は 1 棚ぶんの結果で、形の間で全列を比較する。旧形（playable のみ）は
@@ -281,8 +284,9 @@ WITH playable_events AS (
       AND EXISTS (
           SELECT 1 FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
           WHERE ma.recording_id = r.id
-            AND ((ma.kind = 'original' AND c.state <> 'deleted')
-              OR (ma.kind = 'encoded' AND c.state = 'active'))
+            AND ma.kind IN ('original', 'encoded')
+              AND c.state = 'active'
+              AND c.generation = ma.derived_generation
       )
 )
 SELECT e.value, count(*)
@@ -482,15 +486,125 @@ WHERE id BETWEEN 101 AND 200
 	}
 }
 
-// previousInlineShelfQuery は (o) の recording_series ビューを、ビューと同じ COALESCE に書き下した形である。
-// 予算の 141 ms を測ったのはこの形なので、比の分母にだけ使う。本番は書き下さない。
-const previousInlineShelfQuery = `
-WITH playable_assets AS MATERIALIZED (
+// checkShelfCopyVisibility は計測後に 4 棚を追加し、独立したリテラルで全形の境界を検査する。
+func checkShelfCopyVisibility(t *testing.T, ctx context.Context, pool *pgxpool.Pool, shapes []shelfShape) {
+	t.Helper()
+	// すべてジャンル 7 の期間内で、タイトルに「シリーズ001」を含む。
+	// 実効シリーズは個別の適用済みルールで分ける。現行派生のコピーは別の 2 置き場に置く。
+	_, err := pool.Exec(ctx, `
+WITH cases(value, event_id, kind, asset_gen, copy_gen, state, store) AS (
+    VALUES ('可視性待機原本', 801, 'original', 0, 0, 'pending', 'bench'),
+           ('可視性旧世代',   802, 'encoded',  2, 1, 'active',  'bench'),
+           ('可視性現行派生', 803, 'encoded',  2, 2, 'active',  'bench-other'),
+           ('可視性現行原本', 804, 'original', 0, 0, 'active',  'bench')
+), rules AS (
+    INSERT INTO label_rules (key, value, keyword, priority)
+    SELECT 'series', value, value, 1000 FROM cases RETURNING id, value
+), items AS (
+    INSERT INTO recordings (source, site, network_id, service_id, event_id, service_name, channel_type, channel,
+                            title, program_start_at, program_duration_ms, status, genres)
+    SELECT 'manual', 'default', 32700, 5168, event_id, 'benchmark', 'GR', '27', 'シリーズ001 ' || value,
+           '2020-01-16 00:00:00Z'::timestamptz + event_id * interval '1 second', 1800000, 'finished',
+           '[{"lv1":7,"lv2":0,"un1":0,"un2":0}]'::jsonb
+    FROM cases RETURNING id, event_id
+), hits AS (
+    INSERT INTO label_rule_hits (recording_id, label_rule_id)
+    SELECT i.id, r.id FROM items i JOIN cases c USING (event_id) JOIN rules r USING (value)
+), assets AS (
+    INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation)
+    SELECT i.id, c.kind, CASE WHEN c.kind = 'encoded' THEN 'bench' END, 1, c.asset_gen
+    FROM items i JOIN cases c USING (event_id)
+    RETURNING id, recording_id
+)
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
+SELECT a.id, c.store, format('probe/%s', a.id), c.copy_gen, c.state
+FROM assets a JOIN items i ON i.id = a.recording_id JOIN cases c USING (event_id)
+UNION ALL
+SELECT a.id, 'bench-twin', format('probe/%s', a.id), c.copy_gen, c.state
+FROM assets a JOIN items i ON i.id = a.recording_id JOIN cases c USING (event_id)
+WHERE c.event_id = 803
+`)
+	if err != nil {
+		t.Fatalf("seeding copy visibility: %v", err)
+	}
+	// 計測した母集団を後から調べられるよう、追加した行だけ消す。
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `
+DELETE FROM label_rules WHERE priority = 1000 AND value LIKE '可視性%';
+DELETE FROM media_asset_copies c USING media_assets a, recordings r
+WHERE c.media_asset_id = a.id AND a.recording_id = r.id
+  AND r.network_id = 32700 AND r.event_id BETWEEN 801 AND 804;
+DELETE FROM media_assets a USING recordings r
+WHERE a.recording_id = r.id AND r.network_id = 32700 AND r.event_id BETWEEN 801 AND 804;
+DELETE FROM recordings WHERE network_id = 32700 AND event_id BETWEEN 801 AND 804;
+`, pgx.QueryExecModeSimpleProtocol); err != nil {
+			t.Errorf("cleaning up copy visibility: %v", err)
+		}
+	})
+
+	// コピーの述語や seed の SQL から期待値を作らない。
+	cases := []struct {
+		key      string
+		playable int64
+	}{
+		{"可視性待機原本", 0},
+		{"可視性旧世代", 0},
+		{"可視性現行派生", 1},
+		{"可視性現行原本", 1},
+	}
+	results := make([]map[string]shelfResult, len(shapes))
+	for i, shape := range shapes {
+		got, err := shape.run()
+		if err != nil {
+			t.Fatalf("%s copy visibility: %v", shape.name, err)
+		}
+		results[i] = got
+		for _, c := range cases {
+			shelf, ok := got[c.key]
+			if shape.playableOnly && c.playable == 0 {
+				if ok {
+					t.Errorf("%s copy visibility %q: unplayable shelf present: %+v", shape.name, c.key, shelf)
+				}
+				continue
+			}
+			// 旧形では録画件数が再生可能件数に当たり、未視聴列はない。
+			if !ok || shelf.title != "シリーズ001 "+c.key || shelf.recording != 1 {
+				t.Errorf("%s copy visibility %q: want one recording, got %+v", shape.name, c.key, shelf)
+			}
+			if !shape.playableOnly && (shelf.playable != c.playable || shelf.unwatched != c.playable) {
+				t.Errorf("%s copy visibility %q: playable/unwatched = %d/%d, want %d/%d",
+					shape.name, c.key, shelf.playable, shelf.unwatched, c.playable, c.playable)
+			}
+		}
+	}
+	unwatched, err := queryExpectedUnwatched(ctx, pool)
+	if err != nil {
+		t.Fatalf("copy visibility expected unwatched: %v", err)
+	}
+	for _, c := range cases {
+		if got := unwatched[c.key]; got != c.playable {
+			t.Errorf("copy visibility %q: independent unwatched = %d, want %d", c.key, got, c.playable)
+		}
+	}
+	checkFilteredShelves(t, ctx, pool, "(f) copy visibility", results[6], results[7], benchGenrePeriodPredicate)
+	checkFilteredShelves(t, ctx, pool, "(q) copy visibility", results[8], results[9], benchKeywordPredicate)
+}
+
+// shelfBenchmarkPlayableCopies は、比較形の再生可能判定を本番と揃える。
+// 本番と同じく置き場は限定せず、現行世代の active な原本・encoded コピーを数える。
+// CTE の形と実行方式は変えず、直接 JOIN で書く。
+const shelfBenchmarkPlayableCopies = `
     SELECT DISTINCT ma.recording_id
     FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
-    WHERE (ma.kind = 'original' AND c.state <> 'deleted')
-       OR (ma.kind = 'encoded' AND c.state = 'active')
-),
+    WHERE ma.kind IN ('original', 'encoded')
+      AND c.state = 'active'
+      AND c.generation = ma.derived_generation
+`
+
+// previousInlineShelfQuery は (o) の recording_series を書き下し、旧母集団の形を残した比較用の分母である。
+// 予算を決めた 141 ms はコピー表移行前の測定値で、この分母の再計測値ではない。
+const previousInlineShelfQuery = `
+WITH playable_assets AS MATERIALIZED (` + shelfBenchmarkPlayableCopies + `),
 playable AS MATERIALIZED (
     SELECT r.id,
            r.title,
@@ -513,12 +627,7 @@ ORDER BY recording_count DESC, p.value ASC NULLS LAST
 `
 
 const previousShelfQuery = `
-WITH playable_assets AS MATERIALIZED (
-    SELECT DISTINCT ma.recording_id
-    FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
-    WHERE (ma.kind = 'original' AND c.state <> 'deleted')
-       OR (ma.kind = 'encoded' AND c.state = 'active')
-),
+WITH playable_assets AS MATERIALIZED (` + shelfBenchmarkPlayableCopies + `),
 playable AS MATERIALIZED (
     SELECT r.id,
            r.title,
@@ -540,12 +649,7 @@ ORDER BY recording_count DESC, p.value ASC NULLS LAST
 `
 
 const previousUnmaterializedShelfQuery = `
-WITH playable_assets AS MATERIALIZED (
-    SELECT DISTINCT ma.recording_id
-    FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
-    WHERE (ma.kind = 'original' AND c.state <> 'deleted')
-       OR (ma.kind = 'encoded' AND c.state = 'active')
-),
+WITH playable_assets AS MATERIALIZED (` + shelfBenchmarkPlayableCopies + `),
 playable AS (
     SELECT r.id,
            r.title,
@@ -567,12 +671,7 @@ ORDER BY recording_count DESC, p.value ASC NULLS LAST
 `
 
 const liveMaterializedShelfQuery = `
-WITH playable_assets AS (
-    SELECT DISTINCT ma.recording_id
-    FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
-    WHERE (ma.kind = 'original' AND c.state <> 'deleted')
-       OR (ma.kind = 'encoded' AND c.state = 'active')
-),
+WITH playable_assets AS (` + shelfBenchmarkPlayableCopies + `),
 watched_events AS MATERIALIZED (
     SELECT DISTINCT r.network_id, r.service_id, r.program_start_at
     FROM recordings r
@@ -611,12 +710,7 @@ ORDER BY recording_count DESC, l.value ASC NULLS LAST
 `
 
 const materializedAssetsShelfQuery = `
-WITH playable_assets AS MATERIALIZED (
-    SELECT DISTINCT ma.recording_id
-    FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
-    WHERE (ma.kind = 'original' AND c.state <> 'deleted')
-       OR (ma.kind = 'encoded' AND c.state = 'active')
-),
+WITH playable_assets AS MATERIALIZED (` + shelfBenchmarkPlayableCopies + `),
 watched_events AS MATERIALIZED (
     -- 印を束ねる側は status を絞らない。ごみ箱 / supersede 済みの行の印も読む。
     SELECT DISTINCT r.network_id, r.service_id, r.program_start_at
@@ -692,12 +786,7 @@ func queryProductionShelves(ctx context.Context, pool *pgxpool.Pool, f store.Rec
 // staticFilteredShelfQuery は棚を sqlc の静的クエリのまま `sqlc.narg` で全条件を受けた形である。
 // service（行値の IN）は静的な形に載らないので省く。本番は採らない（buildRecordingShelvesQuery）。
 const staticFilteredShelfQuery = `
-WITH playable_assets AS (
-    SELECT DISTINCT ma.recording_id
-    FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
-    WHERE (ma.kind = 'original' AND c.state <> 'deleted')
-       OR (ma.kind = 'encoded' AND c.state = 'active')
-),
+WITH playable_assets AS (` + shelfBenchmarkPlayableCopies + `),
 watched_events AS MATERIALIZED (
     SELECT DISTINCT r.network_id, r.service_id, r.program_start_at
     FROM recordings r
@@ -789,8 +878,9 @@ SELECT rs.value, r.id, r.title, r.program_start_at, r.network_id, r.service_id,
        EXISTS (
            SELECT 1 FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
            WHERE ma.recording_id = r.id
-             AND ((ma.kind = 'original' AND c.state <> 'deleted')
-               OR (ma.kind = 'encoded' AND c.state = 'active'))
+             AND ma.kind IN ('original', 'encoded')
+               AND c.state = 'active'
+               AND c.generation = ma.derived_generation
        ),
        EXISTS (
            SELECT 1
