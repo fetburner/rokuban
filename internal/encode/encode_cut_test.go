@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,26 +105,42 @@ func TestCutEncode_RealFFmpeg_LengthAndAVSync(t *testing.T) {
 	frameSeconds := float64(chapters.FrameDenominator) / float64(chapters.FrameNumerator) // 30000/1001 の 1 フレーム
 	wantSeconds := float64(frames) * frameSeconds
 
-	videoDur, audioDur, formatDur := probeDurations(t, ffprobe, out)
-	t.Logf("frames=%d want=%.3fs video=%.3fs audio=%.3fs format=%.3fs",
-		frames, wantSeconds, videoDur, audioDur, formatDur)
+	videoDur, audioEnd, formatDur, videoPTS, videoTick := probeCutTimeline(t, ffprobe, out)
+	t.Logf("frames=%d want=%.6fs video track=%.6fs audio end=%.6fs format=%.6fs",
+		frames, wantSeconds, videoDur, audioEnd, formatDur)
+	if int64(len(videoPTS)) != frames {
+		t.Fatalf("decoded video frames = %d, want %d", len(videoPTS), frames)
+	}
+	if videoPTS[0] != 0 {
+		t.Fatalf("first video PTS = %d, want 0", videoPTS[0])
+	}
+	for i, pts := range videoPTS {
+		if i > 0 && pts <= videoPTS[i-1] {
+			t.Fatalf("video frame %d: PTS %d did not advance from %d", i, pts, videoPTS[i-1])
+		}
+		if got, want := float64(pts)*videoTick, float64(i)*frameSeconds; math.Abs(got-want) > videoTick {
+			t.Fatalf("video frame %d: PTS %.9fs is off the fixture grid %.9fs by more than one tick (%.9fs)", i, got, want, videoTick)
+		}
+	}
 
-	// 長さは 2 フレームまで許す。mp4 の duration は最終フレームの PTS + 1 フレーム
-	// ぶんから数フレーム以内で丸まる（実測: want 29.997s に対して video 29.963s）。
-	// 1 フレームに締めると、A/V のずれを測る下の判定と区別できない。
+	// MP4 に記録された映像トラックとコンテナの長さも別に照合する。許容が 2 フレームなのは、
+	// FFmpeg 7.1.5 では映像トラックがちょうど 1 フレーム短く、その差が 1 フレームの許容を
+	// 浮動小数の誤差で超えるため。
 	tolerance := 2 * frameSeconds
-	if diff := videoDur - wantSeconds; diff > tolerance || diff < -tolerance {
-		t.Errorf("video duration %.3fs differs from the keep total %.3fs by more than two frames (%.3fs)",
+	if math.Abs(videoDur-wantSeconds) > tolerance {
+		t.Errorf("video duration %.6fs differs from the keep total %.6fs by more than two frames (%.6fs)",
 			videoDur, wantSeconds, tolerance)
 	}
-	if diff := formatDur - wantSeconds; diff > tolerance || diff < -tolerance {
-		t.Errorf("container duration %.3fs differs from the keep total %.3fs by more than two frames (%.3fs)",
+	if math.Abs(formatDur-wantSeconds) > tolerance {
+		t.Errorf("container duration %.6fs differs from the keep total %.6fs by more than two frames (%.6fs)",
 			formatDur, wantSeconds, tolerance)
 	}
-	// A/V のずれ。atrim の境界がフレーム由来でないと、6 区間ぶんで 110ms
-	// （≈3 フレーム）開く（実測: 生の ms で切ると audio が 0.11s ずれる）。
-	if diff := videoDur - audioDur; diff > frameSeconds || diff < -frameSeconds {
-		t.Errorf("audio drifted %.3fs from video, which is more than one frame (%.3fs)", diff, frameSeconds)
+	// 映像は枚数と表示時刻を keep の格子と照合済みなので、音声の終端は keep の合計と比べる。
+	// 映像トラックの宣言長を使わないのは、FFmpeg 7.1.5 が最後のサンプルの長さを 0 と書くため。
+	// 生の ms で音声を切ると、6 区間ぶんで約 110ms（3 フレーム以上）開く。
+	if diff := audioEnd - wantSeconds; math.Abs(diff) > frameSeconds {
+		t.Errorf("audio end %.6fs drifted %.6fs from the keep total %.6fs, which is more than one frame (%.6fs)",
+			audioEnd, diff, wantSeconds, frameSeconds)
 	}
 }
 
@@ -161,44 +178,73 @@ func adversarialKeepRanges(t *testing.T) []chapters.Range {
 	return out
 }
 
-// probeDurations は ffprobe で映像・音声・コンテナの長さを秒で返す。
-func probeDurations(t *testing.T, ffprobe, path string) (video, audio, format float64) {
+// probeCutTimeline はトラックの宣言長と、デコードして得た映像の表示 PTS を分けて読む。
+func probeCutTimeline(t *testing.T, ffprobe, path string) (video, audioEnd, format float64, videoPTS []int64, videoTick float64) {
 	t.Helper()
-	out, err := exec.Command(ffprobe, "-v", "error",
-		"-show_entries", "stream=codec_type,duration",
-		"-of", "csv=p=0", path).CombinedOutput()
-	if err != nil {
-		t.Fatalf("ffprobe %s: %v (%s)", path, err, out)
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		// csv=p=0 は `codec_type,duration`（duration が無い行は codec_type だけ）。
-		fields := strings.Split(strings.TrimSpace(line), ",")
-		if len(fields) < 2 {
-			continue
-		}
-		f, err := strconv.ParseFloat(fields[1], 64)
+	probe := func(dest any, options ...string) {
+		t.Helper()
+		args := append([]string{"-v", "error", "-of", "json"}, options...)
+		out, err := exec.Command(ffprobe, append(args, path)...).CombinedOutput()
 		if err != nil {
-			continue
+			t.Fatalf("ffprobe %s: %v (%s)", path, err, out)
 		}
-		switch fields[0] {
+		if err := json.Unmarshal(out, dest); err != nil {
+			t.Fatalf("decoding ffprobe result: %v", err)
+		}
+	}
+	var metadata struct {
+		Streams []struct {
+			Kind       string `json:"codec_type"`
+			TimeBase   string `json:"time_base"`
+			StartPTS   *int64 `json:"start_pts"`
+			DurationTS *int64 `json:"duration_ts"`
+		} `json:"streams"`
+		Format struct {
+			Duration string `json:"duration"`
+		} `json:"format"`
+	}
+	probe(&metadata, "-show_entries", "stream=codec_type,time_base,start_pts,duration_ts:format=duration")
+	if len(metadata.Streams) != 2 {
+		t.Fatalf("ffprobe reported %d tracks, want one video and one audio", len(metadata.Streams))
+	}
+	for _, stream := range metadata.Streams {
+		num, den, ok := strings.Cut(stream.TimeBase, "/")
+		n, nErr := strconv.ParseInt(num, 10, 64)
+		d, dErr := strconv.ParseInt(den, 10, 64)
+		if !ok || nErr != nil || dErr != nil || n <= 0 || d <= 0 ||
+			stream.StartPTS == nil || stream.DurationTS == nil || *stream.DurationTS <= 0 {
+			t.Fatalf("invalid ffprobe timing for %s track: %+v", stream.Kind, stream)
+		}
+		tick := float64(n) / float64(d)
+		switch stream.Kind {
 		case "video":
-			video = f
+			video = float64(*stream.DurationTS) * tick
+			videoTick = tick
 		case "audio":
-			audio = f
+			if *stream.StartPTS != 0 {
+				t.Fatalf("audio start PTS = %d, want 0", *stream.StartPTS)
+			}
+			// edit list 適用後の有効範囲を読み、AAC の負の時刻の priming は含めない。
+			audioEnd = float64(*stream.DurationTS) * tick
 		}
 	}
-	// コンテナ全体の長さは別に引く（stream= と format= を 1 回の呼び出しで
-	// 混ぜると default=noprint_wrappers でキーが衝突する）。
-	fout, err := exec.Command(ffprobe, "-v", "error",
-		"-show_entries", "format=duration", "-of", "csv=p=0", path).CombinedOutput()
-	if err != nil {
-		t.Fatalf("ffprobe format %s: %v (%s)", path, err, fout)
+	format, err := strconv.ParseFloat(metadata.Format.Duration, 64)
+	if err != nil || math.IsNaN(format) || math.IsInf(format, 0) || format <= 0 || video <= 0 || audioEnd <= 0 {
+		t.Fatalf("ffprobe did not report valid video, audio and container timing: %+v", metadata)
 	}
-	format, _ = strconv.ParseFloat(strings.TrimSpace(string(fout)), 64)
-	if video == 0 || audio == 0 {
-		t.Fatalf("ffprobe did not report both stream durations: %s", out)
+	var decoded struct {
+		Frames []struct {
+			PTS *int64 `json:"best_effort_timestamp"`
+		} `json:"frames"`
 	}
-	return video, audio, format
+	probe(&decoded, "-select_streams", "v:0", "-show_frames", "-show_entries", "frame=best_effort_timestamp")
+	for i, frame := range decoded.Frames {
+		if frame.PTS == nil {
+			t.Fatalf("ffprobe did not report a PTS for decoded video frame %d", i)
+		}
+		videoPTS = append(videoPTS, *frame.PTS)
+	}
+	return video, audioEnd, format, videoPTS, videoTick
 }
 
 // TestPlanEncodePublishUsesPersistedGeneration は世代の選択と、その世代の rel_path を
