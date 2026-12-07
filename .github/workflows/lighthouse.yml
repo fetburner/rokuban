@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: Measurement profile (TLS transport is a separate diagnostic)
+        description: Measurement profile (TLS transport and EPG window are separate diagnostics)
         type: choice
         default: lighthouse
         options:
           - lighthouse
           - tls-transport
+          - epg-window
 
 permissions:
   contents: read
@@ -21,7 +22,7 @@ concurrency:
 jobs:
   lighthouse:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       CHROME_VERSION: '158.0.8127.107'
       CHROME_SHA256: 6cd5523dce2a8fe69e1578f36602afcee2ddda3d89ca8030abe25d60929353f7
@@ -106,7 +107,7 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends libnss3-tools
 
       - name: Measure seven conditions on full Chrome
-        if: ${{ inputs.profile != 'tls-transport' }}
+        if: ${{ inputs.profile == 'lighthouse' }}
         shell: bash
         run: |
           reports="$RUNNER_TEMP/lighthouse-reports"
@@ -145,7 +146,7 @@ jobs:
           exit "$exit_status"
 
       - name: Upload Lighthouse evidence even when below target
-        if: ${{ always() && inputs.profile != 'tls-transport' }}
+        if: ${{ always() && inputs.profile == 'lighthouse' }}
         uses: actions/upload-artifact@v7
         with:
           name: lighthouse-${{ github.run_id }}-${{ github.run_attempt }}
@@ -196,5 +197,24 @@ jobs:
             ${{ runner.temp }}/transport-reports/
             ${{ runner.temp }}/lighthouse-runner.txt
             ${{ runner.temp }}/transport-console.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      # The runner script writes the job summary itself.
+      - name: Compare EPG fetch windows and prefetch on the program pages
+        if: ${{ inputs.profile == 'epg-window' }}
+        run: >-
+          xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure --
+          --epg-window --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5
+          --out "$RUNNER_TEMP/epg-window-reports"
+
+      - name: Upload EPG window evidence
+        if: ${{ always() && inputs.profile == 'epg-window' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: epg-window-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/epg-window-reports/
+            ${{ runner.temp }}/lighthouse-runner.txt
           if-no-files-found: warn
           retention-days: 30

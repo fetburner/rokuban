@@ -33,7 +33,7 @@ export async function describeChrome(executable, version, diagnostic) {
   return { path, version: actualVersion, versionOutput }
 }
 
-async function withChrome(chrome, work, headless, fn, transport) {
+export async function withChrome(chrome, work, headless, fn, transport) {
   const profile = await mkdtemp(join(work, 'chrome-'))
   let browser
   try {

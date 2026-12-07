@@ -43,7 +43,7 @@ async function build(root, work, commit) {
   await command('go', ['build', '-buildvcs=false', '-trimpath', '-o', binary, './cmd/rokuban'], { cwd: source, env, timeout: 600_000 })
   const builtGo = await command('go', ['version', binary], { cwd: source, env })
   assert.equal(builtGo.split(': ').at(-1), 'go' + expectedGo, 'Go compiler in built binary')
-  return { binary, dist: join(source, 'web/dist'), goVersion: 'go' + expectedGo }
+  return { binary, source, env, dist: join(source, 'web/dist'), goVersion: 'go' + expectedGo }
 }
 
 export async function unusedPort() {
@@ -201,7 +201,7 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
   const pgVersion = await command(pgBin('postgres'), ['--version'])
   assert.match(pgVersion, /\(PostgreSQL\) 17\.\d+\b/, 'use PostgreSQL 17')
   const ffmpegVersion = (await command('ffmpeg', ['-version'])).split('\n')[0]
-  const { binary, dist, goVersion } = await build(root, work, commit)
+  const { binary, source, env: buildEnv, dist, goVersion } = await build(root, work, commit)
 
   // Independent cluster without Unix sockets or caller credentials. A randomly generated
   // password prevents other local processes from mutating the fixture during a run.
@@ -229,27 +229,39 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
     '-h', loopback, '-U', 'perf', '-p', String(pgPort), '-d', name, ...args], { env: { ...pgEnv, PGPASSWORD: password } })
   await psql(['-c', `CREATE DATABASE ${database}`], 'postgres')
 
-  const webPort = await unusedPort()
-  const origin = `http://${loopback}:${webPort}`
   const mediaDir = join(work, 'media')
   const scratchDir = join(work, 'scratch')
   await mkdir(scratchDir)
   console.log('Fixture: generating 1080p video and two thumbnail sizes')
   const assets = await makeMedia(work, mediaDir, command)
-  const actualDBConfig = { host: loopback, port: pgPort, user: 'perf', password, database, sslmode: 'disable' }
-  const config = join(work, 'config.yml')
-  await writeFile(config, JSON.stringify({
-    server: { listen: `${loopback}:${webPort}`, allowed_hosts: [loopback] },
-    db: actualDBConfig,
-    mirakcs: [{ site: 'default', url: 'http://127.0.0.1:1' }],
-    storage: { stores: { perf: { kind: 'fs' } }, originals: [{ store: 'perf' }], derived: 'perf',
-      media_dir: mediaDir, scratch_dir: scratchDir },
-    live: { enabled: false },
-  }), { mode: 0o600 })
-
   const appEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('ROKUBAN_')))
+  const writeConfig = async (webPort, name) => {
+    const path = join(work, `config-${name}.yml`)
+    await writeFile(path, JSON.stringify({
+      server: { listen: `${loopback}:${webPort}`, allowed_hosts: [loopback] },
+      db: { host: loopback, port: pgPort, user: 'perf', password, database: name, sslmode: 'disable' },
+      mirakcs: [{ site: 'default', url: 'http://127.0.0.1:1' }],
+      storage: { stores: { perf: { kind: 'fs' } }, originals: [{ store: 'perf' }], derived: 'perf',
+        media_dir: mediaDir, scratch_dir: scratchDir },
+      live: { enabled: false },
+    }), { mode: 0o600 })
+    return path
+  }
+  // startServer runs one application process against a database of this cluster.
+  const startServer = async ({ executable = binary, name = database } = {}) => {
+    const webPort = await unusedPort()
+    const origin = `http://${loopback}:${webPort}`
+    const config = await writeConfig(webPort, name)
+    const server = await outputProcess(executable, ['server', '--roles', 'api,notifier,streamer', '--config', config],
+      join(out, 'rokuban.log'), appEnv)
+    const stop = () => stopChild(server)
+    cleanups.push(stop)
+    await awaitHTTP(origin + '/readyz', server)
+    return { origin, stop }
+  }
+
   console.log('Fixture: applying migrations and loading data')
-  await command(binary, ['migrate', 'up', '--config', config], { env: appEnv })
+  await command(binary, ['migrate', 'up', '--config', await writeConfig(await unusedPort(), database)], { env: appEnv })
   const anchor = new Date(Math.floor(Date.now() / 1_800_000) * 1_800_000).toISOString()
   await psql(['-v', `anchor=${anchor}`, '-v', `assets=${JSON.stringify(assets)}`, '-f', join(here, 'seed.sql')])
   const counts = JSON.parse(await psql(['-Atf', join(here, 'fixture-counts.sql')]))
@@ -258,10 +270,7 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
     smallWidth: assets[0]?.smallInfo.width, smallHeight: assets[0]?.smallInfo.height })
   assert.equal(counts.activeMediaCopies, FIXTURE.recordings * 3, 'fixture active media copies')
 
-  const server = await outputProcess(binary, ['server', '--roles', 'api,notifier,streamer', '--config', config],
-    join(out, 'rokuban.log'), appEnv)
-  cleanups.push(() => stopChild(server))
-  await awaitHTTP(origin + '/readyz', server)
+  const { origin, stop: stopServer } = await startServer()
   console.log('Fixture: checking the embedded bundle, API, media and SSE')
   const bundle = await fingerprint(origin, dist)
   const api = await verifyAPI(origin, anchor, assets)
@@ -269,5 +278,6 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
   api.sse = await verifySSE(origin, notifyRecordings)
   assert.equal(api.sse, 'recordings', 'SSE notification through Go notifier')
   return { origin, anchor, bundle, versions: { go: goVersion, postgres: pgVersion, ffmpeg: ffmpegVersion }, locale, counts, api, assets, notifyRecordings,
+    psql, database, startServer, stopServer, binary, source, buildEnv,
     changeRecording: () => psql(['-c', "UPDATE recordings SET title = title || ' ＳＳＥ更新済み' WHERE id = 1"]) }
 }
