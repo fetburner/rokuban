@@ -479,8 +479,8 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 // 静的な形では録画一覧（buildRecordingsQuery）と WHERE の組み立てを共有できず、条件を直すと
 // 片方だけ直る。`service` の行値 IN も静的な形に載らない。録画一覧と同じく、条件が
 // あるときだけ節を足し、QueryExecModeExec で毎回計画させる（RecordingQuery.List のコメント）。
-// 速さは現行 SQL では比べていない。ハーネスの静的な形（(f_static) / (q_static)）は、
-// 再生可能の判定が本番と違うためである。
+// ハーネスの静的な形（(f_static) / (q_static)）との速さの差は、静的クエリにした効果だけではない。
+// ハーネスの比較形は再生可能の判定を本番と揃えたが、コピー表を関数ではなく直接 JOIN で読むためである。
 //
 // **この形はプランの形に依存する。** 旧母集団（再生できる録画だけ。73,000 行がすべて
 // 再生可能）での過去の実測（別の環境、sqlc / pgx の prepared statement 経由）:
@@ -501,7 +501,7 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 // playable_assets は参照が 1 回なので MATERIALIZED にしない。
 //
 // live・playable_assets を MATERIALIZED にした場合の速さは、現行 SQL では未検証である。
-// ハーネスの比較形（(b') / (c)）は再生可能の判定が本番と違い、本番形との差にはその判定の差が含まれる。
+// ハーネスの比較形（(b') / (c)）との速さの差も、同じ理由で MATERIALIZED の効果だけではない。
 //
 // 実効シリーズは recording_series ビューが唯一の定義で、ここでも JOIN で読む
 // （COALESCE(lr.value_key, r.series_key) を書き下すと定義が 2 箇所になる）。
