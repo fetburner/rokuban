@@ -193,6 +193,9 @@ test('a summary with a missing or failed sample is invalid and carries no judgem
     assert.equal(summary.errors.length, 1)
   }
   assert.equal(summarizeEpg(samples, { sampleCount: 1, fatal: 'x' }).verdict, 'invalid')
+  const narrowed = conditions.filter((c) => c.dataset === 'd48v')
+  const partial = summarizeEpg(samples.filter((s) => s.dataset === 'd48v'), { sampleCount: 1, conditions: narrowed })
+  assert.deepEqual([partial.verdict, partial.judgement], ['epg-window-diagnostic', null])
 })
 
 test('the report and the CSV carry every condition and sample', () => {

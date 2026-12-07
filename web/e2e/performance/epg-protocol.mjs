@@ -338,7 +338,8 @@ export function summarizeEpg(samples, { sampleCount, fatal, conditions = epgCond
     verdict: errors.length ? 'invalid' : 'epg-window-diagnostic',
     errors,
     conditions: results,
-    judgement: errors.length ? null : judge(results),
+    // A run narrowed with --only lacks the comparisons the criteria need.
+    judgement: errors.length || results.length < epgConditions().length ? null : judge(results),
   }
 }
 
