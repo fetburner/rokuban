@@ -1,4 +1,4 @@
-// e2e/*.mjs 全体で共有する前置き。CLAUDE.md §テスト規律「非同期の空虚な成功に
+// e2e/*.mjs 全体で共有する前置き。docs/workflow.md §テスト「非同期の空虚な成功に
 // 注意する」と同じ理由で、ここに置くのは判定の**前後**（ブラウザの起動・終了、
 // 配っている bundle が dist/ の現物と一致するかの確認、`/api/**` の配線、結果の
 // 集計と終了コード）だけ。各スクリプト固有の判定（何が OK/NG かの基準）は置かない
@@ -227,7 +227,7 @@ export function sseKeepAlive(route) {
  * `/api/events` への 204 既定をここに置いていたが、catch-all を持つ 7 本の
  * handler では常にその catch-all が先に応答して 204 に到達しなかった（実測:
  * `page.on('response')` で `/api/events` は常に `200 application/json`。
- * CLAUDE.md「一度も真でなかった記述」）。既定を足す代わりに handler を total に
+ * docs/workflow.md「一度も真でなかった記述」）。既定を足す代わりに handler を total に
  * する契約にした --- 204 が必要なスクリプトは自分の handler に明記する
  * （`cls.mjs` 参照）。
  */

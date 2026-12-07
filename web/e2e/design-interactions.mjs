@@ -1879,7 +1879,7 @@ log('\n=== ⑥ Button: フォーカスリング / border-color / hover / active 
     // 状態でのプログラム的フォーカスは Chromium で :focus-visible を伴う。
     // それを前提にせず、次の行で実際に :focus-visible が付いたかを確認して
     // いるので、前提が崩れていれば「遷移していない」ではなく専用の NG で落ちる
-    // （検証していない前提を持たない --- CLAUDE.md「測っていない挙動を断言しない」）。
+    // （検証していない前提を持たない --- docs/workflow.md「測っていない挙動を断言しない」）。
     await button.first().focus()
     const isFocusVisible = await button.first().evaluate((el) => el.matches(':focus-visible'))
     if (!isFocusVisible) {
@@ -1951,7 +1951,7 @@ log('\n=== ⑥ Button: フォーカスリング / border-color / hover / active 
 // OS の設定をエミュレートし、`getComputedStyle` の実測をオラクルにする。
 //
 // **両方向を見る。** 縮退側だけを見る判定は、動きを恒久的に殺した実装
-// （`no-preference` でも動かない）を通してしまう --- CLAUDE.md テスト規律
+// （`no-preference` でも動かない）を通してしまう --- docs/workflow.md §テスト
 // 「分岐を直したら両方向を確認する」と同型の穴。
 //
 // 対象は Skeleton の `animate-pulse`、共通 Button の押下フィードバック

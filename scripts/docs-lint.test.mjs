@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -277,4 +277,72 @@ test('all worker processes settle before any failure result is returned', async 
   assert.equal(workerFailed({ code: 0, signal: null, error: null }), false)
   assert.equal(workerFailed({ code: null, signal: 'SIGTERM', error: null }), true)
   assert.equal(workerFailed({ code: null, signal: null, error: new Error('spawn failed') }), true)
+})
+
+// runStopHook runs the Stop hook command exactly as .claude/settings.json configures it, with the input
+// Claude Code passes on stdin. The hook reports every changed Markdown file in the working tree, so the
+// tests in the real repository assert only on their own fixtures: other unfinished docs may also appear.
+const STOP_HOOKS = JSON.parse(readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8')).hooks.Stop
+function runStopHook({ projectDir = ROOT, stopHookActive = false } = {}) {
+  return spawnSync('/bin/sh', ['-c', STOP_HOOKS[0].hooks[0].command], {
+    cwd: projectDir,
+    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
+    input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: stopHookActive }),
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+}
+const relativeToRoot = (file) => path.relative(ROOT, file).split(path.sep).join('/')
+
+test('the stop hook blocks once on a docs:lint violation in a new target file', (t) => {
+  const target = mkdtempSync(path.join(ROOT, 'docs', '.docs-lint-hook-'))
+  t.after(() => rmSync(target, { recursive: true, force: true }))
+  writeFileSync(path.join(target, 'long.md'), `${'あ'.repeat(130)}。\n`)
+
+  const result = runStopHook()
+  assert.equal(result.status, 2, result.stderr || result.stdout)
+  assert.match(result.stderr, /変えた md が docs:lint に通らない/)
+  assert.ok(result.stderr.includes(`${relativeToRoot(target)}/long.md`), result.stderr)
+  assert.match(result.stderr, /sentence-length/)
+
+  const continued = runStopHook({ stopHookActive: true })
+  assert.equal(continued.status, 0, continued.stderr)
+  assert.equal(continued.stderr, '')
+})
+
+test('the stop hook does not report a clean target or a Markdown file outside docs:lint', (t) => {
+  const target = mkdtempSync(path.join(ROOT, 'docs', '.docs-lint-hook-'))
+  const outside = mkdtempSync(path.join(ROOT, 'scripts', '.docs-lint-hook-'))
+  t.after(() => {
+    rmSync(target, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
+  writeFileSync(path.join(target, 'clean.md'), '短い文。\n')
+  writeFileSync(path.join(outside, 'long.md'), `${'あ'.repeat(130)}。\n`)
+  const result = runStopHook()
+  for (const fixture of [target, outside]) assert.ok(!result.stderr.includes(relativeToRoot(fixture)), result.stderr)
+})
+
+test('the stop hook stays silent without changes and asks for npm ci when it cannot check a changed file', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'docs-lint-hook-root-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const dir of ['scripts', 'docs', '.claude']) mkdirSync(path.join(root, dir))
+  for (const file of ['scripts/docs-lint-hook.mjs', 'scripts/docs-lint.mjs', 'package.json', '.claude/settings.json']) {
+    writeFileSync(path.join(root, file), readFileSync(path.join(ROOT, file)))
+  }
+  writeFileSync(path.join(root, 'docs', 'a.md'), '短い文。\n')
+  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' })
+  git('init', '-q')
+  git('add', '-A')
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+    'commit', '-qm', 'base')
+
+  const unchanged = runStopHook({ projectDir: root })
+  assert.equal(unchanged.status, 0, unchanged.stderr)
+  assert.equal(unchanged.stderr, '')
+
+  writeFileSync(path.join(root, 'docs', 'a.md'), '短い文。追記。\n')
+  const result = runStopHook({ projectDir: root })
+  assert.equal(result.status, 2, result.stderr || result.stdout)
+  assert.match(result.stderr, /npm ci/)
 })

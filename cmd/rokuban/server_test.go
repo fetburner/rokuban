@@ -215,7 +215,7 @@ storage:
 //
 // **単体の resolve* / validate* を直接呼ぶテストでは RunE の配線が検証できない**
 // （解決した値を渡し忘れて config を直接見ていても、resolveWorkerQueues の
-// 単体テストは通り続ける。CLAUDE.md「壊す場所を、実際に壊れる経路の上に置く」）。
+// 単体テストは通り続ける。docs/workflow.md「壊す場所を、実際に壊れる経路の上に置く」）。
 // DB を到達不能にしてあるので、起動検査を通った場合は
 // 「connecting to database」で落ちる --- どこまで進んだかがエラーの種類で分かる。
 func runServerCmdForTest(t *testing.T, configPath string, args ...string) error {

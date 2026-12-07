@@ -421,7 +421,7 @@ EPG の前方保持は目安 8 日だが、既定 24 時間の保持猶予によ
 - 過去番組を含む検索範囲と期間条件: `rulequery`、`start_at`、`periodStartAt`、`periodEndAt`
 - `rulequery` に未来だけの述語は無い。時間帯条件は曜日と壁時計の時刻だけを見る
 - 番組表の残り日数は 7〜8 日で揺れる。前方保持量は未計測
-- 未計測の挙動を断言しない規律: `CLAUDE.md`「測っていない挙動を断言しない」
+- 未計測の挙動を断言しない規律: docs/workflow.md「測っていない挙動を断言しない」
 - 実行した検索から根拠を取る: `draft`、`search.variables`、`buildSearchRequest`
 - 下書きについての警告: `CreateRuleForm`、`RuleEditForm`、`hasPeriod`
 

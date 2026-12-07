@@ -71,7 +71,7 @@ describe('CapacityShortfallBadge', () => {
     )
 
     // RouterProvider の初回マッチが解決するのを待ってから「無い」ことを見る
-    // （非同期の空虚な成功を避ける。CLAUDE.md テスト規律）。マッチが解決する前は
+    // （非同期の空虚な成功を避ける。docs/workflow.md §テスト）。マッチが解決する前は
     // 何も描かれておらず、それを「バッジが無い」と誤読しないよう、ルーター自身の
     // 状態（`idle`）で解決を待つ。
     await waitFor(() => expect(router.state.status).toBe('idle'))

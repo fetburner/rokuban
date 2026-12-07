@@ -1,20 +1,20 @@
 -- ingest が recording_processing_policy 衛星表（issue #159。旧 recordings.keep_original /
 -- encode_profiles）を焼くために読む実効オプション（M3-14、issue #103）。
 -- reservations.sql は #52（M2 出口基準の並走）の間は触らない方針のため、
--- 読み取り専用のこのクエリを新規ファイルに切る（CLAUDE.md「クエリファイルは
+-- 読み取り専用のこのクエリを新規ファイルに切る（docs/workflow.md「クエリファイルは
 -- 新規に切る」）。
 --
 -- reservations.sql の GetReservationFull と似ているが、program_snapshots は
 -- 「どの予約を引くか」を決める結合キーとしてだけ使う。番組の事実のスナップ
 -- ショット自体（title 等）はここでは要らない。この 2 つの jsonb（base /
--- overrides）を扱う箇所は reservation.EffectiveOptions を通す（CLAUDE.md 不変条件
+-- overrides）を扱う箇所は reservation.EffectiveOptions を通す（不変条件
 -- 9/12 の教訓）。呼び出し側（internal/ingest/ingest.go）の責務。
 --
 -- 宛先は recordings.reservation_id（bigint FK、ON DELETE SET NULL だった。
 -- issue #158 で列自体を削除済み）ではなく放送イベントキー
 -- (site, network_id, service_id, event_id) --- recordings が
 -- 生まれたときから凍結して持つ列で、ruler の導出削除・再実体化で
--- 予約行が入れ替わっても値が変わらない（issue #149。CLAUDE.md 不変条件
+-- 予約行が入れ替わっても値が変わらない（issue #149。不変条件
 -- 9「identity」: 導出器 ruler が作る予約行のキーを、FK 経由の参照にも使わない）。
 -- program_snapshots で (network_id, service_id, event_id)
 -- → program_id を引き、reservations を program_id で結合する。

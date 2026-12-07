@@ -9,7 +9,7 @@ import {
 /**
  * testLookaheadMs は境界テストが使う先読み窓。**実装の定数
  * （`interruptionLookaheadMs`）を読まずリテラルで固定する** --- 定数と比較する
- * テストは定数を変えても通ってしまい何も主張しない（CLAUDE.md「実装の定数と
+ * テストは定数を変えても通ってしまい何も主張しない（docs/workflow.md「実装の定数と
  * 比較するテストは何も主張していない」）。`upcomingInterruptingReservation` は
  * `lookaheadMs` を引数に取れるので、この値を明示的に渡して境界を固定する。
  */

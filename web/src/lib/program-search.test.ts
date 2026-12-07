@@ -61,7 +61,7 @@ describe('buildSearchRequest', () => {
   describe('期間', () => {
     // **タイムゾーンを固定する。** このマシン（と CI）が UTC だと、
     // 「末尾に Z を足すだけ」の実装でもローカル時刻の検証が通ってしまう
-    // （CLAUDE.md の「非同期の空虚な成功」と同じ、条件が揃わず検証にならない形）。
+    // （docs/workflow.md §テストの「非同期の空虚な成功」と同じ、条件が揃わず検証にならない形）。
     beforeAll(() => {
       vi.stubEnv('TZ', 'Asia/Tokyo')
     })

@@ -109,8 +109,8 @@ const overscanRows = 8
  * ProgramList は番組リスト（時間順フラット + sticky 日付ヘッダ）。
  *
  * `pages/programs.tsx` から切り出した専用ファイル。理由は 2 つ:
- * 1. `programs.tsx` は複数タスクが並行して触りうる共有ファイル（CLAUDE.md
- *    「並行作業」）なので、この切り出し自体の差分をそこで最小にしたい
+ * 1. `programs.tsx` は複数タスクが並行して触りうる共有ファイル（docs/workflow.md
+ *    §並行作業）なので、この切り出し自体の差分をそこで最小にしたい
  * 2. 仮想化の実装（TanStack Virtual との結線）をグリッド（`program-grid.tsx`）
  *    から独立させ、それぞれの仮想化方式の違いを 1 ファイルずつに閉じ込める
  *

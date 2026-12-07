@@ -198,7 +198,7 @@ function toTextMatch(draft: TextMatchDraft): RuleTextMatch {
  *
  * **「問わない」次元はキーごと落とす。** `null` を明示的に送っても API の意味は
  * 同じだが、送らない方が「何を指定したか」がリクエストそのままで読める
- * （CLAUDE.md 不変条件 10 の精神 — 何も主張していない値を作らない）。
+ * （不変条件 10 の精神 — 何も主張していない値を作らない）。
  */
 export function buildSearchRequest(draft: SearchDraft): ProgramSearchRequest {
   const request: ProgramSearchRequest = {}

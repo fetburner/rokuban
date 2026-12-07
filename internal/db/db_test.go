@@ -289,7 +289,7 @@ func TestNewPool_ConnectionFailure(t *testing.T) {
 
 // TestNewPool_APIStatementTimeout_Enforced は db.api_statement_timeout が実際に
 // クエリを打ち切ることを、pg_sleep で意図的に超過させて確認する
-// （CLAUDE.md テスト規律: 設定値を読んだだけのテストにしない）。
+// （docs/workflow.md §テスト: 設定値を読んだだけのテストにしない）。
 func TestNewPool_APIStatementTimeout_Enforced(t *testing.T) {
 	dbURL := testDatabaseURL(t)
 	ctx := context.Background()

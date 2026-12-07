@@ -12,7 +12,7 @@ import (
 	"github.com/fetburner/rokuban/internal/programid"
 )
 
-// specPath は openapi.yaml（形の権威。CLAUDE.md「形の権威は openapi.yaml」）。
+// specPath は openapi.yaml（形の権威。docs/workflow.md §分割 doc の形）。
 const specPath = "../../openapi.yaml"
 
 // TestSpecServiceBoundsMatchGo は `?service=` の値域が openapi.yaml と Go の

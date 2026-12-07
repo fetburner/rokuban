@@ -88,7 +88,7 @@ function tuner(overrides: Partial<Tuner> = {}): Tuner {
  * （`pages/reservations.test.tsx` の `overagesSettled` と同じ考え方）。
  *
  * `queryClient.isFetching() === 0` だけでは「まだクエリが始まっていない瞬間」を
- * 「解決済み」と読んで通ってしまう（CLAUDE.md「非同期の空虚な成功」）ため、
+ * 「解決済み」と読んで通ってしまう（docs/workflow.md「非同期の空虚な成功」）ため、
  * `/api/reservations` が少なくとも 1 回 success になったことも要求する。
  * 「警告が出ない」ことの確認はこれを通してから行う。
  */

@@ -56,7 +56,7 @@ func seedSeekTilesAsset(t *testing.T, pool *pgxpool.Pool, mediaDir string, recor
 // keep_original='until_encoded' の行を作る/上書きするテスト用フィクスチャ。
 // ingest の resolveAndSnapshotEncodePolicy が原本コミットと同一 tx で凍結する
 // 内容を模す（reservations.sql は #52 並走中につき、この目的のためだけの
-// 書き込みクエリを新設しない。CLAUDE.md 同種の規律）。このファイルの呼び出し元は
+// 書き込みクエリを新設しない。docs/workflow.md §並行作業と同種の規律）。このファイルの呼び出し元は
 // すべて until_encoded 腕の削除判定を確認するテストなので keep_original を
 // パラメータにしない（unparam）。本番の凍結は ON CONFLICT を持たない素の
 // INSERT だが（1 録画につき 1 回しか呼ばれない前提）、ここはテストの都合上

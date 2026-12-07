@@ -27,7 +27,7 @@ func listenLocal(t *testing.T) net.Listener {
 // newProductionHTTPServer が返す *http.Server に載るタイムアウトを固定する。
 //
 // 期待値は httpReadHeaderTimeout / httpIdleTimeout ではなくリテラルで書く
-// （CLAUDE.md「実装の定数と比較するテストは何も主張していない」）。これで
+// （docs/workflow.md「実装の定数と比較するテストは何も主張していない」）。これで
 // 定数の値の劣化と、newProductionHTTPServer 内で 2 つの定数を入れ替える変異の
 // 両方が落ちる。
 func TestNewProductionHTTPServer_UsesReviewedTimeouts(t *testing.T) {
@@ -120,7 +120,7 @@ func TestServerSlowHeaderConnectionIsClosed(t *testing.T) {
 //
 // readHeaderTimeout はテスト専用の短い値をリテラルで渡す（本番の
 // httpReadHeaderTimeout=10秒 と比較すると定数を変えても通るテストになるため。
-// CLAUDE.md「実装の定数と比較するテストは何も主張していない」）。idleTimeout は
+// docs/workflow.md「実装の定数と比較するテストは何も主張していない」）。idleTimeout は
 // この経路に影響しないだけの大きな値にして固定する。
 func TestNewHTTPServer_SlowHeaderConnectionIsClosed(t *testing.T) {
 	const readHeaderTimeout = 200 * time.Millisecond

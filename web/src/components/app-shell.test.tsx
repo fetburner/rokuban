@@ -106,7 +106,7 @@ function getMoreTrigger() {
  * ライブ項目は `GET /api/capabilities` の解決後に現れる（issue #209）ので、
  * 全項目を前提にするテストはこれを待ってから読む。待たずに同期で読むと
  * 「まだ来ていない」を「出ている / 出ていない」と取り違える
- * （CLAUDE.md「非同期の空虚な成功に注意する」）。
+ * （docs/workflow.md「非同期の空虚な成功に注意する」）。
  */
 function findLiveLinks() {
   return screen.findAllByRole('link', { name: 'ライブ' })

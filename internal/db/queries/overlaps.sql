@@ -38,7 +38,7 @@ WHERE r.site = $1
       -- reservations 行を使うと GC 後に欠測行が無いと
       -- 誤認され、終了済み予約が毎パス desired に戻る。
       -- 導出器が作るキーを宛先にしない
-      -- （CLAUDE.md 不変条件 9 の identity）。
+      -- （不変条件 9 の identity）。
       WHERE nse.site = r.site
         AND nse.network_id = s.network_id
         AND nse.service_id = s.service_id

@@ -18,7 +18,7 @@ import (
 // M2-6 履歴ベース重複排除（issue #24）のテスト。
 //
 // 判定条件はすべて「マッチする側」と「マッチしない側」の両方向で押さえる。片側だけ
-// 見ると条件を反転させても気付かない（CLAUDE.md「分岐は両方向で確認する」）。
+// 見ると条件を反転させても気付かない（docs/workflow.md「分岐は両方向で確認する」）。
 
 // insertRecording は重複排除の比較対象になる録画履歴を 1 行作る。
 //
@@ -404,7 +404,7 @@ func TestRunPass_DedupePicksBestMatch(t *testing.T) {
 }
 
 // 9. 根拠は毎パス作り直す。前のパスでマッチしていても、似た録画が無くなったら
-// skip も根拠 2 列も消える（CLAUDE.md 不変条件 9「導出値は毎パス作り直す」）。
+// skip も根拠 2 列も消える（不変条件 9「導出値は毎パス作り直す」）。
 // 参照先の録画が物理削除された場合の孤立もこの経路で自己修復する（FK は無い）。
 func TestRunPass_DedupeEvidenceClearedWhenMatchDisappears(t *testing.T) {
 	pool := testutil.SetupDB(t)

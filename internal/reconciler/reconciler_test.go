@@ -1724,7 +1724,7 @@ SELECT EXISTS (
 
 // countRecordingsForReservation は指定の reservation に対応する放送イベントに
 // 紐づく recordings 行数を返す。冪等性（同じパスを 2 回回しても 2 行目を
-// 作らないこと。CLAUDE.md 不変条件 5）の確認に使う。hasNeverScheduledEvent
+// 作らないこと。不変条件 5）の確認に使う。hasNeverScheduledEvent
 // と同じ理由で放送イベントキー経由に引く（recordings.reservation_id は
 // issue #158 で列自体を落とした）。
 func countRecordingsForReservation(t *testing.T, ctx context.Context, pool *pgxpool.Pool, res testReservation) int {
@@ -1967,7 +1967,7 @@ func TestReconciler_FutureProgramStillScheduled(t *testing.T) {
 
 // 受け入れ基準: 番組終了時に schedule が観測されなかった予約について、
 // never_scheduled_events 行が 1 行だけ作られ、recordings 行は作られない。
-// 2 回パスを回しても変わらない（CLAUDE.md 不変条件 5）。
+// 2 回パスを回しても変わらない（不変条件 5）。
 func TestReconciler_NeverScheduledEventIsIdempotentAcrossPasses(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
@@ -2797,7 +2797,7 @@ func TestReconciler_StartDelayDetectionErrorKeepsGaugeAndCounts(t *testing.T) {
 // 予約行が再実体化されても、既に観測済みの開始が引き続き「開始済み」と
 // 判定されること（放送イベントキーで引くべき。予約 id で引くと、当時
 // ON DELETE SET NULL だった recordings.reservation_id（issue #158 で列自体を
-// 削除済み）が切れ、検出窓の間毎パス開始遅延を誤検知する。CLAUDE.md 不変条件
+// 削除済み）が切れ、検出窓の間毎パス開始遅延を誤検知する。不変条件
 // 9 の identity、#29 / #53 / #98 / #99 / #149 と同じ族）。
 // internal/reconciler/never_scheduled_identity_test.go の「DELETE してから
 // CreateManualReservation で作り直す」パターンで再実体化を模す。

@@ -550,7 +550,7 @@ for (const theme of themes) {
     // が返す per-PID の値で、`dropSummary.packets` とは無関係。この判定は
     // このエンドポイントを常に `[]` にスタブしているため（:312）、
     // `DropStatsTable` の行は 1 件も描画されない（未検証の断言をしない。
-    // CLAUDE.md「一度も真でなかった記述」）。
+    // docs/workflow.md「一度も真でなかった記述」）。
     await checkMissingStrings(ng, page, `recording-detail/${theme}`)
     // 番組の明細（dt）は「番組」タブの中にある。デスクトップの既定は「版」なので開いてから測る。
     await page.getByRole('tab', { name: '番組' }).click()

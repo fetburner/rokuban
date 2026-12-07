@@ -194,7 +194,7 @@ func TestPruneStopsWhenMarkerDisappearsBeforeDestructiveAction(t *testing.T) {
 // manifest.json の on-disk 形をリテラルで固定する。Write と VerifyGeneration が
 // 同じ Manifest 構造体を使い回すので、struct を読み書きするだけの往復テストは
 // フィールド名や manifestVersion の値を綴り間違えても通ってしまう
-// （CLAUDE.md「実装の定数と比較するテストは何も主張していない」）。issue #441 の
+// （docs/workflow.md「実装の定数と比較するテストは何も主張していない」）。issue #441 の
 // レビューで指摘された穴を塞ぐため、JSON を map[string]any で読み直してキー名と
 // manifestVersion をリテラルで検証する。
 func TestWrite_ManifestOnDiskShape(t *testing.T) {

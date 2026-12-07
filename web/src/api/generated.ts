@@ -4411,7 +4411,7 @@ export const getGetProgramReservationUrl = (site: string,
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
  * —— ブックマーク・共有した URL、TanStack Query の
  * クエリキャッシュが再実体化を生き延びる（#98 で recordings.reservation_id /
- * 放送イベントの識別について踏んだのと同じ形の identity の問題。CLAUDE.md
+ * 放送イベントの識別について踏んだのと同じ形の identity の問題。
  * 不変条件 9「導出器が作るキーを宛先にしない」）。
  *
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
@@ -4470,7 +4470,7 @@ export type GetProgramReservationQueryError = ErrorResponse
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
  * —— ブックマーク・共有した URL、TanStack Query の
  * クエリキャッシュが再実体化を生き延びる（#98 で recordings.reservation_id /
- * 放送イベントの識別について踏んだのと同じ形の identity の問題。CLAUDE.md
+ * 放送イベントの識別について踏んだのと同じ形の identity の問題。
  * 不変条件 9「導出器が作るキーを宛先にしない」）。
  *
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
@@ -4493,7 +4493,7 @@ export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getPr
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
  * —— ブックマーク・共有した URL、TanStack Query の
  * クエリキャッシュが再実体化を生き延びる（#98 で recordings.reservation_id /
- * 放送イベントの識別について踏んだのと同じ形の identity の問題。CLAUDE.md
+ * 放送イベントの識別について踏んだのと同じ形の identity の問題。
  * 不変条件 9「導出器が作るキーを宛先にしない」）。
  *
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
@@ -4516,7 +4516,7 @@ export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getPr
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
  * —— ブックマーク・共有した URL、TanStack Query の
  * クエリキャッシュが再実体化を生き延びる（#98 で recordings.reservation_id /
- * 放送イベントの識別について踏んだのと同じ形の identity の問題。CLAUDE.md
+ * 放送イベントの識別について踏んだのと同じ形の identity の問題。
  * 不変条件 9「導出器が作るキーを宛先にしない」）。
  *
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
@@ -4533,7 +4533,7 @@ export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getPr
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
  * —— ブックマーク・共有した URL、TanStack Query の
  * クエリキャッシュが再実体化を生き延びる（#98 で recordings.reservation_id /
- * 放送イベントの識別について踏んだのと同じ形の identity の問題。CLAUDE.md
+ * 放送イベントの識別について踏んだのと同じ形の identity の問題。
  * 不変条件 9「導出器が作るキーを宛先にしない」）。
  *
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、

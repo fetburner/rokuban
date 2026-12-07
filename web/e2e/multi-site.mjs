@@ -1,6 +1,6 @@
 // 番組表の site 和集合化を実ブラウザで判定する。
 // jsdom はレイアウトを計算しないため、複数 site の列が実際に並び、各列の
-// 番組セルが描画されることはここで測る（CLAUDE.md のテスト規律）。
+// 番組セルが描画されることはここで測る（docs/workflow.md §テスト）。
 import {
   ListProgramsResponseItem,
   ListServicesResponseItem,

@@ -109,7 +109,7 @@ func TestAll_MatchesDeclaredConstants(t *testing.T) {
 
 	// パーサの配線そのものが壊れていると declared が空のまま両方の比較を
 	// 素通りしてしまう（このテストが「通るだけで何も保証しない」形に
-	// 壊れる典型パターン。CLAUDE.md テスト規律）。breaker.go には現に
+	// 壊れる典型パターン。docs/workflow.md §テスト）。breaker.go には現に
 	// エクスポート済み文字列定数が 3 つあるので、必ず何か拾えているはずである。
 	if scannedFiles == 0 {
 		t.Fatalf("scanned zero .go files in %s — directory listing is broken (this test would otherwise pass vacuously)", pkgDir)

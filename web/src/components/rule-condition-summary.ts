@@ -4,8 +4,8 @@
  * `rules.tsx` から切り出しているのは 2 つ理由がある。1 つは単体テストのため
  * （React に依存しない）。もう 1 つは lint 対策で、コンポーネントファイルから
  * 非コンポーネントの named export を増やすと oxlint の
- * `react(only-export-components)` warning が増える（CLAUDE.md の
- * 「oxlint の既存 warning 3 件を増やさない」に抵触する）。
+ * `react(only-export-components)` warning が増える（`pnpm lint` は warning 件数を
+ * `--max-warnings` で固定しているので落ちる）。
  */
 
 import type { ProgramSearchRequest, Rule, RuleTextMatch } from '@/api/generated'

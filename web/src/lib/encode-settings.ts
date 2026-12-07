@@ -80,7 +80,7 @@ export function sameEncodeSettingsValue(a: EncodeSettingsValue, b: EncodeSetting
  *
  * 「予約」操作は既定のままなら overrides の PATCH を一切呼ばない ---
  * 呼んでしまうと「何も主張していない」override 行を作ってしまう
- * （不変条件 10。CLAUDE.md「意味を持たない行を作らない」）。
+ * （不変条件 10「意味を持たない行を作らない」）。
  */
 export function encodeSettingsOverridesBody(
   value: EncodeSettingsValue,

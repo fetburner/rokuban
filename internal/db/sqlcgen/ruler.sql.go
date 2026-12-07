@@ -187,7 +187,7 @@ type DeleteReservationsBySiteAndProgramIDsParams struct {
 // までの窓」は必ず残るため、読み順の入れ替えでは直らない）。
 //
 // そこでガードを読み取り側ではなく DELETE 文自体の WHERE 句に持たせ、削除の瞬間に
-// load-bearing な行の有無を再評価する（CLAUDE.md 不変条件 9「導出は読むたびに
+// load-bearing な行の有無を再評価する（不変条件 9「導出は読むたびに
 // 評価する」を列だけでなく DELETE の対象判定にも適用する）。
 // internal/db/queries/rules.sql の DeleteReservationsByRuleWithoutIntent と同じ形。
 //
@@ -304,7 +304,7 @@ WHERE s.site = $1
 // fulfilled は原本 media_asset が存在する放送イベントに対応する予約。
 // state は問わない（原本を tombstone しても、録画・ingest が完了した事実は戻らない）。
 // reservations の desired から外す判定は放送イベントキーで行い、ruler が作る予約行の
-// identity に依存しない（CLAUDE.md 不変条件 9）。reservations 自体は削除後に無くなる
+// identity に依存しない（不変条件 9）。reservations 自体は削除後に無くなる
 // ため、program_snapshots を起点にしないと次の ruler パスで同じ番組を再生成してしまう。
 func (q *Queries) ListFulfilledProgramIDsBySite(ctx context.Context, site string) ([]int64, error) {
 	rows, err := q.db.Query(ctx, listFulfilledProgramIDsBySite, site)
