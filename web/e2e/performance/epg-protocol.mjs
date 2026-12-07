@@ -272,6 +272,7 @@ export function readEpgSample({ navigation, resources, parses, ready, longTasks,
       .reduce((sum, r) => sum + r.encodedBodySize, navigation.encodedBodySize),
     programs: expected.count,
     requestsBeforeReady: issued.length,
+    fontsBeforeReady: requests.filter((r) => r.beforeReady && r.url.endsWith('.woff2')).length,
     dateJumpMs: jump.ms,
     jumpUntilSentMs: sent.requestStart - jump.clickedAt,
     jumpWaitMs: sent.responseStart - sent.requestStart,
@@ -319,7 +320,7 @@ export function judge(conditions) {
 const measured = ['readyMs', 'untilRequestMs', 'waitMs', 'transferMs', 'untilParseMs', 'parseMs', 'renderMs',
   'sitesQueuedMs', 'queuedMs', 'sitesEndMs', 'servicesEndMs', 'longTaskMs', 'lcpMs', 'dateJumpMs',
   'jumpUntilSentMs', 'jumpWaitMs', 'jumpTransferMs', 'jumpRenderMs', 'encodedBytes', 'decodedBytes',
-  'totalBytes', 'programs', 'requestsBeforeReady']
+  'totalBytes', 'programs', 'requestsBeforeReady', 'fontsBeforeReady']
 
 export function summarizeEpg(samples, { sampleCount, fatal, conditions = epgConditions() }) {
   const errors = fatal ? ['run failed'] : []

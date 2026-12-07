@@ -100,6 +100,8 @@ function evidence() {
     longTasks: [{ start: 700, duration: 60 }, { start: 1300, duration: 70 }, { start: 1500, duration: 90 }],
     lcp: { startTime: 1390 },
     requests: [{ url, status: 200, contentEncoding: 'gzip', beforeReady: true },
+      { url: origin + '/assets/a.woff2', status: 200, beforeReady: true },
+      { url: origin + '/assets/b.woff2', status: 200, beforeReady: false },
       { url: next, status: 200, contentEncoding: 'gzip', beforeReady: false }],
     pageErrors: [],
     jump: { ms: 420, ids: tomorrow.slice(0, 5), clickedAt: 3000,
@@ -115,6 +117,7 @@ test('a valid sample splits the time until usable into consecutive phases', () =
   assert.equal(sample.longTaskMs, 130)
   assert.equal(sample.totalBytes, 500 + 100 + 20_480 + 100)
   assert.equal(sample.requestsBeforeReady, 1)
+  assert.equal(sample.fontsBeforeReady, 1)
   assert.equal(sample.dateJumpMs, 420)
   assert.deepEqual([sample.sitesQueuedMs, sample.queuedMs], [50, 5])
   assert.deepEqual([sample.jumpUntilSentMs, sample.jumpWaitMs, sample.jumpTransferMs, sample.jumpRenderMs], [15, 185, 100, 110])
@@ -142,13 +145,13 @@ test('evidence with missing programs, wrong windows or untimed phases is rejecte
   rejects((d) => { d.jump.clickedAt = 3020 }, /date jump timing/)
   rejects((d) => { d.jump.ms = 300 }, /date jump timing/)
   rejects((d) => { d.jump.parse.start = 3290 }, /date jump timing/)
-  rejects((d) => { d.requests[1].failure = 'net::ERR_FAILED' }, /failed request/)
+  rejects((d) => { d.requests[3].failure = 'net::ERR_FAILED' }, /failed request/)
   rejects((d) => { d.pageErrors = ['boom'] }, /page errors/)
   rejects((d) => { d.jump = null }, /date jump did not finish/)
   rejects((d) => d.jump.parse.ids.pop(), /program count/)
   rejects((d) => {
     const url = d.jump.parse.url.replace('T15', 'T16').replace('T21', 'T22')
-    d.jump.parse.url = d.requests[1].url = url
+    d.jump.parse.url = d.requests[3].url = url
   }, /date jump window start/)
   assert.throws(() => readEpgSample(evidence(), { origin, condition: { ...condition, variant: 'floor' } }), /window width/)
 })

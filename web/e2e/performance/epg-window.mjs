@@ -261,6 +261,10 @@ async function measureEpgSample({ chrome, headless, work, origin, condition }) {
       lcp: window.__epg.lcp,
       ready: window.__epg.ready,
     }))
+    // The rows just drawn pull in more font files, which would queue the next request on
+    // this HTTP/1.1 origin. Jump from a settled page; only the SSE stream stays open.
+    await page.waitForNetworkIdle({ idleTime: 500, concurrency: 1, timeout: READY_TIMEOUT })
+    await page.evaluate(() => document.fonts.ready.then(() => {}))
     await page.evaluate(() => window.__epg.startJump())
     await page.waitForFunction(() => window.__epg.jump)
     const jump = await page.evaluate(() => {
