@@ -58,7 +58,7 @@ scripts/schemadump.sh         # 全マイグレーション適用後のスキー
 go generate ./internal/api/   # openapi.yaml → 生成ハンドラ/型。生成物はコミットする
 go build ./...
 go test ./...
-golangci-lint run
+scripts/golangci-lint.sh run   # go.mod の Go で動かす。素の golangci-lint は、手元の Go が新しいと typecheck エラーで本物の指摘を隠す
 go tool actionlint            # ワークフローを検査。run: 内の ShellCheck 検査には PATH 上の shellcheck が必要（CI では実施）
 npm run third-party-notices  # Go/Web 本番依存の notice を生成
 npm run third-party-notices -- --check  # 生成済み notice が最新か検査
@@ -77,7 +77,6 @@ pnpm exec orval  # openapi.yaml → web/src/api/ の型付きクライアント�
 
 - Node は `.node-version` の版を使う。古い Node で `pnpm install --frozen-lockfile` すると、oxlint の native binding が警告なしに欠落する。pnpm の shim が無ければ `corepack pnpm ...` で呼ぶ
 - lockfile が動く PR の後は `pnpm install` をやり直す。`node_modules` が古いと、手元と CI で oxlint の規則集合がずれる
-- `golangci-lint` が PATH に無いときは `$(go env GOPATH)/bin/golangci-lint` にある
 - sqlc: 式を SELECT に置くときは `::timestamptz` のような明示キャストを付ける。付けないと `int32` として生成され、`Scan` で落ちる
 - `//go:build s3conformance` / `conformance` のファイルは `go build`・`go vet`・`go test ./...` に入らない。`golangci-lint run` か `go vet -tags s3conformance,conformance ./...` で検査する。s3-conformance を手元で回す手順は [docs/runbook/testing.md](docs/runbook/testing.md) §s3-conformance を手元で回す
 
