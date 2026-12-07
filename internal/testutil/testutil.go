@@ -146,13 +146,14 @@ func testDBOf(t *testing.T) *testDB {
 	return tdb
 }
 
-// envDatabaseURL は ROKUBAN_TEST_DATABASE_URL を返す。未設定なら Skip する。
+// envDatabaseURL は ROKUBAN_TEST_DATABASE_URL を返す。未設定ならテストを落とす。
+// Skip にすると、DB を使うテストが手元で黙って ok になる。
 // この URL が指すデータベースは直接使わない。テストごとの DB はここから作る。
 func envDatabaseURL(t *testing.T) string {
 	t.Helper()
 	url := os.Getenv("ROKUBAN_TEST_DATABASE_URL")
 	if url == "" {
-		t.Skip("ROKUBAN_TEST_DATABASE_URL not set")
+		t.Fatal("ROKUBAN_TEST_DATABASE_URL is required (local: postgres://localhost:5432/postgres?sslmode=disable)")
 	}
 	return url
 }

@@ -33,7 +33,7 @@ var dbPkgTestDB struct {
 }
 
 // testDatabaseURL は db パッケージのマイグレーションテスト専用データベースの URL を返す。
-// ROKUBAN_TEST_DATABASE_URL が未設定なら Skip する。
+// ROKUBAN_TEST_DATABASE_URL が未設定ならテストを落とす（理由は testutil の envDatabaseURL と同じ）。
 //
 // internal/testutil はマイグレーション適用済みのデータベースを前提に db パッケージへ
 // 依存しており、db パッケージのテストから testutil を使うと循環インポートになる。
@@ -46,7 +46,7 @@ func testDatabaseURL(t *testing.T) string {
 	t.Helper()
 	base := os.Getenv("ROKUBAN_TEST_DATABASE_URL")
 	if base == "" {
-		t.Skip("ROKUBAN_TEST_DATABASE_URL not set")
+		t.Fatal("ROKUBAN_TEST_DATABASE_URL is required (local: postgres://localhost:5432/postgres?sslmode=disable)")
 	}
 
 	dbPkgTestDB.once.Do(func() {

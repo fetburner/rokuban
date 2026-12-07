@@ -2,6 +2,8 @@ package testutil
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -164,5 +166,29 @@ func TestDropStaleTestDBs_DropsOnlyThisPackagesNames(t *testing.T) {
 		if exists == c.wantDropped {
 			t.Errorf("%s: exists=%v after sweep, want dropped=%v", c.name, exists, c.wantDropped)
 		}
+	}
+}
+
+// TestSetupDB_FailsWithoutDatabaseURL は、ROKUBAN_TEST_DATABASE_URL が無いと SetupDB が
+// テストを落とすことを確かめる。Skip だと DB を使うテストが手元で黙って ok になる。
+// 自分自身を子プロセスとして、環境変数を外して起動する。
+func TestSetupDB_FailsWithoutDatabaseURL(t *testing.T) {
+	if os.Getenv("ROKUBAN_TESTUTIL_CHILD") == "1" {
+		SetupDB(t)
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSetupDB_FailsWithoutDatabaseURL$", "-test.v")
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "ROKUBAN_TEST_DATABASE_URL=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "ROKUBAN_TESTUTIL_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("SetupDB without ROKUBAN_TEST_DATABASE_URL did not fail the test:\n%s", out)
+	}
+	if !strings.Contains(string(out), "--- FAIL") || !strings.Contains(string(out), "ROKUBAN_TEST_DATABASE_URL is required") {
+		t.Fatalf("child output does not report the missing variable:\n%s", out)
 	}
 }

@@ -79,6 +79,14 @@ PR の docs-lint は入力（一覧は `.github/workflows/ci.yml` の `docs-lint
 
 `browser-s3-302`・`s3-conformance`・`mysql-contract-test` の 3 ジョブも、PR では各ジョブの対象パッケージを citest が選んだときだけ回す。`browser-s3-302` は、判定スクリプトと、Playwright・Node の版を決めるファイル（`web/e2e/`・`web/package.json`・`web/pnpm-lock.yaml`・`.node-version`）の変更でも回す。
 
+### s3-conformance を手元で回す
+
+手順は CI ジョブの再現である。
+
+- 同じジョブの `services`（RustFS と Postgres）を、同じイメージ・環境変数・ポートでローカルに起動する。イメージ名や版は `.github/workflows/ci.yml` を読む
+- ジョブの `env` を export し、`Create the conformance bucket` と `Run S3 conformance tests` の step を実行する
+- Colima では、テストの `TMPDIR`（既定は `/var/folders/...`）が VM に共有されず rclone の検査が `directory not found` で落ちる。`TMPDIR` を `/Users` 配下にする
+
 ### k8s の故障注入
 
 強制終了した worker の仕事の再実行と、接続断の間に失った mirakc の schedule の再照合を、使い捨ての kind + KEDA suite で検査する。実デプロイのキュー・Pod・media volume を通すためである。

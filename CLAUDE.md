@@ -1,6 +1,6 @@
 # Rokuban 開発ガイド
 
-このファイルに置くのは、すべてのタスクに効く常駐ルールだけである。手順の詳細は [docs/workflow.md](docs/workflow.md)、不変条件の失敗の形は [docs/invariants.md](docs/invariants.md) にある。迷ったら、まずこのファイルの該当する節だけを読む。
+このファイルに置くのは、すべてのタスクに効き、lint・型・テストでは落とせない常駐ルールだけである。機械が落とす規則はここに書かない。手順の詳細は [docs/workflow.md](docs/workflow.md)、不変条件の失敗の形は [docs/invariants.md](docs/invariants.md) にある。迷ったら、まずこのファイルの該当する節だけを読む。
 
 ## このプロジェクトについて
 
@@ -68,27 +68,18 @@ npm run third-party-notices -- --check  # 生成済み notice が最新か検査
 cd web
 pnpm install
 pnpm test      # Vitest
-pnpm lint      # oxlint。既存件数を --max-warnings で固定してある（下記）
+pnpm lint      # oxlint。warning 件数は --max-warnings で固定してある
 pnpm build     # tsc -b && vite build。型エラーはここで出る
 pnpm exec orval  # openapi.yaml → web/src/api/ の型付きクライアントと Zod スキーマ
 ```
 
-### Node とフロントエンド
+### 手元の環境
 
-Node とツールの版は、リポジトリで固定したものを使う。
-
-- Node は `.node-version`（パッチ版まで固定）に固定してある。nodenv などでその Node に pnpm の shim が無ければ `corepack pnpm ...`（`packageManager` に従う）で呼ぶ
-- 古い Node で `pnpm install --frozen-lockfile` すると、oxlint の native binding が警告なしに欠落する。binding は optional dependency の engines 判定で、インストール時にだけ絞り込まれるためである
-- Node 版・Go 版（`Dockerfile` との一致）と pnpm overrides の上限は `go test ./scripts/versioncheck/`（DB 不要）が検査する。ずれたときのメッセージに揃え方が書いてある
-- `golangci-lint` は自分をビルドした Go より新しい `go.mod` では起動を拒む。Go を上げるときは `.tool-versions` の `golangci-lint` も同じ PR で上げる
+- Node は `.node-version` の版を使う。古い Node で `pnpm install --frozen-lockfile` すると、oxlint の native binding が警告なしに欠落する。pnpm の shim が無ければ `corepack pnpm ...` で呼ぶ
+- lockfile が動く PR の後は `pnpm install` をやり直す。`node_modules` が古いと、手元と CI で oxlint の規則集合がずれる
 - `golangci-lint` が PATH に無いときは `$(go env GOPATH)/bin/golangci-lint` にある
-
-`pnpm lint` の warning 件数は `--max-warnings` で固定してある。
-
-- 理由: 素の `oxlint` は warning でも終了コード 0 を返す。固定しなければ、warning が増えても CI は緑のままになる（実際に 1.75.0 → 1.80.0 で 2 件から 33 件へ増えたことに誰も気付かなかった）
-- 現在の閾値は 2。残るのは Fast Refresh の既知の `react/only-export-components` だけで、対象は `ToastProvider` / `useToast` とアプリ起動ファイルの `App`。その他の warning は理由付きの局所抑制または render-time 導出で 0 件にしている
-- 規則が増えたバージョンに上げる PR では、警告を消すか閾値を上げるかをその PR で決める
-- `node_modules` が lockfile より古いと、手元と CI で規則集合がずれる。lockfile が動く PR の後は `pnpm install` をやり直す
+- sqlc: 式を SELECT に置くときは `::timestamptz` のような明示キャストを付ける。付けないと `int32` として生成され、`Scan` で落ちる
+- `//go:build s3conformance` / `conformance` のファイルは `go build`・`go vet`・`go test ./...` に入らない。`golangci-lint run` か `go vet -tags s3conformance,conformance ./...` で検査する。s3-conformance を手元で回す手順は [docs/runbook/testing.md](docs/runbook/testing.md) §s3-conformance を手元で回す
 
 ### テストの前提
 
@@ -96,54 +87,22 @@ Node とツールの版は、リポジトリで固定したものを使う。
 
 | 対象 | 必要なもの | ローカルでの値 |
 |---|---|---|
-| DB を使うテスト | `ROKUBAN_TEST_DATABASE_URL`（無いと落ちる） | `postgres://localhost:5432/postgres?sslmode=disable` |
-| asynq adapter のテスト | `ROKUBAN_TEST_REDIS_URL`（無いと落ちる） | `redis://localhost:6379/0` |
+| DB を使うテスト | `ROKUBAN_TEST_DATABASE_URL` | `postgres://localhost:5432/postgres?sslmode=disable` |
+| asynq adapter のテスト | `ROKUBAN_TEST_REDIS_URL` | `redis://localhost:6379/0` |
 | MySQL を使うテスト | `ROKUBAN_TEST_MYSQL_DSN`（無いと skip。`ROKUBAN_REQUIRE_MYSQL=1` で skip せず落ちる） | CI では MySQL のジョブだけが両方を設定する |
-
-`internal/testutil` はパッケージごとにテンプレート DB を作り、テストごとにそこから専用の DB を複製する。
 
 ### ドキュメントの検査
 
-docs を触ったら `npm run docs:lint` を回す。対象は `package.json` の `docs:lint` が権威である。CI の `docs-lint` ジョブは同じ対象を `scripts/docs-lint.mjs` で分けて並列に回す。`scripts/docs-lint*.mjs` を触ったら `npm run test:docs:lint` も回す。
-
-- 文の長さと読点の数は、違反 0 件で gate する
-- 段落長・表のセル・節の冒頭・節の大きさ・節の太字・根拠の置き場は `scripts/textlint-rules/` のローカルルールが、ファイルごとの許容件数と実測の一致で gate する
-- ファイルの大きさは許容を持たない。上限を超えたら割る
-- 他の規則の許容を増やすと、doc を割って移す分を除き CI（`scripts/check-allow-total.mjs`）が落ちる
-- 規則を新設して許容を持たせる PR は、検査を通るので理由を書く
-- Go のテストや `deploy/k8s/` の検査を全部回しても、この 1 つだけは別に落ちる
-
-### 生成ツール
-
-生成物の版は、ツールごとに決められた方法で固定する。
-
-- sqlc: 式を SELECT に置くときは `::timestamptz` のような明示キャストを付ける。sqlc は式の型を推論しきれず、付けないと `int32` として生成されて `Scan` で必ず落ちる
-- sqlc / oapi-codegen: 版は go.mod の tool ディレクティブが固定し、手元と CI は `go tool` で同じ版を使う。生成物のヘッダに版が入るので、版を上げたら生成物を再生成してコミットする
-- orval: 出力はバージョンで変わるので、上げる PR では `web/orval.config.ts` が指定する生成物をすべて再生成してコミットする。8.27.0 でヘッダからバージョンを落としたので、ヘッダ由来の偽陽性は出ない
-
-## タグ付きテスト
-
-タグ付きのテストは、タグを付けた検査でしか見えない。
-
-- 対象は `//go:build s3conformance` と `//go:build conformance` のファイル。タグを付けたときだけコンパイルされ、`go build ./...`・`go vet ./...`・`go test ./...` は見ない
-- lint を使わずに確かめるなら `go vet -tags s3conformance,conformance ./...` を回す
-- `golangci-lint run` は両タグを見る（`.golangci.yml` の `run.build-tags`）。タグ付きファイルの参照切れはここで落ちる
-- s3-conformance の規約（テスト名の接頭辞と対象パッケージ）に反すると `go test ./scripts/s3conformance/`（DB 不要）が落とす。`conformance` タグのテストは mirakc-conformance ジョブがパッケージごと実行するので、この検査の対象外
-
-手元で s3-conformance を回す手順は、CI ジョブの再現である。
-
-- 同じジョブの `services`（RustFS と Postgres）を、同じイメージ・環境変数・ポートでローカルに起動する。イメージ名や版は `.github/workflows/ci.yml` を読む
-- ジョブの `env` を export し、`Create the conformance bucket` と `Run S3 conformance tests` の step を実行する
-- Colima では、テストの `TMPDIR`（既定は `/var/folders/...`）が VM に共有されず rclone の検査が `directory not found` で落ちる。`TMPDIR` を `/Users` 配下にする
+docs を触ったら `npm run docs:lint` を回す。`scripts/docs-lint*.mjs` を触ったら `npm run test:docs:lint` も回す。Go のテストや `deploy/k8s/` の検査を全部回しても、これだけは別に落ちる。規則を新設して許容を持たせる PR には理由を書く。
 
 ## 不変条件
 
 すべての実装タスクで遵守する。番号は追加のみで振り直さない（既存の 1〜8 は docs が番号で参照している）。9〜14 は、この節にチェックだけを置き、失敗の形は [docs/invariants.md](docs/invariants.md) にある。ルールの根拠を辿るときや、間違えそうになったときだけ invariants.md を開く。
 
-1. **api ロールは mirakc に問い合わせない**。ファイルシステムにも依存しない（go:embed は可）。直接の import 境界は `.golangci.yml` の `depguard` の `api-role` が判定する。推移的な import は `go test ./scripts/apideps/` が `go list -deps` で判定する（禁止先の一覧は `api-role` の deny から読む）
+1. **api ロールは mirakc に問い合わせない**。ファイルシステムにも依存しない（go:embed は可）。import 境界は lint とテストが判定する
 2. **mirakc とのやりとりは常に API**、自身のストレージでは、原本は常にファイル I/O、派生物は置き場のインターフェース越し（FS 実装か S3 API 実装）で扱う
 3. **コミット = DB 行**。ファイルの存在はコミットではない
-4. **ffmpeg/ffprobe の exec は worker / cmdetect / encode / streamer パッケージと、共用の実行補助 `internal/mediaexec` のみ**。本番コードで mediaexec を import できるのは worker・cmdetect・thumbnail・encode・streamer だけ。cmdetect と thumbnail を import できるのは worker だけ。encode を import できるのは worker と起動時に検査する cmd/rokuban だけ。ingest を import できるのは worker と cmd/rokuban だけ。import 境界は `.golangci.yml` の `depguard` が判定する
+4. **ffmpeg/ffprobe の exec は worker / cmdetect / encode / streamer パッケージと、共用の実行補助 `internal/mediaexec` のみ**。import 境界は lint が判定する
 5. **レベルトリガー**: イベント（SSE/NOTIFY）はヒント。正しい状態は定期 reconcile が再取得する
 6. **TS のストリーム処理をしない**（原本コミット後の読み取り専用解析のみ例外）。統計のための PSI 読み取りは PAT / PMT の `stream_type` までで、**記述子は読まない**（[docs/recording.md](docs/recording.md) §1「例外の境界」）。**ブラウザでの放送 TS と ARIB 字幕の解釈は、取り込んだライブラリの中に閉じる**（`web/src` は解釈しない。同 §1「ブラウザにも同じ境界を適用する」）
 7. **mirakc 固有の概念を永続テーブル（rules / media_assets / 履歴）に入れない**
@@ -219,9 +178,6 @@ recordings 本体は「試行の帰結の観測」だけを持つ脊椎である
 
 ### コード
 
-- Go 標準プロジェクトレイアウト（`cmd/` + `internal/`）
-- ログは `log/slog`
-- エラーは握り潰さず `fmt.Errorf("...: %w", err)` で文脈付き wrap
 - 各タスクは 1 PR 粒度。着手前に担当タスクのサブ issue（本文とコメント）と、そこが参照している doc の節だけを読む。親 issue や他タスクのサブ issue は読まなくてよい（上記「タスクの進め方」）
 - doc コメント: エクスポートされた関数・型・メソッド・定数には [Go Doc Comments](https://go.dev/doc/comment) 規約に従った doc コメントを書く。`// FuncName は〜` の形式で主語を識別子名にする。非公開でも他パッケージから呼ばれうる重要な関数には書く
 - 切り出しは、今ある 2 つ以上の呼び出し元が同じ理由で変わる場合だけにする。将来の呼び出し元として数えるのは、open issue にあるものだけ。問うのは「片方を変えたら、もう片方も必ず変えるべきか」。呼び出し元が mode を渡して分岐する汎用部品は、同じ理由で変わらないものを一つにまとめてしまう。同じ理由で変わる判定を別々に書くと、片方だけが直る
@@ -238,7 +194,6 @@ recordings 本体は「試行の帰結の観測」だけを持つ脊椎である
 - 壊す場所を、実際に壊れる経路の上に置く。1 段下の関数を壊して落ちても、実物が通る経路を通っていなければ検証にならない（型付き nil が 1 段上で生まれ、CI 緑のまま実バイナリが起動時 panic した）
 - 実装の定数と比較するテストは何も主張していない。期待値はリテラルで書く
 - テストを足す前に、同じ対象・同じ主張の既存テストを探す。あれば表に行を足す。store の主張は `internal/store/contracttest` で検査し、worker のテストは配線と状態遷移を検査して同じ主張を繰り返さない
-- テストで実行ファイルを書くときは `testexec.WriteExecutable` を使う。`os.WriteFile` の直後の exec は ETXTBSY で落ちることがある
 
 通っても信用しない:
 
@@ -247,19 +202,13 @@ recordings 本体は「試行の帰結の観測」だけを持つ脊椎である
 - 分岐を直したら両方向で確認する。片側だけ見ると反転しても気付かない
 - jsdom が測れないもの（レイアウト・スクロール位置・要素の可視性）は、ユニットテストが全部通っても何の保証にもならない。この領域の機能は実装より先に判定手段を作る。実ブラウザで機械的に合否が出る形にしてから着手する（`web/e2e/`）。これを怠って 3 回リリースし、3 回とも実機で正しく動いていなかった。足した判定が直す前の実装で実際に落ちることも確認する
 
-<details><summary>根拠</summary>
-
-- ETXTBSY の再現は `TestWriteExecutableSurvivesConcurrentFork`（Linux でだけ実行される）。計測値はそのテストの doc comment
-
-</details>
-
 ### ドキュメントと issue の保守
 
 詳細は [docs/workflow.md](docs/workflow.md) §ドキュメントと issue の保守。全タスクに適用される要点だけここに置く。
 
 - 実装と同時に docs を更新する。実装が docs を追い越したらその PR で直す（別タスクにしない）。古い記述は無いより悪い
 - 終わったタスクはその場で close し、close したものへのポインタを索引に残さない
-- docs に issue 番号・タスク番号・マイグレーション番号を書かない。出自は git と GitHub が持っている。番号を読まないと意味が通らない文は、番号ではなく理由そのものを書く。未解決の穴は本文に「未解決: …」とだけ書き、追跡番号は open issue 側に置く
+- 番号を読まないと意味が通らない文は、番号ではなく理由そのものを書く。未解決の穴は本文に「未解決: …」とだけ書き、追跡番号は open issue 側に置く
 - 権威のある件数・一覧・状態を docs に写さない。集合に入る判定基準と、集合を引く場所（`--help`・ファイル・コマンド）だけを書く
 - 末尾に「経緯と失敗事例」節を作らない。人間は飛ばせるが、ファイルを丸ごと読む LLM は飛ばせない
 - 同じ主張は 1 か所だけに書く。節の冒頭の結論を、本文で言い換えて繰り返さない

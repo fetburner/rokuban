@@ -63,6 +63,17 @@ linters:
               desc: EME is limited to the crypt object-store decorator
             - pkg: golang.org/x/crypto
               desc: crypt format dependencies are limited to the object-store decorator
+        slog-only:
+          # `log$` は標準の log だけに一致し、log/slog は通す。conformance と k8s e2e の
+          # プローブは、失敗を log.Fatal で標準エラーに書いて終わる CLI なので除く。
+          list-mode: lax
+          files:
+            - "${config-path}/**"
+            - "!${config-path}/internal/streamer/conformance/**"
+            - "!${config-path}/deploy/k8s/e2e/asynqprobe/**"
+          deny:
+            - pkg: log$
+              desc: ログは log/slog で出す
         api-role:
           # API のテストは worker の実ジョブを使う統合テストなので、ここでは
           # 本番コードの import 境界だけを判定する。
