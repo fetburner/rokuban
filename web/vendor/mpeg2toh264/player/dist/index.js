@@ -175,7 +175,7 @@ class S {
   }
   /** Tell the sink where playback has got to, so it can evict what is behind. */
   setCurrentTime(e) {
-    this.#k = e, this.#B(), this.#m(), this.#_();
+    this.#k = e, this.#H(), this.#m(), this.#_();
   }
   #U(e) {
     this.#n.push(e), this.#g += e.data.byteLength, this.#m(), this.#_();
@@ -213,7 +213,7 @@ class S {
     try {
       e.appendBuffer(t.data);
     } catch (i) {
-      this.#h = null, i instanceof DOMException && i.name === "QuotaExceededError" ? (this.#o = !0, this.#m(), this.#L(), this.#B()) : this.#M(i);
+      this.#h = null, i instanceof DOMException && i.name === "QuotaExceededError" ? (this.#o = !0, this.#m(), this.#L(), this.#H()) : this.#M(i);
     }
   }
   #F = () => {
@@ -224,7 +224,7 @@ class S {
         this.#g -= t.data.byteLength, t.init || this.#N();
       }
     } else e?.type === "remove" ? (this.#o = !1, this.#L()) : e?.type === "clear" && (this.#l = !1);
-    this.#h = null, this.#I(), this.#B(), this.#m(), this.#_();
+    this.#h = null, this.#I(), this.#H(), this.#m(), this.#_();
   };
   /**
    * The managed source asking for data again, which is the only thing that
@@ -291,7 +291,7 @@ class S {
    * from its own bookkeeping, and does not need help. Removing anyway would
    * only be another chance to remove the wrong thing.
    */
-  #B() {
+  #H() {
     const e = this.#t;
     if (!this.#o || !e || e.updating || this.#h || this.#l || e.buffered.length === 0) return;
     const t = this.#k - this.#s.keepBehindSeconds;
@@ -339,7 +339,7 @@ class S {
     );
   }
 }
-const E = "" + new URL("assets/worker-CdB-B0Hy.js", import.meta.url).href, v = E, d = 0.1, c = [
+const E = "" + new URL("assets/worker-DgI3ybIM.js", import.meta.url).href, v = E, d = 0.1, c = [
   "loadedmetadata",
   "loadeddata",
   "canplay",
@@ -634,7 +634,7 @@ class T extends EventTarget {
     if (t.id === this.#t)
       switch (t.type) {
         case "handle":
-          t.managed && this.#m(), this.video.srcObject = t.handle, this.#H("attached", a());
+          t.managed && this.#m(), this.video.srcObject = t.handle, this.#B("attached", a());
           break;
         case "open":
           this.#i?.encodedVideo?.append(t.data), this.#I(t.mimeCodec, t.data);
@@ -681,7 +681,7 @@ class T extends EventTarget {
           this.#u(t.type, t.stream);
           break;
         case "mark":
-          this.#H(t.name, t.at);
+          this.#B(t.name, t.at);
           break;
         case "seek":
           this.#M(t.time);
@@ -717,7 +717,7 @@ class T extends EventTarget {
     const i = this.#t;
     let s;
     try {
-      s = this.#a ?? this.#B(i);
+      s = this.#a ?? this.#H(i);
     } catch (r) {
       this.#D(o(r));
       return;
@@ -732,14 +732,14 @@ class T extends EventTarget {
       }
     );
   }
-  #B(e) {
+  #H(e) {
     const t = new S({
       preferManaged: this.#e.preferManagedMediaSource,
       queueHighWaterMark: this.#e.queueHighWaterMark ?? 33554432,
       maxAheadSeconds: this.#e.maxAheadSeconds ?? 8,
       keepBehindSeconds: this.#e.keepBehindSeconds ?? 10,
       seek: (i) => this.#M(i),
-      onMark: (i) => this.#H(i, a()),
+      onMark: (i) => this.#B(i, a()),
       onReadyChange: (i) => this.#z(e, { type: "flow", id: e, ready: i }),
       onBlocked: (i) => {
         e === this.#t && this.#w(i ? "buffer-full" : "converting");
@@ -748,7 +748,7 @@ class T extends EventTarget {
         e === this.#t && this.#D(i);
       }
     });
-    return this.#a = t, this.#n = URL.createObjectURL(t.mediaSource), t.managed ? this.#W(this.#n) : this.video.src = this.#n, this.#H("attached", a()), this.#S !== null && t.setDuration(this.#S), t;
+    return this.#a = t, this.#n = URL.createObjectURL(t.mediaSource), t.managed ? this.#W(this.#n) : this.video.src = this.#n, this.#B("attached", a()), this.#S !== null && t.setDuration(this.#S), t;
   }
   /**
    * Put a Managed Media Source on the element, which takes more than a `src`.
@@ -825,7 +825,7 @@ class T extends EventTarget {
     i < e ? this.video.currentTime = e : t && this.video.seeking && this.#C(i) && (this.video.currentTime = i);
   }
   #x = (e) => {
-    this.#c !== "idle" && (this.#H(e.type, a()), e.type === "waiting" && this.#K());
+    this.#c !== "idle" && (this.#B(e.type, a()), e.type === "waiting" && this.#K());
   };
   /**
    * Move the playhead over a hole in the media, where playback has stopped at
@@ -865,7 +865,7 @@ class T extends EventTarget {
    * reading the two contexts share; what a caller wants is how long it waited,
    * which is measured from here.
    */
-  #H(e, t) {
+  #B(e, t) {
     if (this.#v === 0) return;
     const i = t - this.#v, s = Math.max(0, t - this.#k);
     this.#k = Math.max(this.#k, t), this.#u("timing", { name: e, sinceLoad: i, sincePrevious: s });
