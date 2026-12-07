@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Claude Code の Stop フック。.claude/settings.json が、エージェントが応答を終えようとしたときに呼ぶ。
-// 作業ツリーで変わった md（追跡済みの変更と未追跡の新規）のうち docs:lint の対象を docs-lint.mjs で
-// 検査し、違反があれば textlint の出力を標準エラーに書いて終了コード 2 で返す。Claude Code は、
+// origin/main から変わった md（コミット済み・作業ツリーの変更・未追跡の新規）のうち docs:lint の対象を
+// docs-lint.mjs で検査し、違反があれば textlint の出力を標準エラーに書いて終了コード 2 で返す。Claude Code は、
 // 終了コード 2 の Stop フックで応答の終了を止め、標準エラーをエージェントに渡す。
 //
 // 編集ごと（PostToolUse の Edit・Write）ではなく終了時に見るのは、エージェントが md を Bash の
@@ -16,11 +16,19 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const LAUNCHER = path.join(ROOT, 'scripts/docs-lint.mjs')
 
+// changedMarkdown は origin/main との分岐点から変わった md を返す。PR の CI が検査する範囲と同じで、
+// エージェントが終える前にコミットした変更も含む。origin/main が無い clone では HEAD から数える。
 function changedMarkdown() {
-  const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).split('\n')
+  const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  let base = 'HEAD'
+  try {
+    base = git('merge-base', 'HEAD', 'origin/main').trim()
+  } catch {
+    // origin/main が無い
+  }
   const files = [
-    ...git('diff', '--name-only', '--diff-filter=d', 'HEAD'),
-    ...git('ls-files', '--others', '--exclude-standard'),
+    ...git('diff', '--name-only', '--diff-filter=d', base).split('\n'),
+    ...git('ls-files', '--others', '--exclude-standard').split('\n'),
   ]
   return [...new Set(files.filter((file) => file.endsWith('.md')))].sort()
 }

@@ -84,7 +84,7 @@ docs の索引と issue のタスク表は**読む量を減らす**ための仕�
 
 ルールは卒業させる。失敗が lint・型・テストで機械的に落ちるようになったら、散文のルールは消す。この文書にルールを足すときは、同じ PR で移す・消すものが無いかも決める。
 
-docs を触ったら `npm run docs:lint` を回す。Claude Code では、エージェントが応答を終えようとしたときに `.claude/settings.json` のフックが変えた md を検査し、違反があれば終了を 1 回止めて直させる。`scripts/docs-lint*.mjs` を触ったら `npm run test:docs:lint` も回す。規則を新設して許容を持たせる PR には理由を書く。
+docs を触ったら `npm run docs:lint` を回す。Claude Code では、エージェントが応答を終えようとしたときに `.claude/settings.json` のフックが origin/main から変わった md（コミット済みを含む）を検査する。違反があれば、フックはエージェントの終了を 1 回止めて直させる。`scripts/docs-lint*.mjs` を触ったら `npm run test:docs:lint` も回す。規則を新設して許容を持たせる PR には理由を書く。
 
 ### 残す文章の種類
 

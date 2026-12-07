@@ -323,7 +323,7 @@ test('the stop hook does not report a clean target or a Markdown file outside do
   for (const fixture of [target, outside]) assert.ok(!result.stderr.includes(relativeToRoot(fixture)), result.stderr)
 })
 
-test('the stop hook stays silent without changes and asks for npm ci when it cannot check a changed file', (t) => {
+test('the stop hook stays silent without changes and asks for npm ci when it cannot check a changed or committed file', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'docs-lint-hook-root-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const dir of ['scripts', 'docs', '.claude']) mkdirSync(path.join(root, dir))
@@ -336,13 +336,21 @@ test('the stop hook stays silent without changes and asks for npm ci when it can
   git('add', '-A')
   git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
     'commit', '-qm', 'base')
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
 
   const unchanged = runStopHook({ projectDir: root })
   assert.equal(unchanged.status, 0, unchanged.stderr)
   assert.equal(unchanged.stderr, '')
 
   writeFileSync(path.join(root, 'docs', 'a.md'), '短い文。追記。\n')
-  const result = runStopHook({ projectDir: root })
-  assert.equal(result.status, 2, result.stderr || result.stdout)
-  assert.match(result.stderr, /npm ci/)
+  const modified = runStopHook({ projectDir: root })
+  assert.equal(modified.status, 2, modified.stderr || modified.stdout)
+  assert.match(modified.stderr, /npm ci/)
+
+  // エージェントが終える前にコミットした変更も、origin/main との差として検査する
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+    'commit', '-qam', 'change')
+  const committed = runStopHook({ projectDir: root })
+  assert.equal(committed.status, 2, committed.stderr || committed.stdout)
+  assert.match(committed.stderr, /npm ci/)
 })
