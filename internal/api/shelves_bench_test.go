@@ -285,8 +285,8 @@ WITH playable_events AS (
           SELECT 1 FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
           WHERE ma.recording_id = r.id
             AND ma.kind IN ('original', 'encoded')
-              AND c.state = 'active'
-              AND c.generation = ma.derived_generation
+            AND c.state = 'active'
+            AND c.generation = ma.derived_generation
       )
 )
 SELECT e.value, count(*)
@@ -879,8 +879,8 @@ SELECT rs.value, r.id, r.title, r.program_start_at, r.network_id, r.service_id,
            SELECT 1 FROM media_assets ma JOIN media_asset_copies c ON c.media_asset_id = ma.id
            WHERE ma.recording_id = r.id
              AND ma.kind IN ('original', 'encoded')
-               AND c.state = 'active'
-               AND c.generation = ma.derived_generation
+             AND c.state = 'active'
+             AND c.generation = ma.derived_generation
        ),
        EXISTS (
            SELECT 1
