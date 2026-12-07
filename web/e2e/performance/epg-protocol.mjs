@@ -223,8 +223,9 @@ export function readEpgSample({ navigation, resources, parses, ready, longTasks,
   assert.equal(first.contentEncoding, 'gzip', 'program response is not compressed')
 
   const timing = resources.find((r) => r.name === first.url)
-  assert.ok(timing && timing.responseEnd >= timing.responseStart && timing.responseStart >= timing.startTime,
-    'missing program ResourceTiming')
+  const complete = (t) => t && t.responseEnd >= t.responseStart && t.responseStart >= t.requestStart &&
+    t.requestStart >= t.startTime
+  assert.ok(complete(timing), 'missing program ResourceTiming')
   assert.ok(timing.encodedBodySize > 0 && timing.decodedBodySize > timing.encodedBodySize, 'missing compressed body sizes')
   const floorMs = link.latency + 0.5 * timing.encodedBodySize / link.downloadThroughput * 1000
   assert.ok(timing.responseEnd - timing.startTime >= floorMs, 'network throttling was not applied')
@@ -235,9 +236,9 @@ export function readEpgSample({ navigation, resources, parses, ready, longTasks,
   assert.ok(ready.firstFrameMs >= parse.end, 'programs shown before their response was parsed')
 
   const longTaskMs = longTasks.filter((t) => t.start < ready.readyMs).reduce((sum, t) => sum + t.duration, 0)
-  const endOf = (suffix) => resources.find((r) => r.name === origin + suffix)?.responseEnd
-  const sitesEndMs = endOf('/api/sites'), servicesEndMs = endOf('/api/sites/default/services')
-  assert.ok(Number.isFinite(sitesEndMs) && Number.isFinite(servicesEndMs), 'missing sites/services timing')
+  const resource = (suffix) => resources.find((r) => r.name === origin + suffix)
+  const sites = resource('/api/sites'), services = resource('/api/sites/default/services')
+  assert.ok(complete(sites) && complete(services), 'missing sites/services timing')
 
   assert.ok(jump && Number.isFinite(jump.ms) && jump.ms > 0, 'date jump did not finish')
   const next = requests.find((r) => r.url === jump.parse?.url)
@@ -246,6 +247,9 @@ export function readEpgSample({ navigation, resources, parses, ready, longTasks,
   // The page runs in Asia/Tokyo: a date jump starts at local midnight (15:00 UTC).
   assert.equal(new Date(new URL(next.url).searchParams.get('start')).getUTCHours(), 15, 'date jump window start')
   checkPrograms(jump.parse, jump.ids, expected)
+  const sent = jump.timing
+  assert.ok(complete(sent) && sent.startTime >= jump.clickedAt && jump.parse.start >= sent.responseEnd &&
+    jump.clickedAt + jump.ms >= jump.parse.end, 'missing date jump timing')
 
   return {
     readyMs: ready.readyMs,
@@ -255,8 +259,11 @@ export function readEpgSample({ navigation, resources, parses, ready, longTasks,
     untilParseMs: parse.start - timing.responseEnd,
     parseMs: parse.end - parse.start,
     renderMs: ready.readyMs - parse.end,
-    sitesEndMs,
-    servicesEndMs,
+    // Time a request waited in the browser before it was sent (HTTP/1.1 connections, priority).
+    sitesQueuedMs: sites.requestStart - sites.startTime,
+    queuedMs: timing.requestStart - timing.startTime,
+    sitesEndMs: sites.responseEnd,
+    servicesEndMs: services.responseEnd,
     longTaskMs,
     lcpMs: lcp?.startTime ?? null,
     encodedBytes: timing.encodedBodySize,
@@ -266,6 +273,10 @@ export function readEpgSample({ navigation, resources, parses, ready, longTasks,
     programs: expected.count,
     requestsBeforeReady: issued.length,
     dateJumpMs: jump.ms,
+    jumpUntilSentMs: sent.requestStart - jump.clickedAt,
+    jumpWaitMs: sent.responseStart - sent.requestStart,
+    jumpTransferMs: sent.responseEnd - sent.responseStart,
+    jumpRenderMs: jump.clickedAt + jump.ms - jump.parse.end,
   }
 }
 
@@ -305,10 +316,14 @@ export function judge(conditions) {
   })
 }
 
+const measured = ['readyMs', 'untilRequestMs', 'waitMs', 'transferMs', 'untilParseMs', 'parseMs', 'renderMs',
+  'sitesQueuedMs', 'queuedMs', 'sitesEndMs', 'servicesEndMs', 'longTaskMs', 'lcpMs', 'dateJumpMs',
+  'jumpUntilSentMs', 'jumpWaitMs', 'jumpTransferMs', 'jumpRenderMs', 'encodedBytes', 'decodedBytes',
+  'totalBytes', 'programs', 'requestsBeforeReady']
+
 export function summarizeEpg(samples, { sampleCount, fatal, conditions = epgConditions() }) {
   const errors = fatal ? ['run failed'] : []
-  const keys = ['readyMs', 'untilRequestMs', 'waitMs', 'transferMs', 'untilParseMs', 'parseMs', 'renderMs',
-    'longTaskMs', 'dateJumpMs', 'encodedBytes', 'decodedBytes', 'totalBytes', 'requestsBeforeReady']
+  const keys = measured.filter((key) => key !== 'lcpMs')
   const results = conditions.map((condition) => {
     const found = samples.filter((s) => conditionKey(s) === conditionKey(condition))
     const valid = found.filter((s) => s.sample)
@@ -327,9 +342,6 @@ export function summarizeEpg(samples, { sampleCount, fatal, conditions = epgCond
 }
 
 const columns = ['variant', 'dataset', 'surface', 'device', 'iteration']
-const measured = ['readyMs', 'untilRequestMs', 'waitMs', 'transferMs', 'untilParseMs', 'parseMs', 'renderMs',
-  'sitesEndMs', 'servicesEndMs', 'longTaskMs', 'lcpMs', 'dateJumpMs', 'encodedBytes', 'decodedBytes',
-  'totalBytes', 'programs', 'requestsBeforeReady']
 
 export function samplesCSV(samples) {
   const cell = (value) => value == null ? '' : typeof value === 'number' ? String(Math.round(value * 10) / 10) : value
@@ -342,13 +354,22 @@ export function markdownReport({ verdict, errors, conditions, judgement }, serve
   const kb = (value) => (value / 1000).toFixed(1)
   const lines = ['## EPG fetch window measurement: ' + verdict, '', ...errors.map((e) => '- ' + e), '',
     'Actual elapsed time under CDP throttling. Medians of each phase do not add up to the median total.', '',
-    '| variant | data | view | device | usable ms (min–max) | until request | wait | transfer | until parse | JSON.parse | render | date jump | gzip KB | raw KB |',
+    '| variant | data | view | device | usable ms (min–max) | until request | of which /api/sites queued | wait | transfer | until parse | JSON.parse | render | gzip KB | raw KB |',
     '| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
+  const name = (c) => `| ${c.variant} | ${c.dataset} | ${c.surface} | ${c.device} | `
   for (const c of conditions.filter((c) => c.stats)) {
     const s = c.stats
-    lines.push(`| ${c.variant} | ${c.dataset} | ${c.surface} | ${c.device} | ${ms(s.readyMs.median)} (${ms(s.readyMs.min)}–${ms(s.readyMs.max)}) | ` +
-      ['untilRequestMs', 'waitMs', 'transferMs', 'untilParseMs'].map((k) => ms(s[k].median)).join(' | ') +
-      ` | ${s.parseMs.median.toFixed(1)} | ${ms(s.renderMs.median)} | ${ms(s.dateJumpMs.median)} | ${kb(s.encodedBytes.median)} | ${kb(s.decodedBytes.median)} |`)
+    lines.push(name(c) + `${ms(s.readyMs.median)} (${ms(s.readyMs.min)}–${ms(s.readyMs.max)}) | ` +
+      ['untilRequestMs', 'sitesQueuedMs', 'waitMs', 'transferMs', 'untilParseMs'].map((k) => ms(s[k].median)).join(' | ') +
+      ` | ${s.parseMs.median.toFixed(1)} | ${ms(s.renderMs.median)} | ${kb(s.encodedBytes.median)} | ${kb(s.decodedBytes.median)} |`)
+  }
+  lines.push('', 'Date jump to tomorrow from the loaded page:', '',
+    '| variant | data | view | device | usable ms (min–max) | until sent | wait | transfer | render |',
+    '| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |')
+  for (const c of conditions.filter((c) => c.stats)) {
+    const s = c.stats
+    lines.push(name(c) + `${ms(s.dateJumpMs.median)} (${ms(s.dateJumpMs.min)}–${ms(s.dateJumpMs.max)}) | ` +
+      ['jumpUntilSentMs', 'jumpWaitMs', 'jumpTransferMs', 'jumpRenderMs'].map((k) => ms(s[k].median)).join(' | ') + ' |')
   }
   if (judgement) {
     lines.push('', '| view | device | current ms | candidate | saved ms | saved % | ranges apart | 12-service change % | propose |',

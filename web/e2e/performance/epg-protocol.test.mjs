@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'vitest'
 import { corpusSentences, datasetSQL, epgConditions, epgSchedule, expectedPrograms, injectPreload, judge, pagePath,
-  patchWindowHours, readEpgSample, summarizeEpg, variedTexts } from './epg-protocol.mjs'
+  markdownReport, patchWindowHours, readEpgSample, samplesCSV, summarizeEpg, variedTexts } from './epg-protocol.mjs'
 
 const web = join(import.meta.dirname, '../..')
 
@@ -88,11 +88,12 @@ function evidence() {
   const next = origin + '/api/sites/default/programs?start=2026-12-08T15%3A00%3A00.000Z&end=2026-12-08T21%3A00%3A00.000Z'
   const ids = Array.from({ length: 144 }, (_, i) => 'default:' + i)
   const tomorrow = ids.map((id) => id + '9')
-  const resource = (name, startTime, responseStart, responseEnd, encodedBodySize = 100, decodedBodySize = 200) =>
-    ({ name, startTime, responseStart, responseEnd, encodedBodySize, decodedBodySize })
+  const resource = (name, startTime, responseStart, responseEnd, encodedBodySize = 100, decodedBodySize = 200,
+    requestStart = startTime) => ({ name, startTime, requestStart, responseStart, responseEnd, encodedBodySize, decodedBodySize })
   return {
     navigation: { name: origin + '/programs?view=list', encodedBodySize: 500 },
-    resources: [resource(origin + '/api/sites', 600, 800, 810), resource(url, 900, 1100, 1250, 20_480, 90_000),
+    resources: [resource(origin + '/api/sites', 600, 800, 810, 100, 200, 650),
+      resource(url, 900, 1100, 1250, 20_480, 90_000, 905),
       resource(origin + '/api/sites/default/services', 900, 1050, 1060), resource(origin + '/late.js', 2000, 2100, 2200)],
     parses: [{ url, start: 1262, end: 1270, ids }],
     ready: { firstFrameMs: 1384, readyMs: 1400, ids: ids.slice(0, 5) },
@@ -101,7 +102,8 @@ function evidence() {
     requests: [{ url, status: 200, contentEncoding: 'gzip', beforeReady: true },
       { url: next, status: 200, contentEncoding: 'gzip', beforeReady: false }],
     pageErrors: [],
-    jump: { ms: 420, ids: tomorrow.slice(0, 5), parse: { url: next, ids: tomorrow } },
+    jump: { ms: 420, ids: tomorrow.slice(0, 5), clickedAt: 3000,
+      timing: resource(next, 3010, 3200, 3300, 20_480, 90_000, 3015), parse: { url: next, start: 3305, end: 3310, ids: tomorrow } },
   }
 }
 
@@ -114,6 +116,8 @@ test('a valid sample splits the time until usable into consecutive phases', () =
   assert.equal(sample.totalBytes, 500 + 100 + 20_480 + 100)
   assert.equal(sample.requestsBeforeReady, 1)
   assert.equal(sample.dateJumpMs, 420)
+  assert.deepEqual([sample.sitesQueuedMs, sample.queuedMs], [50, 5])
+  assert.deepEqual([sample.jumpUntilSentMs, sample.jumpWaitMs, sample.jumpTransferMs, sample.jumpRenderMs], [15, 185, 100, 110])
   assert.equal(pagePath({ variant: 'filtered', surface: 'grid' }).split('&')[0], '/programs?view=grid')
 })
 
@@ -134,6 +138,10 @@ test('evidence with missing programs, wrong windows or untimed phases is rejecte
   rejects((d) => { d.parses = [] }, /JSON.parse/)
   rejects((d) => { d.ready.firstFrameMs = 1265 }, /before their response was parsed/)
   rejects((d) => d.resources.shift(), /sites\/services/)
+  rejects((d) => { d.jump.timing = undefined }, /date jump timing/)
+  rejects((d) => { d.jump.clickedAt = 3020 }, /date jump timing/)
+  rejects((d) => { d.jump.ms = 300 }, /date jump timing/)
+  rejects((d) => { d.jump.parse.start = 3290 }, /date jump timing/)
   rejects((d) => { d.requests[1].failure = 'net::ERR_FAILED' }, /failed request/)
   rejects((d) => { d.pageErrors = ['boom'] }, /page errors/)
   rejects((d) => { d.jump = null }, /date jump did not finish/)
@@ -171,7 +179,7 @@ test('a variant is proposed only past both thresholds, with separate ranges and 
 
 test('a summary with a missing or failed sample is invalid and carries no judgement', () => {
   const conditions = epgConditions()
-  const samples = conditions.map((c) => ({ ...c, iteration: 1, sample: { readyMs: 100 } }))
+  const samples = conditions.map((c) => ({ ...c, iteration: 1, sample: { readyMs: 100, dateJumpMs: 50 } }))
   const complete = summarizeEpg(samples, { sampleCount: 1 })
   assert.equal(complete.verdict, 'epg-window-diagnostic')
   assert.equal(complete.judgement.length, 3)
@@ -182,4 +190,18 @@ test('a summary with a missing or failed sample is invalid and carries no judgem
     assert.equal(summary.errors.length, 1)
   }
   assert.equal(summarizeEpg(samples, { sampleCount: 1, fatal: 'x' }).verdict, 'invalid')
+})
+
+test('the report and the CSV carry every condition and sample', () => {
+  const sample = readEpgSample(evidence(), { origin, condition })
+  const samples = epgConditions().map((c) => ({ ...c, iteration: 1, sample }))
+  const report = markdownReport(summarizeEpg(samples, { sampleCount: 1 }), [])
+  assert.ok(report.includes('| current | d12v | list | mobile | 1400 (1400–1400) | 900 | 50 | 200 | 150 | 12 | 8.0 | 130 | 20.5 | 90.0 |'))
+  assert.ok(report.includes('| current | d12v | list | mobile | 420 (420–420) | 15 | 185 | 100 | 110 |'))
+  assert.equal(report.split('| floor | d48v | grid | desktop |').length, 3)
+  const [header, first, ...rest] = samplesCSV(samples).trimEnd().split('\n')
+  assert.equal(rest.length, 39)
+  assert.equal(header.split(',').length, first.split(',').length)
+  assert.ok(header.startsWith('variant,dataset,surface,device,iteration,readyMs,'))
+  assert.ok(first.startsWith('current,d48r,list,mobile,1,1400,900,'))
 })

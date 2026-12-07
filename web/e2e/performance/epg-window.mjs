@@ -216,7 +216,7 @@ function observePrograms(documentURL, surface) {
       if (!parse || key === before) return false
       const known = new Set(parse.value.map((program) => 'default:' + program.programId))
       return ids.every((id) => known.has(id))
-    }, (state) => { evidence.jump = { ms: state.readyMs - start, ids: state.ids, url: find().url } })
+    }, (state) => { evidence.jump = { ms: state.readyMs - start, ids: state.ids, url: find().url, clickedAt: start } })
   }
 }
 
@@ -264,9 +264,11 @@ async function measureEpgSample({ chrome, headless, work, origin, condition }) {
     await page.evaluate(() => window.__epg.startJump())
     await page.waitForFunction(() => window.__epg.jump)
     const jump = await page.evaluate(() => {
-      const { ms, ids, url } = window.__epg.jump
-      const parse = window.__epg.parses.find((p) => p.url === url)
-      return { ms, ids, parse: { url, ids: parse.value.map((program) => 'default:' + program.programId) } }
+      const { ms, ids, url, clickedAt } = window.__epg.jump
+      const parse = window.__epg.parses.find((p) => p.url === url && p.start >= clickedAt)
+      const timing = performance.getEntriesByName(url).find((entry) => entry.startTime >= clickedAt)?.toJSON()
+      return { ms, ids, clickedAt, timing, parse: { url, start: parse.start, end: parse.end,
+        ids: parse.value.map((program) => 'default:' + program.programId) } }
     })
     const records = [...requests.values()]
     const navigation = records.find((r) => r.url === url)
