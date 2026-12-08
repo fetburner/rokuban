@@ -39,8 +39,12 @@ const SCENARIOS = {
   'continue-slow': { hero: 1, delays: { continue: 1000 } },
   'others-slow': { hero: 1, delays: { failed: 1000, reservations: 1000, breakers: 1000, overages: 1000 } },
   'no-continue': { hero: 101, continueCount: 0 },
-  // 診断用。和文 webfont の取得を止め、主画像との帯域・接続の取り合いを切り分ける。
+  // 以下は診断用。和文 webfont の取得を止める（帯域と接続の両方が空く）。
   'no-webfont': { hero: 1, block: ['*noto-sans-jp*'] },
+  // webfont を別オリジンから配る。接続数の上限による待ちだけが無くなり、回線の絞りは共通。
+  'font-origin': { hero: 1, splitFontOrigin: true },
+  // 保存位置の動画と新着の小画像を止め、主画像との帯域の分け合いを切り分ける。
+  'no-video-small': { hero: 1, block: ['*/file?*', '*size=small*'] },
 }
 
 // このコールバックはブラウザに直列化して渡す。モジュールの束縛を参照しない。
@@ -126,10 +130,12 @@ async function measure(browser, server, deviceName, scenarioName) {
     page.on('pageerror', (error) => errors.push(error.message))
     const cdp = await context.newCDPSession(page)
     const requests = new Map()
+    let lastVideoData = 0
     cdp.on('Network.requestWillBeSent', ({ requestId, request, timestamp, type }) => {
       const url = new URL(request.url)
       requests.set(requestId, {
-        path: url.pathname + url.search, type, start: timestamp, priority: request.initialPriority, chunks: [],
+        path: url.pathname + url.search, origin: url.origin, type, start: timestamp, priority: request.initialPriority,
+        chunks: [],
       })
     })
     cdp.on('Network.requestWillBeSentExtraInfo', ({ requestId, headers }) => {
@@ -137,7 +143,10 @@ async function measure(browser, server, deviceName, scenarioName) {
       if (item) item.range = headers.Range ?? headers.range
     })
     cdp.on('Network.dataReceived', ({ requestId, timestamp, dataLength }) => {
-      requests.get(requestId)?.chunks.push([timestamp, dataLength])
+      const item = requests.get(requestId)
+      if (!item) return
+      item.chunks.push([timestamp, dataLength])
+      if (item.path.includes('/file?')) lastVideoData = Date.now()
     })
     for (const event of ['Network.loadingFinished', 'Network.loadingFailed']) {
       cdp.on(event, ({ requestId, timestamp }) => {
@@ -151,14 +160,17 @@ async function measure(browser, server, deviceName, scenarioName) {
     if (scenario.block) await cdp.send('Network.setBlockedURLs', { urls: scenario.block })
     await page.goto(server.origin + '/', { waitUntil: 'commit' })
 
-    const deadline = Date.now() + 60_000
+    const deadline = Date.now() + 90_000
     let quietSince
     for (;;) {
       const state = await page.evaluate(() => window.__home && { marks: window.__home.marks, hasVideo: window.__home.hasVideo })
       const apiPending = [...requests.values()].some((r) => r.path.startsWith('/api/') && r.path !== '/api/events' &&
         !r.path.includes('/file?') && r.end === undefined)
-      const done = state?.marks.usable !== undefined && !apiPending &&
-        (!state.hasVideo || state.marks.resumeReady !== undefined || state.marks.resumeFailed !== undefined)
+      // 再開フレームの打ち切り（failed）の後も取得が続くことがある。状態が決まってから 5 秒間、
+      // 動画のデータが届かなくなるまで見る。
+      const done = state?.marks.usable !== undefined && !apiPending && (!state.hasVideo ||
+        ((state.marks.resumeReady !== undefined || state.marks.resumeFailed !== undefined) &&
+          Date.now() - lastVideoData > 5000))
       quietSince = done ? quietSince ?? Date.now() : undefined
       if (quietSince !== undefined && Date.now() - quietSince > 1500) break
       assert.ok(Date.now() < deadline, `timed out: ${JSON.stringify(state)} errors=${errors}`)
@@ -173,9 +185,14 @@ async function measure(browser, server, deviceName, scenarioName) {
         path: new URL(e.name).pathname + new URL(e.name).search,
         start: e.startTime, requestStart: e.requestStart, end: e.responseEnd, transfer: e.transferSize,
       })),
+      resumeState: document.querySelector('[data-testid="home-hero-resume-video"]')?.dataset.resumeState,
     }))
     assert.deepEqual(errors, [], 'page errors')
     assert.deepEqual(server.state.unknown, [], 'unexpected API requests')
+    if (scenario.splitFontOrigin) {
+      const fonts = [...requests.values()].filter((r) => r.path.endsWith('.woff2'))
+      assert.ok(fonts.length > 0 && fonts.every((r) => r.origin !== server.origin), 'fonts did not move to the other origin')
+    }
     // 主役は期待した 1 本だけで、途中で入れ替わらない。
     assert.deepEqual(data.home.heroes.map((h) => h.href), [`/recordings/${scenario.hero}`], 'hero sequence')
 
@@ -228,6 +245,8 @@ async function measure(browser, server, deviceName, scenarioName) {
       videoRequests: videoRequests.map((r) => ({ range: r.range, start: at(r.start), bytes: r.chunks.reduce((n, [, b]) => n + b, 0) })),
       videoBytes: chunks.reduce((n, [, b]) => n + b, 0),
       videoBytesBeforePoster: poster ? chunks.reduce((n, [t, b]) => n + (at(t) <= poster.end ? b : 0), 0) : 0,
+      videoEnd: chunks.length ? at(Math.max(...chunks.map(([t]) => t))) : undefined,
+      resumeState: data.resumeState,
       arrivals: marks.arrivals,
       strip: marks.strip,
       cls: sessionCLS(data.home.shifts),
@@ -250,7 +269,7 @@ function median(values) {
 
 const COLUMNS = ['ttfb', 'fcp', 'homeChunkEnd', 'continueEnd', 'finishedEnd', 'decided', 'posterStart', 'posterEnd',
   'usable', 'lcp', 'loadDelay', 'loadDuration', 'renderDelay', 'resumeReady', 'resumeFailed', 'videoBytes',
-  'videoBytesBeforePoster', 'cls']
+  'videoBytesBeforePoster', 'videoEnd', 'cls']
 
 function summarize(results) {
   const groups = Map.groupBy(results, (r) => `${r.device}/${r.scenario}/${r.variant}`)

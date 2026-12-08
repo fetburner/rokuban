@@ -18,11 +18,11 @@ const TYPES = {
 }
 const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json'])
 
-// DEFAULT_DELAYS_MS は実 DB を相手にした逐次測定の中央値の近似
-// （録画一覧 17.8ms、予約一覧 11.1ms。web/e2e/performance の seed の件数で測った値）。
+// DEFAULT_DELAYS_MS は、録画 1 万件の seed の実 API でホームを開いたときの所要時間の中央値の近似
+// （lighthouse.yml の成果物の network-requests にある、回線を絞る前の観測値）。
 export const DEFAULT_DELAYS_MS = Object.freeze({
-  continue: 18, finished: 18, recording: 18, failed: 18, reservations: 11,
-  breakers: 5, overages: 11, capabilities: 5, sites: 5,
+  continue: 18, finished: 50, recording: 20, failed: 35, reservations: 20,
+  breakers: 8, overages: 15, capabilities: 5, sites: 5,
 })
 
 /** makeHomeMedia は主サムネイル・小サムネイル・30 分の encoded MP4 を dir に一度だけ作る。 */
@@ -104,9 +104,10 @@ function apiKey(url) {
 
 /**
  * startHomeServer は dist と固定応答を loopback の空きポートで配る。
- * state.scenario（delays / continueCount）は要求ごとに読むので、サーバーを立て直さずに切り替えられる。
+ * state.scenario（delays / continueCount / splitFontOrigin）は要求ごとに読むので、サーバーを立て直さずに
+ * 切り替えられる。splitFontOrigin のときは、CSS の webfont の参照先を 2 つ目のポート（別オリジン）にする。
  */
-export async function startHomeServer({ dist, media, fixtures = homeFixtures(), port = 0 }) {
+export async function startHomeServer({ dist, media, fixtures = homeFixtures() }) {
   const state = { scenario: {}, unknown: [] }
   const gzipCache = new Map()
 
@@ -147,11 +148,17 @@ export async function startHomeServer({ dist, media, fixtures = homeFixtures(), 
       ? 'public, max-age=31536000, immutable' : 'no-cache'
     let body = gzipCache.get(file)
     if (!body) gzipCache.set(file, (body = readFileSync(file)))
-    send(req, res, 200, { 'Content-Type': TYPES[ext] ?? 'application/octet-stream', 'Cache-Control': cache },
-      body, COMPRESSIBLE.has(ext) ? 6 : undefined)
+    if (ext === '.css' && state.scenario.splitFontOrigin) {
+      body = Buffer.from(body.toString().replaceAll('url(/assets/', `url(${originOf(fontServer)}/assets/`))
+    }
+    send(req, res, 200, {
+      'Content-Type': TYPES[ext] ?? 'application/octet-stream', 'Cache-Control': cache,
+      // webfont の取得は CORS なので、別オリジンから配るには許可が要る。
+      ...(ext === '.woff2' ? { 'Access-Control-Allow-Origin': '*' } : {}),
+    }, body, COMPRESSIBLE.has(ext) ? 6 : undefined)
   }
 
-  const server = createServer((req, res) => {
+  const handle = (req, res) => {
     const url = new URL(req.url, 'http://localhost')
     const { pathname } = url
     if (!pathname.startsWith('/api/')) return serveStatic(req, res, pathname)
@@ -177,15 +184,21 @@ export async function startHomeServer({ dist, media, fixtures = homeFixtures(), 
       send(req, res, 200, { 'Content-Type': 'application/json' }, Buffer.from(JSON.stringify(value)), 1)
     }, delays[key] ?? DEFAULT_DELAYS_MS[key])
     res.on('close', () => clearTimeout(timer))
-  })
-  await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve))
+  }
+  const originOf = (server) => `http://127.0.0.1:${server.address().port}`
+  const server = createServer(handle)
+  const fontServer = createServer(handle)
+  const servers = [server, fontServer]
+  for (const each of servers) {
+    await new Promise((resolve, reject) => each.once('error', reject).listen(0, '127.0.0.1', resolve))
+  }
   return {
-    origin: `http://127.0.0.1:${server.address().port}`,
+    origin: originOf(server),
     state,
     fixtures,
-    close: () => new Promise((resolve) => {
-      server.close(resolve)
-      server.closeAllConnections()
-    }),
+    close: () => Promise.all(servers.map((each) => new Promise((resolve) => {
+      each.close(resolve)
+      each.closeAllConnections()
+    }))),
   }
 }
