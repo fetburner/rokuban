@@ -6,6 +6,10 @@
 // CM 検出あり・シリーズとルールあり・ドロップなし）を 3 種の desktop viewport と
 // smartphone で開き、シリーズ無し録画も別に開く。
 //
+// シリーズ棚（40 本のシリーズ。issue #2529）は、スクロール領域への収まり、縁での次のページの読み込み、
+// 上に足したときの位置の維持、古い回を開いたときの位置を測る。棚の判定は既定で Chromium、
+// `E2E_BROWSER=webkit` で WebKit で回す（診断モード。スクロールアンカリングの有無が違うため両方で確かめる）。
+//
 //   cd web && corepack pnpm build
 //   corepack pnpm preview --port 4188 --strictPort &
 //   E2E_URL=http://localhost:4188 E2E_SHOT_DIR=/tmp/recording-detail-shots \
@@ -72,6 +76,25 @@ const nextRecording = {
   createdAt: '2026-10-01T10:35:00.000Z',
 }
 
+// 40 本のシリーズ。id 101〜140 が 1 週ずつ新しくなる（id が大きいほど新しい）。
+const longSeriesName = 'ロングシリーズ'
+const longFirstId = 101
+const longCount = 40
+const longRecordings = Array.from({ length: longCount }, (_, index) => {
+  const id = longFirstId + index
+  const startAt = new Date(Date.UTC(2026, 0, 1 + index * 7, 12)).toISOString()
+  return {
+    ...recording,
+    id,
+    title: `ロングシリーズ 第${index + 1}話`,
+    series: longSeriesName,
+    startAt,
+    startedAt: startAt,
+    endedAt: new Date(Date.parse(startAt) + 1_800_000).toISOString(),
+    media: recordingMedia(id, ['h264-720p', 'h264-cut']),
+  }
+})
+
 const trashRecording = {
   ...recording,
   id: 3,
@@ -121,6 +144,23 @@ const rule = {
 }
 
 let purgeCalls = 0
+// 棚の取得（`seriesOf` で `from` なし）の記録。シナリオごとに空にする。
+let shelfRequests = []
+
+/** keysetPage は `GET /api/recordings` の並び順・キーセットカーソル・件数上限を行に当てる。 */
+function keysetPage(rows, params) {
+  const desc = params.get('order') !== 'asc'
+  const sorted = [...rows].sort((a, b) => (desc ? -1 : 1) * (Date.parse(a.startAt) - Date.parse(b.startAt) || a.id - b.id))
+  const before = params.get('before')
+  const beforeId = params.get('beforeId')
+  const rest = before === null || beforeId === null
+    ? sorted
+    : sorted.filter((item) => {
+        const comparison = Date.parse(item.startAt) - Date.parse(before) || item.id - Number(beforeId)
+        return desc ? comparison < 0 : comparison > 0
+      })
+  return rest.slice(0, Number(params.get('limit') ?? 50))
+}
 
 async function apiHandler({ path: apiPath, url, json, route }) {
   const method = route.request().method()
@@ -136,11 +176,38 @@ async function apiHandler({ path: apiPath, url, json, route }) {
   if (apiPath === '/api/events') return sseKeepAlive(route)
   if (/^\/api\/sites\/[^/]+\/services$/.test(apiPath)) return json([])
   if (apiPath === '/api/recordings' && method === 'GET') {
+    const seriesOf = Number(url.searchParams.get('seriesOf'))
+    if (seriesOf >= longFirstId && seriesOf < longFirstId + longCount) {
+      // 「次のエピソード」の窓（`from` つき）は昇順で起点以降、棚（`from` なし）はキーセットで返す。
+      if (url.searchParams.has('from')) {
+        return json(keysetPage(longRecordings.filter((item) => item.id >= seriesOf), url.searchParams))
+      }
+      shelfRequests.push({
+        order: url.searchParams.get('order'),
+        limit: url.searchParams.get('limit'),
+        before: url.searchParams.get('before'),
+        beforeId: url.searchParams.get('beforeId'),
+      })
+      return json(keysetPage(longRecordings, url.searchParams))
+    }
     return json(url.searchParams.has('seriesOf') ? [recording, nextRecording] : [recording])
+  }
+  if (apiPath === '/api/recording-shelves' && method === 'GET') {
+    return json([{
+      value: longSeriesName,
+      title: longSeriesName,
+      count: longCount,
+      playableCount: longCount,
+      unwatchedCount: longCount,
+      latestStartAt: longRecordings.at(-1).startAt,
+      representativeId: longFirstId + longCount - 1,
+      thumbnailUrl: '/api/media/recordings/140/thumbnail',
+      thumbnailSmallUrl: '/api/media/recordings/140/thumbnail?size=small',
+    }])
   }
   const recordingMatch = /^\/api\/recordings\/(\d+)$/.exec(apiPath)
   if (recordingMatch && method === 'GET') {
-    const item = [recording, nextRecording, trashRecording, inProgressRecording, noSeriesRecording]
+    const item = [recording, nextRecording, trashRecording, inProgressRecording, noSeriesRecording, ...longRecordings]
       .find((candidate) => candidate.id === Number(recordingMatch[1]))
     return item ? json(item) : json({ error: 'not found' }, 404)
   }
@@ -229,6 +296,7 @@ await validateFixturesOrExit([
   ['trashRecording', ListRecordingsResponseItem, trashRecording],
   ['inProgressRecording', ListRecordingsResponseItem, inProgressRecording],
   ['noSeriesRecording', ListRecordingsResponseItem, noSeriesRecording],
+  ['longRecordings[0]', ListRecordingsResponseItem, longRecordings[0]],
 ], ng)
 
 log('\n=== ⓪ 配っている bundle と dist/ の一致 ===')
@@ -431,5 +499,182 @@ if (EVIDENCE_DIR) {
   await noSeriesPage.screenshot({ path: path.join(EVIDENCE_DIR, 'no-series-1280x800.png'), fullPage: true, animations: 'disabled' })
 }
 await noSeriesContext.close()
+
+
+// ===== シリーズ棚（40 本のシリーズ。issue #2529）=====
+const shelfEngine = process.env.E2E_BROWSER ?? 'chromium'
+const shelfBrowser = shelfEngine === 'chromium' ? browser : await launchBrowser(shelfEngine)
+log(`\n=== シリーズ棚（${shelfEngine}）===`)
+
+async function openShelfPage(id, viewport, { waitForSummary = true } = {}) {
+  const context = await shelfBrowser.newContext({ viewport, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
+  await context.clock.setFixedTime(new Date('2026-12-09T03:00:00.000Z'))
+  const page = await context.newPage()
+  await installApiStubs(page, apiHandler)
+  shelfRequests = []
+  await page.goto(`${URL_BASE}/recordings/${id}`, { waitUntil: 'domcontentloaded' })
+  await page.locator('[data-testid="recording-series-shelf"]').waitFor({ timeout: 15000 })
+  if (waitForSummary) await page.locator('[data-testid="series-shelf-summary"]').waitFor({ timeout: 15000 })
+  // 位置の決定（useLayoutEffect）と番兵の観測を済ませる。
+  await page.waitForTimeout(500)
+  return { context, page }
+}
+
+const shelfIds = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-testid="series-shelf-scroll"] li a')].map((a) => Number(a.getAttribute('href').split('/').pop())),
+  )
+
+const range = (from, to) => Array.from({ length: Math.abs(to - from) + 1 }, (_, index) => (from <= to ? from + index : from - index))
+const sameList = (left, right) => left.length === right.length && left.every((value, index) => value === right[index])
+
+function measureShelf() {
+  const scroll = document.querySelector('[data-testid="series-shelf-scroll"]')
+  const shelf = document.querySelector('[data-testid="series-shelf-panel"]')
+  const header = document.querySelector('header')
+  const current = scroll?.querySelector('[aria-current="page"]')
+  const rect = (element) => (element ? element.getBoundingClientRect() : null)
+  const scrollRect = rect(scroll)
+  const currentRect = rect(current)
+  return {
+    viewportHeight: innerHeight,
+    pageHeight: document.documentElement.scrollHeight,
+    headerHeight: header ? header.getBoundingClientRect().height : 0,
+    shelfHeight: shelf ? shelf.getBoundingClientRect().height : null,
+    scrollClientHeight: scroll?.clientHeight ?? null,
+    scrollContentHeight: scroll?.scrollHeight ?? null,
+    scrollTop: scroll?.scrollTop ?? null,
+    currentInView:
+      scrollRect !== null && currentRect !== null &&
+      currentRect.top >= scrollRect.top - 1 && currentRect.bottom <= scrollRect.bottom + 1,
+    currentIsFirstRow: current !== null && current.closest('ul')?.querySelector('li a') === current,
+  }
+}
+
+// ① 40 本のシリーズが棚のスクロール領域に収まり、ページの縦の長さが棚の行数で伸びない。
+for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720 }]) {
+  const name = `${viewport.width}x${viewport.height}`
+  const short = await openShelfPage(1, viewport, { waitForSummary: false })
+  const shortMeasured = await short.page.evaluate(measureShelf)
+  await short.context.close()
+  // 続きがあるときは棚の件数の取得を待つ（本数が出る）。
+  const long = await openShelfPage(longFirstId + longCount - 1, viewport)
+  const longMeasured = await long.page.evaluate(measureShelf)
+  log(`  ${name} 短いシリーズ: ${JSON.stringify(shortMeasured)}`)
+  log(`  ${name} 40 本: ${JSON.stringify(longMeasured)}`)
+  if (!(longMeasured.scrollContentHeight > longMeasured.scrollClientHeight + 100)) {
+    ng.push(`shelf ${name}: 40 本の行がスクロール領域に収まらずあふれていない（content ${longMeasured.scrollContentHeight} / client ${longMeasured.scrollClientHeight}）`)
+  }
+  if (!(longMeasured.shelfHeight <= longMeasured.viewportHeight - longMeasured.headerHeight + 1)) {
+    ng.push(`shelf ${name}: 棚の高さ ${longMeasured.shelfHeight}px が「画面の高さ − ヘッダー」${longMeasured.viewportHeight - longMeasured.headerHeight}px を超える`)
+  }
+  if (!(longMeasured.pageHeight <= shortMeasured.pageHeight + 2)) {
+    ng.push(`shelf ${name}: 40 本のページの縦の長さ ${longMeasured.pageHeight}px が、2 本のシリーズ ${shortMeasured.pageHeight}px より伸びる`)
+  }
+  await long.context.close()
+}
+
+// ② 最新の回を開くと先頭から新しい順。下端までスクロールすると古い側の次のページを読み、ページは伸びない。
+{
+  const { context, page } = await openShelfPage(longFirstId + longCount - 1, { width: 1440, height: 900 })
+  const latestId = longFirstId + longCount - 1
+  const before = await page.evaluate(measureShelf)
+  const ids = await shelfIds(page)
+  if (!sameList(ids, range(latestId, latestId - 15))) ng.push(`shelf 最新: 初回の並びが ${JSON.stringify(ids)}（期待 ${latestId}〜${latestId - 15}）`)
+  if (before.scrollTop !== 0 || !before.currentIsFirstRow) ng.push(`shelf 最新: 先頭から表示されない（scrollTop ${before.scrollTop}）`)
+  const initial = shelfRequests.map((request) => `${request.order}:${request.limit}:${request.beforeId}`).sort()
+  if (!sameList(initial, [`asc:15:${latestId}`, `desc:15:${latestId}`])) {
+    ng.push(`shelf 最新: 初回の取得が ${JSON.stringify(initial)}（期待 asc/desc とも limit=15・beforeId=${latestId}）`)
+  }
+  const startAtOf = (id) => longRecordings.find((item) => item.id === id).startAt
+  if (shelfRequests.some((request) => request.before !== startAtOf(latestId))) ng.push('shelf 最新: 初回の before が開いている回の startAt ではない')
+
+  await page.evaluate(() => {
+    const scroll = document.querySelector('[data-testid="series-shelf-scroll"]')
+    scroll.scrollTop = scroll.scrollHeight
+  })
+  try {
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="series-shelf-scroll"] li').length === 31,
+      undefined,
+      { timeout: 8000 },
+    )
+  } catch {
+    ng.push(`shelf 最新: 下端までスクロールしても古い側の次のページを読まない（${(await shelfIds(page)).length} 行）`)
+  }
+  const after = await page.evaluate(measureShelf)
+  const idsAfter = await shelfIds(page)
+  if (!sameList(idsAfter, range(latestId, latestId - 30))) ng.push(`shelf 最新: 続きを読んだ後の並びが ${idsAfter.length} 行で期待と違う`)
+  const olderNext = shelfRequests.filter((request) => request.order === 'desc' && request.beforeId === String(latestId - 15))
+  if (olderNext.length !== 1 || olderNext[0].before !== startAtOf(latestId - 15) || olderNext[0].limit !== '15') {
+    ng.push(`shelf 最新: 古い側の続きがカーソル（最後の行 ${latestId - 15}）で 1 回だけ引かれない: ${JSON.stringify(shelfRequests)}`)
+  }
+  if (shelfRequests.filter((request) => request.order === 'asc').length !== 1) ng.push('shelf 最新: 新しい側（続き無し）を余分に引いている')
+  if (after.pageHeight > before.pageHeight + 1) ng.push(`shelf 最新: 読み進めたらページが ${before.pageHeight}px から ${after.pageHeight}px に伸びた`)
+  await context.close()
+}
+
+// ③ 古い回（20 話目）を開くと前後が並び、その回の行がスクロール領域の中に見える。
+//    上端の近くまでスクロールすると新しい側の次のページを読み、上に足しても見ている行がずれない。
+{
+  const middleId = longFirstId + 19 // 第 20 話（id 120）。新しい側に 20 話分あり、1 ページ目（15 件）で続きがある。
+  const { context, page } = await openShelfPage(middleId, { width: 1440, height: 900 })
+  const startAtOf = (id) => longRecordings.find((item) => item.id === id).startAt
+  const first = await page.evaluate(measureShelf)
+  const ids = await shelfIds(page)
+  if (!sameList(ids, range(middleId + 15, middleId - 15))) ng.push(`shelf 途中: 初回の並びが ${JSON.stringify(ids)}（期待 ${middleId + 15}〜${middleId - 15}）`)
+  if (!first.currentInView) ng.push('shelf 途中: 開いている回の行がスクロール領域の中に見えない')
+  if (!(first.scrollTop > 0)) ng.push(`shelf 途中: 開いたときに位置を決めていない（scrollTop ${first.scrollTop}）`)
+
+  // 上端の近く（先頭の番兵から 3 行手前の範囲）まで戻す。先頭の行（最も新しい回）の位置を覚える。
+  const topId = middleId + 15
+  const rowTop = () =>
+    page.evaluate((id) => {
+      const scroll = document.querySelector('[data-testid="series-shelf-scroll"]')
+      const row = scroll.querySelector(`a[href="/recordings/${id}"]`)
+      return row === null ? null : row.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+    }, topId)
+  // スクロールと「ずらす前の位置」の測定は同じ評価の中で行う。分けると、取得が終わった後（補正の有無で
+  // 位置が変わった後）を「前」として測ってしまい、補正を外しても判定が落ちない。
+  const rowTopBefore = await page.evaluate((id) => {
+    const scroll = document.querySelector('[data-testid="series-shelf-scroll"]')
+    scroll.scrollTop = 100
+    const row = scroll.querySelector(`a[href="/recordings/${id}"]`)
+    return row === null ? null : row.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+  }, topId)
+  try {
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="series-shelf-scroll"] li').length === 36,
+      undefined,
+      { timeout: 8000 },
+    )
+  } catch {
+    ng.push(`shelf 途中: 上端の近くまでスクロールしても新しい側の次のページを読まない（${(await shelfIds(page)).length} 行）`)
+  }
+  await page.waitForTimeout(300)
+  const rowTopAfter = await rowTop()
+  const afterIds = await shelfIds(page)
+  log(`  途中: 先頭だった行の位置 ${rowTopBefore} → ${rowTopAfter}、行数 ${afterIds.length}`)
+  // 新しい側は 20 話分（121〜140）。15 件読んだ後の残りは 5 話。
+  if (!sameList(afterIds, range(middleId + 20, middleId - 15))) ng.push(`shelf 途中: 上に足した後の並びが ${afterIds.length} 行で期待と違う`)
+  if (rowTopBefore === null || rowTopAfter === null || Math.abs(rowTopAfter - rowTopBefore) > 1.5) {
+    ng.push(`shelf 途中: 上に足したら見ていた行がずれた（${rowTopBefore} → ${rowTopAfter}）`)
+  }
+  const newerNext = shelfRequests.filter((request) => request.order === 'asc' && request.beforeId === String(middleId + 15))
+  if (newerNext.length !== 1 || newerNext[0].before !== startAtOf(middleId + 15) || newerNext[0].limit !== '15') {
+    ng.push(`shelf 途中: 新しい側の続きがカーソル（最後の行 ${middleId + 15}）で 1 回だけ引かれない: ${JSON.stringify(shelfRequests)}`)
+  }
+  await context.close()
+}
+
+// ④ いちばん古い側の回を開いても、その回の行が見える。
+{
+  const { context, page } = await openShelfPage(longFirstId + 4, { width: 1440, height: 900 })
+  const measured = await page.evaluate(measureShelf)
+  if (!measured.currentInView) ng.push('shelf 古い: 古い回を開いたとき、その回の行がスクロール領域の中に見えない')
+  await context.close()
+}
+
+if (shelfBrowser !== browser) await shelfBrowser.close()
 
 await finish(ng, browser)

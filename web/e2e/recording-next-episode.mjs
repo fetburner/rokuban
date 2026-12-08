@@ -175,8 +175,17 @@ async function apiHandler({ path: apiPath, url, json, route }) {
     if (!url.searchParams.has('seriesOf')) return json(all)
     const series = [ep10, ep1, ep2, originalOnly, inProgress].filter((item) => item.series === 'ニュース７')
     const from = url.searchParams.get('from')
+    // 棚は開いている回を `before` / `beforeId` のカーソルにして、前後を別々に引く（並び順でカーソルより後の行だけ返る）。
+    const before = url.searchParams.get('before')
+    const beforeId = Number(url.searchParams.get('beforeId'))
+    const asc = url.searchParams.get('order') === 'asc'
     const rows = series
       .filter((item) => from === null || Date.parse(item.startAt) >= Date.parse(from))
+      .filter((item) => {
+        if (before === null) return true
+        const comparison = Date.parse(item.startAt) - Date.parse(before) || item.id - beforeId
+        return asc ? comparison > 0 : comparison < 0
+      })
       .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt))
     return json(url.searchParams.get('order') === 'asc' ? rows : rows.reverse())
   }

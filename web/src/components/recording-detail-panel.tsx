@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -9,9 +9,11 @@ import {
   getGetRecordingChaptersQueryKey,
   getRecording,
   listRecordings,
+  ListRecordingsOrder,
   useDeleteRecordingChapterEdits,
   useGetRecordingChapters,
   useListEncodeProfiles,
+  useListRecordingShelves,
   useListRules,
   useListSites,
   usePutRecordingChapterEdits,
@@ -50,6 +52,9 @@ import {
 } from '@/lib/format'
 import { cmDetectStageMessage, isStationFixableCMStage } from '@/lib/cm-detect-stage'
 import { ingestDisplay, type IngestDisplay } from '@/lib/ingest'
+import { shouldAutoLoadNextPage, shouldShowLoadMoreButton } from '@/lib/auto-load'
+import { domLayoutMeasurable } from '@/lib/list-virtualization'
+import { lgMediaQuery, useMediaQuery } from '@/lib/use-media-query'
 import { useNow } from '@/lib/use-now'
 import { recordingDetailQueryKey, seedRecordingDetail } from '@/lib/recording-detail-cache'
 import { isRecordingInputGrowing, isRecordingTsGenerationGap } from '@/lib/recording-playback-source'
@@ -469,24 +474,53 @@ export function RecordingDetail({
   })
   const seriesRecordings = useMemo(() => unwrap(seriesQuery.data) ?? [], [seriesQuery.data])
   const next = useMemo(() => nextEpisode(seriesRecordings, recording), [seriesRecordings, recording])
-  // 棚は過去の回を含めて新しい順に並べるので、「次のエピソード」用の窓（いまの回以降）とは別に引く。
-  // 使い回すと過去の回が出ず、件数も誤る。
-  const shelfQuery = useQuery({
-    queryKey: [recordingsQueryKeyPrefix, 'series-shelf', recording.id] as const,
-    enabled: !trash && recording.series != null,
-    queryFn: () => listRecordings({ seriesOf: recording.id, order: 'desc', limit: seriesShelfPageSize }),
+  // 棚は開いている回を起点に、新しい側と古い側を別々に 15 件ずつ読む（`seriesShelfPageSize`）。
+  // 「次のエピソード」の窓（`seriesQuery`）とは条件が違う（あちらの `from` は同じ時刻の別拠点の行を含む）
+  // ので使い回さない。棚の DOM は CSS で出し分けるが、取得は lg 以上のときだけ走らせる
+  // （スマホでは使わない行とサムネイルを引かない）。
+  const isLargeScreen = useMediaQuery(lgMediaQuery)
+  const shelfEnabled = !trash && recording.series != null && isLargeScreen
+  // 新しい順の 1 ページ目に開いている回が入らない（2 クール目以降の回や、毎日の番組の古い回）場合でも
+  // 前後が出るよう、カーソル（`before` / `beforeId`）の初期値に開いている回そのものを渡す。
+  // カーソルは「並び順でこの位置より後」を返し、開いている回自身は返さない。
+  const shelfOptions = (order: ListRecordingsOrder) => ({
+    queryKey: [recordingsQueryKeyPrefix, 'series-shelf', order, recording.id] as const,
+    enabled: shelfEnabled,
+    queryFn: ({ pageParam }: { pageParam: ShelfPageParam }) =>
+      listRecordings({ seriesOf: recording.id, order, limit: seriesShelfPageSize, ...pageParam }),
+    initialPageParam: { before: recording.startAt, beforeId: recording.id } as ShelfPageParam,
+    // 15 件に満たなければ、その側の続きは無い。
+    getNextPageParam: (lastPage: Awaited<ReturnType<typeof listRecordings>>): ShelfPageParam | undefined => {
+      const data = unwrap(lastPage) ?? []
+      if (data.length < seriesShelfPageSize) return undefined
+      const last = data.at(-1)
+      return last ? { before: last.startAt, beforeId: last.id } : undefined
+    },
   })
-  const shelfRows = unwrap(shelfQuery.data)
-  const shelfTruncated = (shelfRows?.length ?? 0) >= seriesShelfPageSize
+  const olderQuery = useInfiniteQuery(shelfOptions(ListRecordingsOrder.desc))
+  // 昇順なので、開いている回より新しい回が古い順に返る。
+  const newerQuery = useInfiniteQuery(shelfOptions(ListRecordingsOrder.asc))
+  const olderRows = useMemo(
+    () => olderQuery.data?.pages.flatMap((page) => unwrap(page) ?? []) ?? [],
+    [olderQuery.data],
+  )
+  const newerRows = useMemo(
+    () => newerQuery.data?.pages.flatMap((page) => unwrap(page) ?? []) ?? [],
+    [newerQuery.data],
+  )
   const shelfRecordings = useMemo(() => {
     if (recording.series == null) return []
-    const byId = new Map((shelfRows ?? []).map((item) => [item.id, item]))
-    // いまの回は開いている最新の状態（再取得で変わる視聴状態など）を使う。
-    byId.set(recording.id, recording)
-    return [...byId.values()]
-      .filter((item) => item.series === recording.series && item.deletedAt === undefined)
-      .sort((a, b) => Date.parse(b.startAt) - Date.parse(a.startAt) || b.id - a.id)
-  }, [recording, shelfRows])
+    // 並びは今と同じ新しい順。新しい側は昇順で届くので逆順にして、開いている回の上に置く。
+    // 開いている回はカーソルで返らないので、開いている最新の状態（再取得で変わる視聴状態など）を足す。
+    const rows = [...[...newerRows].reverse(), recording, ...olderRows].filter((item) => item.id !== recording.id || item === recording)
+    return rows.filter(
+      (item, index, all) =>
+        item.series === recording.series &&
+        item.deletedAt === undefined &&
+        // 同じ回が両側に入っても一度だけ出す（先に現れた方。開いている回は `recording` が先）。
+        all.findIndex((other) => other.id === item.id) === index,
+    )
+  }, [recording, newerRows, olderRows])
   const shelfTotalBytes = shelfRecordings.reduce(
     (sum, item) =>
       sum +
@@ -494,10 +528,31 @@ export function RecordingDetail({
       (item.encodedAssets ?? []).reduce((assetSum, asset) => assetSum + (asset.sizeBytes ?? 0), 0),
     0,
   )
+  const shelfSettled = newerQuery.isSuccess && olderQuery.isSuccess
+  const shelfHasMore = newerQuery.hasNextPage || olderQuery.hasNextPage
+  // 続きがあるときの本数は `GET /api/recording-shelves` の `count` で出す。`count` は生きている
+  // （`deleted_at IS NULL AND superseded_at IS NULL`）録画の数で、`seriesOf` の一覧（ごみ箱と
+  // supersede 済みを除く）と数え方が同じ。同じ数え方なので、続きを読み進めて全件が揃っても本数は変わらない。
+  // 続きが無いときは棚の行から数えるので、取得しない。取れるまでは本数を出さない。
+  const shelvesQuery = useListRecordingShelves(undefined, { query: { enabled: shelfEnabled && shelfSettled && shelfHasMore } })
+  const shelfCount = unwrap(shelvesQuery.data)?.find((shelf) => shelf.value === recording.series)?.count
+  const shelfSummary = !shelfSettled
+    ? undefined
+    : shelfHasMore
+      ? shelfCount === undefined
+        ? undefined
+        : `${shelfCount} 本`
+      : `${shelfRecordings.length} 本 · ${formatBytes(shelfTotalBytes)}`
+  const shelfScrollRef = useRef<HTMLDivElement>(null)
+  const shelfNewerEdgeRef = useRef<HTMLDivElement>(null)
+  const shelfOlderEdgeRef = useRef<HTMLDivElement>(null)
+  useShelfEdgeAutoLoad({ rootRef: shelfScrollRef, edgeRef: shelfNewerEdgeRef, active: shelfSettled, rowCount: shelfRecordings.length, query: newerQuery })
+  useShelfEdgeAutoLoad({ rootRef: shelfScrollRef, edgeRef: shelfOlderEdgeRef, active: shelfSettled, rowCount: shelfRecordings.length, query: olderQuery })
+  useShelfScroll({ rootRef: shelfScrollRef, recordingId: recording.id, settled: shelfSettled, rows: shelfRecordings })
   // 移動先の詳細を先にキャッシュへ入れてから移る（全画面を保つ。`seedRecordingDetail`）。
   const openRecording = (id: number, autoPlay = false) => {
     setAutoPlayNextRecordingId(autoPlay ? id : null)
-    const target = [...seriesRecordings, ...(shelfRows ?? [])].find((item) => item.id === id)
+    const target = [...seriesRecordings, ...newerRows, ...olderRows].find((item) => item.id === id)
     if (target !== undefined) seedRecordingDetail(queryClient, target)
     onNavigateToRecording(id)
   }
@@ -1005,79 +1060,103 @@ export function RecordingDetail({
       </div>
 
       {hasShelf && (
-        <aside data-testid="recording-series-shelf" aria-label="シリーズの録画" className="hidden min-w-0 border-l border-border pl-5 lg:block">
-          <div className="mb-3 flex items-baseline justify-between gap-2">
-            {/* 棚がある幅では、見出しのシリーズ名がシリーズ画面への導線を受け持つ。 */}
-            <h3 className="min-w-0 font-semibold">
-              <Link
-                to="/recordings/$id/series"
-                params={{ id: String(recording.id) }}
-                aria-label={`このシリーズへ: ${recording.series}`}
-                className="inline-flex min-h-6 pointer-coarse:min-h-11 max-w-full items-center gap-1 underline underline-offset-4"
-              >
-                <span className="truncate">{recording.series}</span>
-                <span aria-hidden>›</span>
-              </Link>
-            </h3>
-            {shelfQuery.isSuccess && (
-              <span data-testid="series-shelf-summary" className="shrink-0 text-xs text-muted-foreground">
-                {shelfTruncated
-                  ? `${seriesShelfPageSize} 本以上`
-                  : `${shelfRecordings.length} 本 · ${formatBytes(shelfTotalBytes)}`}
-              </span>
-            )}
-          </div>
-          <ul className="flex flex-col gap-2">
-            {shelfRecordings.map((item) => {
-              const current = item.id === recording.id
-              const parts = current
-                ? [item.status === 'recording' ? '録画中' : '再生中']
-                : [
-                    item.status === 'recording'
-                      ? '録画中'
-                      : item.watchedAt
-                        ? '視聴済み'
-                        : item.status === 'finished'
-                          ? '未視聴'
-                          : undefined,
-                    formatDuration(item.durationMs),
-                    item.sizeBytes === undefined && (item.encodedAssets?.length ?? 0) > 0 ? '原本なし' : undefined,
-                  ].filter((part): part is string => part !== undefined)
-              const progress = shelfWatchProgress(item)
-              return (
-                <li key={item.id}>
-                  <Link
-                    to="/recordings/$id"
-                    params={{ id: String(item.id) }}
-                    aria-current={current ? 'page' : undefined}
-                    className={cn(
-                      'flex min-w-0 items-center gap-3 rounded-md p-2 hover:bg-muted',
-                      current && 'ring-1 ring-foreground',
-                    )}
-                    onClick={() => seedRecordingDetail(queryClient, item)}
-                  >
-                    <span className="relative aspect-video w-20 shrink-0 overflow-hidden rounded bg-muted">
-                      <img
-                        src={item.media.thumbnailSmallUrl}
-                        alt=""
-                        loading="lazy"
-                        className="size-full object-cover"
-                        onError={(event) => event.currentTarget.remove()}
-                      />
-                      {progress !== undefined && (
-                        <ThumbnailProgressLine progress={progress} testId="series-shelf-progress-line" />
+        // 棚は sticky にして、左列が画面より長いときも画面の中に居続けさせる。高さは「画面の高さ − sticky
+        // なヘッダーとバナー」と「左列の行の高さ」の小さい方に収め、ページの縦の長さを棚の行数で伸ばさない。
+        // 左列の高さだけに合わせる案は採らない: 左列が画面より長いのに棚が左列の先頭の高さで止まり、
+        // スクロールすると棚が画面の外へ流れる。sticky だけの案も採らない: 棚が左列より高いと、行の
+        // 高さを棚が押し広げてページが伸びる。そこで aside に size containment を掛け、棚の中身の高さを
+        // 行の高さの計算から外す（aside は左列の高さまで引き伸ばされ、sticky な中身はその中を動く）。
+        // 左列が画面の予算より短いと棚は左列の高さになり、タブの切り替え（番組・版・記録）で左列が
+        // 変わるとスクロール領域の高さも変わる。位置と読み込んだ行は保たれる。
+        <aside
+          data-testid="recording-series-shelf"
+          aria-label="シリーズの録画"
+          className="hidden min-w-0 border-l border-border pl-5 lg:block lg:min-h-80 lg:[contain:size]"
+        >
+          <div
+            data-testid="series-shelf-panel"
+            className="flex flex-col lg:sticky lg:top-[calc(var(--sticky-banners-height,0px)+var(--page-header-height,0px)+1rem)] lg:max-h-[min(100%,calc(100dvh-var(--sticky-banners-height,0px)-var(--page-header-height,0px)-2rem))]"
+          >
+            <div className="mb-3 flex shrink-0 items-baseline justify-between gap-2">
+              {/* 棚がある幅では、見出しのシリーズ名がシリーズ画面への導線を受け持つ。 */}
+              <h3 className="min-w-0 font-semibold">
+                <Link
+                  to="/recordings/$id/series"
+                  params={{ id: String(recording.id) }}
+                  aria-label={`このシリーズへ: ${recording.series}`}
+                  className="inline-flex min-h-6 pointer-coarse:min-h-11 max-w-full items-center gap-1 underline underline-offset-4"
+                >
+                  <span className="truncate">{recording.series}</span>
+                  <span aria-hidden>›</span>
+                </Link>
+              </h3>
+              {shelfSummary !== undefined && (
+                <span data-testid="series-shelf-summary" className="shrink-0 text-xs text-muted-foreground">
+                  {shelfSummary}
+                </span>
+              )}
+            </div>
+            <div
+              ref={shelfScrollRef}
+              data-testid="series-shelf-scroll"
+              // `overflow-anchor: none` はスクロール位置の補正を `useShelfScroll` に一本化するため。
+              className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
+            >
+              <ShelfEdge edgeRef={shelfNewerEdgeRef} query={newerQuery} testId="series-shelf-newer-edge" label="新しい回をさらに読み込む" />
+              <ul className="flex flex-col gap-2">
+              {shelfRecordings.map((item) => {
+                const current = item.id === recording.id
+                const parts = current
+                  ? [item.status === 'recording' ? '録画中' : '再生中']
+                  : [
+                      item.status === 'recording'
+                        ? '録画中'
+                        : item.watchedAt
+                          ? '視聴済み'
+                          : item.status === 'finished'
+                            ? '未視聴'
+                            : undefined,
+                      formatDuration(item.durationMs),
+                      item.sizeBytes === undefined && (item.encodedAssets?.length ?? 0) > 0 ? '原本なし' : undefined,
+                    ].filter((part): part is string => part !== undefined)
+                const progress = shelfWatchProgress(item)
+                return (
+                  <li key={item.id}>
+                    <Link
+                      to="/recordings/$id"
+                      params={{ id: String(item.id) }}
+                      aria-current={current ? 'page' : undefined}
+                      className={cn(
+                        'flex min-w-0 items-center gap-3 rounded-md p-2 hover:bg-muted',
+                        current && 'ring-1 ring-foreground',
                       )}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">{formatDate(item.startAt)}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{parts.join(' · ')}</span>
-                    </span>
-                  </Link>
-                </li>
-              )
-            })}
-          </ul>
-          <p className="mt-3 text-xs text-muted-foreground">行を押すと、その録画の詳細へ移ります。まとめて操作する場合はシリーズ画面を使います。</p>
+                      onClick={() => seedRecordingDetail(queryClient, item)}
+                    >
+                      <span className="relative aspect-video w-20 shrink-0 overflow-hidden rounded bg-muted">
+                        <img
+                          src={item.media.thumbnailSmallUrl}
+                          alt=""
+                          loading="lazy"
+                          className="size-full object-cover"
+                          onError={(event) => event.currentTarget.remove()}
+                        />
+                        {progress !== undefined && (
+                          <ThumbnailProgressLine progress={progress} testId="series-shelf-progress-line" />
+                        )}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium">{formatDate(item.startAt)}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{parts.join(' · ')}</span>
+                      </span>
+                    </Link>
+                  </li>
+                )
+              })}
+              </ul>
+              <ShelfEdge edgeRef={shelfOlderEdgeRef} query={olderQuery} testId="series-shelf-older-edge" label="古い回をさらに読み込む" />
+            </div>
+            <p className="mt-3 shrink-0 text-xs text-muted-foreground">行を押すと、その録画の詳細へ移ります。まとめて操作する場合はシリーズ画面を使います。</p>
+          </div>
         </aside>
       )}
       </>
@@ -1106,8 +1185,161 @@ function shelfWatchProgress(item: Pick<Recording, 'watchedAt' | 'resumePositionM
  */
 const seriesNextPageSize = 50
 
-/** seriesShelfPageSize は棚が 1 回で引く件数（API の上限）。これ以上あるシリーズは件数を「以上」で出す。 */
-const seriesShelfPageSize = 200
+/**
+ * seriesShelfPageSize は棚が 1 回で引く件数（開いている回の前後それぞれ）。
+ *
+ * 1 クール（12〜13 話）の話数に余裕を持たせた数で、1 クールなら 1 回で全話が入り、
+ * 見出しの本数と合計サイズを正確に出せる。
+ */
+const seriesShelfPageSize = 15
+
+/** ShelfPageParam は棚のキーセットカーソル（`GET /api/recordings` の `before` / `beforeId`）。 */
+type ShelfPageParam = { before: string; beforeId: number }
+
+/**
+ * shelfPrefetchMargin は番兵を、棚のスクロール領域の縁から手前に何px広げて見るか。
+ * 1 行は約 70px なので 3 行分ほど手前から読み始め、縁に着く前に次のページを用意する。
+ */
+const shelfPrefetchMargin = '210px 0px'
+
+/**
+ * useShelfEdgeAutoLoad は棚の縁の番兵が見えたら、その側の次のページを読む。
+ *
+ * `IntersectionObserver` の root は棚のスクロール領域で、判定は `lib/auto-load.ts` に従う
+ * （失敗後はボタンだけ、計測できない環境でも観測しない）。行数が変わるたびに observer を作り直すのは、
+ * 読み込み後も番兵が見えたままだと交差の変化が起きず、次のページが読まれなくなるため。
+ */
+function useShelfEdgeAutoLoad(params: {
+  rootRef: RefObject<HTMLElement | null>
+  edgeRef: RefObject<HTMLElement | null>
+  active: boolean
+  rowCount: number
+  query: ShelfQueryState
+}) {
+  const { rootRef, edgeRef, active, rowCount, query } = params
+  const stateRef = useRef(query)
+  useEffect(() => {
+    stateRef.current = query
+  })
+  const mounted = active && query.hasNextPage
+  useEffect(() => {
+    if (!mounted || !domLayoutMeasurable()) return
+    const root = rootRef.current
+    const node = edgeRef.current
+    if (!root || !node) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const state = stateRef.current
+        if (
+          shouldAutoLoadNextPage({
+            isIntersecting: entries.some((entry) => entry.isIntersecting),
+            autoLoadAvailable: true,
+            autoLoadFailed: state.isFetchNextPageError,
+            hasNextPage: state.hasNextPage,
+            isFetchingNextPage: state.isFetchingNextPage,
+          })
+        ) {
+          void state.fetchNextPage()
+        }
+      },
+      { root, rootMargin: shelfPrefetchMargin },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [mounted, rowCount, rootRef, edgeRef])
+}
+
+/** ShelfQueryState は番兵とボタンが `useInfiniteQuery` の結果から使う部分。 */
+type ShelfQueryState = {
+  hasNextPage: boolean
+  isFetchingNextPage: boolean
+  isFetchNextPageError: boolean
+  fetchNextPage: () => Promise<unknown>
+}
+
+/** ShelfEdge は棚のスクロール領域の縁に置く番兵と、自動読み込みが使えないときのボタン。 */
+function ShelfEdge({
+  edgeRef,
+  query,
+  testId,
+  label,
+}: {
+  edgeRef: RefObject<HTMLDivElement | null>
+  query: ShelfQueryState
+  testId: string
+  label: string
+}) {
+  if (!query.hasNextPage) return null
+  const showButton = shouldShowLoadMoreButton({
+    hasNextPage: query.hasNextPage,
+    autoLoadAvailable: domLayoutMeasurable(),
+    autoLoadFailed: query.isFetchNextPageError,
+  })
+  return (
+    // 読み込み中の表示は高さを取らない（絶対配置）。流れの中に置くと、上の縁では表示の出入りだけで
+    // 行が動き、`useShelfScroll` の補正（行の追加だけを見る）がずれる。
+    <div ref={edgeRef} data-testid={testId} className="relative h-px">
+      {query.isFetchingNextPage && (
+        <p className="absolute inset-x-0 top-0 z-10 bg-background/90 py-1 text-center text-xs text-muted-foreground">読み込み中…</p>
+      )}
+      {showButton && (
+        <Button type="button" variant="outline" size="sm" className="w-full" onClick={() => void query.fetchNextPage()}>
+          {label}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/**
+ * useShelfScroll は棚のスクロール位置を 2 つの場面で決める。
+ *
+ * 1. 開いたとき（両側の 1 ページ目が揃ったとき）、開いている回の行をスクロール領域の中ほどに置く。
+ *    最新の回は上に行が無いので、位置は 0 に収まり先頭から表示される。
+ * 2. 新しい側のページが上に足されたとき、足した高さの分だけ `scrollTop` を足して見ている行を動かさない。
+ *    CSS のスクロールアンカリング（`overflow-anchor`）には任せない。WebKit（Safari）が実装しておらず、
+ *    Chromium と WebKit で挙動が分かれるため、どちらでも同じに動く補正を自前で持ち、
+ *    領域に `overflow-anchor: none` を掛けて二重に補正されないようにする。
+ *
+ * 補正は 1 を決める前の効果として宣言する（同じ commit では補正、位置決めの順に走り、位置決めが勝つ）。
+ */
+function useShelfScroll(params: {
+  rootRef: RefObject<HTMLElement | null>
+  recordingId: number
+  settled: boolean
+  rows: Recording[]
+}) {
+  const { rootRef, recordingId, settled, rows } = params
+  const snapshotRef = useRef<{ recordingId: number; settled: boolean; scrollHeight: number; firstId: number | undefined } | null>(null)
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const previous = snapshotRef.current
+    const firstId = rows[0]?.id
+    if (
+      previous !== null &&
+      previous.recordingId === recordingId &&
+      previous.settled &&
+      settled &&
+      previous.firstId !== undefined &&
+      previous.firstId !== firstId &&
+      root.scrollHeight > previous.scrollHeight
+    ) {
+      root.scrollTop += root.scrollHeight - previous.scrollHeight
+    }
+    snapshotRef.current = { recordingId, settled, scrollHeight: root.scrollHeight, firstId }
+  })
+  useLayoutEffect(() => {
+    if (!settled) return
+    const root = rootRef.current
+    const current = root?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!root || !current) return
+    // 行の位置は offsetTop（領域が position: relative なので領域の上端が基準）。
+    root.scrollTop = Math.max(0, current.offsetTop - (root.clientHeight - current.offsetHeight) / 2)
+    // 開いたときだけ置く（依存は回と「揃った」だけ）。行が増えるたびに位置を戻すと、読み進めた位置を奪う。
+    // スクロール位置を変えても高さは変わらないので、補正側の記録（snapshotRef）はそのままでよい。
+  }, [rootRef, recordingId, settled])
+}
 
 type DetailTab = 'programme' | 'versions' | 'record'
 
