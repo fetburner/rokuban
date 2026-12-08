@@ -818,7 +818,7 @@ describe('ReservationDetailPage', () => {
     expect(intentCalls.filter((call) => (call[1] as RequestInit | undefined)?.method === 'PUT')).toHaveLength(1)
   })
 
-  // Undo の失敗（両方向の確認。CLAUDE.md テスト規律）: 成功トーストではなく
+  // Undo の失敗（両方向の確認。docs/workflow.md §テスト）: 成功トーストではなく
   // 復帰失敗のトーストが出る。
   it('Undo が失敗すると、予約への復帰に失敗した旨のトーストが出る（成功トーストは出ない）', async () => {
     const user = userEvent.setup()

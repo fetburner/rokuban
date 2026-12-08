@@ -59,7 +59,7 @@ import {
  * `shouldAdvanceTime: true` は実時間の経過に追従してフェイクの時計も進める
  * ため、`setTimeout` に依存する `userEvent` の内部待ちや TanStack Query の
  * 解決を止めない（素の `vi.useFakeTimers()` はこのファイルの他のテストを
- * 壊すことを確認済み。CLAUDE.md のテスト規律どおり実際に壊して確かめた）。
+ * 壊すことを確認済み。docs/workflow.md §テストどおり実際に壊して確かめた）。
  *
  * 深夜（23 時台）の実挙動そのものは別途固定のテストで検証する
  * （`pages/programs-day-url.integration.test.tsx` の
@@ -481,7 +481,7 @@ describe('ProgramsPage の表示形式', () => {
     // 番組は表示されるが、予約一覧の解決前（=クエリが確定していない状態）
     // であることをバナーで確認してから、警告が無いことを見る --- クエリが
     // 解決する前にアサーションが走って空虚に通るのを避けるため
-    // （CLAUDE.md「非同期の空虚な成功に注意する」）。
+    // （docs/workflow.md「非同期の空虚な成功に注意する」）。
     await screen.findByText('ニュース7')
     expect(screen.getByText('予約状態を確認中…')).toBeInTheDocument()
     expect(screen.queryByText(/同じ時間帯に.*件の予約があります/)).not.toBeInTheDocument()
@@ -1004,7 +1004,7 @@ describe('ProgramsPage の表示形式', () => {
 
     // 2 回目の invalidate: 番組が一覧へ戻る。「fetch が発行された」のような
     // 間接シグナルで判定すると、復帰前にアサートが走って通ってしまう
-    // 空虚な成功になりうる（CLAUDE.md のテスト規律）。セルが実際に DOM へ
+    // 空虚な成功になりうる（docs/workflow.md §テスト）。セルが実際に DOM へ
     // 戻ってきたこと自体を陽性のシグナルとして待ってから判定する。
     await act(async () => {
       await queryClient.invalidateQueries({ queryKey: [programsQueryKeyPrefix] })
@@ -1661,7 +1661,7 @@ describe('ProgramsPage のチャンネル絞り込みの URL 化（issue #231）
 
     // NHK総合（1024）に絞り込んだ状態で開く。ピッカーのラベルは URL の解決だけで
     // 決まる（データ取得を待たない）ので、先に番組の取得完了（データ取得の完了を
-    // 待ってから見る --- CLAUDE.md「非同期の空虚な成功に注意する」）を待ってから
+    // 待ってから見る --- docs/workflow.md「非同期の空虚な成功に注意する」）を待ってから
     // 両方を見る
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'チャンネル: NHK総合' })).toBeInTheDocument()
@@ -1709,7 +1709,7 @@ describe('ProgramsPage のチャンネル絞り込みの URL 化（issue #231）
 
     expect(await screen.findByRole('button', { name: 'チャンネル: すべて' })).toBeInTheDocument()
     // 絞り込みなしなので両局の番組が出る（データ取得の完了を待ってから見る ---
-    // CLAUDE.md「非同期の空虚な成功に注意する」）
+    // docs/workflow.md「非同期の空虚な成功に注意する」）
     expect(await screen.findByText('ニュース7')).toBeInTheDocument()
     expect(screen.getByText('手話ニュース')).toBeInTheDocument()
   })
@@ -1947,7 +1947,7 @@ describe('ProgramsPage から予約時にエンコード設定を指定できる
     expect(screen.getByText(/「予約」を押した時点で反映されます/)).toBeInTheDocument()
   })
 
-  it('展開しても既定のまま予約すると、overrides の PATCH は送らない（意味の無い override 行を作らない。CLAUDE.md 不変条件 10）', async () => {
+  it('展開しても既定のまま予約すると、overrides の PATCH は送らない（意味の無い override 行を作らない。不変条件 10）', async () => {
     const { calls } = stubApi({
       ...programsRoutes,
       ...programRoutes([soon]),

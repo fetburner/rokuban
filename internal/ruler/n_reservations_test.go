@@ -113,7 +113,7 @@ func reservationSitesForProgram(t *testing.T, pool *pgxpool.Pool, ctx context.Co
 	return sites
 }
 
-// 解くべき問題そのもの: rule_sites を一切指定しない（= 全サイト、CLAUDE.md
+// 解くべき問題そのもの: rule_sites を一切指定しない（= 全サイト、
 // 不変条件 10 により空集合を表す行は作らない）ルールが、同一放送を受けている
 // 2 サイトの両方で予約行を作る（N 予約が既定。docs/recording/ruler.md
 // 「サイトの扱い」）。

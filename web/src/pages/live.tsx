@@ -645,7 +645,7 @@ export function LivePage() {
                 {/* チャンネル種別（GR/BS/CS）は選択のコストを判断する手がかり
                     （issue #234 の含むもの 1）。「チューナーが空いている」等の
                     保証はしない中立の事実表示 --- mirakc には Rokuban から見えない
-                    消費者がいる（docs/data.md §6.5 と同じ下界主義。CLAUDE.md「罠」）。
+                    消費者がいる（docs/data.md §6.5 と同じ下界主義）。
                     文字色は text-foreground（bg-muted 小バッジの合成後コントラスト
                     対策。docs/frontend/design.md「コントラストは毎回測る」）。 */}
                 <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-foreground">

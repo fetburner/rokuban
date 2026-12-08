@@ -294,7 +294,7 @@ func TestIngestWorker_SiteMismatch(t *testing.T) {
 
 // TestIngestWorker_SiteMatch は、args.Site がワーカー自身の site と一致する
 // ジョブは従来どおり処理されることを確認する（TestIngestWorker_SiteMismatch と
-// 対になる、両方向の確認。CLAUDE.md テスト規律「分岐を直したら両方向で確認する」）。
+// 対になる、両方向の確認。docs/workflow.md §テスト「分岐を直したら両方向で確認する」）。
 func TestIngestWorker_SiteMatch(t *testing.T) {
 	t.Parallel()
 	tsData := makeTSData(20)
@@ -3335,7 +3335,7 @@ func TestIngestWorker_SnapshotGCedBeyondGrace_FreezesDefaults(t *testing.T) {
 // を確認する。
 //
 // ruler は EPG フリッカー・ルール編集・dedup で予約を導出削除・再実体化し、
-// 予約行が再実体化される（#53 / #98 / #99 と同じ族。CLAUDE.md 不変条件 9
+// 予約行が再実体化される（#53 / #98 / #99 と同じ族。不変条件 9
 // 「identity」の 5 例目）。旧実装は録画開始時に watcher が焼いた
 // recordings.reservation_id（当時 FK の ON DELETE SET NULL。issue #158 で
 // 列自体を削除済み）を宛先に GetReservationEncodePolicy を引いていたため、

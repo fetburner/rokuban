@@ -44,7 +44,7 @@ function stubSitesFetch() {
  * 画面に置き換わり、`document.title` は空文字になる（`routes.tsx` の
  * `<HeadContent />` 直前のコメント参照）。`[]` スタブのままだと、詳細ルートの
  * title アサーションはこのクラッシュが起こる前の 28ms ほどの過渡状態を
- * 掴んで通ってしまう「非同期の空虚な成功」になる（CLAUDE.md テスト規律）。
+ * 掴んで通ってしまう「非同期の空虚な成功」になる（docs/workflow.md §テスト）。
  * `GET /api/sites/{site}/programs/{programId}/overlaps` も同じ理由で
  * `{ count: 0, reservations: [] }` の形が要る（`ProgramOverlapWarning` が
  * `overlaps.count` / `overlaps.reservations.map` を読むため）。
@@ -548,7 +548,7 @@ describe('routeTree', () => {
    * （`stubDetailFetch` のコメント参照。`[]` のような形の合わないスタブを
    * 渡すとこれが起こる）。`waitFor` の 1 回目のポーリングがその一瞬を
    * 掴むと、画面が実際にはクラッシュしているのにアサーションだけ通る
-   * （CLAUDE.md テスト規律「非同期の空虚な成功に注意する」）。ここでは
+   * （docs/workflow.md §テスト「非同期の空虚な成功に注意する」）。ここでは
    * 期待値に届いたことを確認した後、少し待って同じ値のままであることも
    * 確認することで、一過性の値ではなく定常状態であることを固定する。
    */

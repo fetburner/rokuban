@@ -79,6 +79,16 @@ PR の docs-lint は入力（一覧は `.github/workflows/ci.yml` の `docs-lint
 
 `browser-s3-302`・`s3-conformance`・`mysql-contract-test` の 3 ジョブも、PR では各ジョブの対象パッケージを citest が選んだときだけ回す。`browser-s3-302` は、判定スクリプトと、Playwright・Node の版を決めるファイル（`web/e2e/`・`web/package.json`・`web/pnpm-lock.yaml`・`.node-version`）の変更でも回す。
 
+### 手元の環境
+
+CI と同じ版の道具でテストと lint を回さないと、手元でだけ通る、または手元でだけ落ちる差が出る。
+
+- Node は `.node-version` の版を使う。古い Node で `pnpm install --frozen-lockfile` すると、oxlint の native binding が警告なしに欠落する。pnpm の shim が無ければ `corepack pnpm ...` で呼ぶ
+- lockfile が動く PR の後は `pnpm install` をやり直す。`node_modules` が古いと、手元と CI で oxlint の規則集合がずれる
+- golangci-lint は `scripts/golangci-lint.sh` から呼ぶ。手元の Go が golangci-lint をビルドした Go より新しいと、typecheck エラーで本物の指摘が隠れる
+- sqlc: 式を SELECT に置くときは `::timestamptz` のような明示キャストを付ける。付けないと `int32` として生成され、`Scan` で落ちる
+- `//go:build s3conformance` / `conformance` のファイルは `go build`・`go vet`・`go test ./...` に入らない。`scripts/golangci-lint.sh run` か `go vet -tags s3conformance,conformance ./...` で検査する
+
 ### s3-conformance を手元で回す
 
 手順は CI ジョブの再現である。

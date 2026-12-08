@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -277,4 +277,116 @@ test('all worker processes settle before any failure result is returned', async 
   assert.equal(workerFailed({ code: 0, signal: null, error: null }), false)
   assert.equal(workerFailed({ code: null, signal: 'SIGTERM', error: null }), true)
   assert.equal(workerFailed({ code: null, signal: null, error: new Error('spawn failed') }), true)
+})
+
+// runStopHook runs the Stop hook command exactly as .claude/settings.json configures it, with the input
+// Claude Code passes on stdin. projectDir is what CLAUDE_PROJECT_DIR points at, cwd is the working directory
+// of the hook process, and inputCwd is the cwd field of the stdin JSON.
+const STOP_HOOKS = JSON.parse(readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8')).hooks.Stop
+function runStopHook({ projectDir, cwd = projectDir, inputCwd = cwd, stopHookActive = false }) {
+  return spawnSync('/bin/sh', ['-c', STOP_HOOKS[0].hooks[0].command], {
+    cwd,
+    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
+    input: JSON.stringify({ hook_event_name: 'Stop', cwd: inputCwd, stop_hook_active: stopHookActive }),
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+}
+
+// makeHookRepo creates a temporary git repository with copies of the working tree's hook, launcher and
+// docs:lint configuration, and origin/main pointing at its only commit. Every file changed after that is one
+// the test wrote, so the exit codes can be asserted exactly. withDependencies puts the repository under ROOT,
+// so Node and textlint resolve dependencies from ROOT's node_modules, as they do in a worktree under
+// .claude/worktrees. Without it nothing resolves, and the hook must ask for npm ci.
+function makeHookRepo(t, { withDependencies }) {
+  const root = mkdtempSync(path.join(withDependencies ? ROOT : tmpdir(), '.docs-lint-hook-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  for (const file of ['package.json', '.textlintrc.json', '.claude/settings.json']) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    writeFileSync(path.join(root, file), readFileSync(path.join(ROOT, file)))
+  }
+  cpSync(path.join(ROOT, 'scripts'), path.join(root, 'scripts'), { recursive: true })
+  mkdirSync(path.join(root, 'docs'))
+  writeFileSync(path.join(root, 'docs/base.md'), '短い文。\n')
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd: root,
+      stdio: 'pipe',
+    })
+  git('init', '-q')
+  git('add', '-A')
+  git('commit', '-qm', 'base')
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  return { root, git }
+}
+
+const VIOLATION = `${'あ'.repeat(130)}。\n`
+
+test('the stop hook blocks once on a docs:lint violation in a changed target file', (t) => {
+  const { root } = makeHookRepo(t, { withDependencies: true })
+  writeFileSync(path.join(root, 'docs/long.md'), VIOLATION)
+
+  const result = runStopHook({ projectDir: root })
+  assert.equal(result.status, 2, result.stderr || result.stdout)
+  assert.match(result.stderr, /変えた md が docs:lint に通らない/)
+  assert.ok(result.stderr.includes('docs/long.md'), result.stderr)
+  assert.match(result.stderr, /sentence-length/)
+
+  const continued = runStopHook({ projectDir: root, stopHookActive: true })
+  assert.equal(continued.status, 0, continued.stderr)
+  assert.equal(continued.stderr, '')
+})
+
+test('the stop hook lets a clean target or Markdown outside docs:lint stop', (t) => {
+  const { root } = makeHookRepo(t, { withDependencies: true })
+  mkdirSync(path.join(root, 'notes'))
+  writeFileSync(path.join(root, 'notes/long.md'), VIOLATION)
+
+  const outside = runStopHook({ projectDir: root })
+  assert.equal(outside.status, 0, outside.stderr)
+  assert.equal(outside.stderr, '')
+
+  writeFileSync(path.join(root, 'docs/base.md'), '短い文。追記。\n')
+  const clean = runStopHook({ projectDir: root })
+  assert.equal(clean.status, 0, clean.stderr)
+  assert.equal(clean.stderr, '')
+})
+
+test('the stop hook stays silent without changes and asks for npm ci when it cannot check a changed or committed file', (t) => {
+  const { root, git } = makeHookRepo(t, { withDependencies: false })
+
+  const unchanged = runStopHook({ projectDir: root })
+  assert.equal(unchanged.status, 0, unchanged.stderr)
+  assert.equal(unchanged.stderr, '')
+
+  writeFileSync(path.join(root, 'docs/base.md'), '短い文。追記。\n')
+  const modified = runStopHook({ projectDir: root })
+  assert.equal(modified.status, 2, modified.stderr || modified.stdout)
+  assert.match(modified.stderr, /npm ci/)
+
+  // エージェントが終える前にコミットした変更も、origin/main との差として検査する
+  git('commit', '-qam', 'change')
+  const committed = runStopHook({ projectDir: root })
+  assert.equal(committed.status, 2, committed.stderr || committed.stdout)
+  assert.match(committed.stderr, /npm ci/)
+})
+
+// worktree に入ったセッションでは、CLAUDE_PROJECT_DIR はセッションを始めた checkout を指したままで、
+// worktree は入力の cwd だけが示す。desktop アプリでは、フックのプロセスも始めた checkout で動く。
+test('the stop hook checks the checkout in the input cwd, not the one CLAUDE_PROJECT_DIR points at', (t) => {
+  const main = makeHookRepo(t, { withDependencies: true })
+  const worktree = makeHookRepo(t, { withDependencies: true })
+  writeFileSync(path.join(main.root, 'docs/main-long.md'), VIOLATION)
+  writeFileSync(path.join(worktree.root, 'docs/worktree-long.md'), VIOLATION)
+
+  const blocked = runStopHook({ projectDir: main.root, inputCwd: worktree.root })
+  assert.equal(blocked.status, 2, blocked.stderr || blocked.stdout)
+  assert.ok(blocked.stderr.includes('docs/worktree-long.md'), blocked.stderr)
+  assert.match(blocked.stderr, /sentence-length/)
+  assert.ok(!blocked.stderr.includes('docs/main-long.md'), blocked.stderr)
+
+  rmSync(path.join(worktree.root, 'docs/worktree-long.md'))
+  const passed = runStopHook({ projectDir: main.root, inputCwd: worktree.root })
+  assert.equal(passed.status, 0, passed.stderr)
+  assert.equal(passed.stderr, '')
 })

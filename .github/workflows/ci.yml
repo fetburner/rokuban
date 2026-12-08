@@ -1014,6 +1014,7 @@ jobs:
               - 'scripts/*.allow.json'
               - 'scripts/check-allow-total.mjs'
               - 'scripts/docs-lint*.mjs'
+              - '.claude/settings.json'
               - 'package.json'
               - 'package-lock.json'
               - '.textlintignore'

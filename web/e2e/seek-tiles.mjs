@@ -4,7 +4,7 @@
 // 「ポインタの x → 動画内の割合 → 再生位置 → タイルの格子位置」で決まるが、
 // jsdom の `getBoundingClientRect()` は常に 0 を返すので、この経路は
 // 単体テストでは 1 歩も進まない（`recording-player.test.tsx` が見るのは
-// 「問い合わせが始まること」だけ）。CLAUDE.md §テスト規律のとおり、
+// 「問い合わせが始まること」だけ）。docs/workflow.md §テストのとおり、
 // 実装より先にここで判定手段を作る。
 //
 // 実装後の判定契約: `<video>` に native controls はなく、プレイヤー内の

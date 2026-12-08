@@ -17,7 +17,7 @@ import { createLoadedAppRouter } from '@/test/app-router'
  * `useInfiniteQuery` と `pages/recording-detail.tsx` の `useGetRecording`）は
  * そこでは通らない。**その 1 行が広い述語に戻されても純関数のテストは緑のまま
  * になる**ので、実際に壊れる経路（ページが投げるリクエストの回数）の上に判定を
- * 置く（CLAUDE.md「壊す場所を、実際に壊れる経路の上に置く」）。
+ * 置く（docs/workflow.md「壊す場所を、実際に壊れる経路の上に置く」）。
  *
  * 測り方は `lib/events.test.tsx` の前例に倣う --- 偽タイマーを進めて、その時刻
  * までに走った fetch を数える。`staleTime: Infinity` にしてあるので、増分は

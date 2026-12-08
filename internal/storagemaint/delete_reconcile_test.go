@@ -155,7 +155,7 @@ func requireRecordingOutOfTrash(t *testing.T, pool *pgxpool.Pool, recordingID in
 // keep_original='until_encoded' の行を作る/上書きするテスト用フィクスチャ。
 // ingest の resolveAndSnapshotEncodePolicy が原本コミットと同一 tx で凍結する
 // 内容を模す（reservations.sql は #52 並走中につき、この目的のためだけの
-// 書き込みクエリを新設しない。CLAUDE.md 同種の規律）。このファイルの呼び出し元は
+// 書き込みクエリを新設しない。docs/workflow.md §並行作業と同種の規律）。このファイルの呼び出し元は
 // すべて until_encoded 腕の削除判定を確認するテストなので keep_original を
 // パラメータにしない（unparam）。本番の凍結は ON CONFLICT を持たない素の
 // INSERT だが（1 録画につき 1 回しか呼ばれない前提）、ここはテストの都合上
@@ -935,7 +935,7 @@ func TestUntilEncodedOriginalIsRetainedWhenRebuildRequestArrivesAfterCandidateCo
 }
 
 // recording_processing_policy の CHECK 自体が効いていることの確認（issue #104 の
-// 含むもの 3、CLAUDE.md 不変条件 10「表現不可能にする」。recordings 側の CHECK
+// 含むもの 3、不変条件 10「表現不可能にする」。recordings 側の CHECK
 // から issue #159 でこの衛星表へ移設）。until_encoded に切り替えるときだけプロファイルを要求する
 // 形になっているはず。両方向を確認する: 空プロファイルは拒否され、プロファイルを
 // 添えれば通る。
@@ -1167,7 +1167,7 @@ func TestDeleteReconcileQueries_ReferenceNamedPredicatesNotDuplicatedText(t *tes
 // strings.HasPrefix 等に緩められた場合に "sites/" を誤って引っ掛ける退行を防ぐ
 // ガードとしてここに固定する。
 //
-// **両方向を確認する**（CLAUDE.md「分岐を直したら両方向で確認する」）:
+// **両方向を確認する**（docs/workflow.md「分岐を直したら両方向で確認する」）:
 // 登録済み資産だけを置くテストは「false orphan を作らない」しか検出できず、
 // walkMediaFiles が "sites/" 配下を丸ごと SkipDir する退行（= 登録済み資産が
 // 単に走査から消える）を見逃す --- 登録済み資産しか置かない場合、走査から
@@ -2409,7 +2409,7 @@ func TestDeleteReconcileWorker_MissingAsset_AgedOut_ReportedWithoutDeleting(t *t
 // cleanup.missing_asset_age の設定値が実際に反映されていることを検証する。
 // 既存のエイジング系テストはいずれも MissingAssetAge に既定値
 // (config.DefaultMissingAssetAge = 24h) と同じ値を渡しているため、設定を無視して
-// 既定値にフォールバックする実装でも見分けがつかない（CLAUDE.md「実装の
+// 既定値にフォールバックする実装でも見分けがつかない（docs/workflow.md「実装の
 // 定数と比較するテストは何も主張していない」）。ここでは既定値と区別できる
 // 短い値 (1h) を渡し、first_seen を 2h 前にすることで「既定 24h では未エイジ
 // ングだが設定した 1h ではエイジング済み」という向きで検証する。
@@ -2455,7 +2455,7 @@ func TestDeleteReconcileWorker_MissingAsset_ConfiguredAge_ShorterThanDefault_Rep
 // metrics.MediaAssetsMissing.Reset() を削っても、1 パスだけの検証では
 // 「一度も Set されていないので偶然 0」を見分けられない。1 パス目でエイジ
 // ング済み候補を報告させてゲージを 1 に上げ、2 パス目でファイルを復元して
-// ゲージが 0 に戻ることまで確認する（CLAUDE.md「壊す場所を、実際に壊れる
+// ゲージが 0 に戻ることまで確認する（docs/workflow.md「壊す場所を、実際に壊れる
 // 経路の上に置く」）。
 //
 // このテストが検出すべき変異: reportAgedMissingAssets から Reset() を削る。

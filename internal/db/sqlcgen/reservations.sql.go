@@ -90,7 +90,7 @@ type CreateNeverScheduledEventParams struct {
 // live の定義は recordings_unique_active_event の部分述語と同じ
 // （deleted_at IS NULL AND superseded_at IS NULL）で、本物の record が先にあれば
 // 欠測を書かない。ON CONFLICT DO NOTHING は前パスで既に書いた欠測、または
-// 他パスとの競合で 2 行目を作らない（CLAUDE.md 不変条件 5: レベルトリガー）。
+// 他パスとの競合で 2 行目を作らない（不変条件 5: レベルトリガー）。
 // :execrows で実際に INSERT できたか（1）条件不成立/既存か（0）を呼び出し側が
 // 区別できる。
 func (q *Queries) CreateNeverScheduledEvent(ctx context.Context, arg CreateNeverScheduledEventParams) (int64, error) {
@@ -208,7 +208,7 @@ type GetReservationFullBySiteAndProgramIDRow struct {
 // あるので必ず存在する（INNER JOIN）。
 //
 // never_recorded は orphaned_at の代わりに読むたび導出する列
-// （CLAUDE.md 不変条件 9）。放送イベントと snapshot の開始時刻で
+// （不変条件 9）。放送イベントと snapshot の開始時刻で
 // never_scheduled_events 表を引き、欠測行があり、かつそのイベントに
 // 本物の recordings 行が 1 つも無いときだけ true。
 //
@@ -274,7 +274,7 @@ WHERE r.site = $1
       -- reservations 行を使うと GC 後に欠測行が無いと
       -- 誤認され、終了済み予約が毎パス desired に戻る。
       -- 導出器が作るキーを宛先にしない
-      -- （CLAUDE.md 不変条件 9 の identity）。
+      -- （不変条件 9 の identity）。
       WHERE nse.site = r.site
         AND nse.network_id = s.network_id
         AND nse.service_id = s.service_id

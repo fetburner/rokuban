@@ -13,7 +13,7 @@ describe('parseProgramsSearch', () => {
     const result = parseProgramsSearch({})
     expect(result).toEqual({ service: undefined, at: undefined })
     // 「キーが無い」ではなく「キーがあって値が undefined」であることそのものを見る
-    // （omit-on-invalid の罠。CLAUDE.md「validateSearch の omit-on-invalid」）
+    // （omit-on-invalid の罠）
     expect('service' in result).toBe(true)
   })
 

@@ -238,7 +238,7 @@ func (h *Server) ListReservations(ctx context.Context, _ ListReservationsRequest
 // never_scheduled_events の行が存在し、かつ recordings の行が存在しない」という
 // 判定（neverRecorded。呼び出し元がクエリの never_recorded 列から受け取る）に
 // 置き換わった。API レスポンスは 1 バイトも変えないため、ここで毎回計算して
-// 返す（CLAUDE.md 不変条件 9「導出値と不可逆な事実を同じ列に載せない」・
+// 返す（不変条件 9「導出値と不可逆な事実を同じ列に載せない」・
 // 「導出は読むたびに評価する」）。
 //
 // ここで毎パス評価し直すことで、ルールの削除（FK の ON DELETE SET NULL が

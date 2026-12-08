@@ -510,7 +510,7 @@ func (r *Reconciler) observeSchedules(ctx context.Context, schedules []mirakc.Sc
 // snap（program_snapshots）を分けて持つのは #27 で番組の事実のスナップショット
 // （title / 開始時刻 / 尺 / チャンネル識別）が reservations から抽出された
 // ため。res（reservation.SyncReservation）は同期評価に使う予約列だけを持つ
-// （CLAUDE.md 不変条件 12）。
+// （不変条件 12）。
 type desiredReservation struct {
 	res  reservation.SyncReservation
 	snap reservation.SyncProgramSnapshot
@@ -905,7 +905,7 @@ func (r *Reconciler) recreateSchedule(ctx context.Context, d desiredReservation,
 // ついて、never_scheduled_events 表に欠測の行を作る（issue #318）。欠測は試行
 // ではなく観測の不在なので、recordings（観測された試行の脊椎）ではなく
 // 放送イベントと snapshot の開始時刻を主キーにした
-// 専用表の「行の存在」で表す（CLAUDE.md 不変条件 9・10・12）。
+// 専用表の「行の存在」で表す（不変条件 9・10・12）。
 //
 // now は RunPass の作成ループが使ったものをそのまま受け取る —— 判定式だけで
 // なく判定の瞬間まで揃える（別々に取ると、パス中に終了時刻を跨いだ番組が
@@ -915,7 +915,7 @@ func (r *Reconciler) recreateSchedule(ctx context.Context, d desiredReservation,
 // 「作らない」と「まだ欠測にしない」の間に落ちて mirakc への POST を撃ち続ける
 // ので、programEnded 以外の場所で終了判定を書き下さないこと（issue #134）。
 //
-// 冪等性（CLAUDE.md 不変条件 5: レベルトリガー）は 2 重に担保される:
+// 冪等性（不変条件 5: レベルトリガー）は 2 重に担保される:
 //
 //  1. CreateNeverScheduledEvent 自身が ON CONFLICT ... DO NOTHING で、既に
 //     欠測行があれば何もしない
@@ -995,7 +995,7 @@ type startDelayed struct {
 // 導出削除・再実体化で変わる不安定な値で、recordings.reservation_id（issue #158 で
 // 列自体を削除済み）は当時 ON DELETE SET NULL だった。予約 id で引くと、録画中に EPG フリッカーやルール
 // 編集で予約行が作り直された瞬間に started 済み recordings 行が見つからなくなり、
-// 検出窓の間毎パス開始遅延を誤検知する（CLAUDE.md 不変条件 9 の identity。
+// 検出窓の間毎パス開始遅延を誤検知する（不変条件 9 の identity。
 // #29 / #53 / #98 / #99 / #149 と同じ族、internal/db/queries/start_delay.sql 参照）。
 // desiredReservation は listDesired が program_snapshots を JOIN 済みで得た結果
 // なので、放送イベントキーは既に手元にある。

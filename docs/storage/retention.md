@@ -16,7 +16,7 @@
 
 実効値（ルールの base + 予約単位の overrides）は、2 列へスナップショットされる。対象は `recording_processing_policy.keep_original` と `recording_processing_policy.encode_profiles` である。これは「この録画の望ましい最終状態は『派生物のみ、原本なし』」という desired state になる。`recording_processing_policy` は `recordings` を `recording_id` で指す衛星表で、行の存在そのものが「処理方針の初期値が確定済み」を意味する（[スキーマ](../schema.md) §5 参照）。
 
-導出元の `reservations` / `program_overrides` / `program_intents` は、放送終了後の猶予期間で GC される。一方、`recordings` は永続資産である（CLAUDE.md 不変条件 12「表は行の寿命で割る」）。毎回の再導出に頼ると、EPG から番組が消えて導出元が GC された時に desired が空になる。エンコード未完了の原本を削除できず、再エンコードも投入できなくなる。
+導出元の `reservations` / `program_overrides` / `program_intents` は、放送終了後の猶予期間で GC される。一方、`recordings` は永続資産である（不変条件 12「表は行の寿命で割る」）。毎回の再導出に頼ると、EPG から番組が消えて導出元が GC された時に desired が空になる。エンコード未完了の原本を削除できず、再エンコードも投入できなくなる。
 
 方針の行は初期値の確定時に生まれ、`recordings` 行とともに死ぬ。録画に属する永続的な寿命を持つため、別表に置いても行の寿命は混ざらない。衛星表として分けることは「行の寿命が同じ」ことと矛盾しない（不変条件 13）。
 
@@ -380,7 +380,7 @@ UI の削除は削除日時を立てるだけの論理削除で、ファイル�
 
 `recordings.purged_at` がその列である。削除 reconcile がパス末尾で、条件を満たす録画に一度だけ立てる。条件は「ごみ箱条件を満たし、かつ `state <> 'deleted'` の `media_asset_copies` が 1 行も残っていない」ことである。
 
-tombstone は残り続けるが、ごみ箱一覧（`GET /api/recordings?trash=true`）は `purged_at IS NULL` も要求する。purge が完了した録画は、ごみ箱一覧には出ない。「未削除のコピーが 0」を毎パス導出する案は採らない。アセットを一度も持ったことがない録画では、この条件が purge 前から真になる。「消した」と「元から無い」を区別できないためである（CLAUDE.md 不変条件 9）。
+tombstone は残り続けるが、ごみ箱一覧（`GET /api/recordings?trash=true`）は `purged_at IS NULL` も要求する。purge が完了した録画は、ごみ箱一覧には出ない。「未削除のコピーが 0」を毎パス導出する案は採らない。アセットを一度も持ったことがない録画では、この条件が purge 前から真になる。「消した」と「元から無い」を区別できないためである（不変条件 9）。
 
 #### 復元と物理削除の競合
 
