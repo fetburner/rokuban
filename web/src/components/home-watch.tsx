@@ -227,7 +227,9 @@ function ContinueRow({ recording }: { recording: Recording }) {
       <Link
         to="/recordings/$id"
         params={{ id: String(recording.id) }}
-        className="flex min-h-10 pointer-coarse:min-h-11 items-center gap-3 text-sm underline-offset-2 hover:underline"
+        // 44px ちょうどだと、実ブラウザの 44×44 判定（e2e/design-interactions.mjs）の下端の点が丸めで次の行の線に当たる。
+        // 1px 足して通す。home-ops の min-h-12 より低く抑え、phone で新着 1 枚目を押し下げる量を減らす。
+        className="flex min-h-10 pointer-coarse:min-h-[45px] items-center gap-3 text-sm underline-offset-2 hover:underline"
       >
         <span className="min-w-0 flex-1 truncate">{programTitle(recording.title)}</span>
         {resumePosition !== undefined && (
