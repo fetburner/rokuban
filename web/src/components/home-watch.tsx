@@ -177,6 +177,10 @@ function HomeContinueList({ recordings, thumbnailRef }: { recordings: Recording[
   const [rows, setRows] = useState(() => Math.min(recordings.length, HOME_CONTINUE_STACKED_ROWS))
   const listRef = useRef<HTMLUListElement>(null)
 
+  // 注意: effect で DOM を測って state を書き換えるのは、ほかに手が無いときだけの例外である。真似しないこと。
+  // 入る行数は、描いた後の配置（一覧の先頭からサムネイルの下端まで）を測らないと決まらず、描画関数の中でも CSS でも求められない。
+  // useLayoutEffect で書き換えた行数は描く前に反映されるので、測る前の行数は画面に出ない。
+  // props や state から求められる値の計算と、操作への応答には effect を使わない（react.dev の「You Might Not Need an Effect」）。
   useLayoutEffect(() => {
     const list = listRef.current
     const thumbnail = thumbnailRef.current
@@ -247,6 +251,7 @@ function HomeNewArrivals({ recordings }: { recordings: Recording[] }) {
   const [columns, setColumns] = useState(3)
   const listRef = useRef<HTMLUListElement>(null)
 
+  // HomeContinueList と同じく、入る枚数は描いた後の幅を測らないと決まらない例外である。真似しないこと。
   useLayoutEffect(() => {
     const list = listRef.current
     if (!list) return
