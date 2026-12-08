@@ -11,6 +11,16 @@ E2E_URL=http://localhost:4173 E2E_BROWSER=webkit node e2e/run.mjs home-resume-fr
 
 ffmpeg / ffprobe / Go と Chromium / WebKit を使うローカル判定である。Safari / iPhone は確認対象にしない。
 
+### ホームの先頭に出す 1 本が決まる時点（`home-hero-decision.mjs`）
+
+続きからと完了録画の応答を判定側が保留して、1 本ずつ解放する。片方だけが返った時点では決めないことと、決めた後に別の録画へ入れ替わらないことを、応答の順・空・失敗の組み合わせで見る。先頭に出す 1 本の画像の要求が、期待した録画の 1 件だけであることも見る。完了録画の方を新しくしてあるので、続きからを待たずに決める実装は別の録画を出して落ちる。
+
+時間の値はログに出すだけで合否に使わない。回線と CPU を絞った本番ビルドの時系列は `performance/home-timeline.mjs` が測る。後者は性能の観測なので CI では回さない。
+
+```sh
+E2E_URL=http://localhost:4173 node e2e/run.mjs home-hero-decision
+```
+
 ### ボトムタブの高さと本文の下パディング（`programs-bottom-nav.mjs`）
 
 `--bottom-nav-height`（`web/src/index.css`）がボトムタブの実際の描画高さと一致しているかを 390×844 の実ブラウザで見る。jsdom は `getBoundingClientRect` を計算しない（常に 0 を返す）ので、ここで見る値はどれもユニットテストでは原理的に取れない。
