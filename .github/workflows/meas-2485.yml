@@ -1,0 +1,74 @@
+name: meas-2485
+on:
+  push:
+    branches: ['meas-2485/**']
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: all
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/mod-all
+          key: meas2485-mod-all-${{ hashFiles('go.mod', 'go.sum') }}
+          lookup-only: true
+      - if: steps.all.outputs.cache-hit != 'true'
+        run: scripts/meas2485/fetch.sh all prep "$RUNNER_TEMP/mod-all"
+      - if: steps.all.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/mod-all
+          key: meas2485-mod-all-${{ hashFiles('go.mod', 'go.sum') }}
+  measure:
+    needs: prep
+    name: measure (${{ matrix.t.lane }}-${{ matrix.t.slot }} r${{ matrix.rep }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2]
+        t:
+          - { lane: race, slot: "0" }
+          - { lane: race, slot: "1" }
+          - { lane: race, slot: "2" }
+          - { lane: e2e, slot: "1" }
+          - { lane: mysql, slot: all }
+          - { lane: s3fixture, slot: all }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: dirs
+        run: echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      # 偶数 attempt は取得を先に回す。
+      - name: MEAS fresh first
+        if: contains(fromJSON('["2","4","6"]'), github.run_attempt)
+        run: scripts/meas2485/fetch.sh ${{ matrix.t.lane }} fresh "$RUNNER_TEMP/fresh"
+      - name: MEAS restore lane
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.dirs.outputs.gomodcache }}
+          key: rokuban-go-mod-${{ matrix.t.lane }}-${{ matrix.t.slot }}-${{ hashFiles('go.mod', 'go.sum') }}
+          fail-on-cache-miss: true
+      - name: MEAS restore all
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/mod-all
+          key: meas2485-mod-all-${{ hashFiles('go.mod', 'go.sum') }}
+          fail-on-cache-miss: true
+      - name: MEAS fresh second
+        if: ${{ !contains(fromJSON('["2","4","6"]'), github.run_attempt) }}
+        run: scripts/meas2485/fetch.sh ${{ matrix.t.lane }} fresh "$RUNNER_TEMP/fresh"
+      - name: MEAS warm lane (offline)
+        run: scripts/meas2485/fetch.sh ${{ matrix.t.lane }} warm-lane "${{ steps.dirs.outputs.gomodcache }}" off
+      - name: MEAS warm all (offline)
+        run: scripts/meas2485/fetch.sh ${{ matrix.t.lane }} warm-all "$RUNNER_TEMP/mod-all" off
+      - name: MEAS fresh all modules
+        run: scripts/meas2485/fetch.sh all fresh-all "$RUNNER_TEMP/fresh-all"
