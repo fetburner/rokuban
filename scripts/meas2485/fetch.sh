@@ -5,7 +5,7 @@ set -euo pipefail
 lane=$1 label=$2 dir=$3 proxy=${4:-}
 args=(-deps -test)
 case $lane in
-  race) pkgs=(./... tool) ;;
+  race) pkgs=(./... gotest.tools/gotestsum) ;;
   e2e) pkgs=(./internal/worker) ;;
   mysql) pkgs=(./internal/mysqldb ./internal/mysqltest ./internal/store/mysqlstore ./internal/notifier/mysqlsource) ;;
   s3fixture) args=(-deps -tags s3conformance); pkgs=(./internal/streamer/conformance) ;;
