@@ -259,11 +259,14 @@ for (const mode of ['watch', 'ops']) {
 
 // ホーム「見る」: 2560x1440 でも主役と新着 1 行目が初期 viewport に入り、
 // 新着件数は 176px カードで入る列数に追従する。低い desktop viewport でも主役を保つ。
+// 1280×800 では「ほかの続きから」が主役の下端に収まり、新着 1 枚目が初期画面に入る。
+// 右の列がサムネイルより高い 800×800 でも、一覧を 1 行に抑える。
 {
   const wideViewport = { name: 'home-wide', width: 2560, height: 1440 }
   const shortViewport = { name: 'home-short', width: 1366, height: 400 }
+  const narrowViewport = { name: 'home-narrow', width: 800, height: 800 }
   const arrivalCounts = new Map()
-  for (const viewport of [homeDesktop, wideViewport, shortViewport]) {
+  for (const viewport of [homeDesktop, wideViewport, shortViewport, narrowViewport]) {
     const { context, page } = await open(
       viewport,
       'light',
@@ -295,10 +298,28 @@ for (const mode of ['watch', 'ops']) {
         hero: rect(hero),
         firstCard: rect(firstCard),
         header: rect(document.querySelector('main > header')),
+        continueList: rect(document.querySelector('[data-testid="home-continue-list"]')),
+        continueRows: document.querySelectorAll('[data-testid="home-continue-list"] > ul > li').length,
       }
     })
     arrivalCounts.set(viewport.width, metrics.cards)
     log(`  home/watch/${viewport.width}: columns=${metrics.columns}, cards=${metrics.cards}`)
+    log(`  home/watch/${viewport.width}: 続きから ${metrics.continueRows} 行`)
+    if (viewport.width === homeDesktop.width) {
+      if (metrics.continueList === null || metrics.hero === null || metrics.firstCard === null) {
+        ng.push(`home/watch/${viewport.width}: 「ほかの続きから」・主役・新着 1 枚目の位置を測れない`)
+      } else {
+        if (metrics.continueList.bottom > metrics.hero.bottom + 0.5) {
+          ng.push(`home/watch/${viewport.width}: 「ほかの続きから」が主役サムネイルの下端を越える（${metrics.continueList.bottom} > ${metrics.hero.bottom}）`)
+        }
+        if (metrics.firstCard.bottom > viewport.height) {
+          ng.push(`home/watch/${viewport.width}: 新着 1 枚目が初期画面に入らない`)
+        }
+      }
+    }
+    if (metrics.continueList !== null && metrics.hero !== null && metrics.continueRows > 1 && metrics.continueList.bottom > metrics.hero.bottom + 0.5) {
+      ng.push(`home/watch/${viewport.width}: 「ほかの続きから」が主役サムネイルの下端を越えたまま ${metrics.continueRows} 行出ている`)
+    }
     if (metrics.cards !== metrics.columns) {
       ng.push(`home/watch/${viewport.width}: 新着 ${metrics.cards} 件が 1 行の ${metrics.columns} 列と一致しない`)
     }

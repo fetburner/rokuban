@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest'
 
 import type { Recording } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
-import { chooseHomeHero, homeNewArrivals, type HeroSource } from '@/lib/home-selection'
+import {
+  chooseHomeHero,
+  continueRowsToShow,
+  homeContinueRest,
+  homeNewArrivals,
+  type HeroSource,
+} from '@/lib/home-selection'
 
 function recording(
   id: number,
@@ -72,21 +78,50 @@ describe('ホームの「次に見る 1 本」', () => {
     expect(chooseHomeHero(failed, ok([newest]))).toBeNull()
   })
 
-  it('ほかの新着を続きからの 2 件目以降、未視聴完了の順に並べ、重複を除く', () => {
+  it('ほかの新着は未視聴で再生できる完了録画を放送日時の新しい順に並べ、続きからの録画を混ぜない', () => {
     const hero = recording(1, '2026-10-01T00:00:00Z')
     const continuation = recording(2, '2026-09-01T00:00:00Z')
-    const repeated = recording(3, '2026-08-01T00:00:00Z')
-    const newest = recording(4, '2026-10-03T00:00:00Z')
-    const rest = recording(5, '2026-10-02T00:00:00Z')
+    const newest = recording(3, '2026-10-03T00:00:00Z')
+    const rest = recording(4, '2026-10-02T00:00:00Z')
+    const watched = recording(5, '2026-10-04T00:00:00Z', { watchedAt: '2026-10-05T00:00:00Z' })
 
-    expect(homeNewArrivals([hero, continuation, repeated], [newest, repeated, rest], hero.id, 6)).toEqual([
-      continuation,
-      repeated,
+    // 続きからの録画は完了録画の一覧にも入るので、主役と続きからの 2 件目を除く
+    expect(homeNewArrivals([hero, continuation], [hero, continuation, newest, rest, watched], hero.id, 6)).toEqual([
       newest,
       rest,
     ])
-    expect(homeNewArrivals([hero, continuation, repeated], [newest, rest], hero.id, 1)).toEqual([
-      continuation,
-    ])
+    expect(homeNewArrivals([hero, continuation], [newest, rest], hero.id, 1)).toEqual([newest])
+  })
+
+  it('ほかの新着は重複を除き、limit で切る', () => {
+    const hero = recording(1, '2026-10-01T00:00:00Z')
+    const first = recording(2, '2026-10-03T00:00:00Z')
+    const second = recording(3, '2026-10-02T00:00:00Z')
+
+    expect(homeNewArrivals([hero], [first, second, first], hero.id, 6)).toEqual([first, second])
+    expect(homeNewArrivals([hero], [first, second], hero.id, 1)).toEqual([first])
+  })
+
+  it('ほかの続きからは続きからのうち主役を除き、API の順を保つ', () => {
+    const hero = recording(1, '2026-10-01T00:00:00Z')
+    const second = recording(2, '2026-09-01T00:00:00Z')
+    const third = recording(3, '2026-08-01T00:00:00Z')
+
+    expect(homeContinueRest([second, hero, third], hero.id)).toEqual([second, third])
+    expect(homeContinueRest([hero], hero.id)).toEqual([])
+  })
+
+  it('ほかの続きからの行数は、縦積みなら 3 行まで、幅があれば入る行を出す', () => {
+    // 縦積み（phone）は 3 行まで。残りは「あと N 本」で開く
+    expect(continueRowsToShow(5, null, 40)).toBe(3)
+    expect(continueRowsToShow(2, null, 40)).toBe(2)
+    // 全部入るなら全部
+    expect(continueRowsToShow(3, 200, 40)).toBe(3)
+    // 一部だけなら、「あと N 本」の行の分を空けて入る行を出す（floor(180/40) - 1 = 3）
+    expect(continueRowsToShow(5, 180, 40)).toBe(3)
+    expect(continueRowsToShow(10, 200, 40)).toBe(4)
+    // ほぼ入らなくても 1 行は出す
+    expect(continueRowsToShow(5, 50, 40)).toBe(1)
+    expect(continueRowsToShow(5, 0, 40)).toBe(1)
   })
 })

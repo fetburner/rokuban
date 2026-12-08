@@ -314,16 +314,15 @@ const homeContinueWatching = [
 ]
 
 // 2560px の「ほかの新着」で 1 行に並べられる枚数が 6 を超えることを確認する専用材料。
-const homeWideContinueWatching = [
-  ...homeContinueWatching,
-  ...Array.from({ length: 8 }, (_, i) => ({
-    ...homeContinueWatching[1],
-    id: 40 + i,
-    eventId: 40 + i,
-    title: `広幅テスト番組 ${i + 1}`,
-    startAt: iso(nowMs - (8 + i) * HOUR),
-  })),
-]
+// 続きからは新着に出ないので、新着の行を埋める材料は未視聴の完了録画に足す。
+const homeWideFinished = Array.from({ length: 14 }, (_, i) => ({
+  ...homeContinueWatching[1],
+  id: 40 + i,
+  eventId: 40 + i,
+  title: `広幅テスト番組 ${i + 1}`,
+  startAt: iso(nowMs - (8 + i) * HOUR),
+  resumePositionMs: undefined,
+}))
 
 const recordingDetailScenarios = {
   completed: {
@@ -482,9 +481,9 @@ export const fixturePairs = [
     ListContinueWatchingResponseItem,
     r,
   ]),
-  ...homeWideContinueWatching.slice(homeContinueWatching.length).map((r, i) => [
-    `homeWideContinueWatching[${i}]`,
-    ListContinueWatchingResponseItem,
+  ...homeWideFinished.map((r, i) => [
+    `homeWideFinished[${i}]`,
+    ListRecordingsResponseItem,
     r,
   ]),
   ...seriesHubRecordings.map((r) => [`seriesHubRecordings#${r.id}`, ListRecordingsResponseItem, r]),
@@ -639,9 +638,7 @@ export function apiHandler({
       return json(
         emptyHome
           ? []
-          : homeWideFixture
-            ? homeWideContinueWatching
-            : homeContinueWatching,
+          : homeContinueWatching,
       )
     }
     if (p === '/api/recordings') {
@@ -671,7 +668,9 @@ export function apiHandler({
         ? []
         : extraRecording
           ? [...recordings, transferringRecording]
-          : opsTimelineRecordings
+          : homeWideFixture
+            ? [...opsTimelineRecordings, ...homeWideFinished]
+            : opsTimelineRecordings
       const status = url.searchParams.get('status')
       const limit = Number(url.searchParams.get('limit') ?? source.length)
       const filtered = status ? source.filter((r) => r.status === status) : source
