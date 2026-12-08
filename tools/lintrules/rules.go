@@ -27,3 +27,14 @@ func riverInternalTables(m dsl.Matcher) {
 		At(m["q"]).
 		Report(`River の内部表を参照しない。公開 API（JobList / rivertest）を使う（不変条件 14）`)
 }
+
+// testExecutableWrite は、テストが実行ビットを付けて os.WriteFile で書くことを禁じる。
+// 書いた直後の exec が ETXTBSY で落ちることがある（TestWriteExecutableSurvivesConcurrentFork）。
+// 8 進のどこかの桁が奇数なら実行ビットが立っている。
+func testExecutableWrite(m dsl.Matcher) {
+	m.Match(`os.WriteFile($_, $_, $mode)`).
+		Where(m.File().Name.Matches(`_test\.go$`) &&
+			(m["mode"].Text.Matches(`^0[oO]?[0-7]*[1357][0-7]*$`) || m["mode"].Text == "os.ModePerm")).
+		At(m["mode"]).
+		Report(`テストで実行ファイルを書くときは testexec.WriteExecutable を使う。os.WriteFile 直後の exec は ETXTBSY で落ちることがある`)
+}

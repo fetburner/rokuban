@@ -4,7 +4,7 @@
 
 SSE の通知を 1 通も届けないまま接続だけ維持したとき、**定めた周期で REST 再取得が実際に起きるか**を、リクエスト数を数えて判定する。周期と対象は運用状態 60 秒 / ストレージ残高 5 分 / EPG 10 分で、[docs/api/sse.md](../../../docs/api/sse.md) §レベルトリガーの対称性に書いてある。時計は `page.clock.runFor` で進めるので 10 分待たない。`lib.mjs` の `installApiStubs` と同じく `/api/**` を丸ごと差し替えるため、mirakc も DB も Go サーバーも要らない。
 
-**接続断バナー（`components/connection-banner.tsx`、issue #456）もここで見る**。 `/api/events` を `page.route` で abort し、`disconnectedBannerDelayMs`（10 秒。`page.clock` の仮想時計で進める）後に帯が出る。
+**接続断バナー（`components/connection-banner.tsx`）もここで見る**。 `/api/events` を `page.route` で abort し、`disconnectedBannerDelayMs`（10 秒。`page.clock` の仮想時計で進める）後に帯が出る。
 
 そこから route を復旧させ、帯が消えるまでを実ブラウザで確認する。復旧の再接続はブラウザ実装側のタイマー（実時間、`page.clock` は進めない）に依るため実時間でポーリングする。加えて、帯と `CircuitBreakerBanner`（`/api/breakers` を 1 件返して同時に出す）が `PageHeader` と `getBoundingClientRect` で交差しないことも見る。スクロールして両方を sticky の「張り付いた」状態にしてから測る。未スクロールでは top のずらしを外しても重ならずに通ってしまうためだ。
 
@@ -23,7 +23,7 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs sse-refresh
 
 ### 番組リストの操作列（`reserve-visibility.mjs`）
 
-番組リストの予約 / 取消 / ライブボタンを含む操作列を「ホバー / フォーカスした行・展開中の行」だけ立てる（issue #310 / #755）。判断は [docs/frontend/reservations.md](../../../docs/frontend/reservations.md) §番組リストの操作列はホバー / フォーカスした行だけ立てるに従う。**この開閉は `:hover` / `:focus-visible` / `pointer:` メディア特性で駆動するので jsdom では原理的に測れない**。jsdom はレイアウトを持たず、`getBoundingClientRect().width` は常に 0 になるためだ。`pnpm test` は「常時開いたまま」というクラス名の変異を検出できない。単体側（`program-row.test.tsx`）が見るのは `group` / `peer` マーカーと `data-testid` の配線だけで、可視性はここが唯一の判定手段。
+番組リストの予約 / 取消 / ライブボタンを含む操作列を「ホバー / フォーカスした行・展開中の行」だけ立てる。判断は [docs/frontend/reservations.md](../../../docs/frontend/reservations.md) §番組リストの操作列はホバー / フォーカスした行だけ立てるに従う。**この開閉は `:hover` / `:focus-visible` / `pointer:` メディア特性で駆動するので jsdom では原理的に測れない**。jsdom はレイアウトを持たず、`getBoundingClientRect().width` は常に 0 になるためだ。`pnpm test` は「常時開いたまま」というクラス名の変異を検出できない。単体側（`program-row.test.tsx`）が見るのは `group` / `peer` マーカーと `data-testid` の配線だけで、可視性はここが唯一の判定手段。
 
 見るのは 4 状態である（すべて操作列の実描画幅 `getBoundingClientRect().width` を直接読む）。畳は約 0px、通常行の開は 97px、放送中行はライブボタン分を足した 141px である。どちらも `box-content` でボタン合計幅を content box として確保した上に、右 padding 16px と `border-l` の 1px が外側に乗った外寸:
 
@@ -41,7 +41,7 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs reserve-visibility
 
 ### 検索フォームの初画面と詳細条件（`search-mobile.mjs`）
 
-`/search` は条件フォームの大半をチップ列（サービス・チャンネル種別・ジャンル・時間帯）が占める（issue #305）。issue #685 では、キーワード入力を先に使えることと、詳細条件を必要なときだけ編集できることを両立させる。レイアウト・可視性・スクロールは jsdom の `getBoundingClientRect()`（常に 0 を返す）では測れないため、360/390px の Chromium で次を確認する。
+`/search` は条件フォームの大半をチップ列（サービス・チャンネル種別・ジャンル・時間帯）が占める。キーワード入力を先に使えることと、詳細条件を必要なときだけ編集できることを両立させる。レイアウト・可視性・スクロールは jsdom の `getBoundingClientRect()`（常に 0 を返す）では測れないため、360/390px の Chromium で次を確認する。
 
 ①②は `page.goto` 直後に**一切スクロールも操作もせず**測る:
 
