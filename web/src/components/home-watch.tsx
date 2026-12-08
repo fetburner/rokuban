@@ -1,19 +1,25 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react'
 import { Link } from '@tanstack/react-router'
 
 import type { CircuitBreaker, Recording } from '@/api/generated'
 import { PageContent, ListSkeleton } from '@/components/page'
 import { ThumbnailOverlay } from '@/components/thumbnail-overlay'
 import { describeBreakerName, describeBreakerReason } from '@/lib/breaker'
-import { formatDate, formatPlaybackTime, formatTime } from '@/lib/format'
+import { formatDate, formatDuration, formatPlaybackTime, formatTime } from '@/lib/format'
 import { saveHomeModePreference } from '@/lib/home-mode'
-import { type HomeHeroChoice } from '@/lib/home-selection'
+import {
+  continueRowsToShow,
+  HOME_CONTINUE_STACKED_ROWS,
+  type HomeHeroChoice,
+} from '@/lib/home-selection'
 import { playbackResumeSeconds } from '@/lib/playback-position'
 import { programTitle } from '@/lib/program-labels'
 import { cn } from '@/lib/utils'
 
 const HOME_ARRIVAL_CARD_MIN_WIDTH_PX = 176
 const HOME_ARRIVAL_CARD_GAP_PX = 12
+// 1 行の高さが測れないときの見積もり（題名の行とパディングの合計）。
+const HOME_CONTINUE_ROW_FALLBACK_PX = 41
 
 /**
  * HomeWatchData は「見る」の本文が描く材料で、useHomeData が作る。
@@ -24,6 +30,7 @@ export type HomeWatchData = {
   heroChoice: HomeHeroChoice | null | undefined
   heroError: boolean
   arrivals: Recording[]
+  continueRest: Recording[]
   recordingsInProgress: Recording[]
   recordingsPending: boolean
   recordingsError: boolean
@@ -42,6 +49,7 @@ export function HomeWatchView({
     heroChoice,
     heroError,
     arrivals,
+    continueRest,
     recordingsInProgress,
     recordingsPending,
     recordingsError,
@@ -59,7 +67,7 @@ export function HomeWatchView({
             次に見る録画の取得に失敗しました
           </p>
         ) : heroChoice !== null ? (
-          <WatchHero choice={heroChoice} />
+          <WatchHero choice={heroChoice} continueRest={continueRest} />
         ) : null}
 
         {heroChoice !== undefined && arrivals.length > 0 && (
@@ -80,8 +88,9 @@ export function HomeWatchView({
 }
 
 /** 「次に見る 1 本」。幅が広い画面ではサムネイルの高さを抑え、下の棚も初期画面に入れる。 */
-function WatchHero({ choice }: { choice: HomeHeroChoice }) {
+function WatchHero({ choice, continueRest }: { choice: HomeHeroChoice; continueRest: Recording[] }) {
   const { recording, kind } = choice
+  const thumbnailRef = useRef<HTMLAnchorElement>(null)
   const detail: RecordingDetailLink = {
     to: '/recordings/$id',
     params: { id: String(recording.id) },
@@ -117,7 +126,14 @@ function WatchHero({ choice }: { choice: HomeHeroChoice }) {
 
   return (
     <section aria-label="次に見る 1 本" className="flex min-w-0 flex-col items-start gap-3 md:flex-row md:gap-5">
-      <HomeThumbnail recording={recording} hero progress={progress} detail={detail} resumeVideo={resumeVideo} />
+      <HomeThumbnail
+        recording={recording}
+        hero
+        progress={progress}
+        detail={detail}
+        resumeVideo={resumeVideo}
+        linkRef={thumbnailRef}
+      />
       <div className="flex w-full min-w-0 flex-col gap-1 md:flex-1">
         <p className="text-xs text-muted-foreground">次に見る · {kind === 'continue' ? '続きから' : '新着'}</p>
         <h2 className="text-lg leading-snug font-semibold text-balance md:text-xl">
@@ -148,8 +164,79 @@ function WatchHero({ choice }: { choice: HomeHeroChoice }) {
             </Link>
           )}
         </div>
+        {continueRest.length > 0 && (
+          <HomeContinueList recordings={continueRest} thumbnailRef={thumbnailRef} />
+        )}
       </div>
     </section>
+  )
+}
+
+/** 「ほかの続きから」。主役サムネイルの下端までに入る行だけを出し、残りは「あと N 本」で開く。 */
+function HomeContinueList({ recordings, thumbnailRef }: { recordings: Recording[]; thumbnailRef: RefObject<HTMLAnchorElement | null> }) {
+  const [rows, setRows] = useState(() => Math.min(recordings.length, HOME_CONTINUE_STACKED_ROWS))
+  const listRef = useRef<HTMLUListElement>(null)
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const thumbnail = thumbnailRef.current
+    if (!list || !thumbnail) return
+    // 右の列は一覧の section の親。子の layout effect は親の ref より先に走るので、ref ではなく DOM をたどる。
+    const column = list.parentElement?.parentElement
+    if (!column) return
+    const measure = () => {
+      const listBox = list.getBoundingClientRect()
+      const thumbnailBox = thumbnail.getBoundingClientRect()
+      // 一覧がサムネイルの右にあるときだけ横並びとして扱う。phone の縦積みと、寸法の無い描画前・jsdom は縦積みにする。
+      // 右の列がサムネイルより高い幅では空きが 0 になるが、縦積みとは扱わず 1 行だけ出す。
+      const sideBySide = thumbnailBox.width > 0 && listBox.left >= thumbnailBox.right
+      const available = sideBySide ? Math.max(0, thumbnailBox.bottom - listBox.top) : null
+      const rowPx = list.firstElementChild?.getBoundingClientRect().height || HOME_CONTINUE_ROW_FALLBACK_PX
+      const next = continueRowsToShow(recordings.length, available, rowPx)
+      setRows((current) => (current === next ? current : next))
+    }
+    // 題名の折り返しで一覧の位置だけが動くことがあるので、一覧ではなく右の列の大きさを見る。
+    const observer = new ResizeObserver(measure)
+    observer.observe(thumbnail)
+    observer.observe(column)
+    measure()
+    return () => observer.disconnect()
+  }, [recordings.length, thumbnailRef])
+
+  const shown = recordings.slice(0, rows)
+  const hidden = recordings.slice(rows)
+  return (
+    <section aria-labelledby="home-continue-rest" data-testid="home-continue-list" className="mt-4 flex w-full flex-col">
+      <h3 id="home-continue-rest" className="mb-1 text-xs font-semibold text-muted-foreground">ほかの続きから</h3>
+      <ul ref={listRef}>{shown.map((recording) => <ContinueRow key={recording.id} recording={recording} />)}</ul>
+      {hidden.length > 0 && (
+        <details className="border-t border-border">
+          <summary className="cursor-pointer py-3 pointer-coarse:py-3.5 text-xs text-muted-foreground">あと {hidden.length} 本</summary>
+          <ul>{hidden.map((recording) => <ContinueRow key={recording.id} recording={recording} />)}</ul>
+        </details>
+      )}
+    </section>
+  )
+}
+
+/** 続きからの 1 行。残り時間は原本の時間で出し、主役のメタ行の「経過時間 / 再生時間」と時間軸をそろえる。 */
+function ContinueRow({ recording }: { recording: Recording }) {
+  const resumePosition = recording.resumePositionMs
+  return (
+    <li className="border-t border-border">
+      <Link
+        to="/recordings/$id"
+        params={{ id: String(recording.id) }}
+        className="flex min-h-10 pointer-coarse:min-h-11 items-center gap-3 text-sm underline-offset-2 hover:underline"
+      >
+        <span className="min-w-0 flex-1 truncate">{programTitle(recording.title)}</span>
+        {resumePosition !== undefined && (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            残り {formatDuration(Math.max(60_000, recording.durationMs - resumePosition))}
+          </span>
+        )}
+      </Link>
+    </li>
   )
 }
 
@@ -231,12 +318,14 @@ function HomeThumbnail({
   progress,
   detail,
   resumeVideo,
+  linkRef,
 }: {
   recording: Recording
   hero?: boolean
   progress?: number
   detail?: RecordingDetailLink
   resumeVideo?: { src: string; targetSeconds: number }
+  linkRef?: Ref<HTMLAnchorElement>
 }) {
   const [failed, setFailed] = useState(false)
   const [resumeState, setResumeState] = useState<{
@@ -368,6 +457,7 @@ function HomeThumbnail({
     return (
       <Link
         {...detail}
+        ref={linkRef}
         data-testid="home-next-watch-thumbnail"
         tabIndex={-1}
         aria-hidden="true"

@@ -18,7 +18,7 @@ import type { HomeOpsData } from '@/components/home-ops'
 import type { HomeWatchData } from '@/components/home-watch'
 import { dayOrigin } from '@/lib/day-offset'
 import type { HomeMode } from '@/lib/home-mode'
-import { chooseHomeHero, homeNewArrivals } from '@/lib/home-selection'
+import { chooseHomeHero, homeContinueRest, homeNewArrivals } from '@/lib/home-selection'
 import { buildWarnings } from '@/lib/home-warnings'
 import { recentRecordingSampleLimit } from '@/lib/storage-forecast'
 
@@ -200,10 +200,14 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
           20,
         )
       : EMPTY_RECORDINGS
+  const continueRest = heroChoice
+    ? homeContinueRest(continueWatching, heroChoice.recording.id)
+    : EMPTY_RECORDINGS
   const watch: HomeWatchData = {
     heroChoice,
     heroError,
     arrivals,
+    continueRest,
     recordingsInProgress,
     recordingsPending: recordingQuery.isPending,
     recordingsError: recordingQuery.isError,

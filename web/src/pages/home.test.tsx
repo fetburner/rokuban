@@ -450,8 +450,8 @@ describe('ホーム: 見る / 管理モード（issue #1020）', () => {
     act(() => fireEvent.loadedMetadata(video))
     expect(seekTarget).toBe(330)
 
-    const arrivals = screen.getByTestId('home-new-arrivals-grid')
-    expect(arrivals.querySelector('video')).toBeNull()
+    const continueList = screen.getByTestId('home-continue-list')
+    expect(continueList.querySelector('video')).toBeNull()
   })
 
   it('カット版だけならその asset の keepRanges で原本の保存位置を写す', async () => {
@@ -902,6 +902,28 @@ describe('ホーム: 続きから', () => {
     expect(await screen.findByRole('heading', { name: '再開する録画' })).toBeInTheDocument()
     expect(screen.getByTestId('home-primary-action')).toHaveAttribute('href', '/recordings/31')
     expect(screen.getByRole('link', { name: '最初から' }).getAttribute('href')).toContain('fromBeginning=true')
+  })
+
+  it('2 件目以降は「ほかの続きから」に題名と残り時間で出し、ほかの新着には混ぜない', async () => {
+    const hero = recording(51, '主役の続き', 'finished', { resumePositionMs: 330_000 })
+    const rest = [52, 53, 54].map((id) =>
+      recording(id, `続き ${id}`, 'finished', { resumePositionMs: 600_000 }),
+    )
+    const arrival = recording(60, '未視聴の新着', 'finished', { sizeBytes: 100 })
+    // 完了録画の一覧にも続きからの録画が入っていても、新着には並ばない
+    stubApi({ continueWatching: [hero, ...rest], finished: [hero, ...rest, arrival] })
+    renderHome('/?mode=watch')
+
+    // jsdom では寸法が 0 なので縦積み扱いの 3 行が最初から出る
+    const list = await screen.findByTestId('home-continue-list')
+    for (const id of [52, 53, 54]) {
+      expect(within(list).getByRole('link', { name: new RegExp(`続き ${id}`) })).toHaveAttribute('href', `/recordings/${id}`)
+    }
+    expect(within(list).getAllByText(/残り\s*50分/)).toHaveLength(3)
+    expect(within(list).queryByRole('link', { name: /主役の続き/ })).not.toBeInTheDocument()
+    const grid = screen.getByTestId('home-new-arrivals-grid')
+    expect(within(grid).getAllByRole('link')).toHaveLength(1)
+    expect(within(grid).getByRole('link', { name: /未視聴の新着/ })).toHaveAttribute('href', '/recordings/60')
   })
 
   it('取得失敗を空として隠さない', async () => {
