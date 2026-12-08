@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { availableParallelism, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -8,6 +8,8 @@ import { parseArgs } from 'node:util'
 import { checkInteractions, checkUntrustedChrome, describeChrome, measureSample, measureTLSPrograms,
   preflightChrome, TLS_MOBILE_SETTINGS } from './browser.mjs'
 import { command, launchEnvironment } from './environment.mjs'
+import { EPG_PROFILES, epgConditions, markdownReport, samplesCSV, summarizeEpg, conditionKey } from './epg-protocol.mjs'
+import { runEpgWindow } from './epg-window.mjs'
 import { cases, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize } from './protocol.mjs'
 import { chromeTLSOptions, launchTLSProxy, tlsProtocols, verifyTLSProxy } from './transport.mjs'
 import { pairStartDelay, summarizeTLSProfile } from './transport-protocol.mjs'
@@ -24,6 +26,8 @@ const help = `Usage: npm run measure -- --chrome /path/to/GoogleChrome --chrome-
   --diagnostic                non-acceptance run, allows other Chrome executables and fewer samples
   --fixture-only              verify production Go/PostgreSQL/media without Chrome (no scores)
   --tls-pair                  mobile transport diagnostic (H1 vs H2, no Lighthouse score); combine with --fixture-only for wire preflight
+  --epg-window                EPG fetch window / prefetch comparison of the program list and grid (no Lighthouse score)
+  --only SUBSTRING            with --epg-window --diagnostic, run only conditions whose key contains SUBSTRING
   --help                      display this text
 
 Environment: PG_BIN_DIR optionally selects the PostgreSQL 17 executables.
@@ -40,6 +44,8 @@ function options() {
     diagnostic: { type: 'boolean' },
     'fixture-only': { type: 'boolean' },
     'tls-pair': { type: 'boolean' },
+    'epg-window': { type: 'boolean' },
+    only: { type: 'string' },
     help: { type: 'boolean' },
   } })
   if (values.help) return null
@@ -47,6 +53,8 @@ function options() {
   const diagnostic = Boolean(values.diagnostic || values['fixture-only'])
   assert.ok(!(values['tls-pair'] && values.diagnostic), '--tls-pair requires pinned full Chrome; use --fixture-only for proxy preflight')
   assert.ok(Number.isSafeInteger(sampleCount) && sampleCount >= (diagnostic ? 1 : MIN_SAMPLES), 'invalid --samples')
+  assert.ok(!(values['epg-window'] && (values['tls-pair'] || values['fixture-only'])), '--epg-window runs on its own')
+  assert.ok(!values.only || (values['epg-window'] && values.diagnostic), '--only needs --epg-window --diagnostic')
   if (!values['fixture-only']) {
     assert.ok(values.chrome, '--chrome is required')
     if (!diagnostic) {
@@ -58,8 +66,9 @@ function options() {
 
 async function run(config) {
   const tlsPair = Boolean(config['tls-pair'])
-  const out = config.out ? resolve(config.out) :
-    await mkdtemp(join(tmpdir(), tlsPair ? 'rokuban-transport-report-' : 'rokuban-lighthouse-report-'))
+  const epgWindow = Boolean(config['epg-window'])
+  const kind = tlsPair ? 'transport' : epgWindow ? 'epg-window' : 'lighthouse'
+  const out = config.out ? resolve(config.out) : await mkdtemp(join(tmpdir(), `rokuban-${kind}-report-`))
   if (config.out) await mkdir(out, { mode: 0o700 })
   console.log(`Reports (kept): ${out}`)
   const meta = {
@@ -70,17 +79,18 @@ async function run(config) {
       logicalCPUs: cpus().length, availableParallelism: availableParallelism(), totalMemory: totalmem(),
     },
     measurement: {
-      browserCache: tlsPair ? 'fresh profile and CDP cache disabled for each sample' : 'fresh profile for each cold Lighthouse navigation',
+      browserCache: tlsPair || epgWindow ? 'fresh profile and CDP cache disabled for each sample' : 'fresh profile for each cold Lighthouse navigation',
       databaseAndFiles: 'same seeded cluster and files; warmed with production preflight requests; no cache purge',
       application: 'Go embedded production web build + real PostgreSQL API, notifier SSE, local FS streamer',
-      lighthouseCPUAndNetwork: tlsPair ? undefined : 'simulated, not actual wall clock; no worker or competing perf tasks',
+      lighthouseCPUAndNetwork: tlsPair || epgWindow ? undefined : 'simulated, not actual wall clock; no worker or competing perf tasks',
+      epgWindowCDP: epgWindow ? EPG_PROFILES : undefined,
       transportCDP: tlsPair ? TLS_MOBILE_SETTINGS : undefined,
       transportLatency: tlsPair ? 'CDP per-request latency from request sent to response headers; ' +
         'TCP and TLS connection setup on loopback is not delayed' : undefined,
       timezone: 'Asia/Tokyo in Chrome, UTC in PostgreSQL',
       liveTuner: 'disabled; stored H.264/AAC MP4 Range playback is enabled',
-      lighthouseVersion: tlsPair ? undefined : LIGHTHOUSE_VERSION,
-      headless: Boolean(config.headless), diagnostic: tlsPair || config.diagnostic,
+      lighthouseVersion: tlsPair || epgWindow ? undefined : LIGHTHOUSE_VERSION,
+      headless: Boolean(config.headless), diagnostic: tlsPair || epgWindow || config.diagnostic,
     },
   }
   const lock = join(tmpdir(), 'rokuban-lighthouse-exclusive')
@@ -97,12 +107,23 @@ async function run(config) {
   function checkInterrupt() {
     if (interrupted) throw new Error(`interrupted by ${interrupted}`)
   }
+  let epgData
+  let serverTiming = []
+  const epgSummary = () => ({
+    ...summarizeEpg(requested, { sampleCount: config.sampleCount, fatal,
+      conditions: epgConditions().filter((c) => !config.only || conditionKey(c).includes(config.only)) }),
+    data: epgData, server: serverTiming, samples: requested,
+  })
   async function report() {
-    const total = tlsPair ? summarizeTLSProfile(requested, { sampleCount: config.sampleCount,
+    const total = epgWindow ? epgSummary() : tlsPair ? summarizeTLSProfile(requested, { sampleCount: config.sampleCount,
       fixtureOnly: config['fixture-only'], preflight: transportPreflight, chromeTrustChecked, fatal }) :
       summarize(requested, { sampleCount: config.sampleCount,
         diagnostic: config.diagnostic, interactionsOK: Boolean(interactions), failed: Boolean(fatal) })
     await writeFile(join(out, 'summary.json'), JSON.stringify({ ...meta, ...total, interactions, fatal }, null, 2) + '\n')
+    if (epgWindow) {
+      await writeFile(join(out, 'samples.csv'), samplesCSV(requested))
+      await writeFile(join(out, 'report.md'), markdownReport(total, serverTiming))
+    }
     return total
   }
   try {
@@ -165,6 +186,14 @@ async function run(config) {
           }
         }
       }
+    } else if (epgWindow) {
+      await runEpgWindow({ env, chrome, headless: Boolean(config.headless), work, out,
+        sampleCount: config.sampleCount, only: config.only, checkInterrupt, record: {
+          setData: (value) => { epgData = value },
+          setServer: (rows) => { serverTiming = rows },
+          addSample: (result) => requested.push(result),
+          flush: report,
+        } })
     } else if (!config['fixture-only']) {
       // Rotate condition order across rounds and never overlap browser, builds, or measurement.
       for (let iteration = 1; iteration <= config.sampleCount; iteration++) {
@@ -196,7 +225,14 @@ async function run(config) {
     meta.finishedAt = new Date().toISOString()
   }
   const total = await report()
+  if (epgWindow && process.env.GITHUB_STEP_SUMMARY) {
+    await appendFile(process.env.GITHUB_STEP_SUMMARY, markdownReport(total, serverTiming))
+  }
   console.log(`Verdict: ${total.verdict}; ${join(out, 'summary.json')}`)
+  if (epgWindow) {
+    if (total.verdict !== 'epg-window-diagnostic') process.exitCode = 1
+    return
+  }
   if (tlsPair ? !['transport-diagnostic', 'transport-fixture-only'].includes(total.verdict) :
     fatal || requested.some((r) => !r.sample) || !['pass', 'diagnostic'].includes(total.verdict)) process.exitCode = 1
 }
