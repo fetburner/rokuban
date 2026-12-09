@@ -512,14 +512,15 @@ export function RecordingDetail({
     if (recording.series == null) return []
     // 並びは今と同じ新しい順。新しい側は昇順で届くので逆順にして、開いている回の上に置く。
     // 開いている回はカーソルで返らないので、開いている最新の状態（再取得で変わる視聴状態など）を足す。
-    const rows = [...[...newerRows].reverse(), recording, ...olderRows].filter((item) => item.id !== recording.id || item === recording)
-    return rows.filter(
-      (item, index, all) =>
-        item.series === recording.series &&
-        item.deletedAt === undefined &&
-        // 同じ回が両側に入っても一度だけ出す（先に現れた方。開いている回は `recording` が先）。
-        all.findIndex((other) => other.id === item.id) === index,
-    )
+    // 同じ回が両側に入っても一度だけ出す。開いている回は `recording` だけを使う。
+    const seen = new Set<number>()
+    const rows: Recording[] = []
+    for (const item of [...[...newerRows].reverse(), recording, ...olderRows]) {
+      if ((item.id === recording.id && item !== recording) || seen.has(item.id)) continue
+      seen.add(item.id)
+      if (item.series === recording.series && item.deletedAt === undefined) rows.push(item)
+    }
+    return rows
   }, [recording, newerRows, olderRows])
   const shelfTotalBytes = shelfRecordings.reduce(
     (sum, item) =>
@@ -1060,22 +1061,20 @@ export function RecordingDetail({
       </div>
 
       {hasShelf && (
-        // 棚は sticky にして、左列が画面より長いときも画面の中に居続けさせる。高さは「画面の高さ − sticky
-        // なヘッダーとバナー」と「左列の行の高さ」の小さい方に収め、ページの縦の長さを棚の行数で伸ばさない。
-        // 左列の高さだけに合わせる案は採らない: 左列が画面より長いのに棚が左列の先頭の高さで止まり、
-        // スクロールすると棚が画面の外へ流れる。sticky だけの案も採らない: 棚が左列より高いと、行の
-        // 高さを棚が押し広げてページが伸びる。そこで aside に size containment を掛け、棚の中身の高さを
-        // 行の高さの計算から外す（aside は左列の高さまで引き伸ばされ、sticky な中身はその中を動く）。
-        // 左列が画面の予算より短いと棚は左列の高さになり、タブの切り替え（番組・版・記録）で左列が
-        // 変わるとスクロール領域の高さも変わる。位置と読み込んだ行は保たれる。
+        // 棚のパネルは sticky にし、高さは行が多いとき「画面の高さ − sticky なヘッダーとバナー − 余白」にする。
+        // 左列の高さやタブの切り替え（番組・版・記録）では変えない。行が少なければ中身の高さで止まる。
+        // ページの縦の長さは、行数が増えても「棚の上端 + 上の高さ」を超えない（左列より長くなるのは許す）。
+        // 左列の高さに合わせる案は採らない: 左列が短いと見える行が 3〜4 行になり、タブで高さも揺れる。
+        // 高さの上限を持たない案も採らない: 行数に比例してページが伸びる。sticky にするのは、左列が
+        // 画面より長いときもパネルを画面の中に居続けさせるため。
         <aside
           data-testid="recording-series-shelf"
           aria-label="シリーズの録画"
-          className="hidden min-w-0 border-l border-border pl-5 lg:block lg:min-h-80 lg:[contain:size]"
+          className="hidden min-w-0 border-l border-border pl-5 lg:block"
         >
           <div
             data-testid="series-shelf-panel"
-            className="flex flex-col lg:sticky lg:top-[calc(var(--sticky-banners-height,0px)+var(--page-header-height,0px)+1rem)] lg:max-h-[min(100%,calc(100dvh-var(--sticky-banners-height,0px)-var(--page-header-height,0px)-2rem))]"
+            className="flex flex-col lg:sticky lg:top-[calc(var(--sticky-banners-height,0px)+var(--page-header-height,0px)+1rem)] lg:max-h-[calc(100dvh-var(--sticky-banners-height,0px)-var(--page-header-height,0px)-2rem)]"
           >
             <div className="mb-3 flex shrink-0 items-baseline justify-between gap-2">
               {/* 棚がある幅では、見出しのシリーズ名がシリーズ画面への導線を受け持つ。 */}
@@ -1100,7 +1099,7 @@ export function RecordingDetail({
               ref={shelfScrollRef}
               data-testid="series-shelf-scroll"
               // `overflow-anchor: none` はスクロール位置の補正を `useShelfScroll` に一本化するため。
-              className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
+              className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-0.5 [overflow-anchor:none]"
             >
               <ShelfEdge edgeRef={shelfNewerEdgeRef} query={newerQuery} testId="series-shelf-newer-edge" label="新しい回をさらに読み込む" />
               <ul className="flex flex-col gap-2">
@@ -1278,7 +1277,8 @@ function ShelfEdge({
   return (
     // 読み込み中の表示は高さを取らない（絶対配置）。流れの中に置くと、上の縁では表示の出入りだけで
     // 行が動き、`useShelfScroll` の補正（行の追加だけを見る）がずれる。
-    <div ref={edgeRef} data-testid={testId} className="relative h-px">
+    // 番兵だけのときは 1px。ボタンを出すときは高さを固定しない（はみ出して隣の行に重なるため）。
+    <div ref={edgeRef} data-testid={testId} className={showButton ? 'relative py-1' : 'relative h-px'}>
       {query.isFetchingNextPage && (
         <p className="absolute inset-x-0 top-0 z-10 bg-background/90 py-1 text-center text-xs text-muted-foreground">読み込み中…</p>
       )}
