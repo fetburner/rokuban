@@ -25,6 +25,7 @@ import {
   sampleRule,
   selectDetailTab,
   setMediaProps,
+  stubViewport,
 } from '@/test/recording-detail-page'
 import { emitTsPlayerError, tsPlayerInstances } from '@/test/ts-player'
 
@@ -419,6 +420,7 @@ describe('RecordingDetailPage', () => {
   // されなかった failed 行（原本も encoded も無い）を指すと、押した先の再生が
   // 404 になる（メディア配信の契約）。
   it('「次のエピソード」は再生できない failed 行を飛ばし、起点の後を昇順で引く', async () => {
+    stubViewport(true)
     const origin = sampleRecording({
       id: 3,
       title: 'アニメ　作品X　第1話',
@@ -461,18 +463,25 @@ describe('RecordingDetailPage', () => {
     const listURLs = fetchMock.mock.calls
       .map(([input]) => String(input))
       .filter((target) => target.startsWith('/api/recordings?'))
-    const nextURL = listURLs.find((target) => target.includes('order=asc'))
+    // 「次のエピソード」の窓は `from` つきの 1 本だけ。棚の新しい側（昇順）は `from` を持たず、
+    // 起点を `before` / `beforeId` で渡すので、URL で見分けられる。
+    const nextURLs = listURLs.filter((target) => target.includes('from='))
+    expect(nextURLs).toHaveLength(1)
+    const nextURL = nextURLs[0]
+    expect(nextURL).toContain('order=asc')
     expect(nextURL).toContain('seriesOf=3')
     expect(nextURL).toContain('from=2026-01-01T12%3A00%3A00Z')
-    // 棚は過去の回を含めて新しい順に 1 本だけ引く（次のエピソードの窓を使い回さない）。
-    const shelfURLs = listURLs.filter((target) => target.includes('order=desc'))
-    expect(shelfURLs).toHaveLength(1)
-    expect(shelfURLs[0]).toContain('seriesOf=3')
-    expect(shelfURLs[0]).not.toContain('from=')
-    expect(listURLs).toHaveLength(2)
+    // 棚は開いている回の前後を別々に 1 本ずつ引く（次のエピソードの窓を使い回さない）。
+    const shelfURLs = listURLs.filter((target) => !target.includes('from='))
+    expect(shelfURLs).toHaveLength(2)
+    for (const target of shelfURLs) expect(target).toContain('seriesOf=3')
+    expect(shelfURLs.filter((target) => target.includes('order=desc'))).toHaveLength(1)
+    expect(shelfURLs.filter((target) => target.includes('order=asc'))).toHaveLength(1)
+    expect(listURLs).toHaveLength(3)
   })
 
   it('desktop のシリーズ棚から選んだ行はその録画の詳細を開く', async () => {
+    stubViewport(true)
     const user = userEvent.setup()
     const origin = sampleRecording({
       id: 3,
@@ -1102,6 +1111,7 @@ describe('RecordingDetailPage の追加エンコード導線', () => {
   })
 
   it('録画を棚から切り替えると保持と追加エンコードの未保存選択を戻す', async () => {
+    stubViewport(true)
     const user = userEvent.setup()
     const origin = sampleRecording({
       id: 3,
@@ -1139,9 +1149,12 @@ describe('RecordingDetailPage の追加エンコード導線', () => {
     expect(screen.getByRole('checkbox', { name: 'h265' })).toBeChecked()
 
     const shelf = await screen.findByTestId('recording-series-shelf')
-    const nextLink = within(shelf).getAllByRole('link').find((link) => link.getAttribute('href') === '/recordings/4')
-    expect(nextLink).toBeDefined()
-    await user.click(nextLink!)
+    const nextLink = await waitFor(() => {
+      const link = within(shelf).getAllByRole('link').find((item) => item.getAttribute('href') === '/recordings/4')
+      expect(link).toBeDefined()
+      return link!
+    })
+    await user.click(nextLink)
     await screen.findByRole('heading', { name: '作品X 第2話' })
 
     expect(screen.queryByRole('combobox', { name: '原本の保持' })).not.toBeInTheDocument()
@@ -1646,13 +1659,14 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     expect(within(screen.getByTestId('recording-series-links')).queryByRole('link', { name: /次のエピソード/ })).toBeNull()
   })
 
-  it('棚は過去の回を含めて新しい順に並べ、本数と合計サイズを見出しに出す', async () => {
+  it('棚は過去の回を含めて新しい順に並べ、両側とも続きが無ければ本数と合計サイズを見出しに出す', async () => {
+    stubViewport(true)
     const gib = 1024 * 1024 * 1024
     const big = { sizeBytes: gib, encodedAssets: [{ profile: 'h264', sizeBytes: gib }] }
     const past = seriesEpisode(2, '2025-12-25T12:00:00Z', big)
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z', big)
     const later = seriesEpisode(4, '2026-01-08T12:00:00Z', big)
-    createFakeServer({ recording: origin, seriesRecordings: [later, origin, past] })
+    const { fetchMock } = createFakeServer({ recording: origin, seriesRecordings: [later, origin, past] })
 
     await renderAt('/recordings/3')
 
@@ -1663,6 +1677,111 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const hrefs = within(within(shelf).getByRole('list')).getAllByRole('link').map((link) => link.getAttribute('href'))
     expect(hrefs).toEqual(['/recordings/4', '/recordings/3', '/recordings/2'])
     expect(within(shelf).getByRole('link', { name: /再生中/ })).toHaveAttribute('href', '/recordings/3')
+    // 続きが無いときは行から数えるので、棚の件数は取らない。
+    expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith('/api/recording-shelves'))).toBe(false)
+  })
+
+  describe('シリーズ棚を開いている回の前後から 15 件ずつ読む (#2529)', () => {
+    // id = 週番号。1 週ずつ新しくなる。
+    const weekly = (count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        seriesEpisode(index + 1, new Date(Date.UTC(2026, 0, 1 + index * 7, 12)).toISOString().replace('.000Z', 'Z')),
+      )
+    const shelfIds = () =>
+      within(within(screen.getByTestId('recording-series-shelf')).getByRole('list'))
+        .getAllByRole('link')
+        .map((link) => Number(link.getAttribute('href')!.replace('/recordings/', '')))
+    const range = (from: number, to: number) =>
+      Array.from({ length: Math.abs(to - from) + 1 }, (_, index) => (from <= to ? from + index : from - index))
+
+    it('初回の取得は古い側・新しい側とも limit=15 で、開いている回をカーソルにする', async () => {
+      stubViewport(true)
+      const rows = weekly(40)
+      const origin = rows[19]!
+      const { fetchMock } = createFakeServer({ recording: origin, seriesRecordings: rows })
+
+      await renderAt('/recordings/20')
+      await screen.findByTestId('series-shelf-summary')
+
+      const shelfURLs = fetchMock.mock.calls
+        .map(([input]) => new URL(String(input), 'http://localhost'))
+        .filter((url) => url.pathname === '/api/recordings' && !url.searchParams.has('from'))
+      expect(shelfURLs).toHaveLength(2)
+      for (const url of shelfURLs) {
+        expect(url.searchParams.get('seriesOf')).toBe('20')
+        expect(url.searchParams.get('limit')).toBe('15')
+        expect(url.searchParams.get('before')).toBe(origin.startAt)
+        expect(url.searchParams.get('beforeId')).toBe('20')
+      }
+      expect(shelfURLs.map((url) => url.searchParams.get('order')).sort()).toEqual(['asc', 'desc'])
+    })
+
+    it('最新の回を開くと先頭から新しい順に並び、古い回を開くとその回の前後が並ぶ', async () => {
+      stubViewport(true)
+      const rows = weekly(40)
+      createFakeServer({ recording: rows[39]!, seriesRecordings: rows })
+      await renderAt('/recordings/40')
+      await screen.findByTestId('series-shelf-summary')
+      // 新しい側は空。開いている回が先頭で、古い側の 15 件が続く。
+      expect(shelfIds()).toEqual(range(40, 25))
+      cleanup()
+
+      createFakeServer({ recording: rows[19]!, seriesRecordings: rows })
+      await renderAt('/recordings/20')
+      await screen.findByTestId('series-shelf-summary')
+      // 新しい側の 15 件（35〜21）の下に開いている回、その下に古い側の 15 件（19〜5）。
+      expect(shelfIds()).toEqual(range(35, 5))
+      expect(within(screen.getByTestId('recording-series-shelf')).getByRole('link', { name: /再生中/ })).toHaveAttribute(
+        'href',
+        '/recordings/20',
+      )
+    })
+
+    it('続きがあるときは棚の件数で本数を出し、読み進めて全件が揃っても本数は変わらない', async () => {
+      stubViewport(true)
+      const user = userEvent.setup()
+      const rows = weekly(40)
+      createFakeServer({ recording: rows[19]!, seriesRecordings: rows })
+      await renderAt('/recordings/20')
+
+      // 続きがある間は本数だけ（合計サイズは出さない）。
+      await waitFor(() => expect(screen.getByTestId('series-shelf-summary').textContent).toBe('40 本'))
+      // jsdom は IntersectionObserver が無いので、番兵の代わりにボタンが出る。
+      await user.click(await screen.findByRole('button', { name: '古い回をさらに読み込む' }))
+      await waitFor(() => expect(shelfIds()).toContain(1))
+      expect(screen.getByTestId('series-shelf-summary').textContent).toBe('40 本')
+      await user.click(screen.getByRole('button', { name: '新しい回をさらに読み込む' }))
+      await waitFor(() => expect(shelfIds()).toContain(40))
+      // 両側とも読み終えたら合計サイズも出る。本数は 40 のまま。
+      await waitFor(() => expect(screen.getByTestId('series-shelf-summary').textContent).toMatch(/^40 本 · /))
+      expect(shelfIds()).toEqual(range(40, 1))
+    })
+
+    it('続きがあっても棚の件数が取れない間は本数を出さない', async () => {
+      stubViewport(true)
+      const rows = weekly(40)
+      createFakeServer({ recording: rows[19]!, seriesRecordings: rows, shelfCounts: {} })
+      await renderAt('/recordings/20')
+
+      await waitFor(() => expect(shelfIds()).toHaveLength(31))
+      expect(screen.queryByTestId('series-shelf-summary')).toBeNull()
+    })
+
+    it('lg 未満の幅では棚の取得（seriesOf の一覧と recording-shelves）を走らせない', async () => {
+      stubViewport(false)
+      const rows = weekly(40)
+      const { fetchMock } = createFakeServer({ recording: rows[19]!, seriesRecordings: rows })
+      await renderAt('/recordings/20')
+      // 次のエピソードの窓（`from` つき）が引けるまで待つ。棚の取得が走るなら同じ時機までに出る。
+      await waitFor(() =>
+        expect(fetchMock.mock.calls.some(([input]) => String(input).includes('from='))).toBe(true),
+      )
+      await screen.findByRole('heading', { name: '作品X 第20話' })
+
+      const urls = fetchMock.mock.calls.map(([input]) => String(input))
+      expect(urls.filter((target) => target.startsWith('/api/recordings?') && !target.includes('from='))).toEqual([])
+      expect(urls.some((target) => target.startsWith('/api/recording-shelves'))).toBe(false)
+    })
   })
 
   it('録画中の録画は棚で「再生中」ではなく「録画中」と出す', async () => {
@@ -2084,6 +2203,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
     const watched = seriesEpisode(2, '2025-12-25T12:00:00Z', { watchedAt: '2026-01-02T00:00:00Z' })
     const origin = seriesEpisode(3, '2026-01-01T12:00:00Z', { resumePositionMs: 450_000, durationMs: 1_800_000 })
     const unwatched = seriesEpisode(4, '2026-01-08T12:00:00Z')
+    stubViewport(true)
     createFakeServer({ recording: origin, seriesRecordings: [unwatched, origin, watched] })
     await renderAt('/recordings/3')
 

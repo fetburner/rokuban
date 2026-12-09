@@ -27,6 +27,8 @@ afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
     resetTsPlayerMock()
+    // `stubViewport`（lg 以上の棚の取得を有効にする）が差した幅の判定を戻す。jsdom は matchMedia を持たない。
+    delete (window as { matchMedia?: unknown }).matchMedia
   }
 })
 
@@ -125,6 +127,11 @@ export function createFakeServer(options: {
    * エピソード」の探索。M8-6）。既定は空。
    */
   seriesRecordings?: Recording[]
+  /**
+   * shelfCounts は `GET /api/recording-shelves` に返す棚の `count`（キーは棚の `value`）。
+   * 既定は `seriesRecordings` の行数を、開いている録画のシリーズの棚として返す。
+   */
+  shelfCounts?: Record<string, number>
 }) {
   let recording = options.recording
   const sites = options.sites ?? ['default']
@@ -162,7 +169,30 @@ export function createFakeServer(options: {
     // 「次のエピソード」の探索（`?seriesOf=`）。他の経路がこの一覧を叩かないので、
     // ハンドラを足しても既存のテストの「unexpected fetch」は変わらない。
     if (url.pathname === '/api/recordings' && method === 'GET') {
-      return Promise.resolve(jsonResponse(options.seriesRecordings ?? []))
+      const rows = options.seriesRecordings ?? []
+      // `from` つきは「次のエピソード」の窓。従来どおり行をそのまま返す。
+      if (url.searchParams.has('from') || !url.searchParams.has('seriesOf')) {
+        return Promise.resolve(jsonResponse(rows))
+      }
+      // 棚の取得（`from` なし）は、並び順とキーセットカーソル（`before` / `beforeId`）と `limit` を解釈する。
+      // 解釈しないと、新しい側と古い側に同じ行が入って重複する。
+      return Promise.resolve(jsonResponse(keysetPage(rows, url.searchParams)))
+    }
+    if (url.pathname === '/api/recording-shelves' && method === 'GET') {
+      const counts = options.shelfCounts ?? (
+        recording?.series ? { [recording.series]: (options.seriesRecordings ?? []).length } : {}
+      )
+      return Promise.resolve(jsonResponse(Object.entries(counts).map(([value, count]) => ({
+        value,
+        title: value,
+        count,
+        playableCount: count,
+        unwatchedCount: count,
+        latestStartAt: '2026-01-01T12:00:00Z',
+        representativeId: 1,
+        thumbnailUrl: '/t',
+        thumbnailSmallUrl: '/t',
+      }))))
     }
 
     const getMatch = /^\/api\/recordings\/(\d+)$/.exec(url.pathname)
@@ -342,6 +372,28 @@ export function createFakeServer(options: {
   }
 }
 
+/** keysetPage は `GET /api/recordings` の並び順（`order`）・カーソル・件数上限を行の配列に当てる。 */
+function keysetPage(rows: Recording[], params: URLSearchParams): Recording[] {
+  const desc = params.get('order') !== 'asc'
+  const key = (item: Recording) => [Date.parse(item.startAt), item.id] as const
+  const sorted = [...rows].sort((a, b) => {
+    const [at, aid] = key(a)
+    const [bt, bid] = key(b)
+    return (desc ? -1 : 1) * (at - bt || aid - bid)
+  })
+  const before = params.get('before')
+  const beforeId = params.get('beforeId')
+  const after = before !== null && beforeId !== null
+    ? sorted.filter((item) => {
+        const [t, id] = key(item)
+        const cursor = Date.parse(before)
+        const comparison = t - cursor || id - Number(beforeId)
+        return desc ? comparison < 0 : comparison > 0
+      })
+    : sorted
+  return after.slice(0, Number(params.get('limit') ?? 50))
+}
+
 export async function renderAt(path: string) {
   window.scrollTo = vi.fn()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -370,6 +422,26 @@ export async function openRecordingMenu() {
 export async function expandKeepOriginalEditor() {
   fireEvent.click(await screen.findByRole('button', { name: 'この回だけ変える' }))
   return screen.findByLabelText('原本の保持')
+}
+
+/**
+ * stubViewport は画面幅の判定を差し込む（jsdom は `window.matchMedia` を持たず、棚の取得が止まる）。
+ * `programs-page.tsx` の `stubMatchMedia` は問い合わせの中身を見ずに一律で答えるので、
+ * 既定タブの判定（`max-width`）まで真になってしまう。ここでは `min-width` の問い合わせだけが
+ * `large` に従い、`max-width` は逆に答える（広い画面は md 以上でも lg 以上でもある）。
+ * 戻しは共通の afterEach が行う。
+ */
+export function stubViewport(large: boolean) {
+  window.matchMedia = vi.fn((query: string) => ({
+    matches: query.includes('min-width') ? large : !large,
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
 }
 
 /** jsdom の video 要素は再生位置と長さを自動更新しないので、テストから設定する。 */
