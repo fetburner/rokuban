@@ -8,7 +8,7 @@
 //
 // シリーズ棚（40 本のシリーズ。issue #2529）は、スクロール領域への収まり、縁での次のページの読み込み、
 // 上に足したときの位置の維持、古い回を開いたときの位置を測る。棚の判定は既定で Chromium、
-// `E2E_BROWSER=webkit` で WebKit で回す（診断モード。スクロールアンカリングの有無が違うため両方で確かめる）。
+// `E2E_BROWSER=webkit` で WebKit で回す（診断モード。自前の補正（`overflow-anchor: none` の下での scrollTop の補正）が両エンジンで同じに効くことを確かめる）。
 //
 //   cd web && corepack pnpm build
 //   corepack pnpm preview --port 4188 --strictPort &
