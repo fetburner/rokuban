@@ -675,6 +675,8 @@ type ListReservationsPageIndexTimeRow struct {
 	NeverRecorded         bool
 }
 
+// This EPG-free index also supplies the continuation revision. Both callers use
+// the same query and projection; only the initial page retains the member slice.
 func (q *Queries) ListReservationsPageIndexTime(ctx context.Context) ([]ListReservationsPageIndexTimeRow, error) {
 	rows, err := q.db.Query(ctx, listReservationsPageIndexTime)
 	if err != nil {
@@ -772,6 +774,9 @@ type ListReservationsPageRevisionSeriesRow struct {
 	EpgSeriesKey          *string
 }
 
+// The compact series revision index intentionally does not run label_rule_match.
+// It returns each reserved EPG input plus the current rule rows so the shared Go
+// hasher can invalidate continuations without reclassifying all reservations.
 func (q *Queries) ListReservationsPageRevisionSeries(ctx context.Context) ([]ListReservationsPageRevisionSeriesRow, error) {
 	rows, err := q.db.Query(ctx, listReservationsPageRevisionSeries)
 	if err != nil {
@@ -802,97 +807,6 @@ func (q *Queries) ListReservationsPageRevisionSeries(ctx context.Context) ([]Lis
 			&i.NeverRecorded,
 			&i.EpgName,
 			&i.EpgSeriesKey,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReservationsPageRevisionTime = `-- name: ListReservationsPageRevisionTime :many
-SELECT r.site, r.program_id, r.rule_id, r.updated_at AS reservation_updated_at,
-       r.dedup_match_recording_id, r.dedup_similarity, r.base,
-       s.title, s.start_at, s.duration_ms, s.channel_type, s.service_name,
-       s.updated_at AS snapshot_updated_at,
-       i.action AS intent_action, i.updated_at AS intent_updated_at,
-       o.overrides AS overrides, o.updated_at AS overrides_updated_at,
-       (EXISTS (
-           SELECT 1 FROM never_scheduled_events nse
-           WHERE nse.site = r.site
-             AND nse.network_id = s.network_id
-             AND nse.service_id = s.service_id
-             AND nse.event_id = s.event_id
-             AND nse.program_start_at = s.start_at
-       ) AND NOT EXISTS (
-           SELECT 1 FROM recordings rec
-           WHERE rec.site = r.site
-             AND rec.network_id = s.network_id
-             AND rec.service_id = s.service_id
-             AND rec.event_id = s.event_id
-       ))::boolean AS never_recorded
-FROM reservations r
-JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
-LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
-LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
-ORDER BY s.start_at, r.site, r.program_id
-`
-
-type ListReservationsPageRevisionTimeRow struct {
-	Site                  string
-	ProgramID             int64
-	RuleID                *int64
-	ReservationUpdatedAt  time.Time
-	DedupMatchRecordingID *int64
-	DedupSimilarity       pgtype.Float4
-	Base                  json.RawMessage
-	Title                 string
-	StartAt               time.Time
-	DurationMs            int64
-	ChannelType           string
-	ServiceName           string
-	SnapshotUpdatedAt     time.Time
-	IntentAction          *string
-	IntentUpdatedAt       *time.Time
-	Overrides             json.RawMessage
-	OverridesUpdatedAt    *time.Time
-	NeverRecorded         bool
-}
-
-// The compact revision index intentionally does not run label_rule_match. In series mode
-// it returns each reserved EPG input plus the current rule rows; the shared Go hasher uses
-// those inputs to invalidate cursors without reclassifying every reservation.
-func (q *Queries) ListReservationsPageRevisionTime(ctx context.Context) ([]ListReservationsPageRevisionTimeRow, error) {
-	rows, err := q.db.Query(ctx, listReservationsPageRevisionTime)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReservationsPageRevisionTimeRow
-	for rows.Next() {
-		var i ListReservationsPageRevisionTimeRow
-		if err := rows.Scan(
-			&i.Site,
-			&i.ProgramID,
-			&i.RuleID,
-			&i.ReservationUpdatedAt,
-			&i.DedupMatchRecordingID,
-			&i.DedupSimilarity,
-			&i.Base,
-			&i.Title,
-			&i.StartAt,
-			&i.DurationMs,
-			&i.ChannelType,
-			&i.ServiceName,
-			&i.SnapshotUpdatedAt,
-			&i.IntentAction,
-			&i.IntentUpdatedAt,
-			&i.Overrides,
-			&i.OverridesUpdatedAt,
-			&i.NeverRecorded,
 		); err != nil {
 			return nil, err
 		}
@@ -1013,7 +927,7 @@ func (q *Queries) ListReservationsPageSeriesAfter(ctx context.Context, arg ListR
 	return items, nil
 }
 
-const listReservationsPageTimeAfter = `-- name: ListReservationsPageTimeAfter :many
+const listReservationsPageTime = `-- name: ListReservationsPageTime :many
 SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity, s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name, i.action AS intent_action, o.overrides AS overrides,
        (EXISTS (
            SELECT 1 FROM never_scheduled_events nse
@@ -1034,103 +948,24 @@ FROM reservations r
 JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
 LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
 LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
-WHERE (s.start_at, r.site, r.program_id) > ($1::timestamptz, $2::text, $3::bigint)
+WHERE $1::timestamptz IS NULL
+   OR (s.start_at, r.site, r.program_id) > (
+       $1::timestamptz,
+       $2::text,
+       $3::bigint
+   )
 ORDER BY s.start_at, r.site, r.program_id
 LIMIT $4
 `
 
-type ListReservationsPageTimeAfterParams struct {
-	Column1 time.Time
-	Column2 string
-	Column3 int64
-	Limit   int32
+type ListReservationsPageTimeParams struct {
+	AfterStartAt   *time.Time
+	AfterSite      *string
+	AfterProgramID *int64
+	Limit          int32
 }
 
-type ListReservationsPageTimeAfterRow struct {
-	Reservation     Reservation
-	ProgramSnapshot ProgramSnapshot
-	IntentAction    *string
-	Overrides       json.RawMessage
-	NeverRecorded   bool
-	Series          *string
-}
-
-func (q *Queries) ListReservationsPageTimeAfter(ctx context.Context, arg ListReservationsPageTimeAfterParams) ([]ListReservationsPageTimeAfterRow, error) {
-	rows, err := q.db.Query(ctx, listReservationsPageTimeAfter,
-		arg.Column1,
-		arg.Column2,
-		arg.Column3,
-		arg.Limit,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListReservationsPageTimeAfterRow
-	for rows.Next() {
-		var i ListReservationsPageTimeAfterRow
-		if err := rows.Scan(
-			&i.Reservation.Site,
-			&i.Reservation.ProgramID,
-			&i.Reservation.RuleID,
-			&i.Reservation.Base,
-			&i.Reservation.CreatedAt,
-			&i.Reservation.UpdatedAt,
-			&i.Reservation.DedupMatchRecordingID,
-			&i.Reservation.DedupSimilarity,
-			&i.ProgramSnapshot.Site,
-			&i.ProgramSnapshot.ProgramID,
-			&i.ProgramSnapshot.Title,
-			&i.ProgramSnapshot.StartAt,
-			&i.ProgramSnapshot.DurationMs,
-			&i.ProgramSnapshot.NetworkID,
-			&i.ProgramSnapshot.ServiceID,
-			&i.ProgramSnapshot.ChannelType,
-			&i.ProgramSnapshot.Channel,
-			&i.ProgramSnapshot.UpdatedAt,
-			&i.ProgramSnapshot.EventID,
-			&i.ProgramSnapshot.ServiceName,
-			&i.IntentAction,
-			&i.Overrides,
-			&i.NeverRecorded,
-			&i.Series,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listReservationsPageTimeFirst = `-- name: ListReservationsPageTimeFirst :many
-SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity, s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name, i.action AS intent_action, o.overrides AS overrides,
-       (EXISTS (
-           SELECT 1 FROM never_scheduled_events nse
-           WHERE nse.site = r.site
-             AND nse.network_id = s.network_id
-             AND nse.service_id = s.service_id
-             AND nse.event_id = s.event_id
-             AND nse.program_start_at = s.start_at
-       ) AND NOT EXISTS (
-           SELECT 1 FROM recordings rec
-           WHERE rec.site = r.site
-             AND rec.network_id = s.network_id
-             AND rec.service_id = s.service_id
-             AND rec.event_id = s.event_id
-       ))::boolean AS never_recorded,
-       NULL::text AS series
-FROM reservations r
-JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
-LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
-LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
-ORDER BY s.start_at, r.site, r.program_id
-LIMIT $1
-`
-
-type ListReservationsPageTimeFirstRow struct {
+type ListReservationsPageTimeRow struct {
 	Reservation     Reservation
 	ProgramSnapshot ProgramSnapshot
 	IntentAction    *string
@@ -1141,15 +976,24 @@ type ListReservationsPageTimeFirstRow struct {
 
 // 予約画面の詳細ページは時刻・site・program ID で全体を並べる。time 版は
 // EPG/分類ルールに触らず、日付表示の初回取得でシリーズ分類をしない。
-func (q *Queries) ListReservationsPageTimeFirst(ctx context.Context, limit int32) ([]ListReservationsPageTimeFirstRow, error) {
-	rows, err := q.db.Query(ctx, listReservationsPageTimeFirst, limit)
+// A nil start is the first page; a present tuple is a strict keyset cursor.
+// PG EXPLAIN ANALYZE on the 2k reservation fixture showed equivalent custom and
+// generic plans and timings for this optional predicate vs separate first/after
+// queries, so keep one EPG-free detail query for both.
+func (q *Queries) ListReservationsPageTime(ctx context.Context, arg ListReservationsPageTimeParams) ([]ListReservationsPageTimeRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsPageTime,
+		arg.AfterStartAt,
+		arg.AfterSite,
+		arg.AfterProgramID,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListReservationsPageTimeFirstRow
+	var items []ListReservationsPageTimeRow
 	for rows.Next() {
-		var i ListReservationsPageTimeFirstRow
+		var i ListReservationsPageTimeRow
 		if err := rows.Scan(
 			&i.Reservation.Site,
 			&i.Reservation.ProgramID,

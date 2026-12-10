@@ -1,7 +1,6 @@
 package pgstore
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,7 +14,7 @@ import (
 )
 
 func (s *Reservations) ListReservationsPage(ctx context.Context, request store.ReservationPageRequest) (store.ReservationPage, error) {
-	if err := validateReservationPageRequest(request); err != nil {
+	if err := store.ValidateReservationPageRequest(request); err != nil {
 		return store.ReservationPage{}, err
 	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -25,14 +24,10 @@ func (s *Reservations) ListReservationsPage(ctx context.Context, request store.R
 	defer rollback(tx)
 
 	q := sqlcgen.New(tx)
-	page := store.ReservationPage{}
+	var members []store.ReservationPageMember
 	var versions []store.ReservationPageVersion
 	var rules []store.ReservationPageRuleVersion
-	if request.After == nil {
-		page.Members, versions, err = pgReservationPageIndex(ctx, q, request.Grouping)
-	} else {
-		versions, err = pgReservationPageRevision(ctx, q, request.Grouping)
-	}
+	members, versions, err = pgReservationPageIndex(ctx, q, request.Grouping, request.After == nil)
 	if err != nil {
 		return store.ReservationPage{}, fmt.Errorf("reading reservation page index: %w", err)
 	}
@@ -42,19 +37,12 @@ func (s *Reservations) ListReservationsPage(ctx context.Context, request store.R
 			return store.ReservationPage{}, fmt.Errorf("reading reservation page rule inputs: %w", err)
 		}
 	}
-	page.Revision, err = store.ReservationPageRevision(request.Grouping, versions, rules)
+	revision, err := store.ReservationPageRevision(request.Grouping, versions, rules)
 	if err != nil {
 		return store.ReservationPage{}, err
 	}
-	if request.After != nil && len(request.ExpectedRevision) != 32 {
-		return store.ReservationPage{}, fmt.Errorf("invalid reservation page revision")
-	}
-	if request.After != nil && !bytes.Equal(request.ExpectedRevision, page.Revision) {
-		return store.ReservationPage{}, store.ErrStaleReservationPage
-	}
-	if request.After == nil {
-		page.TotalCount = int64(len(page.Members))
-		page.CapacityWindowStart, page.CapacityWindowEnd = store.ReservationPageCapacityWindow(page.Members)
+	if err := store.CheckReservationPageRevision(request, revision); err != nil {
+		return store.ReservationPage{}, err
 	}
 
 	limit := int32(request.Limit + 1)
@@ -67,17 +55,7 @@ func (s *Reservations) ListReservationsPage(ctx context.Context, request store.R
 	if err != nil {
 		return store.ReservationPage{}, fmt.Errorf("reading reservation page details: %w", err)
 	}
-	if request.After == nil && request.Grouping == store.ReservationPageGroupingSeries {
-		store.ReservationPageAttachSeries(page.Members, details)
-	}
-	if len(details) > request.Limit {
-		details = details[:request.Limit]
-		last := details[len(details)-1]
-		page.Next = &store.ReservationPageKey{
-			StartAt: last.Snapshot.StartAt, Site: last.Reservation.Site, ProgramID: last.Reservation.ProgramID,
-		}
-	}
-	page.Items = details
+	page := store.AssembleReservationPage(request, members, revision, details)
 	if err := tx.Commit(ctx); err != nil {
 		return store.ReservationPage{}, fmt.Errorf("committing reservation page snapshot: %w", err)
 	}
@@ -88,58 +66,33 @@ func pgReservationPageIndex(
 	ctx context.Context,
 	q *sqlcgen.Queries,
 	grouping store.ReservationPageGrouping,
+	includeMembers bool,
 ) ([]store.ReservationPageMember, []store.ReservationPageVersion, error) {
 	if grouping == store.ReservationPageGroupingSeries {
-		rows, err := q.ListReservationsPageIndexSeries(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		members := make([]store.ReservationPageMember, 0, len(rows))
-		versions := make([]store.ReservationPageVersion, 0, len(rows))
-		for _, row := range rows {
-			detail := pgReservationPageDetail(row.Site, row.ProgramID, row.RuleID, row.ReservationUpdatedAt,
-				row.DedupMatchRecordingID, row.DedupSimilarity, row.Base, row.Title, row.StartAt, row.DurationMs,
-				row.ChannelType, row.ServiceName, row.Overrides, row.IntentAction, row.NeverRecorded, row.Series)
-			member, err := store.ReservationPageMemberFromDetails(detail)
+		if includeMembers {
+			rows, err := q.ListReservationsPageIndexSeries(ctx)
 			if err != nil {
 				return nil, nil, err
 			}
-			members = append(members, member)
-			versions = append(versions, pgReservationPageVersion(member, row.ReservationUpdatedAt, row.SnapshotUpdatedAt,
-				row.IntentUpdatedAt, row.OverridesUpdatedAt, &row.EpgName, row.EpgSeriesKey))
+			members := make([]store.ReservationPageMember, 0, len(rows))
+			versions := make([]store.ReservationPageVersion, 0, len(rows))
+			for _, row := range rows {
+				detail := pgReservationPageDetail(row.Site, row.ProgramID, row.RuleID, row.ReservationUpdatedAt,
+					row.DedupMatchRecordingID, row.DedupSimilarity, row.Base, row.Title, row.StartAt, row.DurationMs,
+					row.ChannelType, row.ServiceName, row.Overrides, row.IntentAction, row.NeverRecorded, row.Series)
+				member, err := store.ReservationPageMemberFromDetails(detail)
+				if err != nil {
+					return nil, nil, err
+				}
+				members = append(members, member)
+				versions = append(versions, pgReservationPageVersion(member, row.ReservationUpdatedAt, row.SnapshotUpdatedAt,
+					row.IntentUpdatedAt, row.OverridesUpdatedAt, &row.EpgName, row.EpgSeriesKey))
+			}
+			return members, versions, nil
 		}
-		return members, versions, nil
-	}
-	rows, err := q.ListReservationsPageIndexTime(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	members := make([]store.ReservationPageMember, 0, len(rows))
-	versions := make([]store.ReservationPageVersion, 0, len(rows))
-	for _, row := range rows {
-		detail := pgReservationPageDetail(row.Site, row.ProgramID, row.RuleID, row.ReservationUpdatedAt,
-			row.DedupMatchRecordingID, row.DedupSimilarity, row.Base, row.Title, row.StartAt, row.DurationMs,
-			row.ChannelType, row.ServiceName, row.Overrides, row.IntentAction, row.NeverRecorded, nil)
-		member, err := store.ReservationPageMemberFromDetails(detail)
-		if err != nil {
-			return nil, nil, err
-		}
-		members = append(members, member)
-		versions = append(versions, pgReservationPageVersion(member, row.ReservationUpdatedAt, row.SnapshotUpdatedAt,
-			row.IntentUpdatedAt, row.OverridesUpdatedAt, nil, nil))
-	}
-	return members, versions, nil
-}
-
-func pgReservationPageRevision(
-	ctx context.Context,
-	q *sqlcgen.Queries,
-	grouping store.ReservationPageGrouping,
-) ([]store.ReservationPageVersion, error) {
-	if grouping == store.ReservationPageGroupingSeries {
 		rows, err := q.ListReservationsPageRevisionSeries(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		versions := make([]store.ReservationPageVersion, 0, len(rows))
 		for _, row := range rows {
@@ -148,16 +101,28 @@ func pgReservationPageRevision(
 				row.ChannelType, row.ServiceName, row.Overrides, row.IntentAction, row.NeverRecorded, nil)
 			member, err := store.ReservationPageMemberFromDetails(detail)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			versions = append(versions, pgReservationPageVersion(member, row.ReservationUpdatedAt, row.SnapshotUpdatedAt,
 				row.IntentUpdatedAt, row.OverridesUpdatedAt, &row.EpgName, row.EpgSeriesKey))
 		}
-		return versions, nil
+		return nil, versions, nil
 	}
-	rows, err := q.ListReservationsPageRevisionTime(ctx)
+	return pgReservationPageTimeIndex(ctx, q, includeMembers)
+}
+
+func pgReservationPageTimeIndex(
+	ctx context.Context,
+	q *sqlcgen.Queries,
+	includeMembers bool,
+) ([]store.ReservationPageMember, []store.ReservationPageVersion, error) {
+	rows, err := q.ListReservationsPageIndexTime(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	var members []store.ReservationPageMember
+	if includeMembers {
+		members = make([]store.ReservationPageMember, 0, len(rows))
 	}
 	versions := make([]store.ReservationPageVersion, 0, len(rows))
 	for _, row := range rows {
@@ -166,12 +131,15 @@ func pgReservationPageRevision(
 			row.ChannelType, row.ServiceName, row.Overrides, row.IntentAction, row.NeverRecorded, nil)
 		member, err := store.ReservationPageMemberFromDetails(detail)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if includeMembers {
+			members = append(members, member)
 		}
 		versions = append(versions, pgReservationPageVersion(member, row.ReservationUpdatedAt, row.SnapshotUpdatedAt,
 			row.IntentUpdatedAt, row.OverridesUpdatedAt, nil, nil))
 	}
-	return versions, nil
+	return members, versions, nil
 }
 
 func pgReservationPageRuleVersions(ctx context.Context, q *sqlcgen.Queries) ([]store.ReservationPageRuleVersion, error) {
@@ -244,26 +212,15 @@ func pgReservationPageTimeRows(
 	after *store.ReservationPageKey,
 	limit int32,
 ) ([]store.ReservationDetails, error) {
-	var result []store.ReservationDetails
-	if after == nil {
-		rows, err := q.ListReservationsPageTimeFirst(ctx, limit)
-		if err != nil {
-			return nil, err
-		}
-		result = make([]store.ReservationDetails, 0, len(rows))
-		for _, row := range rows {
-			result = append(result, reservationDetails(row.Reservation, row.ProgramSnapshot, row.Overrides,
-				row.IntentAction, row.NeverRecorded, row.Series))
-		}
-		return result, nil
+	params := sqlcgen.ListReservationsPageTimeParams{Limit: limit}
+	if after != nil {
+		params.AfterStartAt, params.AfterSite, params.AfterProgramID = &after.StartAt, &after.Site, &after.ProgramID
 	}
-	rows, err := q.ListReservationsPageTimeAfter(ctx, sqlcgen.ListReservationsPageTimeAfterParams{
-		Column1: after.StartAt, Column2: after.Site, Column3: after.ProgramID, Limit: limit,
-	})
+	rows, err := q.ListReservationsPageTime(ctx, params)
 	if err != nil {
 		return nil, err
 	}
-	result = make([]store.ReservationDetails, 0, len(rows))
+	result := make([]store.ReservationDetails, 0, len(rows))
 	for _, row := range rows {
 		result = append(result, reservationDetails(row.Reservation, row.ProgramSnapshot, row.Overrides,
 			row.IntentAction, row.NeverRecorded, row.Series))
@@ -289,22 +246,6 @@ func pgReservationPageSeriesRows(
 			row.IntentAction, row.NeverRecorded, row.Series))
 	}
 	return result, nil
-}
-
-func validateReservationPageRequest(request store.ReservationPageRequest) error {
-	if request.Limit < 1 || request.Limit > store.MaxReservationPageSize {
-		return fmt.Errorf("reservation page limit must be between 1 and %d", store.MaxReservationPageSize)
-	}
-	if request.Grouping != store.ReservationPageGroupingTime && request.Grouping != store.ReservationPageGroupingSeries {
-		return fmt.Errorf("invalid reservation page grouping %q", request.Grouping)
-	}
-	if request.After == nil && len(request.ExpectedRevision) != 0 {
-		return fmt.Errorf("reservation page revision supplied without a cursor")
-	}
-	if request.After != nil && len(request.ExpectedRevision) != 32 {
-		return fmt.Errorf("reservation page cursor is missing its revision")
-	}
-	return nil
 }
 
 var _ store.Reservations = (*Reservations)(nil)

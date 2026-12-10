@@ -135,7 +135,11 @@ ORDER BY r.site, s.start_at;
 
 -- 予約画面の詳細ページは時刻・site・program ID で全体を並べる。time 版は
 -- EPG/分類ルールに触らず、日付表示の初回取得でシリーズ分類をしない。
--- name: ListReservationsPageTimeFirst :many
+-- A nil start is the first page; a present tuple is a strict keyset cursor.
+-- PG EXPLAIN ANALYZE on the 2k reservation fixture showed equivalent custom and
+-- generic plans and timings for this optional predicate vs separate first/after
+-- queries, so keep one EPG-free detail query for both.
+-- name: ListReservationsPageTime :many
 SELECT sqlc.embed(r), sqlc.embed(s), i.action AS intent_action, o.overrides AS overrides,
        (EXISTS (
            SELECT 1 FROM never_scheduled_events nse
@@ -156,33 +160,14 @@ FROM reservations r
 JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
 LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
 LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+WHERE sqlc.narg('after_start_at')::timestamptz IS NULL
+   OR (s.start_at, r.site, r.program_id) > (
+       sqlc.narg('after_start_at')::timestamptz,
+       sqlc.narg('after_site')::text,
+       sqlc.narg('after_program_id')::bigint
+   )
 ORDER BY s.start_at, r.site, r.program_id
-LIMIT $1;
-
--- name: ListReservationsPageTimeAfter :many
-SELECT sqlc.embed(r), sqlc.embed(s), i.action AS intent_action, o.overrides AS overrides,
-       (EXISTS (
-           SELECT 1 FROM never_scheduled_events nse
-           WHERE nse.site = r.site
-             AND nse.network_id = s.network_id
-             AND nse.service_id = s.service_id
-             AND nse.event_id = s.event_id
-             AND nse.program_start_at = s.start_at
-       ) AND NOT EXISTS (
-           SELECT 1 FROM recordings rec
-           WHERE rec.site = r.site
-             AND rec.network_id = s.network_id
-             AND rec.service_id = s.service_id
-             AND rec.event_id = s.event_id
-       ))::boolean AS never_recorded,
-       NULL::text AS series
-FROM reservations r
-JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
-LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
-LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
-WHERE (s.start_at, r.site, r.program_id) > ($1::timestamptz, $2::text, $3::bigint)
-ORDER BY s.start_at, r.site, r.program_id
-LIMIT $4;
+LIMIT sqlc.arg('limit');
 
 -- Series continuations classify only the loaded rows. The initial page reuses the
 -- classified member index built for the first-page summary.
@@ -226,36 +211,8 @@ LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
 LEFT JOIN label_rules lr ON lr.id = m.id
 ORDER BY pg.start_at, pg.site, pg.program_id;
 
--- The compact revision index intentionally does not run label_rule_match. In series mode
--- it returns each reserved EPG input plus the current rule rows; the shared Go hasher uses
--- those inputs to invalidate cursors without reclassifying every reservation.
--- name: ListReservationsPageRevisionTime :many
-SELECT r.site, r.program_id, r.rule_id, r.updated_at AS reservation_updated_at,
-       r.dedup_match_recording_id, r.dedup_similarity, r.base,
-       s.title, s.start_at, s.duration_ms, s.channel_type, s.service_name,
-       s.updated_at AS snapshot_updated_at,
-       i.action AS intent_action, i.updated_at AS intent_updated_at,
-       o.overrides AS overrides, o.updated_at AS overrides_updated_at,
-       (EXISTS (
-           SELECT 1 FROM never_scheduled_events nse
-           WHERE nse.site = r.site
-             AND nse.network_id = s.network_id
-             AND nse.service_id = s.service_id
-             AND nse.event_id = s.event_id
-             AND nse.program_start_at = s.start_at
-       ) AND NOT EXISTS (
-           SELECT 1 FROM recordings rec
-           WHERE rec.site = r.site
-             AND rec.network_id = s.network_id
-             AND rec.service_id = s.service_id
-             AND rec.event_id = s.event_id
-       ))::boolean AS never_recorded
-FROM reservations r
-JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
-LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
-LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
-ORDER BY s.start_at, r.site, r.program_id;
-
+-- This EPG-free index also supplies the continuation revision. Both callers use
+-- the same query and projection; only the initial page retains the member slice.
 -- name: ListReservationsPageIndexTime :many
 SELECT r.site, r.program_id, r.rule_id, r.updated_at AS reservation_updated_at,
        r.dedup_match_recording_id, r.dedup_similarity, r.base,
@@ -283,6 +240,9 @@ LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
 LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
 ORDER BY s.start_at, r.site, r.program_id;
 
+-- The compact series revision index intentionally does not run label_rule_match.
+-- It returns each reserved EPG input plus the current rule rows so the shared Go
+-- hasher can invalidate continuations without reclassifying all reservations.
 -- name: ListReservationsPageRevisionSeries :many
 SELECT r.site, r.program_id, r.rule_id, r.updated_at AS reservation_updated_at,
        r.dedup_match_recording_id, r.dedup_similarity, r.base,

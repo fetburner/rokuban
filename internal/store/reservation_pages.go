@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,59 @@ import (
 type reservationPageProgramKey struct {
 	site      string
 	programID int64
+}
+
+// ValidateReservationPageRequest applies the contract common to both SQL stores.
+func ValidateReservationPageRequest(request ReservationPageRequest) error {
+	if request.Limit < 1 || request.Limit > MaxReservationPageSize {
+		return fmt.Errorf("reservation page limit must be between 1 and %d", MaxReservationPageSize)
+	}
+	if request.Grouping != ReservationPageGroupingTime && request.Grouping != ReservationPageGroupingSeries {
+		return fmt.Errorf("invalid reservation page grouping %q", request.Grouping)
+	}
+	if request.After == nil && len(request.ExpectedRevision) != 0 {
+		return fmt.Errorf("reservation page revision supplied without a cursor")
+	}
+	if request.After != nil && len(request.ExpectedRevision) != sha256.Size {
+		return fmt.Errorf("reservation page cursor is missing its revision")
+	}
+	return nil
+}
+
+// CheckReservationPageRevision rejects a continuation whose original index is stale.
+func CheckReservationPageRevision(request ReservationPageRequest, revision []byte) error {
+	if request.After != nil && !bytes.Equal(request.ExpectedRevision, revision) {
+		return ErrStaleReservationPage
+	}
+	return nil
+}
+
+// AssembleReservationPage applies shared summary and next-cursor behavior after
+// a dialect has checked the revision and read its bounded detail rows.
+func AssembleReservationPage(
+	request ReservationPageRequest,
+	members []ReservationPageMember,
+	revision []byte,
+	details []ReservationDetails,
+) ReservationPage {
+	page := ReservationPage{Revision: revision}
+	if request.After == nil {
+		page.Members = members
+		page.TotalCount = int64(len(members))
+		page.CapacityWindowStart, page.CapacityWindowEnd = ReservationPageCapacityWindow(members)
+		if request.Grouping == ReservationPageGroupingSeries {
+			ReservationPageAttachSeries(members, details)
+		}
+	}
+	if len(details) > request.Limit {
+		details = details[:request.Limit]
+		last := details[len(details)-1]
+		page.Next = &ReservationPageKey{
+			StartAt: last.Snapshot.StartAt, Site: last.Reservation.Site, ProgramID: last.Reservation.ProgramID,
+		}
+	}
+	page.Items = details
+	return page
 }
 
 // ReservationPageAttachSeries reuses the classified compact index for the
