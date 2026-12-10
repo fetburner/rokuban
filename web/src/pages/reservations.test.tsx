@@ -3,7 +3,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { CapacityOverage, Reservation, Rule } from '@/api/generated'
+import type { CapacityOverage, Reservation, ReservationPageMember, Rule } from '@/api/generated'
+import { formatDateTime } from '@/lib/format'
 import { ReservationsPage } from '@/pages/reservations'
 import { renderInRouter } from '@/test/router'
 import { RESERVATION_GROUPING_KEY } from '@/lib/reservation-grouping'
@@ -103,6 +104,65 @@ function jsonResponse(body: unknown): Response {
   })
 }
 
+function pageMember(reservation: Reservation, grouping: 'time' | 'series'): ReservationPageMember {
+  return {
+    site: reservation.site,
+    programId: reservation.programId,
+    source: reservation.source,
+    ruleId: reservation.ruleId,
+    state: reservation.state,
+    title: reservation.title,
+    serviceName: reservation.serviceName,
+    startAt: reservation.startAt,
+    durationMs: reservation.durationMs,
+    skip: reservation.skip,
+    series: grouping === 'series' ? reservation.series : null,
+    dedupMatchRecordingId: reservation.dedupMatchRecordingId,
+  }
+}
+
+function pageResponse(
+  allReservations: Reservation[],
+  grouping: 'time' | 'series',
+  offset: number,
+  limit: number,
+) {
+  const ordered = [...allReservations].sort((left, right) =>
+    Date.parse(left.startAt) - Date.parse(right.startAt) ||
+    left.site.localeCompare(right.site) ||
+    left.programId - right.programId,
+  )
+  const end = Math.min(offset + limit, ordered.length)
+  const response: {
+    items: Reservation[]
+    nextCursor?: string
+    summary?: {
+      totalCount: number
+      seriesClassified: boolean
+      capacityWindowStart: string | null
+      capacityWindowEnd: string | null
+      members: ReservationPageMember[]
+    }
+  } = {
+    items: ordered.slice(offset, end).map((item) =>
+      grouping === 'time' ? { ...item, series: null } : item,
+    ),
+  }
+  if (offset === 0) {
+    const starts = ordered.map((item) => Date.parse(item.startAt))
+    const ends = ordered.map((item) => Date.parse(item.startAt) + item.durationMs)
+    response.summary = {
+      totalCount: ordered.length,
+      seriesClassified: grouping === 'series',
+      capacityWindowStart: starts.length === 0 ? null : new Date(Math.min(...starts)).toISOString(),
+      capacityWindowEnd: ends.length === 0 ? null : new Date(Math.max(...ends)).toISOString(),
+      members: ordered.map((item) => pageMember(item, grouping)),
+    }
+  }
+  if (end < ordered.length) response.nextCursor = String(end)
+  return response
+}
+
 type CapacityResult =
   | CapacityOverage[]
   | Promise<CapacityOverage[]>
@@ -121,7 +181,13 @@ function stubApi(
 ) {
   const fetchMock = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
-    if (url.pathname === '/api/reservations') return Promise.resolve(jsonResponse(reservations))
+    if (url.pathname === '/api/reservations/pages') {
+      const grouping = url.searchParams.get('grouping') === 'time' ? 'time' : 'series'
+      const limit = Number(url.searchParams.get('limit') ?? 200)
+      const cursor = url.searchParams.get('cursor')
+      const offset = cursor === null ? 0 : Number(cursor)
+      return Promise.resolve(jsonResponse(pageResponse(reservations, grouping, offset, limit)))
+    }
     if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse(rules))
     if (url.pathname === '/api/breakers') return Promise.resolve(jsonResponse([]))
     if (url.pathname === '/api/capacity/overages') {
@@ -319,6 +385,32 @@ describe('予約一覧のチューナー不足バッジ', () => {
 })
 
 describe('予約一覧の要確認フィルタ', () => {
+  it('201 件目の予約も全体件数・要確認・ルール絞り込みに含め、続きで詳細を読める', async () => {
+    const user = userEvent.setup()
+    const reservations = Array.from({ length: 200 }, (_, index) =>
+      reservation(index + 1, `通常予約 ${index + 1}`, index, 30),
+    )
+    reservations.push(reservation(201, '201 件目の要確認予約', 200, 30, 'default', 'テスト局', {
+      ruleId: 7,
+    }))
+    const { queryClient } = renderWith(
+      reservations,
+      [overage(200, 230)],
+      ['/reservations?ruleId=7&only=attention'],
+      [rule(7, '該当ルール')],
+    )
+
+    await overagesSettled(queryClient)
+    expect(screen.getByRole('button', { name: 'すべて（1）' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '要確認（1）' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('201 件目の要確認予約')).toBeNull()
+    expect(screen.getByText('詳細は「さらに読み込む」から取得できます')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'さらに読み込む（詳細 200 / 201 件）' }))
+    expect(await screen.findByText('201 件目の要確認予約')).toBeInTheDocument()
+    expect(within(row('201 件目の要確認予約')).getByText(/チューナー不足/)).toBeInTheDocument()
+  })
+
   it('?only=attention では録画されずと容量不足の行だけを残す', async () => {
     const { queryClient } = renderWith(
       [
@@ -376,10 +468,8 @@ describe('予約一覧の要確認フィルタ', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '再試行' })).toBeInTheDocument()
     expect(screen.queryByText('確認が要る予約はありません')).toBeNull()
-    // このフィクスチャは state: 'active' の 1 件だけなので、容量抜きの下界でも
-    // 要確認は 0 件になる。それでも URL が only=attention なら、選択中の要確認
-    // チップは 0 件のまま残す（どのチップも選ばれない状態を作らない）。
-    expect(screen.getByRole('button', { name: '要確認（0）' })).toHaveAttribute(
+    // orphaned が無いと容量抜きの正の下界を出せないため、判定不能と示す。
+    expect(screen.getByRole('button', { name: '要確認（判定できません）' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -402,7 +492,7 @@ describe('予約一覧の要確認フィルタ', () => {
       await screen.findByText('容量の確認に失敗しました。要確認の判定が不完全です'),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '再試行' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '要確認（1）' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: '要確認（少なくとも 1 件）' })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -446,9 +536,8 @@ describe('予約一覧の要確認フィルタ', () => {
       await screen.findByText('容量の確認に失敗しました。要確認の判定が不完全です'),
     ).toBeInTheDocument()
     expect(screen.queryByText('チューナー不足（BS が 1 本）')).toBeNull()
-    // このフィクスチャも state: 'active' の 1 件のみなので、再取得失敗で容量分の
-    // 判定が抜けると要確認は 0 件になる（チップを隠す実装かどうかではなく件数の主張）
-    expect(screen.queryByRole('button', { name: /要確認/ })).toBeNull()
+    // キャッシュ済みの不足を最新値として使わず、容量抜きの下界を明記する。
+    expect(screen.getByRole('button', { name: '要確認（判定できません）' })).toBeInTheDocument()
     expect(screen.getByText('再取得に失敗する予約')).toBeInTheDocument()
   })
 
@@ -528,6 +617,26 @@ describe('予約一覧の要確認フィルタ', () => {
     await user.click(screen.getByRole('button', { name: 'すべて（2）' }))
     await waitFor(() => expect(router.state.location.search).toEqual({}))
     expect(screen.getByText('通常の予約')).toBeInTheDocument()
+  })
+})
+
+describe('シリーズ表示の全予約サマリー', () => {
+  it('先頭ページがすべて skip でも、未読込の次の非 skip 話を見出しに使う', async () => {
+    localStorage.setItem(RESERVATION_GROUPING_KEY, 'series')
+    const episodes = Array.from({ length: 201 }, (_, index) =>
+      reservation(index + 1, `長編シリーズ 第${index + 1}話`, index, 30, 'default', 'テスト局', {
+        series: '長編シリーズ',
+        skip: index < 200,
+      }),
+    )
+    const nextEpisode = episodes[200]
+    if (nextEpisode === undefined) throw new Error('missing fixture episode')
+    renderWith(episodes, [])
+
+    const header = await screen.findByTestId('reservation-series-header')
+    expect(header).toHaveTextContent('今後 201 本')
+    expect(header).toHaveTextContent(formatDateTime(nextEpisode.startAt))
+    expect(header).toHaveTextContent('長編シリーズ')
   })
 })
 
@@ -820,8 +929,9 @@ describe('予約行のコンテキストメニュー', () => {
       const method = init?.method ?? 'GET'
       if (url.pathname === '/api/breakers') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(['default']))
-      if (url.pathname === '/api/reservations' && method === 'GET') {
-        return Promise.resolve(jsonResponse([item]))
+      if (url.pathname === '/api/reservations/pages' && method === 'GET') {
+        const grouping = url.searchParams.get('grouping') === 'time' ? 'time' : 'series'
+        return Promise.resolve(jsonResponse(pageResponse([item], grouping, 0, 200)))
       }
       if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/capacity/overages') return Promise.resolve(jsonResponse([]))
@@ -881,8 +991,9 @@ describe('予約行のコンテキストメニュー', () => {
       const method = init?.method ?? 'GET'
       if (url.pathname === '/api/breakers') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(['default']))
-      if (url.pathname === '/api/reservations' && method === 'GET') {
-        return Promise.resolve(jsonResponse([individual, firstEpisode, secondEpisode]))
+      if (url.pathname === '/api/reservations/pages' && method === 'GET') {
+        const grouping = url.searchParams.get('grouping') === 'time' ? 'time' : 'series'
+        return Promise.resolve(jsonResponse(pageResponse([individual, firstEpisode, secondEpisode], grouping, 0, 200)))
       }
       if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/recording-shelves') return Promise.resolve(jsonResponse([]))
@@ -950,8 +1061,9 @@ describe('予約行のコンテキストメニュー', () => {
       const method = init?.method ?? 'GET'
       if (url.pathname === '/api/breakers') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(['default']))
-      if (url.pathname === '/api/reservations' && method === 'GET') {
-        return Promise.resolve(jsonResponse(items))
+      if (url.pathname === '/api/reservations/pages' && method === 'GET') {
+        const grouping = url.searchParams.get('grouping') === 'time' ? 'time' : 'series'
+        return Promise.resolve(jsonResponse(pageResponse(items, grouping, 0, 200)))
       }
       if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/recording-shelves') return Promise.resolve(jsonResponse([]))

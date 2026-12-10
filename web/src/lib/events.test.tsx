@@ -276,7 +276,7 @@ describe('useServerEvents', () => {
     expect(view.getByTestId('43-mobile')).toHaveTextContent('unknown')
   })
 
-  it('reservations のイベントで容量超過と番組リストも取り直す', () => {
+  it('reservations のイベントで容量超過と番組リストも取り直す', async () => {
     globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -285,6 +285,10 @@ describe('useServerEvents', () => {
     queryClient.setQueryData(['/api/reservations'], [])
     queryClient.setQueryData(['/api/capacity/overages', { start: 'a', end: 'b' }], [])
     queryClient.setQueryData(programListKey, [])
+    queryClient.setQueryData(['/api/reservations/pages', { limit: 200, grouping: 'time' }], {
+      pages: [{ items: [], summary: { totalCount: 1 }, nextCursor: 'stale' }],
+      pageParams: [undefined],
+    })
     queryClient.setQueryData(['/api/recordings'], [])
     renderSubscriber(queryClient)
 
@@ -293,6 +297,10 @@ describe('useServerEvents', () => {
     expect(isStale(queryClient, programListKey)).toBe(false)
 
     EventSourceStub.last?.emit('reservations')
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
 
     expect(isStale(queryClient, ['/api/reservations'])).toBe(true)
     // 容量超過は予約から導出されるので、予約が変わったら一緒に無効化する
@@ -300,11 +308,12 @@ describe('useServerEvents', () => {
     // program_intents.action も reservations トピックに寄せているので、別タブの
     // 意図変更でも番組セル / 番組行の射影が取り残されない
     expect(isStale(queryClient, programListKey)).toBe(true)
+    expect(isStale(queryClient, ['/api/reservations/pages', { limit: 200, grouping: 'time' }])).toBe(true)
     // 無関係なトピックは巻き込まない
     expect(isStale(queryClient, ['/api/recordings'])).toBe(false)
   })
 
-  it('recordings のイベントでエンコード待機列と番組リストも取り直す', () => {
+  it('recordings のイベントでエンコード待機列と番組リストも取り直す', async () => {
     globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -314,16 +323,94 @@ describe('useServerEvents', () => {
     queryClient.setQueryData(key, { queued: 2, running: 1, awaitingReview: 0 })
     queryClient.setQueryData(cmLogosKey, [])
     queryClient.setQueryData(programListKey, [])
+    queryClient.setQueryData(['/api/reservations/pages', { limit: 200, grouping: 'series' }], {
+      pages: [{ items: [], summary: { totalCount: 1 }, nextCursor: 'stale' }],
+      pageParams: [undefined],
+    })
     renderSubscriber(queryClient)
 
     expect(isStale(queryClient, key)).toBe(false)
     expect(isStale(queryClient, programListKey)).toBe(false)
 
     EventSourceStub.last?.emit('recordings')
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
 
     expect(isStale(queryClient, key)).toBe(true)
     expect(isStale(queryClient, cmLogosKey)).toBe(true)
     expect(isStale(queryClient, programListKey)).toBe(true)
+    expect(isStale(queryClient, ['/api/reservations/pages', { limit: 200, grouping: 'series' }])).toBe(true)
+  })
+
+  it.each(['reservations', 'recordings', 'epg'] as const)(
+    '%s の通知で予約カーソルを先頭へ戻す', async (topic) => {
+      globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      })
+      const key = ['/api/reservations/pages', { limit: 200, grouping: 'series' }]
+      queryClient.setQueryData(key, {
+        pages: [{ items: [], summary: { totalCount: 2 }, nextCursor: 'old' }, { items: [] }],
+        pageParams: [undefined, 'old'],
+      })
+      renderSubscriber(queryClient)
+
+      EventSourceStub.last?.emit(topic)
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(isStale(queryClient, key)).toBe(true)
+      expect(queryClient.getQueryData(key)).toBeUndefined()
+    },
+  )
+
+  it('SSE 再接続時に予約カーソルを先頭へ戻す', async () => {
+    globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const key = ['/api/reservations/pages', { limit: 200, grouping: 'time' }]
+    queryClient.setQueryData(key, {
+      pages: [{ items: [], summary: { totalCount: 2 }, nextCursor: 'old' }, { items: [] }],
+      pageParams: [undefined, 'old'],
+    })
+    renderSubscriber(queryClient)
+
+    EventSourceStub.last?.emit('error')
+    EventSourceStub.last?.emit('open')
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(isStale(queryClient, key)).toBe(true)
+    expect(queryClient.getQueryData(key)).toBeUndefined()
+  })
+
+  it('window focus resets reservation pages instead of refetching the loaded cursor chain', async () => {
+    globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const key = ['/api/reservations/pages', { limit: 200, grouping: 'time' }]
+    queryClient.setQueryData(key, {
+      pages: [{ items: [], summary: { totalCount: 2 }, nextCursor: 'old' }, { items: [] }],
+      pageParams: [undefined, 'old'],
+    })
+    renderSubscriber(queryClient)
+
+    act(() => window.dispatchEvent(new Event('focus')))
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(isStale(queryClient, key)).toBe(true)
+    expect(queryClient.getQueryData(key)).toBeUndefined()
   })
 
   // トピック名と代表キーはリテラルで書く（実装の queryGroups を import すると

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"sort"
 	"testing"
 	"time"
 
@@ -77,12 +78,184 @@ func RunReservations(t *testing.T, newStore NewReservationsStore) {
 	t.Run("list reservations groups by site and orders by start time", func(t *testing.T) {
 		runListReservationsOrder(t, newStore)
 	})
+	t.Run("reservation pages preserve global membership and reject stale continuations", func(t *testing.T) {
+		runReservationPages(t, newStore)
+	})
+	t.Run("series reservation pages validate continuations", func(t *testing.T) {
+		runReservationPagesSeries(t, newStore)
+	})
 	t.Run("list overlaps uses half-open windows and excludes self and missing events", func(t *testing.T) {
 		runListOverlapsWindow(t, newStore)
 	})
 	t.Run("list overlaps rejects a program outside the projection", func(t *testing.T) {
 		runListOverlapsNotFound(t, newStore)
 	})
+}
+
+func runReservationPages(t *testing.T, newStore NewReservationsStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	base := time.Date(2032, time.June, 4, 9, 0, 0, 0, time.UTC)
+	programs := []struct {
+		site  string
+		start time.Time
+	}{
+		{site: "page-a", start: base},
+		{site: "page-a", start: base},
+		{site: "page-b", start: base},
+		{site: "page-a", start: base.Add(time.Hour)},
+		{site: "page-a", start: base.Add(3 * time.Hour)},
+	}
+	type expected struct {
+		site  string
+		id    int64
+		start time.Time
+	}
+	want := make([]expected, 0, len(programs))
+	for _, program := range programs {
+		site, id := f.NewProgram(t, ReservationProgramOptions{
+			Snapshot: true, Reservation: true, Site: program.site, StartAt: program.start,
+		})
+		want = append(want, expected{site: site, id: id, start: program.start})
+	}
+	sort.Slice(want, func(i, j int) bool {
+		if !want[i].start.Equal(want[j].start) {
+			return want[i].start.Before(want[j].start)
+		}
+		if want[i].site != want[j].site {
+			return want[i].site < want[j].site
+		}
+		return want[i].id < want[j].id
+	})
+	// Three rows share a timestamp: page-a IDs sort first, followed by page-b.
+	if want[0].site != "page-a" || want[1].site != "page-a" || want[0].id >= want[1].id || want[2].site != "page-b" {
+		t.Fatalf("same-time fixture order = %+v, want page-a IDs ascending then page-b", want[:3])
+	}
+	page, err := f.Store.ListReservationsPage(ctx, store.ReservationPageRequest{
+		Limit: 2, Grouping: store.ReservationPageGroupingTime,
+	})
+	if err != nil {
+		t.Fatalf("ListReservationsPage(first) = %v", err)
+	}
+	if page.TotalCount != int64(len(want)) || len(page.Members) != len(want) || len(page.Items) != 2 || page.Next == nil {
+		t.Fatalf("first page count/items/members/next = %d/%d/%d/%v, want %d/2/%d/non-nil",
+			page.TotalCount, len(page.Items), len(page.Members), page.Next, len(want), len(want))
+	}
+	if page.CapacityWindowStart == nil || page.CapacityWindowEnd == nil ||
+		!page.CapacityWindowStart.Equal(base) || !page.CapacityWindowEnd.Equal(base.Add(3*time.Hour+30*time.Minute)) {
+		t.Fatalf("capacity window = %v..%v, want %v..%v",
+			page.CapacityWindowStart, page.CapacityWindowEnd, base, base.Add(3*time.Hour+30*time.Minute))
+	}
+	for i, item := range page.Items {
+		if item.Reservation.Site != want[i].site || item.Reservation.ProgramID != want[i].id {
+			t.Fatalf("first page item %d = %s/%d, want %s/%d", i,
+				item.Reservation.Site, item.Reservation.ProgramID, want[i].site, want[i].id)
+		}
+	}
+	for i, member := range page.Members {
+		if member.Series != nil {
+			t.Fatalf("time grouping member %d has series %q; want unclassified", i, *member.Series)
+		}
+	}
+
+	got := []expected{{site: page.Items[0].Reservation.Site, id: page.Items[0].Reservation.ProgramID},
+		{site: page.Items[1].Reservation.Site, id: page.Items[1].Reservation.ProgramID}}
+	key := page.Next
+	for key != nil {
+		page, err = f.Store.ListReservationsPage(ctx, store.ReservationPageRequest{
+			Limit: 2, Grouping: store.ReservationPageGroupingTime, After: key, ExpectedRevision: page.Revision,
+		})
+		if err != nil {
+			t.Fatalf("ListReservationsPage(continuation) = %v", err)
+		}
+		if len(page.Members) != 0 || page.TotalCount != 0 || page.CapacityWindowStart != nil || page.CapacityWindowEnd != nil {
+			t.Fatalf("continuation repeated summary metadata: %+v", page)
+		}
+		for _, item := range page.Items {
+			got = append(got, expected{site: item.Reservation.Site, id: item.Reservation.ProgramID})
+		}
+		key = page.Next
+	}
+	if len(got) != len(want) {
+		t.Fatalf("paginated item count = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].site != want[i].site || got[i].id != want[i].id {
+			t.Fatalf("paginated item %d = %s/%d, want %s/%d", i, got[i].site, got[i].id, want[i].site, want[i].id)
+		}
+	}
+
+	first, err := f.Store.ListReservationsPage(ctx, store.ReservationPageRequest{
+		Limit: 1, Grouping: store.ReservationPageGroupingTime,
+	})
+	if err != nil || first.Next == nil {
+		t.Fatalf("ListReservationsPage(stale fixture) = %+v, %v", first, err)
+	}
+	if err := f.Store.PutIntent(ctx, want[4].site, want[4].id, reservation.IntentSkip); err != nil {
+		t.Fatalf("PutIntent(change page index) = %v", err)
+	}
+	_, err = f.Store.ListReservationsPage(ctx, store.ReservationPageRequest{
+		Limit: 1, Grouping: store.ReservationPageGroupingTime, After: first.Next, ExpectedRevision: first.Revision,
+	})
+	if !errors.Is(err, store.ErrStaleReservationPage) {
+		t.Fatalf("ListReservationsPage(after mutation) = %v, want ErrStaleReservationPage", err)
+	}
+}
+
+func runReservationPagesSeries(t *testing.T, newStore NewReservationsStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	base := time.Date(2032, time.June, 4, 9, 0, 0, 0, time.UTC)
+	var seeded []struct {
+		site string
+		id   int64
+	}
+	for i := range 3 {
+		site, id := f.NewProgram(t, ReservationProgramOptions{
+			Snapshot: true, Reservation: true, StartAt: base.Add(time.Duration(i) * time.Hour),
+		})
+		seeded = append(seeded, struct {
+			site string
+			id   int64
+		}{site: site, id: id})
+	}
+
+	page, err := f.Store.ListReservationsPage(ctx, store.ReservationPageRequest{
+		Limit: 1, Grouping: store.ReservationPageGroupingSeries,
+	})
+	if err != nil || len(page.Items) != 1 || page.Next == nil || len(page.Members) != len(seeded) {
+		t.Fatalf("ListReservationsPage(series first) = %+v, %v; want one detail row and global members", page, err)
+	}
+	if page.Items[0].Series != nil {
+		t.Fatalf("series fixture first detail = %q, want null", *page.Items[0].Series)
+	}
+	if len(page.Members) != len(seeded) {
+		t.Fatalf("series first page members = %d, want %d", len(page.Members), len(seeded))
+	}
+
+	firstID := page.Items[0].Reservation.ProgramID
+	page, err = f.Store.ListReservationsPage(ctx, store.ReservationPageRequest{
+		Limit: 1, Grouping: store.ReservationPageGroupingSeries, After: page.Next, ExpectedRevision: page.Revision,
+	})
+	if err != nil || len(page.Items) != 1 || page.TotalCount != 0 || len(page.Members) != 0 || page.Items[0].Reservation.ProgramID == firstID {
+		t.Fatalf("ListReservationsPage(series continuation) = %+v, %v; want next row without summary", page, err)
+	}
+
+	stale, err := f.Store.ListReservationsPage(ctx, store.ReservationPageRequest{
+		Limit: 1, Grouping: store.ReservationPageGroupingSeries,
+	})
+	if err != nil || stale.Next == nil {
+		t.Fatalf("ListReservationsPage(series stale fixture) = %+v, %v", stale, err)
+	}
+	if err := f.Store.PutIntent(ctx, seeded[2].site, seeded[2].id, reservation.IntentSkip); err != nil {
+		t.Fatalf("PutIntent(change series member) = %v", err)
+	}
+	_, err = f.Store.ListReservationsPage(ctx, store.ReservationPageRequest{
+		Limit: 1, Grouping: store.ReservationPageGroupingSeries, After: stale.Next, ExpectedRevision: stale.Revision,
+	})
+	if !errors.Is(err, store.ErrStaleReservationPage) {
+		t.Fatalf("ListReservationsPage(series after mutation) = %v, want ErrStaleReservationPage", err)
+	}
 }
 
 func runIntentProjection(t *testing.T, newStore NewReservationsStore) {

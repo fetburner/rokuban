@@ -365,6 +365,9 @@ async function checkPage(browser, width, theme, multipleSites, saveShot) {
   // 表示形式の好みだけが localStorage に残り、絞り込みの URL は変更しない。
   await timeButton.click()
   if (await timeButton.getAttribute('aria-pressed') !== 'true') ng.push(`${label}: 時間順に切り替わらない`)
+  await page.locator('[data-testid="reservation-date-heading"]').first().waitFor({ timeout: 5000 }).catch(() => {
+    ng.push(`${label}: 時間順の日付見出しが表示されない`)
+  })
   if (saveShot && width === 360 && !multipleSites && theme === 'light') {
     await screenshot(page, '360-time-single-light.png')
   }

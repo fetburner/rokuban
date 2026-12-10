@@ -16,7 +16,9 @@ import { programIdentity } from '@/lib/all-sites-services'
 import {
   capacityOveragesQueryKeyPrefix,
   programsQueryKeyPrefix,
+  reservationPagesQueryKeyPrefix,
   reservationsQueryKeyPrefix,
+  resetQueryPrefixes,
 } from '@/lib/events'
 import { mutationErrorMessage } from '@/lib/mutation-error-message'
 import { buildReservationOverlapIndex, deriveProgramOverlaps } from '@/lib/program-overlaps'
@@ -148,6 +150,7 @@ export function useReservationActions(
   }
 
   const invalidateReservations = () => {
+    resetQueryPrefixes(queryClient, [reservationPagesQueryKeyPrefix])
     void queryClient.invalidateQueries({ queryKey: [reservationsQueryKeyPrefix] })
     // 容量超過は予約集合からの導出値なので、予約が増減すれば作り直させる。
     // 帯を古いまま残すと「予約したのに不足が消えない / 出ない」になる

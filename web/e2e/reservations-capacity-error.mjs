@@ -117,6 +117,12 @@ if ((await failedPage.getByRole('button', { name: 'すべて（1）' }).count())
   await failedPage.getByRole('button', { name: 'すべて（1）' }).click()
   await failedPage.getByText('容量確認の予約').waitFor()
 }
+if ((await failedPage.getByRole('button', { name: '要確認（判定できません）' }).count()) !== 1) {
+  ng.push('① 容量 API 失敗時に要確認を判定不能と表示しない')
+}
+if ((await failedPage.getByRole('button', { name: '要確認（0）' }).count()) !== 0) {
+  ng.push('① 容量 API 失敗時に要確認 0 件と誤って確定している')
+}
 await failedContext.close()
 
 // --- ② 正常応答: 同じ予約なら不足バッジと要確認チップが復旧する ---

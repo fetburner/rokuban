@@ -88,6 +88,18 @@ function stubDetailFetch() {
   globalThis.fetch = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(['default']))
+    if (url.pathname === '/api/reservations/pages') {
+      return Promise.resolve(jsonResponse({
+        items: [],
+        summary: {
+          totalCount: 0,
+          seriesClassified: url.searchParams.get('grouping') === 'series',
+          capacityWindowStart: null,
+          capacityWindowEnd: null,
+          members: [],
+        },
+      }))
+    }
     if (/^\/api\/recordings\/\d+$/.test(url.pathname)) {
       return Promise.resolve(jsonResponse(recording))
     }

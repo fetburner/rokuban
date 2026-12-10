@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { CapacityOverage, RecordingShelf, Reservation, Rule } from '@/api/generated'
+import type { CapacityOverage, RecordingShelf, Reservation, ReservationPageMember, Rule } from '@/api/generated'
 import { RESERVATION_GROUPING_KEY } from '@/lib/reservation-grouping'
 import { ReservationsPage } from '@/pages/reservations'
 import { renderInRouter } from '@/test/router'
@@ -96,7 +96,7 @@ function renderPage({
 }) {
   const fetchMock = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
-    if (url.pathname === '/api/reservations') return Promise.resolve(jsonResponse(reservations))
+    if (url.pathname === '/api/reservations/pages') return Promise.resolve(jsonResponse(reservationPage(reservations, url)))
     if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse(rules))
     if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(sites))
     if (url.pathname === '/api/capacity/overages') return Promise.resolve(jsonResponse(overages))
@@ -112,6 +112,58 @@ function renderPage({
     ...renderInRouter(<ReservationsPage />, { path: '/reservations', initialEntries }),
     fetchMock,
   }
+}
+
+function reservationPage(reservations: Reservation[], url: URL) {
+  const grouping = url.searchParams.get('grouping') === 'time' ? 'time' : 'series'
+  const ordered = [...reservations].sort((left, right) =>
+    Date.parse(left.startAt) - Date.parse(right.startAt) ||
+    left.site.localeCompare(right.site) ||
+    left.programId - right.programId,
+  )
+  const limit = Number(url.searchParams.get('limit') ?? 200)
+  const offset = Number(url.searchParams.get('cursor') ?? 0)
+  const end = Math.min(offset + limit, ordered.length)
+  const members: ReservationPageMember[] = ordered.map((item) => ({
+    site: item.site,
+    programId: item.programId,
+    source: item.source,
+    ruleId: item.ruleId,
+    state: item.state,
+    title: item.title,
+    serviceName: item.serviceName,
+    startAt: item.startAt,
+    durationMs: item.durationMs,
+    skip: item.skip,
+    series: grouping === 'series' ? item.series : null,
+    dedupMatchRecordingId: item.dedupMatchRecordingId,
+  }))
+  const starts = ordered.map((item) => Date.parse(item.startAt))
+  const ends = ordered.map((item) => Date.parse(item.startAt) + item.durationMs)
+  const response: {
+    items: Reservation[]
+    nextCursor?: string
+    summary?: {
+      totalCount: number
+      seriesClassified: boolean
+      capacityWindowStart: string | null
+      capacityWindowEnd: string | null
+      members: ReservationPageMember[]
+    }
+  } = {
+    items: ordered.slice(offset, end).map((item) => grouping === 'time' ? { ...item, series: null } : item),
+  }
+  if (offset === 0) {
+    response.summary = {
+      totalCount: ordered.length,
+      seriesClassified: grouping === 'series',
+      capacityWindowStart: starts.length === 0 ? null : new Date(Math.min(...starts)).toISOString(),
+      capacityWindowEnd: ends.length === 0 ? null : new Date(Math.max(...ends)).toISOString(),
+      members,
+    }
+  }
+  if (end < ordered.length) response.nextCursor = String(end)
+  return response
 }
 
 function jsonResponse(body: unknown): Response {

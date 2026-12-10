@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { ChevronDown, ChevronRight, TriangleAlert } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 
-import type { CapacityOverage, RecordingShelf, Reservation } from '@/api/generated'
+import type { CapacityOverage, RecordingShelf, Reservation, ReservationPageMember } from '@/api/generated'
 import { ReservationContextMenu } from '@/components/reservation-context-menu'
 import { RecordingThumbnail } from '@/components/recording-thumbnail'
 import { ReservationOrigin,ReservationVerdictBadge } from '@/components/reservation-row-parts'
@@ -24,23 +24,34 @@ export function ReservationSeriesRow({
   showSite,
   onCancelReservation,
   isCancelPending,
+  onLoadMore,
+  hasNextPage,
+  isFetchingNextPage,
+  rowIndex,
+  measureRow,
 }: {
   group: ReservationGroup
   overages: readonly CapacityOverage[]
   shelvesKnown: boolean
   shelf?: RecordingShelf
   ruleLabel: (ruleId: number) => string
-  onCancelReservation: (reservation: Reservation) => void
-  isCancelPending: (reservation: Reservation) => boolean
+  onCancelReservation: (reservation: ReservationPageMember) => void
+  isCancelPending: (reservation: ReservationPageMember) => boolean
+  onLoadMore: () => void
+  hasNextPage: boolean
+  isFetchingNextPage: boolean
+  rowIndex?: number
+  measureRow?: (node: HTMLLIElement | null) => void
   /** 複数サイトを構成しているか。構成ベースで決め、行の予約の site 数では決めない。 */
   showSite: boolean
 }) {
   const finePointer = useMediaQuery('(pointer: fine)')
   const [expanded, setExpanded] = useState(false)
+  const [episodePage, setEpisodePage] = useState(0)
   const headingRef = useRef<HTMLSpanElement>(null)
   const headerRef = useRef<HTMLDivElement>(null)
   const detailsId = `reservation-series-details-${useId().replaceAll(':', '')}`
-  const canExpand = group.reservations.length > 1
+  const canExpand = group.members.length > 1
 
   // 行を開いたとき見出しが sticky なページヘッダーの下に隠れていたら、見出しを
   // ヘッダーの下へ戻す。隠れる量は scroll-margin-top（時間順の日付見出しの top と同じ
@@ -52,13 +63,20 @@ export function ReservationSeriesRow({
 
   const title = group.title
   const next = group.next
-  const summary = `今後 ${group.reservations.length.toLocaleString('ja-JP')} 本`
+  const summary = `今後 ${group.members.length.toLocaleString('ja-JP')} 本`
   const shelfKnownForSeries = shelvesKnown && group.series !== null
+  const episodePageSize = 100
+  const episodeStart = episodePage * episodePageSize
+  const visibleEpisodes = group.reservations.slice(episodeStart, episodeStart + episodePageSize)
+  const canShowNextLoadedPage = episodeStart + episodePageSize < group.reservations.length
+  const canFetchMoreEpisodes = group.reservations.length < group.members.length && hasNextPage
 
   return (
     <li
       data-testid="reservation-series-row"
       data-series-value={group.series ?? undefined}
+      data-index={rowIndex}
+      ref={measureRow}
       className="border-b border-border"
     >
       <ReservationContextMenu
@@ -136,7 +154,7 @@ export function ReservationSeriesRow({
 
       {canExpand && expanded && (
         <ul id={detailsId} aria-label={`${title}の予約`} className="border-t border-border bg-muted/20">
-          {group.reservations.map((reservation) => (
+          {visibleEpisodes.map((reservation) => (
             <ReservationEpisodeRow
               key={`${reservation.site}:${reservation.programId}`}
               reservation={reservation}
@@ -148,6 +166,42 @@ export function ReservationSeriesRow({
               isCancelPending={isCancelPending}
             />
           ))}
+          {(group.members.length > episodePageSize || group.reservations.length < group.members.length) && (
+            <li className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-muted-foreground">
+              <span>
+                詳細 {group.reservations.length.toLocaleString('ja-JP')} / {group.members.length.toLocaleString('ja-JP')} 件を読み込み済み
+              </span>
+              <span className="flex gap-2">
+                {episodePage > 0 && (
+                  <button
+                    type="button"
+                    className="underline underline-offset-2"
+                    onClick={() => setEpisodePage((page) => Math.max(0, page - 1))}
+                  >
+                    前の 100 件
+                  </button>
+                )}
+                {canShowNextLoadedPage ? (
+                  <button
+                    type="button"
+                    className="underline underline-offset-2"
+                    onClick={() => setEpisodePage((page) => page + 1)}
+                  >
+                    次の 100 件
+                  </button>
+                ) : canFetchMoreEpisodes ? (
+                  <button
+                    type="button"
+                    className="underline underline-offset-2"
+                    disabled={isFetchingNextPage}
+                    onClick={onLoadMore}
+                  >
+                    {isFetchingNextPage ? '読み込み中' : '予約一覧の続きを読み込む'}
+                  </button>
+                ) : null}
+              </span>
+            </li>
+          )}
         </ul>
       )}
     </li>

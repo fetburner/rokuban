@@ -727,6 +727,84 @@ export const ListReservationsResponse = zod.array(ListReservationsResponseItem)
 
 
 /**
+ * 予約画面で使う一覧をページ単位で返す。既存の `GET /api/reservations` は引き続き全件を配列で返す。
+ * 1 ページあたりの詳細件数は既定 200 件、最大 200 件。続きを取得するには、前の応答の `nextCursor` を `cursor` に指定する。
+ *
+ * 詳細は `start_at`、`site`、`program_id` の昇順で返す。予約の追加・削除・時刻変更や、
+ * 絞り込み・グループ集計に使う値の変更を検出すると、続きの取得に `409` を返す。
+ * クライアントは取得済みのページを破棄し、先頭から取り直す。
+ *
+ * `summary` は先頭ページだけで返す。予約の全件数、件数や警告の判定に使う全予約の項目、
+ * 容量超過の問い合わせに使う期間を含む。実効シリーズは `grouping=series` の場合に求める。
+ * `grouping=time` では予約の詳細と集計のどちらでも分類を省く。
+ *
+ * カーソルには先頭ページの取得に使った `grouping` と `limit` が含まれる。続きのリクエストで値を省くと、
+ * カーソルの値を使う。カーソルと異なる値を指定すると `400` を返す。
+ * @summary List reservations in bounded chronological pages
+ */
+export const listReservationPagesQueryLimitDefault = 200;
+export const listReservationPagesQueryLimitMin = 1;
+export const listReservationPagesQueryLimitMax = 200;
+
+export const listReservationPagesQueryGroupingDefault = `time`;
+
+export const ListReservationPagesQueryParams = zod.object({
+  "limit": zod.int().min(listReservationPagesQueryLimitMin).max(listReservationPagesQueryLimitMax).default(listReservationPagesQueryLimitDefault).describe('1 ページの詳細件数。既定値と上限は 200。'),
+  "cursor": zod.string().optional().describe('前のページが返した継続トークン。grouping と limit を含む。'),
+  "grouping": zod.enum(['time', 'series']).default(listReservationPagesQueryGroupingDefault).describe('先頭ページの集計で使うグループ化。time は実効シリーズを分類しない。')
+})
+
+export const listReservationPagesResponseSummaryTotalCountMin = 0;
+
+
+
+export const ListReservationPagesResponse = zod.object({
+  "items": zod.array(zod.object({
+  "site": zod.string().describe('この予約がどのサイト（mirakc インスタンス）のものか。`reservations.site`\nそのままで、設定ファイルで定義されたサイト名（docs/schema.md §1-5）。\n\nチューナー容量超過の判定はサイトごとに独立しているため\n（docs/data.md §6.5）、予約一覧のバッジはこの値と超過区間の site を\n突き合わせる。M1/M2 は単一サイト構成なので実質 `default` 固定だが、\n**クライアントに定数を持たせない**（他サイトの不足を自分の不足として\n出す形で静かに壊れるのを避ける）。\n'),
+  "programId": zod.int(),
+  "source": zod.enum(['rule', 'manual']).describe('導出値であり、reservations テーブルの列ではない（issue #26）。\nユーザーが録れと指定した番組（program_intents に action=record の行が\nある）なら manual、無ければ rule。ルールが今まさにこの予約に\nbase を供給しているか（ruleId の有無）とは無関係で、手動予約に\nルールがマッチしていても manual のまま変わらない。\n'),
+  "ruleId": zod.int().optional(),
+  "state": zod.enum(['active', 'detached', 'orphaned']),
+  "overrides": zod.looseObject({
+
+}).optional(),
+  "title": zod.string(),
+  "serviceName": zod.string().describe('番組スナップショット（program_snapshots.service_name）由来のチャンネル\n表示名。同じタイトルが日付・局違いで並ぶと区別できないため（issue #302）、\nrecordings と同じ形でここにも載せる。\n'),
+  "channelType": zod.enum(['GR', 'BS', 'CS', 'SKY']).describe('予約時点のスナップショット（program_snapshots 由来）。\n'),
+  "startAt": zod.iso.datetime({"offset":true}),
+  "durationMs": zod.int(),
+  "createdAt": zod.iso.datetime({"offset":true}),
+  "updatedAt": zod.iso.datetime({"offset":true}),
+  "skip": zod.boolean().describe('effective.skip（M2-6, issue #24）。program_intents.action=\'skip\' の\n明示、または意図が無く base.skip（ルールの重複排除判定）が true。\ntrue の間 reconciler は mirakc に同期しないが、予約行自体は\n「なぜ録られていないか」を説明するため残る。\n'),
+  "series": zod.string().nullable().describe('予約に対応する EPG 番組の実効シリーズ。EPG 行が無い、または実効シリーズを\n導出できないとき null。予約評価と録画棚は更新契機が異なるため棚の集計は結合せず、\nUI はこの値を GET /api/recording-shelves の value と突き合わせる。\n'),
+  "dedupMatchRecordingId": zod.int().optional().describe('履歴ベース重複排除でマッチした録画の ID（マッチが無ければ省略）'),
+  "dedupSimilarity": zod.number().optional().describe('上記マッチの pg_trgm 類似度（0.0〜1.0、マッチが無ければ省略）')
+})),
+  "nextCursor": zod.string().optional().describe('続きがある場合だけ返す opaque cursor。'),
+  "summary": zod.object({
+  "totalCount": zod.int().min(listReservationPagesResponseSummaryTotalCountMin).describe('ページ数に関係しない予約全体の件数。'),
+  "seriesClassified": zod.boolean().describe('false の場合、members[].series は未評価。'),
+  "capacityWindowStart": zod.iso.datetime({"offset":true}).nullable().describe('全予約を覆う問い合わせ窓の開始。予約が無ければ null。'),
+  "capacityWindowEnd": zod.iso.datetime({"offset":true}).nullable().describe('全予約を覆う問い合わせ窓の終端。予約が無ければ null。'),
+  "members": zod.array(zod.object({
+  "site": zod.string(),
+  "programId": zod.int(),
+  "source": zod.enum(['rule', 'manual']),
+  "ruleId": zod.int().optional(),
+  "state": zod.enum(['active', 'detached', 'orphaned']),
+  "title": zod.string(),
+  "serviceName": zod.string(),
+  "startAt": zod.iso.datetime({"offset":true}),
+  "durationMs": zod.int(),
+  "skip": zod.boolean(),
+  "series": zod.string().nullable().describe('grouping=time のとき null（未評価）、series のときは実効シリーズ。'),
+  "dedupMatchRecordingId": zod.int().optional()
+})).describe('件数や警告の判定に使う全予約の項目。詳細行とは別に全体件数・ルール/日付/シリーズ集計・\n注意判定を作る。続きのページでは返さない。\n')
+}).optional()
+})
+
+
+/**
  * `(site, programId)` を主キーに予約を読む（issue #99）。このキーで一意に
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
  * —— ブックマーク・共有した URL、TanStack Query の

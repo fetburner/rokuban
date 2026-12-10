@@ -568,19 +568,58 @@ func (e ReservationSource) Valid() bool {
 
 // Defines values for ReservationState.
 const (
-	Active   ReservationState = "active"
-	Detached ReservationState = "detached"
-	Orphaned ReservationState = "orphaned"
+	ReservationStateActive   ReservationState = "active"
+	ReservationStateDetached ReservationState = "detached"
+	ReservationStateOrphaned ReservationState = "orphaned"
 )
 
 // Valid indicates whether the value is a known member of the ReservationState enum.
 func (e ReservationState) Valid() bool {
 	switch e {
-	case Active:
+	case ReservationStateActive:
 		return true
-	case Detached:
+	case ReservationStateDetached:
 		return true
-	case Orphaned:
+	case ReservationStateOrphaned:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReservationPageMemberSource.
+const (
+	ReservationPageMemberSourceManual ReservationPageMemberSource = "manual"
+	ReservationPageMemberSourceRule   ReservationPageMemberSource = "rule"
+)
+
+// Valid indicates whether the value is a known member of the ReservationPageMemberSource enum.
+func (e ReservationPageMemberSource) Valid() bool {
+	switch e {
+	case ReservationPageMemberSourceManual:
+		return true
+	case ReservationPageMemberSourceRule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReservationPageMemberState.
+const (
+	ReservationPageMemberStateActive   ReservationPageMemberState = "active"
+	ReservationPageMemberStateDetached ReservationPageMemberState = "detached"
+	ReservationPageMemberStateOrphaned ReservationPageMemberState = "orphaned"
+)
+
+// Valid indicates whether the value is a known member of the ReservationPageMemberState enum.
+func (e ReservationPageMemberState) Valid() bool {
+	switch e {
+	case ReservationPageMemberStateActive:
+		return true
+	case ReservationPageMemberStateDetached:
+		return true
+	case ReservationPageMemberStateOrphaned:
 		return true
 	default:
 		return false
@@ -1016,6 +1055,24 @@ func (e ListRecordingsParamsOrder) Valid() bool {
 	case Asc:
 		return true
 	case Desc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListReservationPagesParamsGrouping.
+const (
+	ListReservationPagesParamsGroupingSeries ListReservationPagesParamsGrouping = "series"
+	ListReservationPagesParamsGroupingTime   ListReservationPagesParamsGrouping = "time"
+)
+
+// Valid indicates whether the value is a known member of the ListReservationPagesParamsGrouping enum.
+func (e ListReservationPagesParamsGrouping) Valid() bool {
+	switch e {
+	case ListReservationPagesParamsGroupingSeries:
+		return true
+	case ListReservationPagesParamsGroupingTime:
 		return true
 	default:
 		return false
@@ -2256,6 +2313,58 @@ type ReservationSource string
 // ReservationState defines model for Reservation.State.
 type ReservationState string
 
+// ReservationPage defines model for ReservationPage.
+type ReservationPage struct {
+	Items []Reservation `json:"items"`
+
+	// NextCursor 続きがある場合だけ返す opaque cursor。
+	NextCursor *string                 `json:"nextCursor,omitempty"`
+	Summary    *ReservationPageSummary `json:"summary,omitempty"`
+}
+
+// ReservationPageMember defines model for ReservationPageMember.
+type ReservationPageMember struct {
+	DedupMatchRecordingId *int64 `json:"dedupMatchRecordingId,omitempty"`
+	DurationMs            int64  `json:"durationMs"`
+	ProgramId             int64  `json:"programId"`
+	RuleId                *int64 `json:"ruleId,omitempty"`
+
+	// Series grouping=time のとき null（未評価）、series のときは実効シリーズ。
+	Series      *string                     `json:"series"`
+	ServiceName string                      `json:"serviceName"`
+	Site        string                      `json:"site"`
+	Skip        bool                        `json:"skip"`
+	Source      ReservationPageMemberSource `json:"source"`
+	StartAt     time.Time                   `json:"startAt"`
+	State       ReservationPageMemberState  `json:"state"`
+	Title       string                      `json:"title"`
+}
+
+// ReservationPageMemberSource defines model for ReservationPageMember.Source.
+type ReservationPageMemberSource string
+
+// ReservationPageMemberState defines model for ReservationPageMember.State.
+type ReservationPageMemberState string
+
+// ReservationPageSummary defines model for ReservationPageSummary.
+type ReservationPageSummary struct {
+	// CapacityWindowEnd 全予約を覆う問い合わせ窓の終端。予約が無ければ null。
+	CapacityWindowEnd *time.Time `json:"capacityWindowEnd"`
+
+	// CapacityWindowStart 全予約を覆う問い合わせ窓の開始。予約が無ければ null。
+	CapacityWindowStart *time.Time `json:"capacityWindowStart"`
+
+	// Members 件数や警告の判定に使う全予約の項目。詳細行とは別に全体件数・ルール/日付/シリーズ集計・
+	// 注意判定を作る。続きのページでは返さない。
+	Members []ReservationPageMember `json:"members"`
+
+	// SeriesClassified false の場合、members[].series は未評価。
+	SeriesClassified bool `json:"seriesClassified"`
+
+	// TotalCount ページ数に関係しない予約全体の件数。
+	TotalCount int64 `json:"totalCount"`
+}
+
 // Rule defines model for Rule.
 type Rule struct {
 	ChannelTypes  *[]RuleChannelTypes `json:"channelTypes,omitempty"`
@@ -2699,6 +2808,21 @@ type PutRecordingPlaybackPositionJSONBody struct {
 	PositionMs int64 `json:"positionMs"`
 }
 
+// ListReservationPagesParams defines parameters for ListReservationPages.
+type ListReservationPagesParams struct {
+	// Limit 1 ページの詳細件数。既定値と上限は 200。
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Cursor 前のページが返した継続トークン。grouping と limit を含む。
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Grouping 先頭ページの集計で使うグループ化。time は実効シリーズを分類しない。
+	Grouping *ListReservationPagesParamsGrouping `form:"grouping,omitempty" json:"grouping,omitempty"`
+}
+
+// ListReservationPagesParamsGrouping defines parameters for ListReservationPages.
+type ListReservationPagesParamsGrouping string
+
 // ListProgramsParams defines parameters for ListPrograms.
 type ListProgramsParams struct {
 	// Start 時間窓の開始（この時刻より後に終わる番組が対象）
@@ -2881,6 +3005,9 @@ type ServerInterface interface {
 	// ListReservations List reservations
 	// (GET /api/reservations)
 	ListReservations(w http.ResponseWriter, r *http.Request)
+	// ListReservationPages List reservations in bounded chronological pages
+	// (GET /api/reservations/pages)
+	ListReservationPages(w http.ResponseWriter, r *http.Request, params ListReservationPagesParams)
 	// ListRules List recording rules
 	// (GET /api/rules)
 	ListRules(w http.ResponseWriter, r *http.Request)
@@ -3202,6 +3329,12 @@ func (_ Unimplemented) PutRecordingWatched(w http.ResponseWriter, r *http.Reques
 // ListReservations List reservations
 // (GET /api/reservations)
 func (_ Unimplemented) ListReservations(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListReservationPages List reservations in bounded chronological pages
+// (GET /api/reservations/pages)
+func (_ Unimplemented) ListReservationPages(w http.ResponseWriter, r *http.Request, params ListReservationPagesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4774,6 +4907,65 @@ func (siw *ServerInterfaceWrapper) ListReservations(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListReservationPages operation middleware
+func (siw *ServerInterfaceWrapper) ListReservationPages(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListReservationPagesParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "grouping" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "grouping", r.URL.Query(), &params.Grouping, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "grouping"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "grouping", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListReservationPages(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRules operation middleware
 func (siw *ServerInterfaceWrapper) ListRules(w http.ResponseWriter, r *http.Request) {
 
@@ -5551,6 +5743,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/reservations", wrapper.ListReservations)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/reservations/pages", wrapper.ListReservationPages)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/sites/{site}/programs/{programId}/reservation", wrapper.GetProgramReservation)
@@ -7123,6 +7318,56 @@ func (response ListReservations200JSONResponse) VisitListReservationsResponse(w 
 	return err
 }
 
+type ListReservationPagesRequestObject struct {
+	Params ListReservationPagesParams
+}
+
+type ListReservationPagesResponseObject interface {
+	VisitListReservationPagesResponse(w http.ResponseWriter) error
+}
+
+type ListReservationPages200JSONResponse ReservationPage
+
+func (response ListReservationPages200JSONResponse) VisitListReservationPagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReservationPages400JSONResponse ErrorResponse
+
+func (response ListReservationPages400JSONResponse) VisitListReservationPagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReservationPages409JSONResponse ErrorResponse
+
+func (response ListReservationPages409JSONResponse) VisitListReservationPagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRulesRequestObject struct {
 }
 
@@ -8000,6 +8245,9 @@ type StrictServerInterface interface {
 	// ListReservations List reservations
 	// (GET /api/reservations)
 	ListReservations(ctx context.Context, request ListReservationsRequestObject) (ListReservationsResponseObject, error)
+	// ListReservationPages List reservations in bounded chronological pages
+	// (GET /api/reservations/pages)
+	ListReservationPages(ctx context.Context, request ListReservationPagesRequestObject) (ListReservationPagesResponseObject, error)
 	// ListRules List recording rules
 	// (GET /api/rules)
 	ListRules(ctx context.Context, request ListRulesRequestObject) (ListRulesResponseObject, error)
@@ -9250,6 +9498,32 @@ func (sh *strictHandler) ListReservations(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListReservationsResponseObject); ok {
 		if err := validResponse.VisitListReservationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListReservationPages operation middleware
+func (sh *strictHandler) ListReservationPages(w http.ResponseWriter, r *http.Request, params ListReservationPagesParams) {
+	var request ListReservationPagesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListReservationPages(ctx, request.(ListReservationPagesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReservationPages")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListReservationPagesResponseObject); ok {
+		if err := validResponse.VisitListReservationPagesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

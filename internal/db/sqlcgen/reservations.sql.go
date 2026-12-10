@@ -256,6 +256,52 @@ func (q *Queries) GetReservationFullBySiteAndProgramID(ctx context.Context, arg 
 	return i, err
 }
 
+const listReservationPageRuleVersions = `-- name: ListReservationPageRuleVersions :many
+SELECT id, key, value, keyword, priority, value_key, keyword_key, updated_at
+FROM label_rules
+ORDER BY id
+`
+
+type ListReservationPageRuleVersionsRow struct {
+	ID         int64
+	Key        string
+	Value      string
+	Keyword    string
+	Priority   int32
+	ValueKey   *string
+	KeywordKey *string
+	UpdatedAt  time.Time
+}
+
+func (q *Queries) ListReservationPageRuleVersions(ctx context.Context) ([]ListReservationPageRuleVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listReservationPageRuleVersions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationPageRuleVersionsRow
+	for rows.Next() {
+		var i ListReservationPageRuleVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Value,
+			&i.Keyword,
+			&i.Priority,
+			&i.ValueKey,
+			&i.KeywordKey,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReservationsForSyncEvaluation = `-- name: ListReservationsForSyncEvaluation :many
 SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity, s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name, i.action AS intent_action, o.overrides AS overrides
 FROM reservations r
@@ -438,6 +484,672 @@ func (q *Queries) ListReservationsFull(ctx context.Context) ([]ListReservationsF
 	var items []ListReservationsFullRow
 	for rows.Next() {
 		var i ListReservationsFullRow
+		if err := rows.Scan(
+			&i.Reservation.Site,
+			&i.Reservation.ProgramID,
+			&i.Reservation.RuleID,
+			&i.Reservation.Base,
+			&i.Reservation.CreatedAt,
+			&i.Reservation.UpdatedAt,
+			&i.Reservation.DedupMatchRecordingID,
+			&i.Reservation.DedupSimilarity,
+			&i.ProgramSnapshot.Site,
+			&i.ProgramSnapshot.ProgramID,
+			&i.ProgramSnapshot.Title,
+			&i.ProgramSnapshot.StartAt,
+			&i.ProgramSnapshot.DurationMs,
+			&i.ProgramSnapshot.NetworkID,
+			&i.ProgramSnapshot.ServiceID,
+			&i.ProgramSnapshot.ChannelType,
+			&i.ProgramSnapshot.Channel,
+			&i.ProgramSnapshot.UpdatedAt,
+			&i.ProgramSnapshot.EventID,
+			&i.ProgramSnapshot.ServiceName,
+			&i.IntentAction,
+			&i.Overrides,
+			&i.NeverRecorded,
+			&i.Series,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReservationsPageIndexSeries = `-- name: ListReservationsPageIndexSeries :many
+SELECT r.site, r.program_id, r.rule_id, r.updated_at AS reservation_updated_at,
+       r.dedup_match_recording_id, r.dedup_similarity, r.base,
+       s.title, s.start_at, s.duration_ms, s.channel_type, s.service_name,
+       s.updated_at AS snapshot_updated_at,
+       i.action AS intent_action, i.updated_at AS intent_updated_at,
+       o.overrides AS overrides, o.updated_at AS overrides_updated_at,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       COALESCE(p.name, '') AS epg_name, p.series_key AS epg_series_key,
+       COALESCE(CAST(lr.value_key AS text), p.series_key) AS series
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+LEFT JOIN LATERAL (
+    SELECT e.name, e.series_key
+    FROM epg_programs e
+    WHERE e.site = r.site AND e.program_id = r.program_id
+    OFFSET 0
+) p ON true
+LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
+LEFT JOIN label_rules lr ON lr.id = m.id
+ORDER BY s.start_at, r.site, r.program_id
+`
+
+type ListReservationsPageIndexSeriesRow struct {
+	Site                  string
+	ProgramID             int64
+	RuleID                *int64
+	ReservationUpdatedAt  time.Time
+	DedupMatchRecordingID *int64
+	DedupSimilarity       pgtype.Float4
+	Base                  json.RawMessage
+	Title                 string
+	StartAt               time.Time
+	DurationMs            int64
+	ChannelType           string
+	ServiceName           string
+	SnapshotUpdatedAt     time.Time
+	IntentAction          *string
+	IntentUpdatedAt       *time.Time
+	Overrides             json.RawMessage
+	OverridesUpdatedAt    *time.Time
+	NeverRecorded         bool
+	EpgName               string
+	EpgSeriesKey          *string
+	Series                *string
+}
+
+// The initial series summary adds the effective value to the same compact input
+// index. Continuations use RevisionSeries above and do not re-run classification.
+func (q *Queries) ListReservationsPageIndexSeries(ctx context.Context) ([]ListReservationsPageIndexSeriesRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsPageIndexSeries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationsPageIndexSeriesRow
+	for rows.Next() {
+		var i ListReservationsPageIndexSeriesRow
+		if err := rows.Scan(
+			&i.Site,
+			&i.ProgramID,
+			&i.RuleID,
+			&i.ReservationUpdatedAt,
+			&i.DedupMatchRecordingID,
+			&i.DedupSimilarity,
+			&i.Base,
+			&i.Title,
+			&i.StartAt,
+			&i.DurationMs,
+			&i.ChannelType,
+			&i.ServiceName,
+			&i.SnapshotUpdatedAt,
+			&i.IntentAction,
+			&i.IntentUpdatedAt,
+			&i.Overrides,
+			&i.OverridesUpdatedAt,
+			&i.NeverRecorded,
+			&i.EpgName,
+			&i.EpgSeriesKey,
+			&i.Series,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReservationsPageIndexTime = `-- name: ListReservationsPageIndexTime :many
+SELECT r.site, r.program_id, r.rule_id, r.updated_at AS reservation_updated_at,
+       r.dedup_match_recording_id, r.dedup_similarity, r.base,
+       s.title, s.start_at, s.duration_ms, s.channel_type, s.service_name,
+       s.updated_at AS snapshot_updated_at,
+       i.action AS intent_action, i.updated_at AS intent_updated_at,
+       o.overrides AS overrides, o.updated_at AS overrides_updated_at,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+ORDER BY s.start_at, r.site, r.program_id
+`
+
+type ListReservationsPageIndexTimeRow struct {
+	Site                  string
+	ProgramID             int64
+	RuleID                *int64
+	ReservationUpdatedAt  time.Time
+	DedupMatchRecordingID *int64
+	DedupSimilarity       pgtype.Float4
+	Base                  json.RawMessage
+	Title                 string
+	StartAt               time.Time
+	DurationMs            int64
+	ChannelType           string
+	ServiceName           string
+	SnapshotUpdatedAt     time.Time
+	IntentAction          *string
+	IntentUpdatedAt       *time.Time
+	Overrides             json.RawMessage
+	OverridesUpdatedAt    *time.Time
+	NeverRecorded         bool
+}
+
+func (q *Queries) ListReservationsPageIndexTime(ctx context.Context) ([]ListReservationsPageIndexTimeRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsPageIndexTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationsPageIndexTimeRow
+	for rows.Next() {
+		var i ListReservationsPageIndexTimeRow
+		if err := rows.Scan(
+			&i.Site,
+			&i.ProgramID,
+			&i.RuleID,
+			&i.ReservationUpdatedAt,
+			&i.DedupMatchRecordingID,
+			&i.DedupSimilarity,
+			&i.Base,
+			&i.Title,
+			&i.StartAt,
+			&i.DurationMs,
+			&i.ChannelType,
+			&i.ServiceName,
+			&i.SnapshotUpdatedAt,
+			&i.IntentAction,
+			&i.IntentUpdatedAt,
+			&i.Overrides,
+			&i.OverridesUpdatedAt,
+			&i.NeverRecorded,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReservationsPageRevisionSeries = `-- name: ListReservationsPageRevisionSeries :many
+SELECT r.site, r.program_id, r.rule_id, r.updated_at AS reservation_updated_at,
+       r.dedup_match_recording_id, r.dedup_similarity, r.base,
+       s.title, s.start_at, s.duration_ms, s.channel_type, s.service_name,
+       s.updated_at AS snapshot_updated_at,
+       i.action AS intent_action, i.updated_at AS intent_updated_at,
+       o.overrides AS overrides, o.updated_at AS overrides_updated_at,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       COALESCE(p.name, '') AS epg_name, p.series_key AS epg_series_key
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+LEFT JOIN LATERAL (
+    SELECT e.name, e.series_key
+    FROM epg_programs e
+    WHERE e.site = r.site AND e.program_id = r.program_id
+    OFFSET 0
+) p ON true
+ORDER BY s.start_at, r.site, r.program_id
+`
+
+type ListReservationsPageRevisionSeriesRow struct {
+	Site                  string
+	ProgramID             int64
+	RuleID                *int64
+	ReservationUpdatedAt  time.Time
+	DedupMatchRecordingID *int64
+	DedupSimilarity       pgtype.Float4
+	Base                  json.RawMessage
+	Title                 string
+	StartAt               time.Time
+	DurationMs            int64
+	ChannelType           string
+	ServiceName           string
+	SnapshotUpdatedAt     time.Time
+	IntentAction          *string
+	IntentUpdatedAt       *time.Time
+	Overrides             json.RawMessage
+	OverridesUpdatedAt    *time.Time
+	NeverRecorded         bool
+	EpgName               string
+	EpgSeriesKey          *string
+}
+
+func (q *Queries) ListReservationsPageRevisionSeries(ctx context.Context) ([]ListReservationsPageRevisionSeriesRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsPageRevisionSeries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationsPageRevisionSeriesRow
+	for rows.Next() {
+		var i ListReservationsPageRevisionSeriesRow
+		if err := rows.Scan(
+			&i.Site,
+			&i.ProgramID,
+			&i.RuleID,
+			&i.ReservationUpdatedAt,
+			&i.DedupMatchRecordingID,
+			&i.DedupSimilarity,
+			&i.Base,
+			&i.Title,
+			&i.StartAt,
+			&i.DurationMs,
+			&i.ChannelType,
+			&i.ServiceName,
+			&i.SnapshotUpdatedAt,
+			&i.IntentAction,
+			&i.IntentUpdatedAt,
+			&i.Overrides,
+			&i.OverridesUpdatedAt,
+			&i.NeverRecorded,
+			&i.EpgName,
+			&i.EpgSeriesKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReservationsPageRevisionTime = `-- name: ListReservationsPageRevisionTime :many
+SELECT r.site, r.program_id, r.rule_id, r.updated_at AS reservation_updated_at,
+       r.dedup_match_recording_id, r.dedup_similarity, r.base,
+       s.title, s.start_at, s.duration_ms, s.channel_type, s.service_name,
+       s.updated_at AS snapshot_updated_at,
+       i.action AS intent_action, i.updated_at AS intent_updated_at,
+       o.overrides AS overrides, o.updated_at AS overrides_updated_at,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+ORDER BY s.start_at, r.site, r.program_id
+`
+
+type ListReservationsPageRevisionTimeRow struct {
+	Site                  string
+	ProgramID             int64
+	RuleID                *int64
+	ReservationUpdatedAt  time.Time
+	DedupMatchRecordingID *int64
+	DedupSimilarity       pgtype.Float4
+	Base                  json.RawMessage
+	Title                 string
+	StartAt               time.Time
+	DurationMs            int64
+	ChannelType           string
+	ServiceName           string
+	SnapshotUpdatedAt     time.Time
+	IntentAction          *string
+	IntentUpdatedAt       *time.Time
+	Overrides             json.RawMessage
+	OverridesUpdatedAt    *time.Time
+	NeverRecorded         bool
+}
+
+// The compact revision index intentionally does not run label_rule_match. In series mode
+// it returns each reserved EPG input plus the current rule rows; the shared Go hasher uses
+// those inputs to invalidate cursors without reclassifying every reservation.
+func (q *Queries) ListReservationsPageRevisionTime(ctx context.Context) ([]ListReservationsPageRevisionTimeRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsPageRevisionTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationsPageRevisionTimeRow
+	for rows.Next() {
+		var i ListReservationsPageRevisionTimeRow
+		if err := rows.Scan(
+			&i.Site,
+			&i.ProgramID,
+			&i.RuleID,
+			&i.ReservationUpdatedAt,
+			&i.DedupMatchRecordingID,
+			&i.DedupSimilarity,
+			&i.Base,
+			&i.Title,
+			&i.StartAt,
+			&i.DurationMs,
+			&i.ChannelType,
+			&i.ServiceName,
+			&i.SnapshotUpdatedAt,
+			&i.IntentAction,
+			&i.IntentUpdatedAt,
+			&i.Overrides,
+			&i.OverridesUpdatedAt,
+			&i.NeverRecorded,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReservationsPageSeriesAfter = `-- name: ListReservationsPageSeriesAfter :many
+WITH page AS MATERIALIZED (
+    SELECT r.site, r.program_id, s.start_at
+    FROM reservations r
+    JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+    WHERE (s.start_at, r.site, r.program_id) > ($1::timestamptz, $2::text, $3::bigint)
+    ORDER BY s.start_at, r.site, r.program_id
+    LIMIT $4
+)
+SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity, s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name, i.action AS intent_action, o.overrides AS overrides,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       COALESCE(CAST(lr.value_key AS text), p.series_key) AS series
+FROM page pg
+JOIN reservations r ON r.site = pg.site AND r.program_id = pg.program_id
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+LEFT JOIN LATERAL (
+    SELECT e.series_key, e.name
+    FROM epg_programs e
+    WHERE e.site = r.site AND e.program_id = r.program_id
+    OFFSET 0
+) p ON true
+LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
+LEFT JOIN label_rules lr ON lr.id = m.id
+ORDER BY pg.start_at, pg.site, pg.program_id
+`
+
+type ListReservationsPageSeriesAfterParams struct {
+	Column1 time.Time
+	Column2 string
+	Column3 int64
+	Limit   int32
+}
+
+type ListReservationsPageSeriesAfterRow struct {
+	Reservation     Reservation
+	ProgramSnapshot ProgramSnapshot
+	IntentAction    *string
+	Overrides       json.RawMessage
+	NeverRecorded   bool
+	Series          *string
+}
+
+// Series continuations classify only the loaded rows. The initial page reuses the
+// classified member index built for the first-page summary.
+func (q *Queries) ListReservationsPageSeriesAfter(ctx context.Context, arg ListReservationsPageSeriesAfterParams) ([]ListReservationsPageSeriesAfterRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsPageSeriesAfter,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationsPageSeriesAfterRow
+	for rows.Next() {
+		var i ListReservationsPageSeriesAfterRow
+		if err := rows.Scan(
+			&i.Reservation.Site,
+			&i.Reservation.ProgramID,
+			&i.Reservation.RuleID,
+			&i.Reservation.Base,
+			&i.Reservation.CreatedAt,
+			&i.Reservation.UpdatedAt,
+			&i.Reservation.DedupMatchRecordingID,
+			&i.Reservation.DedupSimilarity,
+			&i.ProgramSnapshot.Site,
+			&i.ProgramSnapshot.ProgramID,
+			&i.ProgramSnapshot.Title,
+			&i.ProgramSnapshot.StartAt,
+			&i.ProgramSnapshot.DurationMs,
+			&i.ProgramSnapshot.NetworkID,
+			&i.ProgramSnapshot.ServiceID,
+			&i.ProgramSnapshot.ChannelType,
+			&i.ProgramSnapshot.Channel,
+			&i.ProgramSnapshot.UpdatedAt,
+			&i.ProgramSnapshot.EventID,
+			&i.ProgramSnapshot.ServiceName,
+			&i.IntentAction,
+			&i.Overrides,
+			&i.NeverRecorded,
+			&i.Series,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReservationsPageTimeAfter = `-- name: ListReservationsPageTimeAfter :many
+SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity, s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name, i.action AS intent_action, o.overrides AS overrides,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       NULL::text AS series
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+WHERE (s.start_at, r.site, r.program_id) > ($1::timestamptz, $2::text, $3::bigint)
+ORDER BY s.start_at, r.site, r.program_id
+LIMIT $4
+`
+
+type ListReservationsPageTimeAfterParams struct {
+	Column1 time.Time
+	Column2 string
+	Column3 int64
+	Limit   int32
+}
+
+type ListReservationsPageTimeAfterRow struct {
+	Reservation     Reservation
+	ProgramSnapshot ProgramSnapshot
+	IntentAction    *string
+	Overrides       json.RawMessage
+	NeverRecorded   bool
+	Series          *string
+}
+
+func (q *Queries) ListReservationsPageTimeAfter(ctx context.Context, arg ListReservationsPageTimeAfterParams) ([]ListReservationsPageTimeAfterRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsPageTimeAfter,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationsPageTimeAfterRow
+	for rows.Next() {
+		var i ListReservationsPageTimeAfterRow
+		if err := rows.Scan(
+			&i.Reservation.Site,
+			&i.Reservation.ProgramID,
+			&i.Reservation.RuleID,
+			&i.Reservation.Base,
+			&i.Reservation.CreatedAt,
+			&i.Reservation.UpdatedAt,
+			&i.Reservation.DedupMatchRecordingID,
+			&i.Reservation.DedupSimilarity,
+			&i.ProgramSnapshot.Site,
+			&i.ProgramSnapshot.ProgramID,
+			&i.ProgramSnapshot.Title,
+			&i.ProgramSnapshot.StartAt,
+			&i.ProgramSnapshot.DurationMs,
+			&i.ProgramSnapshot.NetworkID,
+			&i.ProgramSnapshot.ServiceID,
+			&i.ProgramSnapshot.ChannelType,
+			&i.ProgramSnapshot.Channel,
+			&i.ProgramSnapshot.UpdatedAt,
+			&i.ProgramSnapshot.EventID,
+			&i.ProgramSnapshot.ServiceName,
+			&i.IntentAction,
+			&i.Overrides,
+			&i.NeverRecorded,
+			&i.Series,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReservationsPageTimeFirst = `-- name: ListReservationsPageTimeFirst :many
+SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity, s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name, i.action AS intent_action, o.overrides AS overrides,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       NULL::text AS series
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+ORDER BY s.start_at, r.site, r.program_id
+LIMIT $1
+`
+
+type ListReservationsPageTimeFirstRow struct {
+	Reservation     Reservation
+	ProgramSnapshot ProgramSnapshot
+	IntentAction    *string
+	Overrides       json.RawMessage
+	NeverRecorded   bool
+	Series          *string
+}
+
+// 予約画面の詳細ページは時刻・site・program ID で全体を並べる。time 版は
+// EPG/分類ルールに触らず、日付表示の初回取得でシリーズ分類をしない。
+func (q *Queries) ListReservationsPageTimeFirst(ctx context.Context, limit int32) ([]ListReservationsPageTimeFirstRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsPageTimeFirst, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationsPageTimeFirstRow
+	for rows.Next() {
+		var i ListReservationsPageTimeFirstRow
 		if err := rows.Scan(
 			&i.Reservation.Site,
 			&i.Reservation.ProgramID,

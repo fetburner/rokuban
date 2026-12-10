@@ -10,7 +10,7 @@ export function ReservationOrigin({
   reservation,
   ruleLabel,
 }: {
-  reservation: Reservation
+	reservation: Pick<Reservation, 'source' | 'state' | 'ruleId'>
   ruleLabel: (ruleId: number) => string
 }) {
   const outsideRule = reservation.state === 'detached'
