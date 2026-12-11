@@ -626,6 +626,24 @@ func (e ReservationPageMemberState) Valid() bool {
 	}
 }
 
+// Defines values for ReservationViewAttentionStatus.
+const (
+	Ok          ReservationViewAttentionStatus = "ok"
+	Unavailable ReservationViewAttentionStatus = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the ReservationViewAttentionStatus enum.
+func (e ReservationViewAttentionStatus) Valid() bool {
+	switch e {
+	case Ok:
+		return true
+	case Unavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuleChannelTypes.
 const (
 	RuleChannelTypesBS  RuleChannelTypes = "BS"
@@ -1073,6 +1091,39 @@ func (e ListReservationPagesParamsGrouping) Valid() bool {
 	case ListReservationPagesParamsGroupingSeries:
 		return true
 	case ListReservationPagesParamsGroupingTime:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListReservationViewParamsGrouping.
+const (
+	ListReservationViewParamsGroupingSeries ListReservationViewParamsGrouping = "series"
+	ListReservationViewParamsGroupingTime   ListReservationViewParamsGrouping = "time"
+)
+
+// Valid indicates whether the value is a known member of the ListReservationViewParamsGrouping enum.
+func (e ListReservationViewParamsGrouping) Valid() bool {
+	switch e {
+	case ListReservationViewParamsGroupingSeries:
+		return true
+	case ListReservationViewParamsGroupingTime:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListReservationViewParamsOnly.
+const (
+	Attention ListReservationViewParamsOnly = "attention"
+)
+
+// Valid indicates whether the value is a known member of the ListReservationViewParamsOnly enum.
+func (e ListReservationViewParamsOnly) Valid() bool {
+	switch e {
+	case Attention:
 		return true
 	default:
 		return false
@@ -2365,6 +2416,73 @@ type ReservationPageSummary struct {
 	TotalCount int64 `json:"totalCount"`
 }
 
+// ReservationView defines model for ReservationView.
+type ReservationView struct {
+	Groups     []ReservationViewGroup  `json:"groups"`
+	Items      []Reservation           `json:"items"`
+	NextCursor *string                 `json:"nextCursor,omitempty"`
+	Summary    *ReservationViewSummary `json:"summary,omitempty"`
+}
+
+// ReservationViewAttention defines model for ReservationViewAttention.
+type ReservationViewAttention struct {
+	Count int64 `json:"count"`
+
+	// Status unavailable は容量判定に失敗した状態。count は録画されずだけの下界。
+	Status ReservationViewAttentionStatus `json:"status"`
+}
+
+// ReservationViewAttentionStatus unavailable は容量判定に失敗した状態。count は録画されずだけの下界。
+type ReservationViewAttentionStatus string
+
+// ReservationViewBadges defines model for ReservationViewBadges.
+type ReservationViewBadges struct {
+	CapacityShortfall int64 `json:"capacityShortfall"`
+	NotRecorded       int64 `json:"notRecorded"`
+	SkipDuplicate     int64 `json:"skipDuplicate"`
+	SkipExcluded      int64 `json:"skipExcluded"`
+}
+
+// ReservationViewDayCount defines model for ReservationViewDayCount.
+type ReservationViewDayCount struct {
+	Count int64 `json:"count"`
+
+	// Date tz での暦日（YYYY-MM-DD）。
+	Date string `json:"date"`
+}
+
+// ReservationViewGroup defines model for ReservationViewGroup.
+type ReservationViewGroup struct {
+	Badges         ReservationViewBadges `json:"badges"`
+	CapacityTarget *CapacityOverage      `json:"capacityTarget,omitempty"`
+	Count          int64                 `json:"count"`
+	Key            string                `json:"key"`
+	Next           ReservationPageMember `json:"next"`
+	Series         *string               `json:"series"`
+	Title          string                `json:"title"`
+}
+
+// ReservationViewRuleCount defines model for ReservationViewRuleCount.
+type ReservationViewRuleCount struct {
+	Count  int64 `json:"count"`
+	RuleId int64 `json:"ruleId"`
+}
+
+// ReservationViewSummary defines model for ReservationViewSummary.
+type ReservationViewSummary struct {
+	// AllCount ルールで絞った後の件数（「すべて」）。
+	AllCount  int64                     `json:"allCount"`
+	Attention ReservationViewAttention  `json:"attention"`
+	Days      []ReservationViewDayCount `json:"days"`
+
+	// DisplayedCount 要確認・グループの絞り込み後の件数。シリーズ表示ではグループ数ではなく予約数。
+	DisplayedCount int64                      `json:"displayedCount"`
+	GroupCount     *int64                     `json:"groupCount,omitempty"`
+	Overages       []CapacityOverage          `json:"overages"`
+	Rules          []ReservationViewRuleCount `json:"rules"`
+	Sites          []string                   `json:"sites"`
+}
+
 // Rule defines model for Rule.
 type Rule struct {
 	ChannelTypes  *[]RuleChannelTypes `json:"channelTypes,omitempty"`
@@ -2823,6 +2941,27 @@ type ListReservationPagesParams struct {
 // ListReservationPagesParamsGrouping defines parameters for ListReservationPages.
 type ListReservationPagesParamsGrouping string
 
+// ListReservationViewParams defines parameters for ListReservationView.
+type ListReservationViewParams struct {
+	Grouping *ListReservationViewParamsGrouping `form:"grouping,omitempty" json:"grouping,omitempty"`
+
+	// Tz 日付見出しに使う IANA タイムゾーン。
+	Tz     *string                        `form:"tz,omitempty" json:"tz,omitempty"`
+	RuleId *int64                         `form:"ruleId,omitempty" json:"ruleId,omitempty"`
+	Only   *ListReservationViewParamsOnly `form:"only,omitempty" json:"only,omitempty"`
+
+	// Group シリーズ表示で展開するグループのキー。指定すると items にそのグループの回を返す。
+	Group  *string `form:"group,omitempty" json:"group,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ListReservationViewParamsGrouping defines parameters for ListReservationView.
+type ListReservationViewParamsGrouping string
+
+// ListReservationViewParamsOnly defines parameters for ListReservationView.
+type ListReservationViewParamsOnly string
+
 // ListProgramsParams defines parameters for ListPrograms.
 type ListProgramsParams struct {
 	// Start 時間窓の開始（この時刻より後に終わる番組が対象）
@@ -3008,6 +3147,9 @@ type ServerInterface interface {
 	// ListReservationPages List reservations in bounded chronological pages
 	// (GET /api/reservations/pages)
 	ListReservationPages(w http.ResponseWriter, r *http.Request, params ListReservationPagesParams)
+	// ListReservationView PoC (#2417 B): server-aggregated reservation list
+	// (GET /api/reservations/view)
+	ListReservationView(w http.ResponseWriter, r *http.Request, params ListReservationViewParams)
 	// ListRules List recording rules
 	// (GET /api/rules)
 	ListRules(w http.ResponseWriter, r *http.Request)
@@ -3335,6 +3477,12 @@ func (_ Unimplemented) ListReservations(w http.ResponseWriter, r *http.Request) 
 // ListReservationPages List reservations in bounded chronological pages
 // (GET /api/reservations/pages)
 func (_ Unimplemented) ListReservationPages(w http.ResponseWriter, r *http.Request, params ListReservationPagesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListReservationView PoC (#2417 B): server-aggregated reservation list
+// (GET /api/reservations/view)
+func (_ Unimplemented) ListReservationView(w http.ResponseWriter, r *http.Request, params ListReservationViewParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4966,6 +5114,117 @@ func (siw *ServerInterfaceWrapper) ListReservationPages(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// ListReservationView operation middleware
+func (siw *ServerInterfaceWrapper) ListReservationView(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListReservationViewParams
+
+	// ------------- Optional query parameter "grouping" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "grouping", r.URL.Query(), &params.Grouping, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "grouping"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "grouping", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "tz" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tz", r.URL.Query(), &params.Tz, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "tz"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "tz", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "ruleId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "ruleId", r.URL.Query(), &params.RuleId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ruleId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ruleId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "only" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "only", r.URL.Query(), &params.Only, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "only"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "only", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "group" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "group", r.URL.Query(), &params.Group, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "group"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "group", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListReservationView(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRules operation middleware
 func (siw *ServerInterfaceWrapper) ListRules(w http.ResponseWriter, r *http.Request) {
 
@@ -5746,6 +6005,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/reservations/pages", wrapper.ListReservationPages)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/reservations/view", wrapper.ListReservationView)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/sites/{site}/programs/{programId}/reservation", wrapper.GetProgramReservation)
@@ -7368,6 +7630,56 @@ func (response ListReservationPages409JSONResponse) VisitListReservationPagesRes
 	return err
 }
 
+type ListReservationViewRequestObject struct {
+	Params ListReservationViewParams
+}
+
+type ListReservationViewResponseObject interface {
+	VisitListReservationViewResponse(w http.ResponseWriter) error
+}
+
+type ListReservationView200JSONResponse ReservationView
+
+func (response ListReservationView200JSONResponse) VisitListReservationViewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReservationView400JSONResponse ErrorResponse
+
+func (response ListReservationView400JSONResponse) VisitListReservationViewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReservationView409JSONResponse ErrorResponse
+
+func (response ListReservationView409JSONResponse) VisitListReservationViewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRulesRequestObject struct {
 }
 
@@ -8248,6 +8560,9 @@ type StrictServerInterface interface {
 	// ListReservationPages List reservations in bounded chronological pages
 	// (GET /api/reservations/pages)
 	ListReservationPages(ctx context.Context, request ListReservationPagesRequestObject) (ListReservationPagesResponseObject, error)
+	// ListReservationView PoC (#2417 B): server-aggregated reservation list
+	// (GET /api/reservations/view)
+	ListReservationView(ctx context.Context, request ListReservationViewRequestObject) (ListReservationViewResponseObject, error)
 	// ListRules List recording rules
 	// (GET /api/rules)
 	ListRules(ctx context.Context, request ListRulesRequestObject) (ListRulesResponseObject, error)
@@ -9524,6 +9839,32 @@ func (sh *strictHandler) ListReservationPages(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListReservationPagesResponseObject); ok {
 		if err := validResponse.VisitListReservationPagesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListReservationView operation middleware
+func (sh *strictHandler) ListReservationView(w http.ResponseWriter, r *http.Request, params ListReservationViewParams) {
+	var request ListReservationViewRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListReservationView(ctx, request.(ListReservationViewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReservationView")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListReservationViewResponseObject); ok {
+		if err := validResponse.VisitListReservationViewResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

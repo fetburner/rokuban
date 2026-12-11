@@ -256,6 +256,103 @@ func (q *Queries) GetReservationFullBySiteAndProgramID(ctx context.Context, arg 
 	return i, err
 }
 
+const listReservationDetailsByKeys = `-- name: ListReservationDetailsByKeys :many
+
+SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity, s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name, i.action AS intent_action, o.overrides AS overrides,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       NULL::text AS series
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+WHERE (r.site, r.program_id) IN (
+    SELECT unnest($1::text[]), unnest($2::bigint[])
+)
+ORDER BY s.start_at, r.site, r.program_id
+`
+
+type ListReservationDetailsByKeysParams struct {
+	Sites      []string
+	ProgramIds []int64
+}
+
+type ListReservationDetailsByKeysRow struct {
+	Reservation     Reservation
+	ProgramSnapshot ProgramSnapshot
+	IntentAction    *string
+	Overrides       json.RawMessage
+	NeverRecorded   bool
+	Series          *string
+}
+
+// 番組終了後の GC は DeleteEndedProgramSnapshots（internal/db/queries/program_snapshots.sql）
+// 1 本に集約された（#27）。reservations は program_snapshots への FK が
+// ON DELETE CASCADE なので、program_snapshots 側の行が消えれば一緒に落ちる
+// （orphaned かどうかを問わない。recordings.reservation_id はこの GC が書かれた
+// 当時 ON DELETE SET NULL だった --- issue #158 で列自体を削除済みだが、
+// 録画履歴（recordings/media_assets）が reservations の削除の影響を受けない
+// という結論は変わらない）。
+// 個別の DeleteEndedReservations は撤去した。
+// PoC (#2417 B): the server picks the page keys from the compact index after
+// filtering and aggregation, then reads only those rows in full.
+func (q *Queries) ListReservationDetailsByKeys(ctx context.Context, arg ListReservationDetailsByKeysParams) ([]ListReservationDetailsByKeysRow, error) {
+	rows, err := q.db.Query(ctx, listReservationDetailsByKeys, arg.Sites, arg.ProgramIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationDetailsByKeysRow
+	for rows.Next() {
+		var i ListReservationDetailsByKeysRow
+		if err := rows.Scan(
+			&i.Reservation.Site,
+			&i.Reservation.ProgramID,
+			&i.Reservation.RuleID,
+			&i.Reservation.Base,
+			&i.Reservation.CreatedAt,
+			&i.Reservation.UpdatedAt,
+			&i.Reservation.DedupMatchRecordingID,
+			&i.Reservation.DedupSimilarity,
+			&i.ProgramSnapshot.Site,
+			&i.ProgramSnapshot.ProgramID,
+			&i.ProgramSnapshot.Title,
+			&i.ProgramSnapshot.StartAt,
+			&i.ProgramSnapshot.DurationMs,
+			&i.ProgramSnapshot.NetworkID,
+			&i.ProgramSnapshot.ServiceID,
+			&i.ProgramSnapshot.ChannelType,
+			&i.ProgramSnapshot.Channel,
+			&i.ProgramSnapshot.UpdatedAt,
+			&i.ProgramSnapshot.EventID,
+			&i.ProgramSnapshot.ServiceName,
+			&i.IntentAction,
+			&i.Overrides,
+			&i.NeverRecorded,
+			&i.Series,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReservationPageRuleVersions = `-- name: ListReservationPageRuleVersions :many
 SELECT id, key, value, keyword, priority, value_key, keyword_key, updated_at
 FROM label_rules

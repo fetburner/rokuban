@@ -469,6 +469,79 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/reservations/view:
+    get:
+      operationId: listReservationView
+      summary: "PoC (#2417 B): server-aggregated reservation list"
+      description: |
+        予約画面の集計（件数・ルール別・日付別・シリーズ別・要確認）をサーバーで作り、詳細は最大 200 件だけ返す試作。
+        続きは nextCursor。集計の入力が変わると 409。
+      parameters:
+        - name: grouping
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [time, series]
+            default: time
+        - name: tz
+          in: query
+          required: false
+          description: 日付見出しに使う IANA タイムゾーン。
+          schema:
+            type: string
+            default: UTC
+        - name: ruleId
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int64
+        - name: only
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [attention]
+        - name: group
+          in: query
+          required: false
+          description: シリーズ表示で展開するグループのキー。指定すると items にそのグループの回を返す。
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 200
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Aggregated summary (first page only) and one bounded page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReservationView"
+        "400":
+          description: Invalid parameter or cursor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Inputs changed; restart from the first page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/sites/{site}/programs/{programId}/reservation:
     parameters:
       - $ref: "#/components/parameters/Site"
@@ -4274,6 +4347,130 @@ components:
           x-go-type: "*string"
           description: grouping=time のとき null（未評価）、series のときは実効シリーズ。
         dedupMatchRecordingId:
+          type: integer
+          format: int64
+
+    ReservationView:
+      type: object
+      required: [items, groups]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Reservation"
+        groups:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReservationViewGroup"
+        nextCursor:
+          type: string
+        summary:
+          $ref: "#/components/schemas/ReservationViewSummary"
+
+    ReservationViewSummary:
+      type: object
+      required: [allCount, displayedCount, attention, rules, days, sites, overages]
+      properties:
+        allCount:
+          description: ルールで絞った後の件数（「すべて」）。
+          type: integer
+          format: int64
+        displayedCount:
+          description: 要確認・グループの絞り込み後の件数。シリーズ表示ではグループ数ではなく予約数。
+          type: integer
+          format: int64
+        groupCount:
+          type: integer
+          format: int64
+        attention:
+          $ref: "#/components/schemas/ReservationViewAttention"
+        rules:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReservationViewRuleCount"
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReservationViewDayCount"
+        sites:
+          type: array
+          items:
+            type: string
+        overages:
+          type: array
+          items:
+            $ref: "#/components/schemas/CapacityOverage"
+
+    ReservationViewGroup:
+      type: object
+      required: [key, series, title, count, next, badges]
+      properties:
+        key:
+          type: string
+        series:
+          type: string
+          nullable: true
+          x-go-type: "*string"
+        title:
+          type: string
+        count:
+          type: integer
+          format: int64
+        next:
+          $ref: "#/components/schemas/ReservationPageMember"
+        badges:
+          $ref: "#/components/schemas/ReservationViewBadges"
+        capacityTarget:
+          $ref: "#/components/schemas/CapacityOverage"
+
+    ReservationViewBadges:
+      type: object
+      required: [notRecorded, skipExcluded, skipDuplicate, capacityShortfall]
+      properties:
+        notRecorded:
+          type: integer
+          format: int64
+        skipExcluded:
+          type: integer
+          format: int64
+        skipDuplicate:
+          type: integer
+          format: int64
+        capacityShortfall:
+          type: integer
+          format: int64
+
+    ReservationViewAttention:
+      type: object
+      required: [status, count]
+      properties:
+        status:
+          description: unavailable は容量判定に失敗した状態。count は録画されずだけの下界。
+          type: string
+          enum: [ok, unavailable]
+        count:
+          type: integer
+          format: int64
+
+    ReservationViewRuleCount:
+      type: object
+      required: [ruleId, count]
+      properties:
+        ruleId:
+          type: integer
+          format: int64
+        count:
+          type: integer
+          format: int64
+
+    ReservationViewDayCount:
+      type: object
+      required: [date, count]
+      properties:
+        date:
+          description: tz での暦日（YYYY-MM-DD）。
+          type: string
+        count:
           type: integer
           format: int64
 

@@ -430,3 +430,31 @@ WHERE observed_at < now() - sqlc.arg('horizon')::interval;
 -- 録画履歴（recordings/media_assets）が reservations の削除の影響を受けない
 -- という結論は変わらない）。
 -- 個別の DeleteEndedReservations は撤去した。
+
+-- PoC (#2417 B): the server picks the page keys from the compact index after
+-- filtering and aggregation, then reads only those rows in full.
+-- name: ListReservationDetailsByKeys :many
+SELECT sqlc.embed(r), sqlc.embed(s), i.action AS intent_action, o.overrides AS overrides,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       NULL::text AS series
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+WHERE (r.site, r.program_id) IN (
+    SELECT unnest(sqlc.arg('sites')::text[]), unnest(sqlc.arg('program_ids')::bigint[])
+)
+ORDER BY s.start_at, r.site, r.program_id;
