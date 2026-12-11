@@ -294,6 +294,29 @@ api は不変条件 1 により site に束縛されず、1 プロセスがレ�
 
 </details>
 
+##### SELECT リストの EXISTS に OFFSET 0 を置く
+
+録画の一覧と単体取得では、存在を判定する副問い合わせを、返す行ごとに実行する形に固定する。固定しないと、返す行数に関係なく、原本と録画の同期記録の全行を毎回走査する計画が選ばれるためである。
+
+固定するには、SELECT リストに並ぶ `EXISTS` の副問い合わせの末尾に `OFFSET 0` を置く。結果は変わらない。
+
+PostgreSQL は、外側の行に相関する `EXISTS` を 2 通りに実行できる。1 つは、外側の 1 行ごとに副問い合わせを引く形である。もう 1 つは、副問い合わせを外側と切り離して全件を 1 回実行し、結果をハッシュ表で引く形である。実測した計画では、外側の行数の見積もりが `LIMIT` を掛ける前の 56,150 行で、後者が選ばれていた。一覧が返すのは 50〜200 行である。`OFFSET` のある副問い合わせは後者の候補にならない。
+
+録画 73,000 行で測ると、50 件の取得に掛かる DB の時間は、`OFFSET 0` を置かない形が 90.4 ms、置いた形が 7.1 ms だった。200 件では 103.8 ms と 20.1 ms である。置かない形で全件を走査していたのは、計測済みの原本の判定（約 65 ms）、`record_sync` の 2 つの判定（約 10 ms）、原本の有無の判定（約 4 ms）である。走査する行数は録画の総数に比例する。
+
+SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の実装には置かない。MySQL は SELECT リストの副問い合わせを返す行ごとに実行し、録画 5,000 行と 20,000 行で 50 件の取得はどちらも 3.0 ms だった。
+
+<details><summary>根拠</summary>
+
+- `OFFSET 0` を置く箇所: `internal/store/pgstore/recordingquery.go` の `recordingsSelectColumns`
+- `OFFSET` のある副問い合わせをハッシュ化の候補にしない: PostgreSQL の `src/backend/optimizer/plan/subselect.c`、`simplify_EXISTS_query`
+- 測定の条件: 棚の測定ハーネスの seed（`internal/api/shelves_bench_test.go`）に、全原本の計測記録と全録画の `record_sync` を足した。`status=finished` で絞り、2 つの形を同じ接続で交互に 60 回実行し、11 回目以降の中央値を取った。PostgreSQL 16.2、Apple M3 Max。計測スクリプトはリポジトリに入れていない
+- 2 つの形が返す行: 同じ測定で全列が一致した
+- PostgreSQL 18.6（Docker、2 CPU）での同じ測定: 50 件が 65.7 ms と 7.0 ms、200 件が 77.2 ms と 19.2 ms
+- MySQL の測定: MySQL 9.7（Docker、2 CPU）、`EXPLAIN ANALYZE` で SELECT リストの副問い合わせが `dependent` と表示され、50 行ぶんだけ実行される
+
+</details>
+
 ##### キーワード正規化と検索エンジン
 
 録画検索のキーワード正規化は EPG 検索と共有し、検索エンジンは共有しない。
