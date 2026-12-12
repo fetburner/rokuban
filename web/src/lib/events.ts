@@ -10,6 +10,7 @@ import {
   getListLabelRulesQueryKey,
   getListRecordingShelvesQueryKey,
   getListRecordingsQueryKey,
+  getListReservationsCompactQueryKey,
   getListReservationsQueryKey,
   getListSitesQueryKey,
 } from '@/api/generated'
@@ -86,6 +87,12 @@ export const storageRefreshIntervalMs = 5 * 60_000
  * 無かったこの経路のリスクを、この導出は引き受けている。
  */
 export const reservationsQueryKeyPrefix = getListReservationsQueryKey()[0]
+/**
+ * 予約画面の一覧（`GET /api/reservations/compact`）の接頭辞。SSE と定期取得は
+ * `reservationsQueryKeyPrefix` の前方一致で一緒に取り直すが、`invalidateQueries({ queryKey })` は
+ * 要素ごとの一致なので、操作の直後に取り直すにはこちらも指定する。
+ */
+export const reservationsCompactQueryKeyPrefix = getListReservationsCompactQueryKey()[0]
 export const recordingsQueryKeyPrefix = getListRecordingsQueryKey()[0]
 export const capacityOveragesQueryKeyPrefix = getListCapacityOveragesQueryKey()[0]
 export const breakersQueryKeyPrefix = getListCircuitBreakersQueryKey()[0]

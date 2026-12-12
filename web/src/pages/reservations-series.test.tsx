@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CapacityOverage, RecordingShelf, Reservation, Rule } from '@/api/generated'
 import { RESERVATION_GROUPING_KEY } from '@/lib/reservation-grouping'
 import { ReservationsPage } from '@/pages/reservations'
+import { compactReservationList } from '@/test/reservation-compact'
 import { renderInRouter } from '@/test/router'
 
 const base = new Date('2026-10-02T00:00:00+09:00').getTime()
@@ -96,7 +97,9 @@ function renderPage({
 }) {
   const fetchMock = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
-    if (url.pathname === '/api/reservations') return Promise.resolve(jsonResponse(reservations))
+    if (url.pathname === '/api/reservations/compact') {
+      return Promise.resolve(jsonResponse(compactReservationList(reservations, url)))
+    }
     if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse(rules))
     if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(sites))
     if (url.pathname === '/api/capacity/overages') return Promise.resolve(jsonResponse(overages))
@@ -348,6 +351,42 @@ describe('予約一覧のシリーズ表示', () => {
     expect(screen.getByRole('button', { name: '時間順' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByTestId('reservation-series-row')).toBeNull()
     expect(localStorage.getItem(RESERVATION_GROUPING_KEY)).toBe('time')
+  })
+
+  it('表示に合わせて grouping を指定して取得し、切替の取得中は件数や「予約がありません」を出さない', async () => {
+    const user = userEvent.setup()
+    const { fetchMock } = renderPage({
+      reservations: [reservation(1, '毎週ドラマ 第1話', '毎週ドラマ', 18)],
+    })
+    const compactGroupings = () =>
+      fetchMock.mock.calls
+        .map(([input]) => new URL(String(input), 'http://localhost'))
+        .filter((url) => url.pathname === '/api/reservations/compact')
+        .map((url) => url.searchParams.get('grouping'))
+    await screen.findByTestId('reservation-series-row')
+    expect(compactGroupings()).toEqual(['series'])
+
+    // 時間順の一覧は別のクエリ。取得が終わるまで、前の表示の件数も「予約がありません」も出さない。
+    const respond = fetchMock.getMockImplementation()!
+    let resolveTime!: () => void
+    const timePending = new Promise<void>((resolve) => {
+      resolveTime = resolve
+    })
+    fetchMock.mockImplementation((input: string | URL | Request) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/reservations/compact' && url.searchParams.get('grouping') === 'time') {
+        return timePending.then(() => respond(input))
+      }
+      return respond(input)
+    })
+    await user.click(screen.getByRole('button', { name: '時間順' }))
+    await waitFor(() => expect(compactGroupings()).toEqual(['series', 'time']))
+    expect(screen.queryByTestId('reservation-series-row')).toBeNull()
+    expect(screen.queryByText('予約がありません')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^すべて/ })).toBeNull()
+
+    await act(async () => resolveTime())
+    expect(await screen.findByRole('button', { name: 'すべて（1）' })).toBeInTheDocument()
   })
 
   it('単件の除外予約は結論の集計を表示する', async () => {

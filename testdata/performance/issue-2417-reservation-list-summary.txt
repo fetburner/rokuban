@@ -1,0 +1,32 @@
+条件: PostgreSQL 17.12 (Debian 17.12-1.pgdg13+1), GOMAXPROCS=1, 録画 73000 件, 予約 2000 件, 分類ルール 50 本, EPG 135980 件
+応答の大きさ legacy: 展開後 644204 B, gzip 後 35691 B
+応答の大きさ compact_time: 展開後 419788 B, gzip 後 25024 B
+応答の大きさ compact_series: 展開後 438204 B, gzip 後 32571 B
+応答の大きさ capacity_overages: 展開後 7310 B, gzip 後 662 B
+HTTP steady/1並列/legacy: n=120 p50=25.85127ms p95=26.62952ms p99=26.973212ms max=27.512769ms 50ms超=0 更新=0 所要=3.111602177s Go確保/標本=11430685 B, 18412 回
+HTTP steady/1並列/compact_time: n=120 p50=5.85841ms p95=6.600039ms p99=10.390887ms max=10.533547ms 50ms超=0 更新=0 所要=723.276825ms Go確保/標本=9264937 B, 14417 回
+HTTP steady/1並列/compact_series: n=120 p50=25.125885ms p95=25.700561ms p99=25.846347ms max=26.092292ms 50ms超=0 更新=0 所要=3.015696558s Go確保/標本=9350047 B, 18389 回
+HTTP steady/1並列/capacity_overages: n=120 p50=4.142288ms p95=4.73655ms p99=4.776839ms max=4.803213ms 50ms超=0 更新=0 所要=507.599101ms Go確保/標本=4396279 B, 8598 回
+HTTP steady/4並列/legacy: n=120 p50=105.812625ms p95=116.363507ms p99=119.277222ms max=123.312016ms 50ms超=120 更新=0 所要=3.187600667s Go確保/標本=10835171 B, 18409 回
+HTTP steady/4並列/compact_time: n=120 p50=23.134897ms p95=30.620845ms p99=33.697647ms max=33.718146ms 50ms超=0 更新=0 所要=693.000379ms Go確保/標本=8752293 B, 14405 回
+HTTP steady/4並列/compact_series: n=120 p50=106.176505ms p95=127.457156ms p99=134.655959ms max=137.023873ms 50ms超=120 更新=0 所要=3.263440702s Go確保/標本=9134000 B, 18382 回
+HTTP steady/4並列/capacity_overages: n=120 p50=16.44157ms p95=22.493926ms p99=26.390017ms max=26.480305ms 50ms超=0 更新=0 所要=511.927827ms Go確保/標本=3952426 B, 8578 回
+HTTP steady/8並列/legacy: n=120 p50=220.592392ms p95=254.969298ms p99=267.057061ms max=291.407263ms 50ms超=120 更新=0 所要=3.344598542s Go確保/標本=10766124 B, 18407 回
+HTTP steady/8並列/compact_time: n=120 p50=40.78877ms p95=68.4113ms p99=106.011278ms max=123.797525ms 50ms超=32 更新=0 所要=676.242581ms Go確保/標本=8430342 B, 14402 回
+HTTP steady/8並列/compact_series: n=120 p50=216.544639ms p95=240.886131ms p99=249.448605ms max=255.173371ms 50ms超=120 更新=0 所要=3.209385539s Go確保/標本=8821086 B, 18382 回
+HTTP steady/8並列/capacity_overages: n=120 p50=30.730659ms p95=46.273646ms p99=57.87467ms max=68.333375ms 50ms超=4 更新=0 所要=490.348889ms Go確保/標本=3834457 B, 8576 回
+HTTP updating/1並列/legacy: n=120 p50=26.527247ms p95=31.060389ms p99=31.524447ms max=31.566027ms 50ms超=0 更新=12 所要=3.241642303s Go確保/標本=11430213 B, 18399 回
+HTTP updating/1並列/compact_time: n=120 p50=6.245509ms p95=6.695319ms p99=6.880142ms max=7.001845ms 50ms超=0 更新=2 所要=747.960252ms Go確保/標本=9264665 B, 14413 回
+HTTP updating/1並列/compact_series: n=120 p50=25.609707ms p95=26.615949ms p99=30.560825ms max=30.656904ms 50ms超=0 更新=12 所要=3.094827652s Go確保/標本=9350131 B, 18393 回
+HTTP updating/1並列/capacity_overages: n=120 p50=4.449518ms p95=5.006531ms p99=5.125399ms max=5.154356ms 50ms超=0 更新=2 所要=531.497541ms Go確保/標本=4319513 B, 8594 回
+HTTP updating/4並列/legacy: n=120 p50=109.274207ms p95=123.35272ms p99=128.175436ms max=132.797519ms 50ms超=120 更新=13 所要=3.323174577s Go確保/標本=10271834 B, 18383 回
+HTTP updating/4並列/compact_time: n=120 p50=23.769215ms p95=33.067562ms p99=35.606138ms max=36.537881ms 50ms超=0 更新=2 所要=716.701393ms Go確保/標本=8721357 B, 14402 回
+HTTP updating/4並列/compact_series: n=120 p50=106.031151ms p95=119.529951ms p99=125.419976ms max=127.383574ms 50ms超=120 更新=12 所要=3.230560747s Go確保/標本=8951915 B, 18385 回
+HTTP updating/4並列/capacity_overages: n=120 p50=16.437596ms p95=21.956265ms p99=23.935661ms max=25.886893ms 50ms超=0 更新=1 所要=495.365559ms Go確保/標本=3972122 B, 8577 回
+HTTP updating/8並列/legacy: n=120 p50=225.931873ms p95=273.917685ms p99=285.437686ms max=287.001102ms 50ms超=120 更新=13 所要=3.408678469s Go確保/標本=10573981 B, 18392 回
+HTTP updating/8並列/compact_time: n=120 p50=41.885379ms p95=76.913371ms p99=103.562261ms max=109.659689ms 50ms超=39 更新=2 所要=710.242884ms Go確保/標本=8473616 B, 14400 回
+HTTP updating/8並列/compact_series: n=120 p50=218.026148ms p95=260.344276ms p99=283.137928ms max=288.125686ms 50ms超=120 更新=13 所要=3.308695268s Go確保/標本=8839593 B, 18389 回
+HTTP updating/8並列/capacity_overages: n=120 p50=33.053423ms p95=48.349991ms p99=62.326879ms max=77.078392ms 50ms超=6 更新=2 所要=509.445911ms Go確保/標本=3855663 B, 8578 回
+JSON 生成のみ legacy: n=50 p50=972.782µs p95=1.937315ms p99=1.945605ms max=2.133762ms
+JSON 生成のみ compact_time: n=50 p50=630.425µs p95=1.387927ms p99=1.402343ms max=1.408509ms
+JSON 生成のみ compact_series: n=50 p50=675.298µs p95=1.4223ms p99=1.498421ms max=1.54271ms

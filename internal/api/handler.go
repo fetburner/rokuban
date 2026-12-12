@@ -247,11 +247,11 @@ func (h *Server) ListReservations(ctx context.Context, _ ListReservationsRequest
 func reservationState(ruleID *int64, base json.RawMessage, neverRecorded bool) ReservationState {
 	switch {
 	case neverRecorded:
-		return Orphaned
+		return ReservationStateOrphaned
 	case ruleID == nil && len(base) > 0:
-		return Detached
+		return ReservationStateDetached
 	default:
-		return Active
+		return ReservationStateActive
 	}
 }
 

@@ -568,19 +568,58 @@ func (e ReservationSource) Valid() bool {
 
 // Defines values for ReservationState.
 const (
-	Active   ReservationState = "active"
-	Detached ReservationState = "detached"
-	Orphaned ReservationState = "orphaned"
+	ReservationStateActive   ReservationState = "active"
+	ReservationStateDetached ReservationState = "detached"
+	ReservationStateOrphaned ReservationState = "orphaned"
 )
 
 // Valid indicates whether the value is a known member of the ReservationState enum.
 func (e ReservationState) Valid() bool {
 	switch e {
-	case Active:
+	case ReservationStateActive:
 		return true
-	case Detached:
+	case ReservationStateDetached:
 		return true
-	case Orphaned:
+	case ReservationStateOrphaned:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReservationListItemSource.
+const (
+	ReservationListItemSourceManual ReservationListItemSource = "manual"
+	ReservationListItemSourceRule   ReservationListItemSource = "rule"
+)
+
+// Valid indicates whether the value is a known member of the ReservationListItemSource enum.
+func (e ReservationListItemSource) Valid() bool {
+	switch e {
+	case ReservationListItemSourceManual:
+		return true
+	case ReservationListItemSourceRule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReservationListItemState.
+const (
+	ReservationListItemStateActive   ReservationListItemState = "active"
+	ReservationListItemStateDetached ReservationListItemState = "detached"
+	ReservationListItemStateOrphaned ReservationListItemState = "orphaned"
+)
+
+// Valid indicates whether the value is a known member of the ReservationListItemState enum.
+func (e ReservationListItemState) Valid() bool {
+	switch e {
+	case ReservationListItemStateActive:
+		return true
+	case ReservationListItemStateDetached:
+		return true
+	case ReservationListItemStateOrphaned:
 		return true
 	default:
 		return false
@@ -1016,6 +1055,24 @@ func (e ListRecordingsParamsOrder) Valid() bool {
 	case Asc:
 		return true
 	case Desc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListReservationsCompactParamsGrouping.
+const (
+	ListReservationsCompactParamsGroupingSeries ListReservationsCompactParamsGrouping = "series"
+	ListReservationsCompactParamsGroupingTime   ListReservationsCompactParamsGrouping = "time"
+)
+
+// Valid indicates whether the value is a known member of the ListReservationsCompactParamsGrouping enum.
+func (e ListReservationsCompactParamsGrouping) Valid() bool {
+	switch e {
+	case ListReservationsCompactParamsGroupingSeries:
+		return true
+	case ListReservationsCompactParamsGroupingTime:
 		return true
 	default:
 		return false
@@ -2256,6 +2313,30 @@ type ReservationSource string
 // ReservationState defines model for Reservation.State.
 type ReservationState string
 
+// ReservationListItem 予約画面の一覧の 1 行を描くのに要る項目。`Reservation` の部分集合。
+type ReservationListItem struct {
+	DedupMatchRecordingId *int64 `json:"dedupMatchRecordingId,omitempty"`
+	DurationMs            int64  `json:"durationMs"`
+	ProgramId             int64  `json:"programId"`
+	RuleId                *int64 `json:"ruleId,omitempty"`
+
+	// Series grouping=time のとき常に null（未評価）。grouping=series のときは `Reservation.series` と同じ実効シリーズ。
+	Series      *string                   `json:"series"`
+	ServiceName string                    `json:"serviceName"`
+	Site        string                    `json:"site"`
+	Skip        bool                      `json:"skip"`
+	Source      ReservationListItemSource `json:"source"`
+	StartAt     time.Time                 `json:"startAt"`
+	State       ReservationListItemState  `json:"state"`
+	Title       string                    `json:"title"`
+}
+
+// ReservationListItemSource defines model for ReservationListItem.Source.
+type ReservationListItemSource string
+
+// ReservationListItemState defines model for ReservationListItem.State.
+type ReservationListItemState string
+
 // Rule defines model for Rule.
 type Rule struct {
 	ChannelTypes  *[]RuleChannelTypes `json:"channelTypes,omitempty"`
@@ -2699,6 +2780,15 @@ type PutRecordingPlaybackPositionJSONBody struct {
 	PositionMs int64 `json:"positionMs"`
 }
 
+// ListReservationsCompactParams defines parameters for ListReservationsCompact.
+type ListReservationsCompactParams struct {
+	// Grouping time（既定）は実効シリーズを評価しない。series は `GET /api/reservations` の `series` と同じ実効シリーズを返す。
+	Grouping *ListReservationsCompactParamsGrouping `form:"grouping,omitempty" json:"grouping,omitempty"`
+}
+
+// ListReservationsCompactParamsGrouping defines parameters for ListReservationsCompact.
+type ListReservationsCompactParamsGrouping string
+
 // ListProgramsParams defines parameters for ListPrograms.
 type ListProgramsParams struct {
 	// Start 時間窓の開始（この時刻より後に終わる番組が対象）
@@ -2881,6 +2971,9 @@ type ServerInterface interface {
 	// ListReservations List reservations
 	// (GET /api/reservations)
 	ListReservations(w http.ResponseWriter, r *http.Request)
+	// ListReservationsCompact List reservations as compact list items
+	// (GET /api/reservations/compact)
+	ListReservationsCompact(w http.ResponseWriter, r *http.Request, params ListReservationsCompactParams)
 	// ListRules List recording rules
 	// (GET /api/rules)
 	ListRules(w http.ResponseWriter, r *http.Request)
@@ -3202,6 +3295,12 @@ func (_ Unimplemented) PutRecordingWatched(w http.ResponseWriter, r *http.Reques
 // ListReservations List reservations
 // (GET /api/reservations)
 func (_ Unimplemented) ListReservations(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListReservationsCompact List reservations as compact list items
+// (GET /api/reservations/compact)
+func (_ Unimplemented) ListReservationsCompact(w http.ResponseWriter, r *http.Request, params ListReservationsCompactParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4774,6 +4873,39 @@ func (siw *ServerInterfaceWrapper) ListReservations(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListReservationsCompact operation middleware
+func (siw *ServerInterfaceWrapper) ListReservationsCompact(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListReservationsCompactParams
+
+	// ------------- Optional query parameter "grouping" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "grouping", r.URL.Query(), &params.Grouping, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "grouping"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "grouping", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListReservationsCompact(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRules operation middleware
 func (siw *ServerInterfaceWrapper) ListRules(w http.ResponseWriter, r *http.Request) {
 
@@ -5551,6 +5683,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/reservations", wrapper.ListReservations)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/reservations/compact", wrapper.ListReservationsCompact)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/sites/{site}/programs/{programId}/reservation", wrapper.GetProgramReservation)
@@ -7123,6 +7258,42 @@ func (response ListReservations200JSONResponse) VisitListReservationsResponse(w 
 	return err
 }
 
+type ListReservationsCompactRequestObject struct {
+	Params ListReservationsCompactParams
+}
+
+type ListReservationsCompactResponseObject interface {
+	VisitListReservationsCompactResponse(w http.ResponseWriter) error
+}
+
+type ListReservationsCompact200JSONResponse []ReservationListItem
+
+func (response ListReservationsCompact200JSONResponse) VisitListReservationsCompactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReservationsCompact400JSONResponse ErrorResponse
+
+func (response ListReservationsCompact400JSONResponse) VisitListReservationsCompactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRulesRequestObject struct {
 }
 
@@ -8000,6 +8171,9 @@ type StrictServerInterface interface {
 	// ListReservations List reservations
 	// (GET /api/reservations)
 	ListReservations(ctx context.Context, request ListReservationsRequestObject) (ListReservationsResponseObject, error)
+	// ListReservationsCompact List reservations as compact list items
+	// (GET /api/reservations/compact)
+	ListReservationsCompact(ctx context.Context, request ListReservationsCompactRequestObject) (ListReservationsCompactResponseObject, error)
 	// ListRules List recording rules
 	// (GET /api/rules)
 	ListRules(ctx context.Context, request ListRulesRequestObject) (ListRulesResponseObject, error)
@@ -9250,6 +9424,32 @@ func (sh *strictHandler) ListReservations(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListReservationsResponseObject); ok {
 		if err := validResponse.VisitListReservationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListReservationsCompact operation middleware
+func (sh *strictHandler) ListReservationsCompact(w http.ResponseWriter, r *http.Request, params ListReservationsCompactParams) {
+	var request ListReservationsCompactRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListReservationsCompact(ctx, request.(ListReservationsCompactRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReservationsCompact")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListReservationsCompactResponseObject); ok {
+		if err := validResponse.VisitListReservationsCompactResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

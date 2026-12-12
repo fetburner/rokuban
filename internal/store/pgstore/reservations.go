@@ -184,6 +184,19 @@ func (s *Reservations) ListReservations(ctx context.Context) ([]store.Reservatio
 	return result, nil
 }
 
+// ListReservationsWithoutSeries は ListReservations と同じ予約を同じ並びで返し、実効シリーズだけを評価しない。
+func (s *Reservations) ListReservationsWithoutSeries(ctx context.Context) ([]store.ReservationDetails, error) {
+	rows, err := sqlcgen.New(s.pool).ListReservationsFullWithoutSeries(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing reservations without series: %w", err)
+	}
+	result := make([]store.ReservationDetails, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, reservationDetails(row.Reservation, row.ProgramSnapshot, row.Overrides, row.IntentAction, row.NeverRecorded, row.Series))
+	}
+	return result, nil
+}
+
 // ListOverlaps は EPG 射影の番組の放送時間帯と重なる予約の候補を返す。射影に番組が無ければ ErrNotFound。
 func (s *Reservations) ListOverlaps(ctx context.Context, site string, programID int64) ([]store.ReservationOverlap, error) {
 	q := sqlcgen.New(s.pool)

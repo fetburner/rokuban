@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -76,6 +77,9 @@ func RunReservations(t *testing.T, newStore NewReservationsStore) {
 	})
 	t.Run("list reservations groups by site and orders by start time", func(t *testing.T) {
 		runListReservationsOrder(t, newStore)
+	})
+	t.Run("list reservations without series matches the full list except series", func(t *testing.T) {
+		runListReservationsWithoutSeries(t, newStore)
 	})
 	t.Run("list overlaps uses half-open windows and excludes self and missing events", func(t *testing.T) {
 		runListOverlapsWindow(t, newStore)
@@ -483,6 +487,75 @@ func runListReservationsOrder(t *testing.T, newStore NewReservationsStore) {
 			t.Fatalf("ListReservations() row %d starts at %s after %s within site %q", i, row.Snapshot.StartAt, lastStart, site)
 		}
 		lastStart = row.Snapshot.StartAt
+	}
+}
+
+// runListReservationsWithoutSeries は ListReservationsWithoutSeries が ListReservations と同じ集合を
+// 同じ値で返し、Series だけが nil であることを確かめる。
+// 実効シリーズを評価する側が値を返す番組を含めるので、WithoutSeries が Series を落とし損ねる実装は落ちる。
+func runListReservationsWithoutSeries(t *testing.T, newStore NewReservationsStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Truncate(time.Second).Add(24 * time.Hour)
+	// 射影にある番組（実効シリーズを評価できる）。意図と上書きを持つ。
+	site, withIntent := f.NewProgram(t, ReservationProgramOptions{
+		Projection: true, Snapshot: true, Reservation: true, StartAt: start,
+		Base: json.RawMessage(`{"priority":3}`), Overrides: json.RawMessage(`{"priority":7}`),
+	})
+	if err := f.Store.PutIntent(ctx, site, withIntent, reservation.IntentRecord); err != nil {
+		t.Fatalf("PutIntent() = %v", err)
+	}
+	// 射影になく、欠測として記録された番組（never_recorded が true になる）。
+	f.NewProgram(t, ReservationProgramOptions{
+		Snapshot: true, Reservation: true, StartAt: start.Add(time.Hour), NeverScheduled: true,
+	})
+	// 別 site の、射影にある番組と、凍結スナップショットだけの番組。
+	f.NewProgram(t, ReservationProgramOptions{
+		Site: "beta", Projection: true, Snapshot: true, Reservation: true, StartAt: start.Add(2 * time.Hour),
+	})
+	f.NewProgram(t, ReservationProgramOptions{
+		Site: "beta", Snapshot: true, Reservation: true, StartAt: start.Add(3 * time.Hour),
+	})
+
+	full, err := f.Store.ListReservations(ctx)
+	if err != nil {
+		t.Fatalf("ListReservations() = %v", err)
+	}
+	without, err := f.Store.ListReservationsWithoutSeries(ctx)
+	if err != nil {
+		t.Fatalf("ListReservationsWithoutSeries() = %v", err)
+	}
+	if len(full) != 4 || len(without) != len(full) {
+		t.Fatalf("ListReservations() = %d rows, ListReservationsWithoutSeries() = %d rows, want 4 each", len(full), len(without))
+	}
+	evaluated := false
+	byKey := map[string]store.ReservationDetails{}
+	for _, row := range without {
+		if row.Series != nil {
+			t.Fatalf("ListReservationsWithoutSeries() program %d series = %q, want nil", row.Reservation.ProgramID, *row.Series)
+		}
+		byKey[fmt.Sprintf("%s/%d", row.Reservation.Site, row.Reservation.ProgramID)] = row
+	}
+	for _, row := range full {
+		if row.Series != nil {
+			evaluated = true
+		}
+		key := fmt.Sprintf("%s/%d", row.Reservation.Site, row.Reservation.ProgramID)
+		got, ok := byKey[key]
+		if !ok {
+			t.Fatalf("ListReservationsWithoutSeries() has no row for %s", key)
+		}
+		delete(byKey, key)
+		row.Series = nil
+		if !reflect.DeepEqual(got, row) {
+			t.Fatalf("ListReservationsWithoutSeries() row %s = %+v, want %+v (the full list with Series nil)", key, got, row)
+		}
+	}
+	if len(byKey) != 0 {
+		t.Fatalf("ListReservationsWithoutSeries() has rows outside the full list: %v", byKey)
+	}
+	if !evaluated {
+		t.Fatalf("ListReservations() returned no series for any seeded program, so the test cannot tell whether WithoutSeries drops it")
 	}
 }
 

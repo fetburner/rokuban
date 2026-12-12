@@ -1,4 +1,4 @@
-import type { CapacityOverage, Reservation } from '@/api/generated'
+import type { CapacityOverage, ReservationListItem } from '@/api/generated'
 import { intersectingOverages } from '@/lib/capacity'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { programTitle } from '@/lib/program-labels'
@@ -24,7 +24,7 @@ export type ReservationVerdict =
  * 伝え、不足を主張しない（沈黙は録画可能の保証ではない）。
  */
 export function reservationVerdict(
-  reservation: Reservation,
+  reservation: ReservationListItem,
   overages?: readonly CapacityOverage[],
 ): ReservationVerdict {
   if (reservation.state === 'orphaned') return { kind: 'not-recorded' }
@@ -84,7 +84,7 @@ export function parseReservationsSearch(
 
 /** reservationNeedsAttention は結論が「録画されず」または容量不足の予約か判定する。 */
 export function reservationNeedsAttention(
-  reservation: Reservation,
+  reservation: ReservationListItem,
   overages: readonly CapacityOverage[],
 ): boolean {
   const verdict = reservationVerdict(reservation, overages)
@@ -100,7 +100,7 @@ export function reservationNeedsAttention(
  * 見た目の行は日付見出しの下にあるので日付を省くが、名前には日付を残す。
  * 出自や容量バッジの文言は混ぜない。
  */
-export function reservationRowLabel(reservation: Reservation): string {
+export function reservationRowLabel(reservation: ReservationListItem): string {
   return [
     programTitle(reservation.title),
     reservation.serviceName,

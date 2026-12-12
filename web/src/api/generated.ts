@@ -1606,6 +1606,45 @@ export interface Reservation {
   dedupSimilarity?: number;
 }
 
+export type ReservationListItemSource = typeof ReservationListItemSource[keyof typeof ReservationListItemSource];
+
+
+export const ReservationListItemSource = {
+  rule: 'rule',
+  manual: 'manual',
+} as const;
+
+export type ReservationListItemState = typeof ReservationListItemState[keyof typeof ReservationListItemState];
+
+
+export const ReservationListItemState = {
+  active: 'active',
+  detached: 'detached',
+  orphaned: 'orphaned',
+} as const;
+
+/**
+ * 予約画面の一覧の 1 行を描くのに要る項目。`Reservation` の部分集合。
+ */
+export interface ReservationListItem {
+  site: string;
+  programId: number;
+  source: ReservationListItemSource;
+  ruleId?: number;
+  state: ReservationListItemState;
+  title: string;
+  serviceName: string;
+  startAt: string;
+  durationMs: number;
+  skip: boolean;
+  /**
+     * grouping=time のとき常に null（未評価）。grouping=series のときは `Reservation.series` と同じ実効シリーズ。
+     * @nullable
+     */
+  series: string | null;
+  dedupMatchRecordingId?: number;
+}
+
 export interface OverlappingReservation {
   programId: number;
   title: string;
@@ -1794,6 +1833,19 @@ export type GetLabelRuleValueKey200 = {
   /** 正規化で空になる値（記号のみなど）は空文字。その値ではルールを作れない。 */
   valueKey: string;
 };
+
+export type ListReservationsCompactParams = {
+  /** time（既定）は実効シリーズを評価しない。series は `GET /api/reservations` の `series` と同じ実効シリーズを返す。 */
+  grouping?: ListReservationsCompactGrouping;
+};
+
+export type ListReservationsCompactGrouping = typeof ListReservationsCompactGrouping[keyof typeof ListReservationsCompactGrouping];
+
+
+export const ListReservationsCompactGrouping = {
+  time: 'time',
+  series: 'series',
+} as const;
 
 export type ListProgramsParams = {
   /** 時間窓の開始（この時刻より後に終わる番組が対象） */
@@ -4366,6 +4418,186 @@ export function useListReservations<TData = Awaited<ReturnType<typeof listReserv
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListReservationsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type listReservationsCompactResponse200 = {
+  data: ReservationListItem[]
+  status: 200
+}
+
+export type listReservationsCompactResponse400 = {
+  data: ErrorResponse
+  status: 400
+}
+
+export type listReservationsCompactResponseSuccess = (listReservationsCompactResponse200) & {
+  headers: Headers;
+};
+export type listReservationsCompactResponseError = (listReservationsCompactResponse400) & {
+  headers: Headers;
+};
+
+export type listReservationsCompactResponse = (listReservationsCompactResponseSuccess | listReservationsCompactResponseError)
+
+export const getListReservationsCompactUrl = (params?: ListReservationsCompactParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/reservations/compact?${stringifiedParams}` : `/api/reservations/compact`
+}
+
+/**
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
+ *
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
+ */
+export const listReservationsCompact = async (params?: ListReservationsCompactParams, options?: Parameters<typeof customInstance>[1]): Promise<listReservationsCompactResponse> => {
+
+  return customInstance<listReservationsCompactResponse>(getListReservationsCompactUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListReservationsCompactQueryKey = (params?: ListReservationsCompactParams,) => {
+    return [
+    `/api/reservations/compact`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListReservationsCompactQueryOptions = <TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListReservationsCompactQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listReservationsCompact>>> = ({ signal }) => listReservationsCompact(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListReservationsCompactQueryResult = NonNullable<Awaited<ReturnType<typeof listReservationsCompact>>>
+export type ListReservationsCompactQueryError = ErrorResponse
+
+
+/**
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
+ *
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
+ */
+export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
+ params: undefined |  ListReservationsCompactParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReservationsCompact>>,
+          TError,
+          Awaited<ReturnType<typeof listReservationsCompact>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
+ *
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
+ */
+export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
+ params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReservationsCompact>>,
+          TError,
+          Awaited<ReturnType<typeof listReservationsCompact>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
+ *
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
+ */
+export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
+ params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
+ *
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
+ */
+export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
+ params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListReservationsCompactQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

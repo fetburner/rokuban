@@ -6,12 +6,12 @@ import {
   ListRecordingShelvesKey,
   useListCapacityOverages,
   useListRecordingShelves,
-  useListReservations,
+  useListReservationsCompact,
   useListRules,
   useListSites,
   type CapacityOverage,
   type RecordingShelf,
-  type Reservation,
+  type ReservationListItem,
 } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
 import { EmptyState, ErrorState, ListSkeleton, PageContent, PageHeader } from '@/components/page'
@@ -50,7 +50,9 @@ export function ReservationsPage() {
   const search = useRouteSearch({ from: '/reservations' })
   const navigate = useNavigate({ from: '/reservations' })
   const [grouping, setGrouping] = useState(loadReservationGrouping)
-  const query = useListReservations()
+  // 一覧の行を描く項目だけを、全予約について 1 回で取る。実効シリーズはシリーズ表示のときだけ求める
+  // （日付表示では分類を省く。そのとき series は未評価の null）。表示を切り替えると別のクエリになる。
+  const query = useListReservationsCompact({ grouping })
   const rulesQuery = useListRules()
   const sitesQuery = useListSites()
   const shelvesQuery = useListRecordingShelves(
@@ -326,7 +328,7 @@ function ReservationRow({
   onCancel,
   cancelPending,
 }: {
-  reservation: Reservation
+  reservation: ReservationListItem
   overages: CapacityOverage[]
   ruleLabel: (ruleId: number) => string
   onCancel: () => void
@@ -389,11 +391,11 @@ function ReservationRow({
 type ReservationDay = {
   key: string
   date: string
-  reservations: Reservation[]
+  reservations: ReservationListItem[]
 }
 
 /** groupByLocalDay は時刻順の予約をローカル日付ごとにまとめる。 */
-function groupByLocalDay(reservations: Reservation[]): ReservationDay[] {
+function groupByLocalDay(reservations: ReservationListItem[]): ReservationDay[] {
   const groups = new Map<string, ReservationDay>()
   const chronological = [...reservations].sort(
     (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime(),
@@ -417,7 +419,7 @@ function dateHeading(iso: string): string {
 
 /** rulesWithReservationCounts は、どの絞り込みより前の全予約でルールごとの件数を数える。 */
 function rulesWithReservationCounts(
-  reservations: Reservation[],
+  reservations: ReservationListItem[],
   ruleLabel: (ruleId: number) => string,
 ): { id: number; label: string; count: number }[] {
   const counts = new Map<number, number>()
