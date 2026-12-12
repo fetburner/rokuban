@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 
-import type { CapacityOverage, Reservation } from '@/api/generated'
+import type { CapacityOverage, ReservationListItem } from '@/api/generated'
 import { CapacityShortfallBadge } from '@/components/capacity-shortfall-badge'
 import { reservationVerdict } from '@/lib/reservation-labels'
 import { cn } from '@/lib/utils'
@@ -10,7 +10,7 @@ export function ReservationOrigin({
   reservation,
   ruleLabel,
 }: {
-	reservation: Pick<Reservation, 'source' | 'state' | 'ruleId'>
+  reservation: ReservationListItem
   ruleLabel: (ruleId: number) => string
 }) {
   const outsideRule = reservation.state === 'detached'
@@ -44,7 +44,7 @@ export function ReservationVerdictBadge({
   reservation,
   overages,
 }: {
-  reservation: Reservation
+  reservation: ReservationListItem
   overages?: readonly CapacityOverage[]
 }) {
   const verdict = reservationVerdict(reservation, overages)

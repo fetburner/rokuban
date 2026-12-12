@@ -224,11 +224,23 @@ API パス配下で一致するルートが無いリクエストは、SPA に落
 
 `ProgramListItem` へ `reservationId` を持たせる（サーバーで JOIN する）形を採らない理由は、ほかに 2 つある。サーバーで JOIN すると、1 件予約するたびに SSE で番組リスト全体を invalidate することになるが、分けておけば予約クエリだけ捨てれば済む。予約は数十件なので、`/api/reservations` を別に取るクライアント結合は Map 1 つで済む。
 
-### 予約一覧のページ取得
+### 予約画面の一覧
 
-予約画面は詳細を最大 200 件ずつ取得し、先頭ページの集計には全予約を含める。番組表や検索などは既存の全件取得を使う。
+予約画面は一覧の行を描く項目だけを全予約について 1 回で取る。ページ分割はしない。番組表や検索などは、引き続き全項目を返す従来の予約一覧を使う。
 
-予約画面は `GET /api/reservations/pages` を使う。続きの取得時に並びや集計に使う値が変わっていれば、`409` を受けて先頭から取り直す。パラメータと応答の仕様は OpenAPI に記載している。 [API 定義](../../openapi.yaml) · [計測結果](../data/reservation-paging-benchmark.md)
+予約画面は `GET /api/reservations/compact` を使う。`GET /api/reservations` の契約は変えない。
+
+`grouping=series` のときだけ、全予約の実効シリーズを求める。`grouping=time`（既定）は分類ルールと EPG を読まず、`series` は常に null で返す。この null は「シリーズが無い」ではなく「評価していない」である。
+
+件数とルール別の件数はクライアントが全予約から数え、要確認もクライアントが全予約について判定する。パラメータと項目は OpenAPI に記載している。 [API 定義](../../openapi.yaml) · [計測結果](../data/reservation-list-benchmark.md)
+
+<details><summary>根拠</summary>
+
+- 詳細を 200 件ずつ取る案を測ると、日付表示の初回応答は全予約の項目を含み、約 482 kB だった。
+- 日付表示の短縮（全件の 25.9 ms から 5.9 ms。並列 1 の p50）は、分割ではなく分類を省いたことによる。分類を含む SQL は 27.4 ms、含まない SQL は 1.5 ms だった。
+- 新しい経路の計測: [reservation-list-benchmark.md](../data/reservation-list-benchmark.md)
+
+</details>
 
 ### 録画一覧: 絞り込み + キーセットページング
 
@@ -297,6 +309,29 @@ api は不変条件 1 により site に束縛されず、1 プロセスがレ�
 - unnamed 再計画を指定する箇所（一覧と棚の両方）: `Recordings.List` / `Recordings.Shelves`、`pgx.QueryExecModeExec`
 - named statement の既定: `QueryExecModeCacheStatement`
 - 汎用述語による劣化: `($n IS NULL OR ...)`
+
+</details>
+
+##### SELECT リストの EXISTS に OFFSET 0 を置く
+
+録画の一覧と単体取得では、存在を判定する副問い合わせを、返す行ごとに実行する形に固定する。固定しないと、返す行数に関係なく、原本と録画の同期記録の全行を毎回走査する計画が選ばれるためである。
+
+固定するには、SELECT リストに並ぶ `EXISTS` の副問い合わせの末尾に `OFFSET 0` を置く。結果は変わらない。
+
+PostgreSQL は、外側の行に相関する `EXISTS` を 2 通りに実行できる。1 つは、外側の 1 行ごとに副問い合わせを引く形である。もう 1 つは、副問い合わせを外側と切り離して全件を 1 回実行し、結果をハッシュ表で引く形である。実測した計画では、外側の行数の見積もりが `LIMIT` を掛ける前の 56,150 行で、後者が選ばれていた。一覧が返すのは 50〜200 行である。`OFFSET` のある副問い合わせは後者の候補にならない。
+
+録画 73,000 行で測ると、50 件の取得に掛かる DB の時間は、`OFFSET 0` を置かない形が 90.4 ms、置いた形が 7.1 ms だった。200 件では 103.8 ms と 20.1 ms である。置かない形で全件を走査していたのは、計測済みの原本の判定（約 65 ms）、`record_sync` の 2 つの判定（約 10 ms）、原本の有無の判定（約 4 ms）である。走査する行数は録画の総数に比例する。
+
+SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の実装には置かない。MySQL は SELECT リストの副問い合わせを返す行ごとに実行し、録画 5,000 行と 20,000 行で 50 件の取得はどちらも 3.0 ms だった。
+
+<details><summary>根拠</summary>
+
+- `OFFSET 0` を置く箇所: `internal/store/pgstore/recordingquery.go` の `recordingsSelectColumns`
+- `OFFSET` のある副問い合わせをハッシュ化の候補にしない: PostgreSQL の `src/backend/optimizer/plan/subselect.c`、`simplify_EXISTS_query`
+- 測定の条件: 棚の測定ハーネスの seed（`internal/api/shelves_bench_test.go`）に、全原本の計測記録と全録画の `record_sync` を足した。`status=finished` で絞り、2 つの形を同じ接続で交互に 60 回実行し、11 回目以降の中央値を取った。PostgreSQL 16.2、Apple M3 Max。計測スクリプトはリポジトリに入れていない
+- 2 つの形が返す行: 同じ測定で全列が一致した
+- PostgreSQL 18.6（Docker、2 CPU）での同じ測定: 50 件が 65.7 ms と 7.0 ms、200 件が 77.2 ms と 19.2 ms
+- MySQL の測定: MySQL 9.7（Docker、2 CPU）、`EXPLAIN ANALYZE` で SELECT リストの副問い合わせが `dependent` と表示され、50 行ぶんだけ実行される
 
 </details>
 

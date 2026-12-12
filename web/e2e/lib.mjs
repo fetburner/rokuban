@@ -237,13 +237,13 @@ export async function installApiStubs(page, handler) {
     const p = url.pathname
     const json = (body) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-    if (p === '/api/reservations/pages') {
-      // Reuse existing screen fixtures, which describe the intentionally retained
-      // full-list API, while returning the page contract consumed by Reservations.
+    if (p === '/api/reservations/compact') {
+      // 予約画面の一覧。各スクリプトの予約 fixture は `GET /api/reservations` の形（全項目）で書かれているので、
+      // handler には `/api/reservations` として渡し、返す配列を compact の形に写す。
       return handler({
         path: '/api/reservations',
         url,
-        json: (body) => json(reservationPageFixture(body, url)),
+        json: (body) => json(compactReservationFixture(body, url)),
         route,
       })
     }
@@ -251,55 +251,29 @@ export async function installApiStubs(page, handler) {
   })
 }
 
-function reservationPageFixture(body, url) {
+/**
+ * compactReservationFixture は `GET /api/reservations` の fixture を、`GET /api/reservations/compact` の応答の形に写す。
+ * series は grouping=series のときだけ実効シリーズを入れ、grouping=time は未評価の null にする（サーバーと同じ）。
+ */
+function compactReservationFixture(body, url) {
   if (!Array.isArray(body)) throw new TypeError('reservation fixtures must be arrays')
-  const reservations = [...body].sort((left, right) =>
-    Date.parse(left.startAt) - Date.parse(right.startAt) ||
-    left.site.localeCompare(right.site) ||
-    left.programId - right.programId,
-  )
-  const grouping = url.searchParams.get('grouping') === 'series' ? 'series' : 'time'
-  const requestedLimit = Number(url.searchParams.get('limit') ?? 200)
-  const limit = Number.isSafeInteger(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 200) : 200
-  const requestedOffset = Number(url.searchParams.get('cursor') ?? 0)
-  const offset = Number.isSafeInteger(requestedOffset) && requestedOffset > 0 ? requestedOffset : 0
-  const end = Math.min(offset + limit, reservations.length)
-  const item = (reservation) => grouping === 'time' ? { ...reservation, series: null } : reservation
-  const response = { items: reservations.slice(offset, end).map(item) }
-  if (offset === 0) {
-    let capacityWindowStart = null
-    let capacityWindowEnd = null
-    for (const reservation of reservations) {
-      const start = Date.parse(reservation.startAt)
-      const endAt = start + reservation.durationMs
-      if (capacityWindowStart === null || start < capacityWindowStart) capacityWindowStart = start
-      if (capacityWindowEnd === null || endAt > capacityWindowEnd) capacityWindowEnd = endAt
-    }
-    response.summary = {
-      totalCount: reservations.length,
-      seriesClassified: grouping === 'series',
-      capacityWindowStart: capacityWindowStart === null ? null : new Date(capacityWindowStart).toISOString(),
-      capacityWindowEnd: capacityWindowEnd === null ? null : new Date(capacityWindowEnd).toISOString(),
-      members: reservations.map((reservation) => ({
-        site: reservation.site,
-        programId: reservation.programId,
-        source: reservation.source,
-        ...(reservation.ruleId == null ? {} : { ruleId: reservation.ruleId }),
-        state: reservation.state,
-        title: reservation.title,
-        serviceName: reservation.serviceName,
-        startAt: reservation.startAt,
-        durationMs: reservation.durationMs,
-        skip: reservation.skip,
-        series: grouping === 'series' ? reservation.series ?? null : null,
-        ...(reservation.dedupMatchRecordingId == null
-          ? {}
-          : { dedupMatchRecordingId: reservation.dedupMatchRecordingId }),
-      })),
-    }
-  }
-  if (end < reservations.length) response.nextCursor = String(end)
-  return response
+  const withSeries = url.searchParams.get('grouping') === 'series'
+  return body.map((reservation) => ({
+    site: reservation.site,
+    programId: reservation.programId,
+    source: reservation.source,
+    ...(reservation.ruleId == null ? {} : { ruleId: reservation.ruleId }),
+    state: reservation.state,
+    title: reservation.title,
+    serviceName: reservation.serviceName,
+    startAt: reservation.startAt,
+    durationMs: reservation.durationMs,
+    skip: reservation.skip,
+    series: withSeries ? reservation.series ?? null : null,
+    ...(reservation.dedupMatchRecordingId == null
+      ? {}
+      : { dedupMatchRecordingId: reservation.dedupMatchRecordingId }),
+  }))
 }
 
 /** 切替時の currentTime 停止の合格上限（ms）。docs/frontend/recordings.md の根拠を参照。 */

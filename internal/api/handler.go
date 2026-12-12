@@ -245,7 +245,14 @@ func (h *Server) ListReservations(ctx context.Context, _ ListReservationsRequest
 // rule_id を先に NULL にする経路）でも編集と同じく detached になる
 // （#30 症状 1 の修正: 遷移を SQL の CASE で保存する形では拾えなかった）。
 func reservationState(ruleID *int64, base json.RawMessage, neverRecorded bool) ReservationState {
-	return ReservationState(store.ReservationPageState(ruleID, base, neverRecorded))
+	switch {
+	case neverRecorded:
+		return ReservationStateOrphaned
+	case ruleID == nil && len(base) > 0:
+		return ReservationStateDetached
+	default:
+		return ReservationStateActive
+	}
 }
 
 // reservationFromRow は予約行・番組スナップショット・ユーザーの上書き
@@ -275,7 +282,10 @@ func reservationState(ruleID *int64, base json.RawMessage, neverRecorded bool) R
 // recordings 行があるか」（issue #98。reservationState のコメント参照）。
 func reservationFromRow(row store.ReservationDetails) (Reservation, error) {
 	r, snap := row.Reservation, row.Snapshot
-	source := ReservationSource(store.ReservationPageSource(row.IntentAction))
+	source := ReservationSourceRule
+	if row.IntentAction != nil && *row.IntentAction == reservation.IntentRecord {
+		source = ReservationSourceManual
+	}
 	opts, err := reservation.EffectiveOptions(r.Base, row.Overrides, row.IntentAction)
 	if err != nil {
 		return Reservation{}, fmt.Errorf("resolving effective options for program %d: %w", r.ProgramID, err)

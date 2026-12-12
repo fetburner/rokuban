@@ -1,4 +1,4 @@
-import type { ProgramOverlaps, Reservation } from '@/api/generated'
+import type { ProgramOverlaps, ReservationListItem } from '@/api/generated'
 import type { SiteProgram } from '@/lib/all-sites-services'
 
 /**
@@ -75,7 +75,7 @@ export function deriveProgramOverlaps(
  * 一度だけパースする。
  */
 export function buildReservationOverlapIndex(
-  reservations: readonly Reservation[],
+  reservations: readonly ReservationListItem[],
 ): ReservationOverlapEntry[] {
   return reservations
     .filter((r) => r.state !== 'orphaned' && r.skip === false)

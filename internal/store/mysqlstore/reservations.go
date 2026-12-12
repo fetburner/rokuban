@@ -183,7 +183,8 @@ const reservationMissingEvent = `EXISTS (
    AND n.event_id = s.event_id AND n.program_start_at = s.start_at
 )`
 
-const reservationDetailsQuery = `
+// reservationDetailsColumns は series 列より前の射影。ListReservationsWithoutSeries と共有する。
+const reservationDetailsColumns = `
  SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at,
         r.dedup_match_recording_id, r.dedup_similarity, s.title, s.start_at, s.duration_ms,
         s.channel_type, s.service_name, o.overrides, i.action,
@@ -192,7 +193,15 @@ const reservationDetailsQuery = `
           WHERE rec.site = s.site AND rec.network_id = s.network_id
             AND rec.service_id = s.service_id AND rec.event_id = s.event_id
         )),
+`
+
+const reservationDetailsQuery = reservationDetailsColumns + `
         (SELECT eps.value FROM epg_program_series eps WHERE eps.site = r.site AND eps.program_id = r.program_id)
+` + reservationJoins
+
+// reservationDetailsWithoutSeriesQuery は series を NULL で返す。epg_program_series を読まない。
+const reservationDetailsWithoutSeriesQuery = reservationDetailsColumns + `
+        NULL
 ` + reservationJoins
 
 func scanReservationDetails(scanner interface{ Scan(...any) error }) (store.ReservationDetails, error) {
@@ -223,6 +232,12 @@ func (s *Reservations) GetReservation(ctx context.Context, site string, programI
 // ListReservations は予約の詳細をサイト・番組開始時刻順で返す。
 func (s *Reservations) ListReservations(ctx context.Context) ([]store.ReservationDetails, error) {
 	return queryRows(ctx, s.db, "reservations", reservationDetailsQuery+` ORDER BY r.site, s.start_at`,
+		func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+}
+
+// ListReservationsWithoutSeries は ListReservations と同じ予約を同じ並びで返し、series だけを NULL にする。
+func (s *Reservations) ListReservationsWithoutSeries(ctx context.Context) ([]store.ReservationDetails, error) {
+	return queryRows(ctx, s.db, "reservations", reservationDetailsWithoutSeriesQuery+` ORDER BY r.site, s.start_at`,
 		func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
 }
 

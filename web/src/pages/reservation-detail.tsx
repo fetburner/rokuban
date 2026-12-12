@@ -28,7 +28,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { reservationsQueryKeyPrefix } from '@/lib/events'
+import { reservationsCompactQueryKeyPrefix, reservationsQueryKeyPrefix } from '@/lib/events'
 import { shortageMessage, worstOverage } from '@/lib/capacity'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { mutationErrorMessage } from '@/lib/mutation-error-message'
@@ -171,6 +171,7 @@ export function ReservationDetailPage() {
           source,
         )
         void queryClient.invalidateQueries({ queryKey: [reservationsQueryKeyPrefix] })
+        void queryClient.invalidateQueries({ queryKey: [reservationsCompactQueryKeyPrefix] })
         toast({ message: '予約を元に戻しました' })
       } catch (err) {
         toast({ message: mutationErrorMessage('予約への復帰に失敗しました', err) })

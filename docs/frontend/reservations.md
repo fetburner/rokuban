@@ -300,7 +300,7 @@ flowchart TD
 
 表示切替は端末に保存する（[design.md](design.md) §端末ごとの個人設定）。「時間順」では従来の日付見出し・出自・予約行を保つ。開閉状態は URL と `localStorage` のどちらにも保存しない。
 
-件数と容量警告には、詳細をまだ取得していない予約も反映する。シリーズを開くと、取得済みの各回を 100 件ずつ表示する。予約・録画・EPG の通知、SSE の再接続、定期取得、タブへの復帰をきっかけに一覧を先頭から取り直す。 [ページ取得の契約](../api/rest.md#予約一覧のページ取得)
+一覧は `GET /api/reservations/compact` を表示ごとの `grouping` で取る。表示を切り替えると別のクエリになり、取得が終わるまで件数や空の表示を出さずに読み込み中を出す。予約の通知（SSE）、再接続、60 秒ごとの定期取得のときは、`/api/reservations` と同じ接頭辞のクエリとして一緒に取り直す。予約の取消と予約への復帰の直後は、compact のクエリも指定して取り直す。[一覧の取得](../api/rest.md#予約画面の一覧)
 
 <details><summary>根拠</summary>
 
@@ -322,7 +322,7 @@ flowchart TD
 
 <details><summary>根拠</summary>
 
-- 実効シリーズ: `Reservation.series`（`series` が null の予約は同じ null どうしでまとめない）
+- 実効シリーズ: `ReservationListItem.series`（`series` が null の予約は同じ null どうしでまとめない）
 - 次回候補の判定: `skip=false`
 
 </details>

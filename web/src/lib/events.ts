@@ -10,7 +10,7 @@ import {
   getListLabelRulesQueryKey,
   getListRecordingShelvesQueryKey,
   getListRecordingsQueryKey,
-  getListReservationPagesQueryKey,
+  getListReservationsCompactQueryKey,
   getListReservationsQueryKey,
   getListSitesQueryKey,
 } from '@/api/generated'
@@ -87,7 +87,12 @@ export const storageRefreshIntervalMs = 5 * 60_000
  * 無かったこの経路のリスクを、この導出は引き受けている。
  */
 export const reservationsQueryKeyPrefix = getListReservationsQueryKey()[0]
-export const reservationPagesQueryKeyPrefix = getListReservationPagesQueryKey()[0]
+/**
+ * 予約画面の一覧（`GET /api/reservations/compact`）の接頭辞。SSE と定期取得は
+ * `reservationsQueryKeyPrefix` の前方一致で一緒に取り直すが、`invalidateQueries({ queryKey })` は
+ * 要素ごとの一致なので、操作の直後に取り直すにはこちらも指定する。
+ */
+export const reservationsCompactQueryKeyPrefix = getListReservationsCompactQueryKey()[0]
 export const recordingsQueryKeyPrefix = getListRecordingsQueryKey()[0]
 export const capacityOveragesQueryKeyPrefix = getListCapacityOveragesQueryKey()[0]
 export const breakersQueryKeyPrefix = getListCircuitBreakersQueryKey()[0]
@@ -159,8 +164,6 @@ type QueryGroup = {
   topic: string | null
   /** invalidate 対象のクエリキーの接頭辞（orval のキーは `[url, params]`）。 */
   prefixes: string[]
-  /** Infinite queries whose cursor chains must restart when their source changes. */
-  resetPrefixes?: string[]
   /**
    * 定期 invalidate で使う接頭辞。省略時は `prefixes` 全体を使う。
    * SSE では更新が必要だが、応答が大きく定期取得には含めたくない射影を
@@ -192,11 +195,10 @@ const queryGroups: QueryGroup[] = [
     // program_intents.action も予約の変更と同じ reservations トピックで通知される
     // （意図は予約一覧と番組表の両方に現れるため、docs/schema/reservations.md §3.5）。
     prefixes: [reservationsQueryKeyPrefix, capacityOveragesQueryKeyPrefix, programsQueryKeyPrefix],
-    resetPrefixes: [reservationPagesQueryKeyPrefix],
     // 番組一覧は EPG 全体の大きな時間窓なので、60 秒ごとの定期取得には含めない。
     // 意図変更時は上の SSE 経路で即時に、SSE を落とした場合は epg グループの
     // 10 分周期で収束させる。
-    refreshPrefixes: [reservationsQueryKeyPrefix, capacityOveragesQueryKeyPrefix, reservationPagesQueryKeyPrefix],
+    refreshPrefixes: [reservationsQueryKeyPrefix, capacityOveragesQueryKeyPrefix],
     refreshIntervalMs: operationalRefreshIntervalMs,
   },
   {
@@ -211,16 +213,13 @@ const queryGroups: QueryGroup[] = [
       shelvesQueryKeyPrefix,
       cmLogosQueryKeyPrefix,
       programsQueryKeyPrefix,
-      reservationPagesQueryKeyPrefix,
     ],
-    resetPrefixes: [reservationPagesQueryKeyPrefix],
     refreshPrefixes: [
       recordingsQueryKeyPrefix,
       encodeQueueQueryKeyPrefix,
       labelRulesQueryKeyPrefix,
       shelvesQueryKeyPrefix,
       cmLogosQueryKeyPrefix,
-      reservationPagesQueryKeyPrefix,
     ],
     refreshIntervalMs: operationalRefreshIntervalMs,
   },
@@ -236,8 +235,7 @@ const queryGroups: QueryGroup[] = [
     // できず（ページの形が「取得した半開区間」なので）手書きの
     // [programsQueryKeyPrefix, 'infinite', ...] を使う。ここに書かないと、
     // 番組リストは SSE の epg イベントでも定期 invalidate でも取り直されない
-    prefixes: [sitesQueryKeyPrefix, programsQueryKeyPrefix, reservationPagesQueryKeyPrefix],
-    resetPrefixes: [reservationPagesQueryKeyPrefix],
+    prefixes: [sitesQueryKeyPrefix, programsQueryKeyPrefix],
     refreshIntervalMs: epgRefreshIntervalMs,
   },
   {
@@ -267,31 +265,15 @@ const queryGroups: QueryGroup[] = [
 ]
 
 /** 指定したクエリキー接頭辞をまとめて invalidate する。 */
-function queryStartsWithPrefix(query: { queryKey: readonly unknown[] }, prefix: string): boolean {
-  const first = query.queryKey[0]
-  return typeof first === 'string' && first.startsWith(prefix)
-}
-
-function invalidatePrefixes(
-  queryClient: QueryClient,
-  prefixes: Iterable<string>,
-  skipPrefixes: readonly string[] = [],
-): void {
+function invalidatePrefixes(queryClient: QueryClient, prefixes: Iterable<string>): void {
   for (const prefix of prefixes) {
     // orval のクエリキーは [url, params] の形なので、URL 接頭辞で照合する
     void queryClient.invalidateQueries({
       predicate: (query) => {
-        return queryStartsWithPrefix(query, prefix) && !skipPrefixes.some((skip) => queryStartsWithPrefix(query, skip))
+        const first = query.queryKey[0]
+        return typeof first === 'string' && first.startsWith(prefix)
       },
     })
-  }
-}
-
-/** Cancel and reset an infinite-query cursor chain so stale pages cannot be appended. */
-export function resetQueryPrefixes(queryClient: QueryClient, prefixes: Iterable<string>): void {
-  for (const prefix of prefixes) {
-    const filters = { predicate: (query: { queryKey: readonly unknown[] }) => queryStartsWithPrefix(query, prefix) }
-    void queryClient.cancelQueries(filters).then(() => queryClient.resetQueries(filters))
   }
 }
 
@@ -301,27 +283,7 @@ function invalidateGroup(
   group: QueryGroup,
   prefixes: readonly string[] = group.prefixes,
 ): void {
-  const reset = resetPrefixesForSelection(group, prefixes)
-  resetQueryPrefixes(queryClient, reset)
-  invalidatePrefixes(queryClient, prefixes, reset)
-}
-
-function resetPrefixesForSelection(group: QueryGroup, prefixes: readonly string[]): string[] {
-  return (group.resetPrefixes ?? []).filter((reset) =>
-    prefixes.some((prefix) => prefix.startsWith(reset) || reset.startsWith(prefix)),
-  )
-}
-
-function invalidateGroups(queryClient: QueryClient, groups: readonly QueryGroup[]): void {
-  const prefixes = new Set<string>()
-  const reset = new Set<string>()
-  for (const group of groups) {
-    const selected = group.refreshPrefixes ?? group.prefixes
-    for (const prefix of selected) prefixes.add(prefix)
-    for (const prefix of resetPrefixesForSelection(group, selected)) reset.add(prefix)
-  }
-  resetQueryPrefixes(queryClient, reset)
-  invalidatePrefixes(queryClient, prefixes, [...reset])
+  invalidatePrefixes(queryClient, prefixes)
 }
 
 /**
@@ -330,13 +292,10 @@ function invalidateGroups(queryClient: QueryClient, groups: readonly QueryGroup[
  */
 function invalidateAllGroups(queryClient: QueryClient): void {
   const prefixes = new Set<string>()
-  const reset = new Set<string>()
   for (const group of queryGroups) {
     for (const prefix of group.prefixes) prefixes.add(prefix)
-    for (const prefix of group.resetPrefixes ?? []) reset.add(prefix)
   }
-  resetQueryPrefixes(queryClient, reset)
-  invalidatePrefixes(queryClient, prefixes, [...reset])
+  invalidatePrefixes(queryClient, prefixes)
 }
 
 type EncodeProgressSnapshot = ReadonlyMap<number, ReadonlyMap<string, number>>
@@ -517,12 +476,6 @@ export function useServerEvents() {
   const queryClient = useQueryClient()
 
   useEffect(() => {
-    const onFocus = () => resetQueryPrefixes(queryClient, [reservationPagesQueryKeyPrefix])
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [queryClient])
-
-  useEffect(() => {
     const source = new EventSource('/api/events')
     const listeners: { type: string; handler: (event: Event) => void }[] = []
     const listen = (type: string, handler: (event: Event) => void) => {
@@ -571,10 +524,14 @@ export function useServerEvents() {
     const intervals = [...new Set(queryGroups.map((group) => group.refreshIntervalMs))]
     const timers = intervals.map((intervalMs) =>
       setInterval(() => {
-        // 背面タブでは投げない。復帰時は無限クエリの全ページ再取得を避けるため、
-        // focus で予約ページだけ先頭へ reset する。
+        // 背面タブでは投げない。復帰時は refetchOnWindowFocus が拾う
+        // （main.tsx の QueryClient 既定）
         if (document.visibilityState === 'hidden') return
-        invalidateGroups(queryClient, queryGroups.filter((group) => group.refreshIntervalMs === intervalMs))
+        for (const group of queryGroups) {
+          if (group.refreshIntervalMs === intervalMs) {
+            invalidateGroup(queryClient, group, group.refreshPrefixes)
+          }
+        }
       }, intervalMs),
     )
 

@@ -1606,72 +1606,43 @@ export interface Reservation {
   dedupSimilarity?: number;
 }
 
-export type ReservationPageMemberSource = typeof ReservationPageMemberSource[keyof typeof ReservationPageMemberSource];
+export type ReservationListItemSource = typeof ReservationListItemSource[keyof typeof ReservationListItemSource];
 
 
-export const ReservationPageMemberSource = {
+export const ReservationListItemSource = {
   rule: 'rule',
   manual: 'manual',
 } as const;
 
-export type ReservationPageMemberState = typeof ReservationPageMemberState[keyof typeof ReservationPageMemberState];
+export type ReservationListItemState = typeof ReservationListItemState[keyof typeof ReservationListItemState];
 
 
-export const ReservationPageMemberState = {
+export const ReservationListItemState = {
   active: 'active',
   detached: 'detached',
   orphaned: 'orphaned',
 } as const;
 
-export interface ReservationPageMember {
+/**
+ * 予約画面の一覧の 1 行を描くのに要る項目。`Reservation` の部分集合。
+ */
+export interface ReservationListItem {
   site: string;
   programId: number;
-  source: ReservationPageMemberSource;
+  source: ReservationListItemSource;
   ruleId?: number;
-  state: ReservationPageMemberState;
+  state: ReservationListItemState;
   title: string;
   serviceName: string;
   startAt: string;
   durationMs: number;
   skip: boolean;
   /**
-     * grouping=time のとき null（未評価）、series のときは実効シリーズ。
+     * grouping=time のとき常に null（未評価）。grouping=series のときは `Reservation.series` と同じ実効シリーズ。
      * @nullable
      */
   series: string | null;
   dedupMatchRecordingId?: number;
-}
-
-export interface ReservationPageSummary {
-  /**
-     * ページ数に関係しない予約全体の件数。
-     * @minimum 0
-     */
-  totalCount: number;
-  /** false の場合、members[].series は未評価。 */
-  seriesClassified: boolean;
-  /**
-     * 全予約を覆う問い合わせ窓の開始。予約が無ければ null。
-     * @nullable
-     */
-  capacityWindowStart: string | null;
-  /**
-     * 全予約を覆う問い合わせ窓の終端。予約が無ければ null。
-     * @nullable
-     */
-  capacityWindowEnd: string | null;
-  /**
-     * 件数や警告の判定に使う全予約の項目。詳細行とは別に全体件数・ルール/日付/シリーズ集計・
-     * 注意判定を作る。続きのページでは返さない。
-     */
-  members: ReservationPageMember[];
-}
-
-export interface ReservationPage {
-  items: Reservation[];
-  /** 続きがある場合だけ返す opaque cursor。 */
-  nextCursor?: string;
-  summary?: ReservationPageSummary;
 }
 
 export interface OverlappingReservation {
@@ -1863,23 +1834,15 @@ export type GetLabelRuleValueKey200 = {
   valueKey: string;
 };
 
-export type ListReservationPagesParams = {
-  /**
-   * 1 ページの詳細件数。既定値と上限は 200。
-   * @minimum 1
-   * @maximum 200
-   */
-  limit?: number;
-  /** 前のページが返した継続トークン。grouping と limit を含む。 */
-  cursor?: string;
-  /** 先頭ページの集計で使うグループ化。time は実効シリーズを分類しない。 */
-  grouping?: ListReservationPagesGrouping;
+export type ListReservationsCompactParams = {
+  /** time（既定）は実効シリーズを評価しない。series は `GET /api/reservations` の `series` と同じ実効シリーズを返す。 */
+  grouping?: ListReservationsCompactGrouping;
 };
 
-export type ListReservationPagesGrouping = typeof ListReservationPagesGrouping[keyof typeof ListReservationPagesGrouping];
+export type ListReservationsCompactGrouping = typeof ListReservationsCompactGrouping[keyof typeof ListReservationsCompactGrouping];
 
 
-export const ListReservationPagesGrouping = {
+export const ListReservationsCompactGrouping = {
   time: 'time',
   series: 'series',
 } as const;
@@ -4467,31 +4430,26 @@ export function useListReservations<TData = Awaited<ReturnType<typeof listReserv
 
 
 
-export type listReservationPagesResponse200 = {
-  data: ReservationPage
+export type listReservationsCompactResponse200 = {
+  data: ReservationListItem[]
   status: 200
 }
 
-export type listReservationPagesResponse400 = {
+export type listReservationsCompactResponse400 = {
   data: ErrorResponse
   status: 400
 }
 
-export type listReservationPagesResponse409 = {
-  data: ErrorResponse
-  status: 409
-}
-
-export type listReservationPagesResponseSuccess = (listReservationPagesResponse200) & {
+export type listReservationsCompactResponseSuccess = (listReservationsCompactResponse200) & {
   headers: Headers;
 };
-export type listReservationPagesResponseError = (listReservationPagesResponse400 | listReservationPagesResponse409) & {
+export type listReservationsCompactResponseError = (listReservationsCompactResponse400) & {
   headers: Headers;
 };
 
-export type listReservationPagesResponse = (listReservationPagesResponseSuccess | listReservationPagesResponseError)
+export type listReservationsCompactResponse = (listReservationsCompactResponseSuccess | listReservationsCompactResponseError)
 
-export const getListReservationPagesUrl = (params?: ListReservationPagesParams,) => {
+export const getListReservationsCompactUrl = (params?: ListReservationsCompactParams,) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
@@ -4503,28 +4461,24 @@ export const getListReservationPagesUrl = (params?: ListReservationPagesParams,)
 
   const stringifiedParams = normalizedParams.toString();
 
-  return stringifiedParams.length > 0 ? `/api/reservations/pages?${stringifiedParams}` : `/api/reservations/pages`
+  return stringifiedParams.length > 0 ? `/api/reservations/compact?${stringifiedParams}` : `/api/reservations/compact`
 }
 
 /**
- * 予約画面で使う一覧をページ単位で返す。既存の `GET /api/reservations` は引き続き全件を配列で返す。
- * 1 ページあたりの詳細件数は既定 200 件、最大 200 件。続きを取得するには、前の応答の `nextCursor` を `cursor` に指定する。
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
  *
- * 詳細は `start_at`、`site`、`program_id` の昇順で返す。予約の追加・削除・時刻変更や、
- * 絞り込み・グループ集計に使う値の変更を検出すると、続きの取得に `409` を返す。
- * クライアントは取得済みのページを破棄し、先頭から取り直す。
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
  *
- * `summary` は先頭ページだけで返す。予約の全件数、件数や警告の判定に使う全予約の項目、
- * 容量超過の問い合わせに使う期間を含む。実効シリーズは `grouping=series` の場合に求める。
- * `grouping=time` では予約の詳細と集計のどちらでも分類を省く。
- *
- * カーソルには先頭ページの取得に使った `grouping` と `limit` が含まれる。続きのリクエストで値を省くと、
- * カーソルの値を使う。カーソルと異なる値を指定すると `400` を返す。
- * @summary List reservations in bounded chronological pages
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
  */
-export const listReservationPages = async (params?: ListReservationPagesParams, options?: Parameters<typeof customInstance>[1]): Promise<listReservationPagesResponse> => {
+export const listReservationsCompact = async (params?: ListReservationsCompactParams, options?: Parameters<typeof customInstance>[1]): Promise<listReservationsCompactResponse> => {
 
-  return customInstance<listReservationPagesResponse>(getListReservationPagesUrl(params),
+  return customInstance<listReservationsCompactResponse>(getListReservationsCompactUrl(params),
   {
     ...options,
     method: 'GET'
@@ -4537,129 +4491,113 @@ export const listReservationPages = async (params?: ListReservationPagesParams, 
 
 
 
-export const getListReservationPagesQueryKey = (params?: ListReservationPagesParams,) => {
+export const getListReservationsCompactQueryKey = (params?: ListReservationsCompactParams,) => {
     return [
-    `/api/reservations/pages`, ...(params ? [params] : [])
+    `/api/reservations/compact`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getListReservationPagesQueryOptions = <TData = Awaited<ReturnType<typeof listReservationPages>>, TError = ErrorResponse>(params?: ListReservationPagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationPages>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+export const getListReservationsCompactQueryOptions = <TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getListReservationPagesQueryKey(params);
+  const queryKey =  queryOptions?.queryKey ?? getListReservationsCompactQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof listReservationPages>>> = ({ signal }) => listReservationPages(params, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listReservationsCompact>>> = ({ signal }) => listReservationsCompact(params, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservationPages>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type ListReservationPagesQueryResult = NonNullable<Awaited<ReturnType<typeof listReservationPages>>>
-export type ListReservationPagesQueryError = ErrorResponse
+export type ListReservationsCompactQueryResult = NonNullable<Awaited<ReturnType<typeof listReservationsCompact>>>
+export type ListReservationsCompactQueryError = ErrorResponse
 
 
 /**
- * 予約画面で使う一覧をページ単位で返す。既存の `GET /api/reservations` は引き続き全件を配列で返す。
- * 1 ページあたりの詳細件数は既定 200 件、最大 200 件。続きを取得するには、前の応答の `nextCursor` を `cursor` に指定する。
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
  *
- * 詳細は `start_at`、`site`、`program_id` の昇順で返す。予約の追加・削除・時刻変更や、
- * 絞り込み・グループ集計に使う値の変更を検出すると、続きの取得に `409` を返す。
- * クライアントは取得済みのページを破棄し、先頭から取り直す。
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
  *
- * `summary` は先頭ページだけで返す。予約の全件数、件数や警告の判定に使う全予約の項目、
- * 容量超過の問い合わせに使う期間を含む。実効シリーズは `grouping=series` の場合に求める。
- * `grouping=time` では予約の詳細と集計のどちらでも分類を省く。
- *
- * カーソルには先頭ページの取得に使った `grouping` と `limit` が含まれる。続きのリクエストで値を省くと、
- * カーソルの値を使う。カーソルと異なる値を指定すると `400` を返す。
- * @summary List reservations in bounded chronological pages
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
  */
-export function useListReservationPages<TData = Awaited<ReturnType<typeof listReservationPages>>, TError = ErrorResponse>(
- params: undefined |  ListReservationPagesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationPages>>, TError, TData>> & Pick<
+export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
+ params: undefined |  ListReservationsCompactParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listReservationPages>>,
+          Awaited<ReturnType<typeof listReservationsCompact>>,
           TError,
-          Awaited<ReturnType<typeof listReservationPages>>
+          Awaited<ReturnType<typeof listReservationsCompact>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * 予約画面で使う一覧をページ単位で返す。既存の `GET /api/reservations` は引き続き全件を配列で返す。
- * 1 ページあたりの詳細件数は既定 200 件、最大 200 件。続きを取得するには、前の応答の `nextCursor` を `cursor` に指定する。
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
  *
- * 詳細は `start_at`、`site`、`program_id` の昇順で返す。予約の追加・削除・時刻変更や、
- * 絞り込み・グループ集計に使う値の変更を検出すると、続きの取得に `409` を返す。
- * クライアントは取得済みのページを破棄し、先頭から取り直す。
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
  *
- * `summary` は先頭ページだけで返す。予約の全件数、件数や警告の判定に使う全予約の項目、
- * 容量超過の問い合わせに使う期間を含む。実効シリーズは `grouping=series` の場合に求める。
- * `grouping=time` では予約の詳細と集計のどちらでも分類を省く。
- *
- * カーソルには先頭ページの取得に使った `grouping` と `limit` が含まれる。続きのリクエストで値を省くと、
- * カーソルの値を使う。カーソルと異なる値を指定すると `400` を返す。
- * @summary List reservations in bounded chronological pages
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
  */
-export function useListReservationPages<TData = Awaited<ReturnType<typeof listReservationPages>>, TError = ErrorResponse>(
- params?: ListReservationPagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationPages>>, TError, TData>> & Pick<
+export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
+ params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof listReservationPages>>,
+          Awaited<ReturnType<typeof listReservationsCompact>>,
           TError,
-          Awaited<ReturnType<typeof listReservationPages>>
+          Awaited<ReturnType<typeof listReservationsCompact>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * 予約画面で使う一覧をページ単位で返す。既存の `GET /api/reservations` は引き続き全件を配列で返す。
- * 1 ページあたりの詳細件数は既定 200 件、最大 200 件。続きを取得するには、前の応答の `nextCursor` を `cursor` に指定する。
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
  *
- * 詳細は `start_at`、`site`、`program_id` の昇順で返す。予約の追加・削除・時刻変更や、
- * 絞り込み・グループ集計に使う値の変更を検出すると、続きの取得に `409` を返す。
- * クライアントは取得済みのページを破棄し、先頭から取り直す。
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
  *
- * `summary` は先頭ページだけで返す。予約の全件数、件数や警告の判定に使う全予約の項目、
- * 容量超過の問い合わせに使う期間を含む。実効シリーズは `grouping=series` の場合に求める。
- * `grouping=time` では予約の詳細と集計のどちらでも分類を省く。
- *
- * カーソルには先頭ページの取得に使った `grouping` と `limit` が含まれる。続きのリクエストで値を省くと、
- * カーソルの値を使う。カーソルと異なる値を指定すると `400` を返す。
- * @summary List reservations in bounded chronological pages
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
  */
-export function useListReservationPages<TData = Awaited<ReturnType<typeof listReservationPages>>, TError = ErrorResponse>(
- params?: ListReservationPagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationPages>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
+ params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * 予約画面で使う一覧をページ単位で返す。既存の `GET /api/reservations` は引き続き全件を配列で返す。
- * 1 ページあたりの詳細件数は既定 200 件、最大 200 件。続きを取得するには、前の応答の `nextCursor` を `cursor` に指定する。
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
  *
- * 詳細は `start_at`、`site`、`program_id` の昇順で返す。予約の追加・削除・時刻変更や、
- * 絞り込み・グループ集計に使う値の変更を検出すると、続きの取得に `409` を返す。
- * クライアントは取得済みのページを破棄し、先頭から取り直す。
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
  *
- * `summary` は先頭ページだけで返す。予約の全件数、件数や警告の判定に使う全予約の項目、
- * 容量超過の問い合わせに使う期間を含む。実効シリーズは `grouping=series` の場合に求める。
- * `grouping=time` では予約の詳細と集計のどちらでも分類を省く。
- *
- * カーソルには先頭ページの取得に使った `grouping` と `limit` が含まれる。続きのリクエストで値を省くと、
- * カーソルの値を使う。カーソルと異なる値を指定すると `400` を返す。
- * @summary List reservations in bounded chronological pages
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
  */
-export function useListReservationPages<TData = Awaited<ReturnType<typeof listReservationPages>>, TError = ErrorResponse>(
- params?: ListReservationPagesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationPages>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
+ params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getListReservationPagesQueryOptions(params,options)
+  const queryOptions = getListReservationsCompactQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

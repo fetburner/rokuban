@@ -22,7 +22,7 @@ export function ReservationContextMenu({
   cancelPending = false,
   children,
 }: {
-	reservation: Pick<Reservation, 'site' | 'programId'>
+  reservation: Pick<Reservation, 'site' | 'programId'>
   rowRef: RefObject<HTMLElement | null>
   onCancel: () => void
   /** 取消の処理中。二重に skip を送らないよう項目を無効にする。 */

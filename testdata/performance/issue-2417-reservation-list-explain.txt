@@ -1,0 +1,109 @@
+== legacy: ListReservationsFull
+Sort  (cost=50359.82..50364.82 rows=2000 width=270) (actual time=27.250..27.299 rows=2000 loops=1)
+  Sort Key: r.site, s.start_at
+  Sort Method: quicksort  Memory: 386kB
+  Buffers: shared hit=10144
+  ->  Nested Loop Left Join  (cost=125.11..50250.16 rows=2000 width=270) (actual time=0.291..26.794 rows=2000 loops=1)
+        Buffers: shared hit=10144
+        ->  Nested Loop Left Join  (cost=124.95..17194.59 rows=2000 width=261) (actual time=0.289..26.335 rows=2000 loops=1)
+              Buffers: shared hit=10044
+              ->  Nested Loop Left Join  (cost=122.42..17139.51 rows=2000 width=281) (actual time=0.276..3.320 rows=2000 loops=1)
+                    Buffers: shared hit=8063
+                    ->  Hash Left Join  (cost=122.00..239.51 rows=2000 width=237) (actual time=0.273..1.165 rows=2000 loops=1)
+                          Hash Cond: ((r.site = o.site) AND (r.program_id = o.program_id))
+                          Buffers: shared hit=83
+                          ->  Hash Left Join  (cost=94.50..201.51 rows=2000 width=205) (actual time=0.272..0.975 rows=2000 loops=1)
+                                Hash Cond: ((r.site = i.site) AND (r.program_id = i.program_id))
+                                Buffers: shared hit=83
+                                ->  Hash Join  (cost=67.00..163.51 rows=2000 width=173) (actual time=0.271..0.771 rows=2000 loops=1)
+                                      Hash Cond: ((s.site = r.site) AND (s.program_id = r.program_id))
+                                      Buffers: shared hit=83
+                                      ->  Seq Scan on program_snapshots s  (cost=0.00..86.00 rows=2000 width=91) (actual time=0.005..0.086 rows=2000 loops=1)
+                                            Buffers: shared hit=66
+                                      ->  Hash  (cost=37.00..37.00 rows=2000 width=82) (actual time=0.265..0.265 rows=2000 loops=1)
+                                            Buckets: 2048  Batches: 1  Memory Usage: 141kB
+                                            Buffers: shared hit=17
+                                            ->  Seq Scan on reservations r  (cost=0.00..37.00 rows=2000 width=82) (actual time=0.001..0.110 rows=2000 loops=1)
+                                                  Buffers: shared hit=17
+                                ->  Hash  (cost=17.00..17.00 rows=700 width=72) (actual time=0.000..0.001 rows=0 loops=1)
+                                      Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                                      ->  Seq Scan on program_intents i  (cost=0.00..17.00 rows=700 width=72) (actual time=0.000..0.000 rows=0 loops=1)
+                          ->  Hash  (cost=17.00..17.00 rows=700 width=72) (actual time=0.000..0.000 rows=0 loops=1)
+                                Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                                ->  Seq Scan on program_overrides o  (cost=0.00..17.00 rows=700 width=72) (actual time=0.000..0.000 rows=0 loops=1)
+                    ->  Index Scan using epg_programs_pkey on epg_programs e  (cost=0.42..8.44 rows=1 width=44) (actual time=0.001..0.001 rows=1 loops=2000)
+                          Index Cond: ((site = r.site) AND (program_id = r.program_id))
+                          Buffers: shared hit=7980
+              ->  Memoize  (cost=2.53..2.55 rows=1 width=8) (actual time=0.011..0.011 rows=0 loops=2000)
+                    Cache Key: e.name
+                    Cache Mode: binary
+                    Hits: 19  Misses: 1981  Evictions: 0  Overflows: 0  Memory Usage: 204kB
+                    Buffers: shared hit=1981
+                    ->  Subquery Scan on m  (cost=2.52..2.54 rows=1 width=8) (actual time=0.011..0.011 rows=0 loops=1981)
+                          Buffers: shared hit=1981
+                          ->  Limit  (cost=2.52..2.53 rows=1 width=44) (actual time=0.011..0.011 rows=0 loops=1981)
+                                Buffers: shared hit=1981
+                                ->  Sort  (cost=2.52..2.53 rows=1 width=44) (actual time=0.011..0.011 rows=0 loops=1981)
+                                      Sort Key: lr_1.priority DESC, lr_1.id
+                                      Sort Method: quicksort  Memory: 25kB
+                                      Buffers: shared hit=1981
+                                      ->  Nested Loop  (cost=0.00..2.52 rows=1 width=44) (actual time=0.009..0.011 rows=0 loops=1981)
+                                            Join Filter: ((lower(translate(e.name, 'ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ０１２３４５６７８９　'::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 '::text))) ~~ like_escape((('%'::text || lr_1.keyword_key) || '%'::text), '\'::text))
+                                            Rows Removed by Join Filter: 50
+                                            Buffers: shared hit=1981
+                                            ->  Result  (cost=0.00..0.01 rows=1 width=32) (actual time=0.003..0.003 rows=1 loops=1981)
+                                            ->  Seq Scan on label_rules lr_1  (cost=0.00..1.50 rows=50 width=28) (actual time=0.000..0.002 rows=50 loops=1981)
+                                                  Buffers: shared hit=1981
+        ->  Memoize  (cost=0.15..8.17 rows=1 width=13) (actual time=0.000..0.000 rows=0 loops=2000)
+              Cache Key: m.id
+              Cache Mode: logical
+              Hits: 1949  Misses: 51  Evictions: 0  Overflows: 0  Memory Usage: 6kB
+              Buffers: shared hit=100
+              ->  Index Scan using label_rules_pkey on label_rules lr  (cost=0.14..8.16 rows=1 width=13) (actual time=0.000..0.000 rows=1 loops=51)
+                    Index Cond: (id = m.id)
+                    Buffers: shared hit=100
+        SubPlan 2
+          ->  Seq Scan on never_scheduled_events nse  (cost=0.00..19.20 rows=920 width=52) (actual time=0.000..0.000 rows=0 loops=1)
+        SubPlan 4
+          ->  Seq Scan on recordings rec  (cost=0.00..2556.00 rows=73000 width=18) (never executed)
+Planning:
+  Buffers: shared hit=16
+Planning Time: 0.246 ms
+Execution Time: 27.361 ms
+
+== compact time: ListReservationsFullWithoutSeries
+Sort  (cost=33339.17..33344.17 rows=2000 width=270) (actual time=1.391..1.436 rows=2000 loops=1)
+  Sort Key: r.site, s.start_at
+  Sort Method: quicksort  Memory: 361kB
+  Buffers: shared hit=83
+  ->  Hash Left Join  (cost=122.00..33229.51 rows=2000 width=270) (actual time=0.263..1.013 rows=2000 loops=1)
+        Hash Cond: ((r.site = o.site) AND (r.program_id = o.program_id))
+        Buffers: shared hit=83
+        ->  Hash Left Join  (cost=94.50..201.51 rows=2000 width=205) (actual time=0.261..0.824 rows=2000 loops=1)
+              Hash Cond: ((r.site = i.site) AND (r.program_id = i.program_id))
+              Buffers: shared hit=83
+              ->  Hash Join  (cost=67.00..163.51 rows=2000 width=173) (actual time=0.259..0.659 rows=2000 loops=1)
+                    Hash Cond: ((s.site = r.site) AND (s.program_id = r.program_id))
+                    Buffers: shared hit=83
+                    ->  Seq Scan on program_snapshots s  (cost=0.00..86.00 rows=2000 width=91) (actual time=0.004..0.069 rows=2000 loops=1)
+                          Buffers: shared hit=66
+                    ->  Hash  (cost=37.00..37.00 rows=2000 width=82) (actual time=0.254..0.254 rows=2000 loops=1)
+                          Buckets: 2048  Batches: 1  Memory Usage: 141kB
+                          Buffers: shared hit=17
+                          ->  Seq Scan on reservations r  (cost=0.00..37.00 rows=2000 width=82) (actual time=0.001..0.105 rows=2000 loops=1)
+                                Buffers: shared hit=17
+              ->  Hash  (cost=17.00..17.00 rows=700 width=72) (actual time=0.000..0.000 rows=0 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                    ->  Seq Scan on program_intents i  (cost=0.00..17.00 rows=700 width=72) (actual time=0.000..0.000 rows=0 loops=1)
+        ->  Hash  (cost=17.00..17.00 rows=700 width=72) (actual time=0.000..0.000 rows=0 loops=1)
+              Buckets: 1024  Batches: 1  Memory Usage: 8kB
+              ->  Seq Scan on program_overrides o  (cost=0.00..17.00 rows=700 width=72) (actual time=0.000..0.000 rows=0 loops=1)
+        SubPlan 2
+          ->  Seq Scan on never_scheduled_events nse  (cost=0.00..19.20 rows=920 width=52) (actual time=0.000..0.000 rows=0 loops=1)
+        SubPlan 4
+          ->  Seq Scan on recordings rec  (cost=0.00..2556.00 rows=73000 width=18) (never executed)
+Planning:
+  Buffers: shared hit=8
+Planning Time: 0.115 ms
+Execution Time: 1.489 ms
+

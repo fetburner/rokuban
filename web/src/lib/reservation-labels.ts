@@ -1,4 +1,4 @@
-import type { CapacityOverage, Reservation } from '@/api/generated'
+import type { CapacityOverage, ReservationListItem } from '@/api/generated'
 import { intersectingOverages } from '@/lib/capacity'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { programTitle } from '@/lib/program-labels'
@@ -12,11 +12,6 @@ export type ReservationVerdict =
   | { kind: 'scheduled-shortfall'; overages: CapacityOverage[] }
   | { kind: 'scheduled' }
 
-export type ReservationVerdictInput = Pick<
-  Reservation,
-  'state' | 'skip' | 'dedupMatchRecordingId' | 'site' | 'startAt' | 'durationMs'
->
-
 /**
  * reservationVerdict は予約について画面が伝える結論を一つ決める。
  *
@@ -29,7 +24,7 @@ export type ReservationVerdictInput = Pick<
  * 伝え、不足を主張しない（沈黙は録画可能の保証ではない）。
  */
 export function reservationVerdict(
-	reservation: ReservationVerdictInput,
+  reservation: ReservationListItem,
   overages?: readonly CapacityOverage[],
 ): ReservationVerdict {
   if (reservation.state === 'orphaned') return { kind: 'not-recorded' }
@@ -89,7 +84,7 @@ export function parseReservationsSearch(
 
 /** reservationNeedsAttention は結論が「録画されず」または容量不足の予約か判定する。 */
 export function reservationNeedsAttention(
-	reservation: ReservationVerdictInput,
+  reservation: ReservationListItem,
   overages: readonly CapacityOverage[],
 ): boolean {
   const verdict = reservationVerdict(reservation, overages)
@@ -105,12 +100,7 @@ export function reservationNeedsAttention(
  * 見た目の行は日付見出しの下にあるので日付を省くが、名前には日付を残す。
  * 出自や容量バッジの文言は混ぜない。
  */
-export function reservationRowLabel(
-  reservation: Pick<
-    Reservation,
-    'title' | 'serviceName' | 'startAt' | 'durationMs' | 'site' | 'state' | 'skip' | 'dedupMatchRecordingId'
-  >,
-): string {
+export function reservationRowLabel(reservation: ReservationListItem): string {
   return [
     programTitle(reservation.title),
     reservation.serviceName,

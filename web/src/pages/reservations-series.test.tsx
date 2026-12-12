@@ -2,9 +2,10 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { CapacityOverage, RecordingShelf, Reservation, ReservationPageMember, Rule } from '@/api/generated'
+import type { CapacityOverage, RecordingShelf, Reservation, Rule } from '@/api/generated'
 import { RESERVATION_GROUPING_KEY } from '@/lib/reservation-grouping'
 import { ReservationsPage } from '@/pages/reservations'
+import { compactReservationList } from '@/test/reservation-compact'
 import { renderInRouter } from '@/test/router'
 
 const base = new Date('2026-10-02T00:00:00+09:00').getTime()
@@ -96,7 +97,9 @@ function renderPage({
 }) {
   const fetchMock = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
-    if (url.pathname === '/api/reservations/pages') return Promise.resolve(jsonResponse(reservationPage(reservations, url)))
+    if (url.pathname === '/api/reservations/compact') {
+      return Promise.resolve(jsonResponse(compactReservationList(reservations, url)))
+    }
     if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse(rules))
     if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(sites))
     if (url.pathname === '/api/capacity/overages') return Promise.resolve(jsonResponse(overages))
@@ -112,58 +115,6 @@ function renderPage({
     ...renderInRouter(<ReservationsPage />, { path: '/reservations', initialEntries }),
     fetchMock,
   }
-}
-
-function reservationPage(reservations: Reservation[], url: URL) {
-  const grouping = url.searchParams.get('grouping') === 'time' ? 'time' : 'series'
-  const ordered = [...reservations].sort((left, right) =>
-    Date.parse(left.startAt) - Date.parse(right.startAt) ||
-    left.site.localeCompare(right.site) ||
-    left.programId - right.programId,
-  )
-  const limit = Number(url.searchParams.get('limit') ?? 200)
-  const offset = Number(url.searchParams.get('cursor') ?? 0)
-  const end = Math.min(offset + limit, ordered.length)
-  const members: ReservationPageMember[] = ordered.map((item) => ({
-    site: item.site,
-    programId: item.programId,
-    source: item.source,
-    ruleId: item.ruleId,
-    state: item.state,
-    title: item.title,
-    serviceName: item.serviceName,
-    startAt: item.startAt,
-    durationMs: item.durationMs,
-    skip: item.skip,
-    series: grouping === 'series' ? item.series : null,
-    dedupMatchRecordingId: item.dedupMatchRecordingId,
-  }))
-  const starts = ordered.map((item) => Date.parse(item.startAt))
-  const ends = ordered.map((item) => Date.parse(item.startAt) + item.durationMs)
-  const response: {
-    items: Reservation[]
-    nextCursor?: string
-    summary?: {
-      totalCount: number
-      seriesClassified: boolean
-      capacityWindowStart: string | null
-      capacityWindowEnd: string | null
-      members: ReservationPageMember[]
-    }
-  } = {
-    items: ordered.slice(offset, end).map((item) => grouping === 'time' ? { ...item, series: null } : item),
-  }
-  if (offset === 0) {
-    response.summary = {
-      totalCount: ordered.length,
-      seriesClassified: grouping === 'series',
-      capacityWindowStart: starts.length === 0 ? null : new Date(Math.min(...starts)).toISOString(),
-      capacityWindowEnd: ends.length === 0 ? null : new Date(Math.max(...ends)).toISOString(),
-      members,
-    }
-  }
-  if (end < ordered.length) response.nextCursor = String(end)
-  return response
 }
 
 function jsonResponse(body: unknown): Response {
@@ -400,6 +351,42 @@ describe('予約一覧のシリーズ表示', () => {
     expect(screen.getByRole('button', { name: '時間順' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByTestId('reservation-series-row')).toBeNull()
     expect(localStorage.getItem(RESERVATION_GROUPING_KEY)).toBe('time')
+  })
+
+  it('表示に合わせて grouping を指定して取得し、切替の取得中は件数や「予約がありません」を出さない', async () => {
+    const user = userEvent.setup()
+    const { fetchMock } = renderPage({
+      reservations: [reservation(1, '毎週ドラマ 第1話', '毎週ドラマ', 18)],
+    })
+    const compactGroupings = () =>
+      fetchMock.mock.calls
+        .map(([input]) => new URL(String(input), 'http://localhost'))
+        .filter((url) => url.pathname === '/api/reservations/compact')
+        .map((url) => url.searchParams.get('grouping'))
+    await screen.findByTestId('reservation-series-row')
+    expect(compactGroupings()).toEqual(['series'])
+
+    // 時間順の一覧は別のクエリ。取得が終わるまで、前の表示の件数も「予約がありません」も出さない。
+    const respond = fetchMock.getMockImplementation()!
+    let resolveTime!: () => void
+    const timePending = new Promise<void>((resolve) => {
+      resolveTime = resolve
+    })
+    fetchMock.mockImplementation((input: string | URL | Request) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/reservations/compact' && url.searchParams.get('grouping') === 'time') {
+        return timePending.then(() => respond(input))
+      }
+      return respond(input)
+    })
+    await user.click(screen.getByRole('button', { name: '時間順' }))
+    await waitFor(() => expect(compactGroupings()).toEqual(['series', 'time']))
+    expect(screen.queryByTestId('reservation-series-row')).toBeNull()
+    expect(screen.queryByText('予約がありません')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^すべて/ })).toBeNull()
+
+    await act(async () => resolveTime())
+    expect(await screen.findByRole('button', { name: 'すべて（1）' })).toBeInTheDocument()
   })
 
   it('単件の除外予約は結論の集計を表示する', async () => {
