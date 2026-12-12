@@ -29,6 +29,13 @@ const recordingStoreParam = "$1"
 
 var (
 	// recordingsSelectColumns は両クエリ共通の SELECT リスト（末尾カンマ無し）。
+	//
+	// SELECT リストの EXISTS は、副問い合わせの末尾に OFFSET 0 を置く。結果は変わらない。
+	// 置かないと PostgreSQL は、副問い合わせを r.id と切り離して全件を 1 回実行し、結果を
+	// ハッシュ表で引く計画を選ぶことがある。この選択は LIMIT を見ないので、50 行を返す
+	// 一覧が、原本と record_sync の全行を毎回走査する。OFFSET のある副問い合わせを、
+	// PostgreSQL はこの計画の候補にしない（subselect.c の simplify_EXISTS_query）。
+	// 実測は docs/api/rest.md「SELECT リストの EXISTS に OFFSET 0 を置く」にある。
 	recordingsSelectColumns = `
     r.id, r.site, r.rule_id, r.source, r.service_name, r.channel_type, r.channel,
     r.network_id, r.service_id, r.event_id, r.title, r.description,
@@ -90,6 +97,7 @@ var (
     EXISTS (
         SELECT 1 FROM media_assets o
         WHERE o.recording_id = r.id AND o.kind = 'original'
+        OFFSET 0
     ) AS has_original_asset,
     -- dropSummary は原本の現在の保存サイズを実際に計測した結果だけを返す。
     -- state を問わず照合するので、計測後に tombstone になった原本の要約は残る。
@@ -100,6 +108,7 @@ var (
         JOIN media_assets scanned_original
           ON scanned_original.id = ts_scan.media_asset_id
         WHERE scanned_original.recording_id = r.id
+        OFFSET 0
     ) AS has_measured_drop_summary,
     -- has_ingestable_record の述語は **watcher が ingest ジョブを投入する条件と
     -- 同じもの**を見る（internal/watcher/watcher.go の
@@ -114,6 +123,7 @@ var (
     EXISTS (
         SELECT 1 FROM record_sync rs
         WHERE rs.recording_id = r.id AND rs.status IN ('recording', 'finished')
+        OFFSET 0
     ) AS has_ingestable_record,
     -- has_abnormally_ended_record は「record が canceled / failed で終わった」。
     -- **述語は worker の終端条件と一致させる**（internal/ingest/ingest.go の
@@ -133,12 +143,13 @@ var (
     EXISTS (
         SELECT 1 FROM record_sync rs
         WHERE rs.recording_id = r.id AND rs.status IN ('canceled', 'failed')
+        OFFSET 0
     ) AS has_abnormally_ended_record,
     ip.written_bytes  AS ingest_written_bytes,
     ip.expected_bytes AS ingest_expected_bytes,
     ip.observed_at    AS ingest_observed_at,
     COALESCE(p.cm_detect, false)::boolean AS cm_detect,
-    EXISTS (SELECT 1 FROM recording_cm_detections d WHERE d.recording_id = r.id) AS cm_detected,
+    EXISTS (SELECT 1 FROM recording_cm_detections d WHERE d.recording_id = r.id OFFSET 0) AS cm_detected,
     (
         SELECT COALESCE(
             jsonb_agg(jsonb_build_object('startMs', lower(cr.cm_range), 'endMs', upper(cr.cm_range)) ORDER BY lower(cr.cm_range)),
@@ -156,7 +167,7 @@ var (
     -- （state そのものを SQL で CASE に潰さない既存の規律と同じ。SQL に
     -- タイムラインの導出を複製すると、チャプターの規則が 2 か所に分かれる）。
     EXISTS (
-        SELECT 1 FROM recording_chapter_ownership o WHERE o.recording_id = r.id
+        SELECT 1 FROM recording_chapter_ownership o WHERE o.recording_id = r.id OFFSET 0
     ) AS chapters_owned,
     COALESCE(
         (
