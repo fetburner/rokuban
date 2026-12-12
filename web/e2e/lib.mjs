@@ -237,8 +237,43 @@ export async function installApiStubs(page, handler) {
     const p = url.pathname
     const json = (body) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    if (p === '/api/reservations/compact') {
+      // 予約画面の一覧。各スクリプトの予約 fixture は `GET /api/reservations` の形（全項目）で書かれているので、
+      // handler には `/api/reservations` として渡し、返す配列を compact の形に写す。
+      return handler({
+        path: '/api/reservations',
+        url,
+        json: (body) => json(compactReservationFixture(body, url)),
+        route,
+      })
+    }
     await handler({ path: p, url, json, route })
   })
+}
+
+/**
+ * compactReservationFixture は `GET /api/reservations` の fixture を、`GET /api/reservations/compact` の応答の形に写す。
+ * series は grouping=series のときだけ実効シリーズを入れ、grouping=time は未評価の null にする（サーバーと同じ）。
+ */
+function compactReservationFixture(body, url) {
+  if (!Array.isArray(body)) throw new TypeError('reservation fixtures must be arrays')
+  const withSeries = url.searchParams.get('grouping') === 'series'
+  return body.map((reservation) => ({
+    site: reservation.site,
+    programId: reservation.programId,
+    source: reservation.source,
+    ...(reservation.ruleId == null ? {} : { ruleId: reservation.ruleId }),
+    state: reservation.state,
+    title: reservation.title,
+    serviceName: reservation.serviceName,
+    startAt: reservation.startAt,
+    durationMs: reservation.durationMs,
+    skip: reservation.skip,
+    series: withSeries ? reservation.series ?? null : null,
+    ...(reservation.dedupMatchRecordingId == null
+      ? {}
+      : { dedupMatchRecordingId: reservation.dedupMatchRecordingId }),
+  }))
 }
 
 /** 切替時の currentTime 停止の合格上限（ms）。docs/frontend/recordings.md の根拠を参照。 */

@@ -68,9 +68,9 @@ func seedReservationProgram(t *testing.T, db *sql.DB, title string, opts contrac
   ON DUPLICATE KEY UPDATE observed_at = observed_at
   `, site, fixtureNetworkID, fixtureServiceID)
 		execFixture(t, db, `
-  INSERT INTO epg_programs (site, program_id, network_id, service_id, event_id, start_at, duration_ms, end_at, name)
-  VALUES (?, ?, ?, ?, ?, ?, 1800000, ?, ?)
-  `, site, programID, fixtureNetworkID, fixtureServiceID, eventID, startAt, startAt.Add(30*time.Minute), title)
+  INSERT INTO epg_programs (site, program_id, network_id, service_id, event_id, start_at, duration_ms, end_at, name, series_key)
+  VALUES (?, ?, ?, ?, ?, ?, 1800000, ?, ?, ?)
+  `, site, programID, fixtureNetworkID, fixtureServiceID, eventID, startAt, startAt.Add(30*time.Minute), title, seriesKeyValue(title))
 	}
 	if opts.Snapshot {
 		execFixture(t, db, `

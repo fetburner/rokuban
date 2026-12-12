@@ -473,3 +473,84 @@ func (q *Queries) ListReservationsFull(ctx context.Context) ([]ListReservationsF
 	}
 	return items, nil
 }
+
+const listReservationsFullWithoutSeries = `-- name: ListReservationsFullWithoutSeries :many
+SELECT r.site, r.program_id, r.rule_id, r.base, r.created_at, r.updated_at, r.dedup_match_recording_id, r.dedup_similarity, s.site, s.program_id, s.title, s.start_at, s.duration_ms, s.network_id, s.service_id, s.channel_type, s.channel, s.updated_at, s.event_id, s.service_name, i.action AS intent_action, o.overrides AS overrides,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       NULL::text AS series
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+ORDER BY r.site, s.start_at
+`
+
+type ListReservationsFullWithoutSeriesRow struct {
+	Reservation     Reservation
+	ProgramSnapshot ProgramSnapshot
+	IntentAction    *string
+	Overrides       json.RawMessage
+	NeverRecorded   bool
+	Series          *string
+}
+
+// ListReservationsFull と同じ射影・並びで、実効シリーズを評価しない。EPG の行も
+// label_rule_match も読まず、series は常に NULL。予約画面の日付表示が使う（issue #2417）。
+// never_recorded の導出は ListReservationsFull と同じ。
+func (q *Queries) ListReservationsFullWithoutSeries(ctx context.Context) ([]ListReservationsFullWithoutSeriesRow, error) {
+	rows, err := q.db.Query(ctx, listReservationsFullWithoutSeries)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReservationsFullWithoutSeriesRow
+	for rows.Next() {
+		var i ListReservationsFullWithoutSeriesRow
+		if err := rows.Scan(
+			&i.Reservation.Site,
+			&i.Reservation.ProgramID,
+			&i.Reservation.RuleID,
+			&i.Reservation.Base,
+			&i.Reservation.CreatedAt,
+			&i.Reservation.UpdatedAt,
+			&i.Reservation.DedupMatchRecordingID,
+			&i.Reservation.DedupSimilarity,
+			&i.ProgramSnapshot.Site,
+			&i.ProgramSnapshot.ProgramID,
+			&i.ProgramSnapshot.Title,
+			&i.ProgramSnapshot.StartAt,
+			&i.ProgramSnapshot.DurationMs,
+			&i.ProgramSnapshot.NetworkID,
+			&i.ProgramSnapshot.ServiceID,
+			&i.ProgramSnapshot.ChannelType,
+			&i.ProgramSnapshot.Channel,
+			&i.ProgramSnapshot.UpdatedAt,
+			&i.ProgramSnapshot.EventID,
+			&i.ProgramSnapshot.ServiceName,
+			&i.IntentAction,
+			&i.Overrides,
+			&i.NeverRecorded,
+			&i.Series,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

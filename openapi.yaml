@@ -407,6 +407,46 @@ paths:
                 items:
                   $ref: "#/components/schemas/Reservation"
 
+  /api/reservations/compact:
+    get:
+      operationId: listReservationsCompact
+      summary: List reservations as compact list items
+      description: |
+        予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+        `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+        `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
+
+        **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+        並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
+
+        `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+        `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+      parameters:
+        - name: grouping
+          in: query
+          required: false
+          description: |
+            time（既定）は実効シリーズを評価しない。series は `GET /api/reservations` の `series` と同じ実効シリーズを返す。
+          schema:
+            type: string
+            enum: [time, series]
+            default: time
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ReservationListItem"
+        "400":
+          description: Invalid grouping
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/sites/{site}/programs/{programId}/reservation:
     parameters:
       - $ref: "#/components/parameters/Site"
@@ -4129,6 +4169,46 @@ components:
           description: 上記マッチの pg_trgm 類似度（0.0〜1.0、マッチが無ければ省略）
           type: number
           format: float
+
+    ReservationListItem:
+      type: object
+      description: 予約画面の一覧の 1 行を描くのに要る項目。`Reservation` の部分集合。
+      required: [site, programId, source, state, title, serviceName, startAt, durationMs, skip, series]
+      properties:
+        site:
+          type: string
+        programId:
+          type: integer
+          format: int64
+        source:
+          type: string
+          enum: [rule, manual]
+        ruleId:
+          type: integer
+          format: int64
+        state:
+          type: string
+          enum: [active, detached, orphaned]
+        title:
+          type: string
+        serviceName:
+          type: string
+        startAt:
+          type: string
+          format: date-time
+        durationMs:
+          type: integer
+          format: int64
+        skip:
+          type: boolean
+        series:
+          type: string
+          nullable: true
+          x-go-type: "*string"
+          description: grouping=time のとき常に null（未評価）。grouping=series のときは `Reservation.series` と同じ実効シリーズ。
+        dedupMatchRecordingId:
+          type: integer
+          format: int64
 
     # --- 予約の重なり警告 (M2-8, issue #24 / #21) ---
     #

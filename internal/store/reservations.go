@@ -88,6 +88,12 @@ type Reservations interface {
 	// 検査: 「reservation reads return details and overlaps」（詳細の読み取り）、
 	// 「list reservations groups by site and orders by start time」（site ごとの連続と開始時刻の昇順）。
 	ListReservations(ctx context.Context) ([]ReservationDetails, error)
+	// ListReservationsWithoutSeries は ListReservations と同じ予約を同じ値で返すが、実効シリーズを評価せず、
+	// 返す行の Series は常に nil である。EPG と分類ルールを読まないので、予約画面が日付表示で使う。
+	// 並びと並びの契約は ListReservations と同じ。
+	// 検査: 「list reservations without series matches the full list except series」
+	// （ListReservations と同じ集合・同じ値で、Series だけが nil であること）。
+	ListReservationsWithoutSeries(ctx context.Context) ([]ReservationDetails, error)
 	// ListOverlaps は、EPG 射影の番組の放送時間帯と重なる、同じ site の予約の候補を返す。
 	// 判定は半開区間で、予約の終了が対象の開始と同時のもの、予約の開始が対象の終了と同時のものは含まない。
 	// 対象自身と欠測除外済みの予約は含まない。並びは契約しない。

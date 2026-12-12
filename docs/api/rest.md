@@ -224,6 +224,24 @@ API パス配下で一致するルートが無いリクエストは、SPA に落
 
 `ProgramListItem` へ `reservationId` を持たせる（サーバーで JOIN する）形を採らない理由は、ほかに 2 つある。サーバーで JOIN すると、1 件予約するたびに SSE で番組リスト全体を invalidate することになるが、分けておけば予約クエリだけ捨てれば済む。予約は数十件なので、`/api/reservations` を別に取るクライアント結合は Map 1 つで済む。
 
+### 予約画面の一覧
+
+予約画面は一覧の行を描く項目だけを全予約について 1 回で取る。ページ分割はしない。番組表や検索などは、引き続き全項目を返す従来の予約一覧を使う。
+
+予約画面は `GET /api/reservations/compact` を使う。`GET /api/reservations` の契約は変えない。
+
+`grouping=series` のときだけ、全予約の実効シリーズを求める。`grouping=time`（既定）は分類ルールと EPG を読まず、`series` は常に null で返す。この null は「シリーズが無い」ではなく「評価していない」である。
+
+件数とルール別の件数はクライアントが全予約から数え、要確認もクライアントが全予約について判定する。パラメータと項目は OpenAPI に記載している。 [API 定義](../../openapi.yaml) · [計測結果](../data/reservation-list-benchmark.md)
+
+<details><summary>根拠</summary>
+
+- 詳細を 200 件ずつ取る案を測ると、日付表示の初回応答は全予約の項目を含み、約 482 kB だった。
+- 日付表示の短縮（全件の 25.9 ms から 5.9 ms。並列 1 の p50）は、分割ではなく分類を省いたことによる。分類を含む SQL は 27.4 ms、含まない SQL は 1.5 ms だった。
+- 新しい経路の計測: [reservation-list-benchmark.md](../data/reservation-list-benchmark.md)
+
+</details>
+
 ### 録画一覧: 絞り込み + キーセットページング
 
 録画一覧は、既定で全サイトの録画を返す。site の指定は読み出しの絞り込みであって、プロセスの束縛ではない。

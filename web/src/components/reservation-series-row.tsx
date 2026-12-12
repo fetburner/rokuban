@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { ChevronDown, ChevronRight, TriangleAlert } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 
-import type { CapacityOverage, RecordingShelf, Reservation } from '@/api/generated'
+import type { CapacityOverage, RecordingShelf, ReservationListItem } from '@/api/generated'
 import { ReservationContextMenu } from '@/components/reservation-context-menu'
 import { RecordingThumbnail } from '@/components/recording-thumbnail'
 import { ReservationOrigin,ReservationVerdictBadge } from '@/components/reservation-row-parts'
@@ -30,8 +30,8 @@ export function ReservationSeriesRow({
   shelvesKnown: boolean
   shelf?: RecordingShelf
   ruleLabel: (ruleId: number) => string
-  onCancelReservation: (reservation: Reservation) => void
-  isCancelPending: (reservation: Reservation) => boolean
+  onCancelReservation: (reservation: ReservationListItem) => void
+  isCancelPending: (reservation: ReservationListItem) => boolean
   /** 複数サイトを構成しているか。構成ベースで決め、行の予約の site 数では決めない。 */
   showSite: boolean
 }) {
@@ -233,13 +233,13 @@ function ReservationEpisodeRow({
   onCancelReservation,
   isCancelPending,
 }: {
-  reservation: Reservation
+  reservation: ReservationListItem
   series: string | null
   overages: readonly CapacityOverage[]
   showSite: boolean
   ruleLabel: (ruleId: number) => string
-  onCancelReservation: (reservation: Reservation) => void
-  isCancelPending: (reservation: Reservation) => boolean
+  onCancelReservation: (reservation: ReservationListItem) => void
+  isCancelPending: (reservation: ReservationListItem) => boolean
 }) {
   const finePointer = useMediaQuery('(pointer: fine)')
   const title = episodeTitle(reservation.title, series)

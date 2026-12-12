@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CapacityOverage, Reservation, Rule } from '@/api/generated'
 import { ReservationsPage } from '@/pages/reservations'
+import { compactReservationList } from '@/test/reservation-compact'
 import { renderInRouter } from '@/test/router'
 import { RESERVATION_GROUPING_KEY } from '@/lib/reservation-grouping'
 
@@ -121,7 +122,9 @@ function stubApi(
 ) {
   const fetchMock = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
-    if (url.pathname === '/api/reservations') return Promise.resolve(jsonResponse(reservations))
+    if (url.pathname === '/api/reservations/compact') {
+      return Promise.resolve(jsonResponse(compactReservationList(reservations, url)))
+    }
     if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse(rules))
     if (url.pathname === '/api/breakers') return Promise.resolve(jsonResponse([]))
     if (url.pathname === '/api/capacity/overages') {
@@ -820,8 +823,8 @@ describe('予約行のコンテキストメニュー', () => {
       const method = init?.method ?? 'GET'
       if (url.pathname === '/api/breakers') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(['default']))
-      if (url.pathname === '/api/reservations' && method === 'GET') {
-        return Promise.resolve(jsonResponse([item]))
+      if (url.pathname === '/api/reservations/compact' && method === 'GET') {
+        return Promise.resolve(jsonResponse(compactReservationList([item], url)))
       }
       if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/capacity/overages') return Promise.resolve(jsonResponse([]))
@@ -856,9 +859,16 @@ describe('予約行のコンテキストメニュー', () => {
     )
     expect(await screen.findByText('リンクをコピーしました')).toBeInTheDocument()
 
+    // 取消の後は、一覧（/api/reservations/compact）を取り直す。invalidate の対象に入っていないと古い行が残る。
+    const compactFetches = () =>
+      fetchMock.mock.calls.filter(
+        ([input]) => new URL(String(input), 'http://localhost').pathname === '/api/reservations/compact',
+      ).length
+    const fetchesBeforeCancel = compactFetches()
     fireEvent.contextMenu(reservationRow!, { clientX: 80, clientY: 40 })
     await user.click(await screen.findByRole('menuitem', { name: '予約を取消' }))
     await waitFor(() => expect(intentBodies).toEqual([{ action: 'skip' }]))
+    await waitFor(() => expect(compactFetches()).toBe(fetchesBeforeCancel + 1))
     expect(await screen.findByText('予約を取消しました')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '元に戻す' })).toBeInTheDocument()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
@@ -881,8 +891,8 @@ describe('予約行のコンテキストメニュー', () => {
       const method = init?.method ?? 'GET'
       if (url.pathname === '/api/breakers') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(['default']))
-      if (url.pathname === '/api/reservations' && method === 'GET') {
-        return Promise.resolve(jsonResponse([individual, firstEpisode, secondEpisode]))
+      if (url.pathname === '/api/reservations/compact' && method === 'GET') {
+        return Promise.resolve(jsonResponse(compactReservationList([individual, firstEpisode, secondEpisode], url)))
       }
       if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/recording-shelves') return Promise.resolve(jsonResponse([]))
@@ -950,8 +960,8 @@ describe('予約行のコンテキストメニュー', () => {
       const method = init?.method ?? 'GET'
       if (url.pathname === '/api/breakers') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/sites') return Promise.resolve(jsonResponse(['default']))
-      if (url.pathname === '/api/reservations' && method === 'GET') {
-        return Promise.resolve(jsonResponse(items))
+      if (url.pathname === '/api/reservations/compact' && method === 'GET') {
+        return Promise.resolve(jsonResponse(compactReservationList(items, url)))
       }
       if (url.pathname === '/api/rules') return Promise.resolve(jsonResponse([]))
       if (url.pathname === '/api/recording-shelves') return Promise.resolve(jsonResponse([]))

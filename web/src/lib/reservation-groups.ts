@@ -1,4 +1,4 @@
-import type { CapacityOverage, Reservation } from '@/api/generated'
+import type { CapacityOverage, ReservationListItem } from '@/api/generated'
 import { overageWindow, worstOverage } from '@/lib/capacity'
 import { programTitle } from '@/lib/program-labels'
 import { reservationVerdict } from '@/lib/reservation-labels'
@@ -8,9 +8,9 @@ export type ReservationGroup = {
   key: string
   series: string | null
   title: string
-  reservations: Reservation[]
+  reservations: ReservationListItem[]
   /** スキップを飛ばした次回。すべてスキップなら最初の予約。 */
-  next: Reservation
+  next: ReservationListItem
   /** 結論ごとの件数。録画予定（不足なし）は無印なので数えない。 */
   badges: {
     notRecorded: number
@@ -30,10 +30,10 @@ export type ReservationGroup = {
  * 最初の予約を使う。「今後 N 本」と各バッジは、入力に残った予約行の件数である。
  */
 export function groupReservations(
-  reservations: readonly Reservation[],
+  reservations: readonly ReservationListItem[],
   overages: readonly CapacityOverage[],
 ): ReservationGroup[] {
-  const grouped = new Map<string, { series: string | null; reservations: Reservation[] }>()
+  const grouped = new Map<string, { series: string | null; reservations: ReservationListItem[] }>()
 
   for (const reservation of reservations) {
     const series = reservation.series ?? null
@@ -96,7 +96,7 @@ export function groupReservations(
   })
 }
 
-function compareReservations(a: Reservation, b: Reservation): number {
+function compareReservations(a: ReservationListItem, b: ReservationListItem): number {
   return (
     Date.parse(a.startAt) - Date.parse(b.startAt) ||
     a.site.localeCompare(b.site, 'ja') ||

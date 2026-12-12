@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { getGetStorageQueryKey } from '@/api/generated'
+import { getGetStorageQueryKey, getListReservationsCompactQueryKey } from '@/api/generated'
 import {
   epgRefreshIntervalMs,
   operationalRefreshIntervalMs,
@@ -62,6 +62,11 @@ function isStale(queryClient: QueryClient, key: readonly unknown[]): boolean {
 
 const reservationsKey = ['/api/reservations', { start: 'a' }]
 /**
+ * 予約画面の一覧（GET /api/reservations/compact）のキー。手書きではなく生成キーを使い、
+ * 画面が実際に使うキーが `/api/reservations` の接頭辞に入ることを見る。
+ */
+const reservationsCompactKey = getListReservationsCompactQueryKey({ grouping: 'series' })
+/**
  * 録画一覧のキー。予約と同じ運用状態グループ（60 秒）に属するが、グループの
  * 定義は別行なので予約のカウントでは「録画も 60 秒で取り直す」を主張できない
  * （`docs/frontend/recordings.md` のエンコード状態の収束がこれに依っている）。
@@ -94,6 +99,7 @@ const tunersKey = ['/api/tuners', 'tokyo']
 /** fetchCounts は監視中のクエリが実際に何回 fetch されたかを数える。 */
 type FetchCounts = {
   reservations: number
+  reservationsCompact: number
   recordings: number
   reservationDetail: number
   epg: number
@@ -113,6 +119,13 @@ function ActiveQueries({ counts }: { counts: FetchCounts }) {
     queryKey: reservationsKey,
     queryFn: () => {
       counts.reservations += 1
+      return Promise.resolve([])
+    },
+  })
+  useQuery({
+    queryKey: reservationsCompactKey,
+    queryFn: () => {
+      counts.reservationsCompact += 1
       return Promise.resolve([])
     },
   })
@@ -188,6 +201,7 @@ async function renderLevelPaths() {
   })
   const counts: FetchCounts = {
     reservations: 0,
+    reservationsCompact: 0,
     recordings: 0,
     reservationDetail: 0,
     epg: 0,
@@ -206,6 +220,7 @@ async function renderLevelPaths() {
   // 何も測っていないことになる
   expect(counts).toEqual({
     reservations: 1,
+    reservationsCompact: 1,
     recordings: 1,
     reservationDetail: 1,
     epg: 1,
@@ -283,18 +298,22 @@ describe('useServerEvents', () => {
     })
     // 新鮮なデータとしてキャッシュに置く（staleTime: Infinity なので放置では stale にならない）
     queryClient.setQueryData(['/api/reservations'], [])
+    queryClient.setQueryData(reservationsCompactKey, [])
     queryClient.setQueryData(['/api/capacity/overages', { start: 'a', end: 'b' }], [])
     queryClient.setQueryData(programListKey, [])
     queryClient.setQueryData(['/api/recordings'], [])
     renderSubscriber(queryClient)
 
     expect(isStale(queryClient, ['/api/reservations'])).toBe(false)
+    expect(isStale(queryClient, reservationsCompactKey)).toBe(false)
     expect(isStale(queryClient, ['/api/capacity/overages', { start: 'a', end: 'b' }])).toBe(false)
     expect(isStale(queryClient, programListKey)).toBe(false)
 
     EventSourceStub.last?.emit('reservations')
 
     expect(isStale(queryClient, ['/api/reservations'])).toBe(true)
+    // 予約画面の一覧は /api/reservations/compact だが、同じ接頭辞で同時に取り直される
+    expect(isStale(queryClient, reservationsCompactKey)).toBe(true)
     // 容量超過は予約から導出されるので、予約が変わったら一緒に無効化する
     expect(isStale(queryClient, ['/api/capacity/overages', { start: 'a', end: 'b' }])).toBe(true)
     // program_intents.action も reservations トピックに寄せているので、別タブの
@@ -377,6 +396,8 @@ describe('useServerEvents', () => {
 
     await advance(1_000)
     expect(counts.reservations).toBe(2)
+    // 予約画面の一覧（/api/reservations/compact）も、予約と同じ 60 秒で取り直す
+    expect(counts.reservationsCompact).toBe(2)
     // 録画一覧も同じ 60 秒で取り直す。エンコード状態（encodeStatus）は専用の
     // SSE トピックも NOTIFY も持たず、この周期だけが収束経路なので、予約とは
     // 別に数える（docs/frontend/recordings.md）
@@ -575,6 +596,7 @@ describe('useServerEvents', () => {
     await advance(0)
     expect(counts).toEqual({
       reservations: 1,
+      reservationsCompact: 1,
       recordings: 1,
       reservationDetail: 1,
       epg: 1,
@@ -592,6 +614,7 @@ describe('useServerEvents', () => {
 
     expect(counts).toEqual({
       reservations: 2,
+      reservationsCompact: 2,
       recordings: 2,
       reservationDetail: 2,
       epg: 2,

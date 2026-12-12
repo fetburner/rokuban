@@ -727,6 +727,41 @@ export const ListReservationsResponse = zod.array(ListReservationsResponseItem)
 
 
 /**
+ * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
+ * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
+ * `dedupSimilarity` は含まない。`GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たない。
+ * 並びは `GET /api/reservations` と同じ（site、開始時刻）だが、クライアントは並びに依存しない。
+ *
+ * `grouping=series` のときだけ実効シリーズを求める（分類ルールを全件に評価するため、
+ * `grouping=time` より重い）。`grouping=time` では評価せず、`series` は常に null。
+ * @summary List reservations as compact list items
+ */
+export const listReservationsCompactQueryGroupingDefault = `time`;
+
+export const ListReservationsCompactQueryParams = zod.object({
+  "grouping": zod.enum(['time', 'series']).default(listReservationsCompactQueryGroupingDefault).describe('time（既定）は実効シリーズを評価しない。series は `GET /api/reservations` の `series` と同じ実効シリーズを返す。\n')
+})
+
+export const ListReservationsCompactResponseItem = zod.object({
+  "site": zod.string(),
+  "programId": zod.int(),
+  "source": zod.enum(['rule', 'manual']),
+  "ruleId": zod.int().optional(),
+  "state": zod.enum(['active', 'detached', 'orphaned']),
+  "title": zod.string(),
+  "serviceName": zod.string(),
+  "startAt": zod.iso.datetime({"offset":true}),
+  "durationMs": zod.int(),
+  "skip": zod.boolean(),
+  "series": zod.string().nullable().describe('grouping=time のとき常に null（未評価）。grouping=series のときは `Reservation.series` と同じ実効シリーズ。'),
+  "dedupMatchRecordingId": zod.int().optional()
+}).describe('予約画面の一覧の 1 行を描くのに要る項目。`Reservation` の部分集合。')
+export const ListReservationsCompactResponse = zod.array(ListReservationsCompactResponseItem)
+
+
+/**
  * `(site, programId)` を主キーに予約を読む（issue #99）。このキーで一意に
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
  * —— ブックマーク・共有した URL、TanStack Query の

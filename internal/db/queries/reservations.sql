@@ -133,6 +133,32 @@ LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
 LEFT JOIN label_rules lr ON lr.id = m.id
 ORDER BY r.site, s.start_at;
 
+-- ListReservationsFull と同じ射影・並びで、実効シリーズを評価しない。EPG の行も
+-- label_rule_match も読まず、series は常に NULL。予約画面の日付表示が使う（issue #2417）。
+-- never_recorded の導出は ListReservationsFull と同じ。
+-- name: ListReservationsFullWithoutSeries :many
+SELECT sqlc.embed(r), sqlc.embed(s), i.action AS intent_action, o.overrides AS overrides,
+       (EXISTS (
+           SELECT 1 FROM never_scheduled_events nse
+           WHERE nse.site = r.site
+             AND nse.network_id = s.network_id
+             AND nse.service_id = s.service_id
+             AND nse.event_id = s.event_id
+             AND nse.program_start_at = s.start_at
+       ) AND NOT EXISTS (
+           SELECT 1 FROM recordings rec
+           WHERE rec.site = r.site
+             AND rec.network_id = s.network_id
+             AND rec.service_id = s.service_id
+             AND rec.event_id = s.event_id
+       ))::boolean AS never_recorded,
+       NULL::text AS series
+FROM reservations r
+JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
+LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
+LEFT JOIN program_overrides o ON o.site = r.site AND o.program_id = r.program_id
+ORDER BY r.site, s.start_at;
+
 -- 同期対象の「候補」を返すクエリ（issue #54）。
 --
 -- **除外条件は issue #98 で orphaned_at IS NULL から書き換えた。**
