@@ -296,3 +296,23 @@ func TestRecordingFromListFields_RejectsPartialRow(t *testing.T) {
 		t.Fatalf("recordingFromListFields(without viewing) error = %v, want an error naming the viewing group", err)
 	}
 }
+
+// TestRecordingFromListFields_TrashedRowKeepsCallerAssets は、ごみ箱の録画を変換しても呼び出し元の行を
+// 書き換えないことを固定する。行の RecordingMedia は埋め込みのポインタで、行の値コピーの間で共有される。
+func TestRecordingFromListFields_TrashedRowKeepsCallerAssets(t *testing.T) {
+	deletedAt := time.Now()
+	row := recordingRowWithAllGroups(store.RecordingBase{ID: 4, ProgramStartAt: time.Now(), Status: "finished", DeletedAt: &deletedAt})
+	assets := json.RawMessage(`[{"profile":"h264","sizeBytes":1000}]`)
+	row.AvailableEncodedAssets = assets
+
+	rec, err := recordingFromListFields(row, true, profileSets{})
+	if err != nil {
+		t.Fatalf("recordingFromListFields: %v", err)
+	}
+	if rec.EncodedAssets != nil {
+		t.Errorf("trashed recording encodedAssets = %v, want omitted", *rec.EncodedAssets)
+	}
+	if string(row.AvailableEncodedAssets) != string(assets) {
+		t.Errorf("caller row AvailableEncodedAssets = %s, want %s (conversion must not mutate it)", row.AvailableEncodedAssets, assets)
+	}
+}
