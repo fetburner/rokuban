@@ -16,8 +16,9 @@ var t0 = time.Date(2026, 12, 13, 22, 23, 20, 0, time.UTC)
 
 func at(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }
 
-func mkJob(id int64, name string, created, started, completed int, conclusion string) job {
-	return job{ID: id, Name: name, Status: "completed", Conclusion: conclusion,
+// mkJob は成功して終わったジョブを作る。skip や失敗のジョブは job を直接書く。
+func mkJob(id int64, name string, created, started, completed int) job {
+	return job{ID: id, Name: name, Status: "completed", Conclusion: "success",
 		CreatedAt: at(created), StartedAt: at(started), CompletedAt: at(completed)}
 }
 
@@ -32,11 +33,11 @@ func sampleRun() runInput {
 		Run: workflowRun{ID: 1, Event: "push", HeadBranch: "main", HeadSHA: "0123456789", Status: "completed",
 			Conclusion: "success", RunAttempt: 1, CreatedAt: at(0)},
 		Jobs: []job{
-			mkJob(10, "plan", 1, 3, 25, "success"),
-			mkJob(11, "lint", 1, 4, 120, "success"),
-			mkJob(12, "shard (1)", 27, 29, 200, "success"),
-			mkJob(13, "shard (2)", 27, 67, 250, "success"),
-			mkJob(14, "test", 253, 255, 260, "success"),
+			mkJob(10, "plan", 1, 3, 25),
+			mkJob(11, "lint", 1, 4, 120),
+			mkJob(12, "shard (1)", 27, 29, 200),
+			mkJob(13, "shard (2)", 27, 67, 250),
+			mkJob(14, "test", 253, 255, 260),
 			{ID: 15, Name: "cleanup", Status: "completed", Conclusion: "skipped", CreatedAt: at(253), StartedAt: at(253), CompletedAt: at(255)},
 		},
 		Checks: []checkRun{
@@ -142,8 +143,8 @@ func TestAnalyzeRequiredPrefersThisRunsJobs(t *testing.T) {
 func TestCriticalPathIgnoresJobsFinishedLongBefore(t *testing.T) {
 	// b は a が終わってから 60 秒後に作られた（pathSlack を超える）ので、a は経路に入らない。
 	jobs := []job{
-		mkJob(1, "a", 0, 1, 10, "success"),
-		mkJob(2, "b", 70, 71, 90, "success"),
+		mkJob(1, "a", 0, 1, 10),
+		mkJob(2, "b", 70, 71, 90),
 	}
 	p := criticalPath(jobs, "b")
 	if len(p) != 1 || p[0].Job.Name != "b" {
