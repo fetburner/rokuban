@@ -84,9 +84,9 @@ func inList[T any](q *recordingSQL, values []T) string {
 	return strings.Join(marks, ", ")
 }
 
-// recordingSQL は recordingsql.Dialect を満たす。録画一覧・単体取得・棚の組み立ては recordingsql が持ち、
-// ここには MySQL で意味が違う断片（JSON の集約、置き場の述語、キーワードの正規化、JSON 配列の重なり、
-// IN の並び、JSON 列の読み出しと並べ直し）だけを置く。
+// recordingSQL は recordingsql.Dialect を満たす。録画一覧・単体取得の組み立てと、棚と共有する絞り込みは
+// recordingsql が持つ。ここには棚の SQL と、MySQL で意味が違う断片（JSON の集約、置き場の述語、
+// キーワードの正規化、JSON 配列の重なり、IN の並び、JSON 列の読み出しと並べ直し）を置く。
 var _ recordingsql.Dialect = (*recordingSQL)(nil)
 
 // Arg は値を引数に積み、プレースホルダを返す。

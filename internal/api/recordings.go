@@ -281,14 +281,16 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 	// 出さない --- ごみ箱ではプレイヤーを出さないので値を揃えても使われない。
 	// 一覧（RecordingQuery.List）・単体（RecordingQuery.Get）のどちらも常に SQL で
 	// この列を連結し、この関数を経由するので、判定はここ 1 か所だけで足りる。
+	// r.RecordingMedia は呼び出し元の行と共有するポインタなので、書き換えずに局所変数で受ける。
+	availableEncodedAssets := r.AvailableEncodedAssets
 	if r.DeletedAt != nil {
-		r.AvailableEncodedAssets = nil
+		availableEncodedAssets = nil
 	}
 	// 再生可能な encoded 派生物（observed）。空 `[]`/nil なら省略（omitempty）。
 	var encodedProfileNames []string
-	if len(r.AvailableEncodedAssets) > 0 {
+	if len(availableEncodedAssets) > 0 {
 		var rows []encodedAssetRow
-		if err := json.Unmarshal(r.AvailableEncodedAssets, &rows); err != nil {
+		if err := json.Unmarshal(availableEncodedAssets, &rows); err != nil {
 			return Recording{}, fmt.Errorf("decoding available_encoded_assets for recording %d: %w", r.ID, err)
 		}
 		if len(rows) > 0 {
