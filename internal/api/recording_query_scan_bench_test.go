@@ -22,8 +22,8 @@ import (
 
 // recordingScanRowsPerResult は、録画の一覧・単体取得が返す録画 1 件あたりに、1 つの表から読んでよい行数の上限である。
 // 返す 1 件ごとに、原本・資産のコピー・計測記録・record_sync などを索引で数行ずつ引くので、正常な計画は
-// 表ごとに 1 件あたり数行に収まる（PostgreSQL 16.15 で最大 4 行）。副問い合わせがハッシュ化されると、表の全行
-// （この seed では 61,975〜73,000 行）を読む。上限はその間に、件数の 200 件でも 1,000 行の余裕を残して置く。
+// 表ごとに 1 件あたり数行に収まる（PostgreSQL 16.2 の実測で、一覧は 1 件あたり最大 3.5 行、単体取得は最大 11 行）。
+// 副問い合わせがハッシュ化されると、表の全行（この seed の変異で 61,975 行以上）を読む。上限はその間に置く。
 const recordingScanRowsPerResult = 20
 
 // recordingScanRowsSlack は、返す件数に比例しない固定の読み取りの許容量である。単体取得の 1 件でも
@@ -41,7 +41,12 @@ const recordingScanLargeTable = 10_000
 // #2539 は SELECT リストの EXISTS に OFFSET 0 を置き、副問い合わせのハッシュ化（返す件数によらず原本と
 // record_sync の全行を走査する計画）を止めた。小さなテスト用の DB では、OFFSET 0 を外しても行ごとの実行が
 // 選ばれ、通常のテストは落ちない。そこで棚のハーネスの 73,000 行の seed（seedShelfBenchmark）を再利用し、
-// 全録画に record_sync を、全原本に計測記録を足した母集団で測る。
+// 全録画に record_sync・CM 検出・チャプターの所有を、全原本に計測記録を、全 encoded に区間の指定を足した
+// 母集団で測る。検出できるのは、この seed が 1 万行以上を入れた表（recordingScanLargeTable）への全件走査だけで、
+// 行の無い表や 1 万行に満たない表への退行は検出しない。
+//
+// 一覧のページは、原本のある録画と encoded だけの録画が半分ずつ入るものを選ぶ。降順の先頭（70,801〜71,000 番）は
+// 資産を持たず、返す行ごとの副問い合わせが原本・encoded の行を引かないので、退行があっても何も読まない。
 //
 // 判定の指標は、EXPLAIN (ANALYZE) の走査ノードが読んだ行数を表ごとに足した値である
 // （(返した行 + Filter で落とした行 + Recheck で落とした行) × ループ数）。計画の文字列や実時間ではなく
@@ -49,7 +54,8 @@ const recordingScanLargeTable = 10_000
 //
 //   - 計画の形は DB の版と統計で変わる。ハッシュ化以外の形で全件を読む退行も、行数なら同じ指標で捕まる
 //   - 実時間は機械と負荷で揺れる。読んだ行数は母集団と計画だけで決まる
-//   - 上限は表の行数（6 万〜7 万）と正常値（1 件あたり数行）の間に 1 桁以上の余裕がある
+//   - 上限は、正常な計画が読む行数と全件走査が読む行数（61,975 行以上）の間に置ける
+//     （PostgreSQL 16.2 の実測で、200 件の上限 5,000 行に対し、正常な計画は最大 700 行）
 //
 // 指標が退行を捕まえられることも、毎回ここで確かめる。ストアが送った文から OFFSET 0 をすべて外した
 // 変異を同じ方法で測り、上限を超えることを要求する。超えなければ、seed または DB の版が退行を再現
@@ -86,7 +92,7 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 	conn.Release()
 	seedRecordingScanBenchmark(t, pool)
 	reevaluateAndVacuumShelfBenchmark(t, pool)
-	for _, table := range []string{"record_sync", "media_asset_ts_scans"} {
+	for _, table := range []string{"record_sync", "media_asset_ts_scans", "recording_cm_detections", "recording_chapter_ownership", "media_asset_cuts"} {
 		if _, err := pool.Exec(ctx, "VACUUM ANALYZE "+table); err != nil {
 			t.Fatalf("vacuum-analyzing %s: %v", table, err)
 		}
@@ -104,28 +110,56 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 	// API と同じく置き場を限定しない。
 	traced := pgstore.NewRecordings(tracedPool, "")
 	plain := pgstore.NewRecordings(pool, "")
-	// 単体取得は、原本・計測記録・record_sync がそろった録画を引く（seed の 1 番は生きている finished の原本）。
-	const getID = 1
+	// seed は 1〜60,000 番に原本、60,001〜65,000 番に原本の無い encoded を置く。program_start_at の降順の先頭
+	// （70,801〜71,000 番）は資産を持たず、返す行ごとの副問い合わせが原本・encoded の行を引く経路を通らない。
+	// そこで一覧は、境の 60,000 番が半分ずつ入るページを、境の外側の 1 行を cursor にして取る。
+	const lastOriginalID = 60_000
+	listPage := func(limit int) store.RecordingFilter {
+		cursorID := int64(lastOriginalID + limit/2 + 1)
+		var start time.Time
+		if err := pool.QueryRow(ctx, "SELECT program_start_at FROM recordings WHERE id = $1", cursorID).Scan(&start); err != nil {
+			t.Fatalf("reading the start time of recording %d: %v", cursorID, err)
+		}
+		return store.RecordingFilter{Limit: limit, SortDesc: true, Before: &start, BeforeID: &cursorID}
+	}
+	// 単体取得は、原本・計測記録・record_sync がそろった録画（1 番）と、encoded だけを持つ録画（62,500 番）を引く。
+	const getOriginalID, getEncodedID = 1, 62_500
+	// wantRead は、そのケースが実際に読まなければならない表である。返す行が seed の行に届かなくなると、
+	// 該当の副問い合わせは何も読まず、全件走査の退行があっても上限を超えないので、検査が空振りする。
+	common := []string{"media_assets", "media_asset_copies", "record_sync", "recording_cm_detections", "recording_chapter_ownership"}
 	// mutantDetected は、OFFSET 0 を外した変異が上限を超えることを要求するか。単体取得は 1 行なので、
 	// 変異でもプランナは行ごとの実行を選び、この seed では全件走査を再現しない（PostgreSQL 16.15）。
 	cases := []struct {
 		name           string
 		want           int
 		mutantDetected bool
+		wantRead       []string
 		run            func(*pgstore.Recordings) (int, error)
 	}{
-		{name: "list 50", want: 50, mutantDetected: true, run: func(s *pgstore.Recordings) (int, error) {
-			rows, err := s.List(ctx, store.RecordingFilter{Limit: 50, SortDesc: true})
-			return len(rows), err
-		}},
-		{name: "list 200", want: 200, mutantDetected: true, run: func(s *pgstore.Recordings) (int, error) {
-			rows, err := s.List(ctx, store.RecordingFilter{Limit: 200, SortDesc: true})
-			return len(rows), err
-		}},
-		{name: "get", want: 1, run: func(s *pgstore.Recordings) (int, error) {
-			_, err := s.Get(ctx, getID)
-			return 1, err
-		}},
+		{name: "list 50", want: 50, mutantDetected: true,
+			wantRead: slices.Concat(common, []string{"media_asset_ts_scans", "media_asset_cuts"}),
+			run: func(s *pgstore.Recordings) (int, error) {
+				rows, err := s.List(ctx, listPage(50))
+				return len(rows), err
+			}},
+		{name: "list 200", want: 200, mutantDetected: true,
+			wantRead: slices.Concat(common, []string{"media_asset_ts_scans", "media_asset_cuts"}),
+			run: func(s *pgstore.Recordings) (int, error) {
+				rows, err := s.List(ctx, listPage(200))
+				return len(rows), err
+			}},
+		{name: "get original", want: 1,
+			wantRead: slices.Concat(common, []string{"media_asset_ts_scans"}),
+			run: func(s *pgstore.Recordings) (int, error) {
+				_, err := s.Get(ctx, getOriginalID)
+				return 1, err
+			}},
+		{name: "get encoded", want: 1,
+			wantRead: slices.Concat(common, []string{"media_asset_cuts"}),
+			run: func(s *pgstore.Recordings) (int, error) {
+				_, err := s.Get(ctx, getEncodedID)
+				return 1, err
+			}},
 	}
 
 	large := largeRecordingScanTables(t, ctx, pool)
@@ -155,6 +189,12 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 						c.name, rows, table, limit)
 				}
 			}
+			for _, table := range c.wantRead {
+				if read[table] == 0 {
+					t.Errorf("%s read no rows of %s: the returned rows no longer reach this path, so a full scan there would go unnoticed",
+						c.name, table)
+				}
+			}
 
 			// 検査が退行を捕まえられることの確認。OFFSET 0 を外した変異は上限を超えなければならない。
 			mutant := offsetZero.ReplaceAllString(sent[0].sql, "")
@@ -181,13 +221,14 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 var offsetZero = regexp.MustCompile(`\s+OFFSET 0\b`)
 
 // seedRecordingScanBenchmark は、棚の seed に録画の一覧が EXISTS で引く行を足す。
-// 全録画に record_sync を 1 行置き（50 件に 1 件は failed）、全原本に現在の内容の計測記録を置く。
-// 一覧の EXISTS がハッシュ化されると、この 2 表と原本の全行を読む。
+// 全録画に record_sync を 1 行（50 件に 1 件は failed）・CM 検出・チャプターの所有を置き、全原本に現在の内容の
+// 計測記録を、全 encoded に区間の指定を置く。一覧の EXISTS がハッシュ化されると、1 万行以上のこれらの表と
+// 原本の全行を読む。ここで行を入れない表は空のままで、全件走査に退行しても読む行が増えず検出できない。
+//
+// 追加する表は seedShelfBenchmark の TRUNCATE ... CASCADE が外部キーを通じて空にするので、ここでは消さない。
 func seedRecordingScanBenchmark(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `
-TRUNCATE record_sync, media_asset_ts_scans;
-
 INSERT INTO record_sync (site, record_id, recording_id, program_id, status)
 SELECT r.site, 'bench-' || r.id, r.id, r.id,
        CASE WHEN r.id % 50 = 0 THEN 'failed' ELSE 'finished' END
@@ -197,6 +238,19 @@ INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_re
 SELECT a.id, a.size_bytes, a.content_revision
 FROM media_assets a
 WHERE a.kind = 'original';
+
+INSERT INTO recording_cm_detections (recording_id, cm_ranges)
+SELECT r.id, int8multirange(int8range(60000, 120000))
+FROM recordings r;
+
+INSERT INTO recording_chapter_ownership (recording_id)
+SELECT r.id
+FROM recordings r;
+
+INSERT INTO media_asset_cuts (media_asset_id, keep_ranges)
+SELECT a.id, int8multirange(int8range(0, 60000))
+FROM media_assets a
+WHERE a.kind = 'encoded';
 `, pgx.QueryExecModeSimpleProtocol); err != nil {
 		t.Fatalf("seeding recording scan benchmark: %v", err)
 	}
@@ -235,7 +289,9 @@ func (r *recordingQueryRecorder) take() []recordedStatement {
 }
 
 // explainRowsRead は文を EXPLAIN (ANALYZE, FORMAT JSON) し、走査ノードが読んだ行数を表ごとに足して返す。
-// ストアと同じく毎回計画させる（QueryExecModeExec）。引数の先頭に実行方式があれば取り除いて付け直す。
+// 毎回計画させる（QueryExecModeExec）ので、測るのは custom plan である。一覧はストアも同じ方式で送る。
+// 単体取得はストアでは実行方式を付けず、既定の prepared statement で送るが、ここでは custom plan を測る。
+// args に含まれる QueryExecMode は位置によらずすべて外し、先頭に QueryExecModeExec を付け直す。
 func explainRowsRead(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string, args []any) map[string]int64 {
 	t.Helper()
 	params := make([]any, 0, len(args)+1)
@@ -321,7 +377,8 @@ WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.reltuples >= $1`, recording
 	for _, table := range large {
 		out[table.name] = table.rows
 	}
-	for _, want := range []string{"recordings", "media_assets", "record_sync", "media_asset_ts_scans"} {
+	for _, want := range []string{"recordings", "media_assets", "record_sync", "media_asset_ts_scans",
+		"recording_cm_detections", "recording_chapter_ownership"} {
 		if _, ok := out[want]; !ok {
 			t.Fatalf("table %s has fewer than %d rows; the seed no longer covers the tables the list reads", want, recordingScanLargeTable)
 		}
