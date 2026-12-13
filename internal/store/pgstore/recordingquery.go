@@ -493,6 +493,14 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 // ハーネスの静的な形（(f_static) / (q_static)）との速さの差は、静的クエリにした効果だけではない。
 // ハーネスの比較形は再生可能の判定を本番と揃えたが、コピー表を関数ではなく直接 JOIN で読むためである。
 //
+// **playable_assets は active_media_asset_copies を LATERAL で JOIN し、EXISTS で呼ばない。**
+// EXISTS の中の関数呼び出しは準結合に引き上げられず、資産 1 行ごとの SubPlan になる。
+// 行数ぶんの SubPlan で見積もりコストが約 115 万になり、PostgreSQL 既定の jit の閾値
+// （jit_above_cost 10 万、jit_inline_above_cost / jit_optimize_above_cost 50 万）を超える。
+// 要求ごとに JIT のコンパイル（合成 seed で約 0.4〜0.6 s）が走っていた。LATERAL JOIN なら関数が
+// 展開されてハッシュ結合になり、見積もりは約 3.2 万で JIT は走らない。コピーが複数の置き場に
+// あっても DISTINCT で録画 1 件にまとまるので、結果は同じである（#2508）。
+//
 // **この形はプランの形に依存する。** 旧母集団（再生できる録画だけ。73,000 行がすべて
 // 再生可能）での過去の実測（別の環境、sqlc / pgx の prepared statement 経由）:
 //
@@ -531,6 +539,15 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 //   - アニメ × 17 日間（47 棚）: 119.4〜123.4 ms（0.48〜0.50 倍）
 //   - キーワード（1 棚）: 75.0〜78.2 ms（0.31〜0.32 倍）
 //
+// この値は playable_assets を EXISTS で書いていたときのもので、JIT が無効だった環境とみられる。
+// LATERAL JOIN に変えた前後を、Linux x86-64（4 CPU）・PostgreSQL 16.15 で 3 回ずつ測った中央値:
+//
+//   - jit=on（既定）: 絞り込みなし 807〜993 → 434〜451 ms、アニメ × 期間 691〜749 → 140〜143 ms、
+//     キーワード 625〜707 → 92〜99 ms
+//   - jit=off: 絞り込みなし 336〜485 → 338〜432 ms（差は誤差の範囲）、アニメ × 期間 160〜227 →
+//     125〜164 ms、キーワード 107〜149 → 83〜106 ms
+//   - jit=off でも、絞り込みなしは (o_inline) の 1.43〜1.84 倍で、予算の比を超えたままである
+//
 // 実データでの絶対値は未測定である。本番の playable_count は旧形の recording_count と
 // 全棚で一致し、絞り込みありの形は Go で別に集計した期待値と一致する（ハーネスが検査する）。
 func buildRecordingShelvesQuery(f store.RecordingFilter, storeName string) (string, []any) {
@@ -550,10 +567,8 @@ func buildRecordingShelvesQuery(f store.RecordingFilter, storeName string) (stri
 WITH playable_assets AS (
     SELECT DISTINCT ma.recording_id
     FROM media_assets ma
-    -- kind ごとに EXISTS を分けている。1 つにまとめた形との差は、合成 seed では出なかった
-    -- （(o_inline) との比で、分けた形 1.54〜1.61 倍、まとめた形 1.52〜1.57 倍。ハーネス 3 回ずつ）。
-    WHERE (ma.kind = 'original' AND EXISTS (SELECT 1 FROM active_media_asset_copies(ma.id, $1::text)))
-       OR (ma.kind = 'encoded' AND EXISTS (SELECT 1 FROM active_media_asset_copies(ma.id, $1::text)))
+    JOIN LATERAL active_media_asset_copies(ma.id, $1::text) c ON true
+    WHERE ma.kind IN ('original', 'encoded')
 ),
 watched_events AS MATERIALIZED (
     -- 印を束ねる側は live / playable / 絞り込みを当てない。ごみ箱・supersede 済みの印も読む。
