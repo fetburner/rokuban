@@ -281,7 +281,7 @@ api は不変条件 1 により site に束縛されず、1 プロセスがレ�
 
 録画一覧の WHERE は、指定された条件だけを追加する動的な形で組み立て、sqlc の静的なクエリにはしない。静的に全軸分を並べると、選択条件でも汎用述語が残り、索引が使われないことがあるためである。
 
-ルール評価のクエリ組み立てと同じクロージャ方式で WHERE を組む。条件を指定されたときだけ SQL に含めるので、最初の plan は入力された条件に応じた形になる。
+ルール評価のクエリ組み立てと同じく、値を積んでプレースホルダを返す方式（録画一覧では `Dialect.Arg`）で WHERE を組む。条件を指定されたときだけ SQL に含めるので、最初の plan は入力された条件に応じた形になる。
 
 通常一覧とごみ箱は同じ組み立てを使う。棚の絞り込みも条件部分を共有するが、ページング・並び順・番組ハブは一覧だけの軸なので共有しない。静的な形との速度差は無かったが、条件の修正を両方へ反映するために共有する。
 
@@ -293,7 +293,7 @@ api は不変条件 1 により site に束縛されず、1 プロセスがレ�
 - q 検索の式 GIN index: `recordings_title_trgm`、`recordings_description_trgm`
 - 棚と一覧で共有する条件部分: `internal/store/recordingsql` の `FilterClauses`
 - 静的な形との速度差を測った数値を doc コメントに持つ: `internal/store/pgstore/recordingquery.go` の `buildRecordingShelvesQuery`
-- 同じ `arg` クロージャ方式の WHERE builder: `internal/store/pgstore/rulesql.go`、`arg`
+- 値を積んでプレースホルダを返す方式の WHERE builder: `internal/store/pgstore/rulesql.go` の `arg`、`internal/store/recordingsql` の `Dialect.Arg`
 
 </details>
 
