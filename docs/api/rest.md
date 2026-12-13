@@ -351,7 +351,7 @@ SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の
 - テストが送る文: ストアが実際に送った文を `pgx.QueryTracer` で捕まえて使う。SQL を写さない
 - 読んだ行数の数え方: (`Actual Rows` + `Rows Removed by Filter` + `Rows Removed by Index Recheck`) × `Actual Loops` を、`Relation Name` ごとに足す
 - 測定の環境: PostgreSQL 16.2（Postgres.app、macOS・Apple M3 Max の手元）。一覧は 60,026 番より前の 50 件と 60,101 番より前の 200 件で、単体取得は 1 番（原本）と 62,500 番（encoded）
-- 一覧 50 件が読んだ行数: `recordings` 150・`media_assets` 175・`media_asset_copies` 125・`record_sync` 100 行。`drop_stats` 100・`recording_cm_detections` 100・`recording_chapter_ownership` 50・`media_asset_ts_scans` 25・`media_asset_cuts` 25 行も読んだ。200 件は、上の 9 表はどれもちょうど 4 倍だった
+- 一覧 50 件が読んだ行数: `recordings` 150・`media_assets` 175・`media_asset_copies` 125・`record_sync` 100・`drop_stats` 100 行。`recording_cm_detections` 100・`recording_chapter_ownership` 50・`media_asset_ts_scans` 25・`media_asset_cuts` 25 行も読んだ。200 件は、上の 9 表はどれもちょうど 4 倍だった
 - `OFFSET 0` をすべて外すと、50 件は `media_assets` 191,050 行・`record_sync` 146,000 行・`media_asset_ts_scans` 61,975 行を読んだ。`recording_cm_detections` は 73,050 行、`recording_chapter_ownership` は 73,000 行を読んだ。200 件は、`media_assets` が 191,425 行、`recording_cm_detections` が 73,200 行で、ほかの表は 50 件と同じだった
 - SELECT リストの `EXISTS` は 6 か所ある。`OFFSET 0` を 1 か所だけ外しても、一覧の 50 件・200 件はどれも上限を超えて落ちた（`recordingquery.go` を一時的に書き換えて測った。`cm_detected` と `chapters_owned` を含む）
 - 単体取得が読んだ行数: 1 番は `media_assets` 11・`media_asset_copies` 4・`record_sync` 2 行である。62,500 番は `media_assets` 5・`media_asset_copies` 1・`media_asset_cuts` 1 行である。`OFFSET 0` を外しても変わらない
