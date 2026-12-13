@@ -181,7 +181,7 @@ func (g RecordingGroups) Has(want RecordingGroups) bool { return g&want == want 
 // フィールド（例: row.RecordingDrop != nil）で確かめる。
 //
 // 型で組合せを区別する形（グループの組ごとに行の型を作る、型パラメータで持つ）にしないのは、
-// 今の利用者が全グループとドロップだけの 2 通りで、型を分ける費用に見合わないからである。
+// 使う組が全グループとドロップだけの 2 通りで、行を型で分ける費用に見合わないからである。
 // 明示的な presence 型（Fetched[T] の Value() で取り出す形）も、誤用を検出するのは同じく
 // 実行時で、全項目の読み手を書き換える費用だけが増える。
 type RecordingQueryRow struct {
