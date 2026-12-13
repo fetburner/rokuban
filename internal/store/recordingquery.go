@@ -104,7 +104,7 @@ const (
 	// RecordingGroupViewing は再生位置と、同じ放送イベントの視聴済み印。
 	RecordingGroupViewing
 
-	// AllRecordingGroups は全グループ。現行の一覧・単体取得はこれを取得する。
+	// AllRecordingGroups は全グループ。現行の REST の一覧・単体取得と再生状態はこれを取得する（ホームの時間軸はドロップだけ）。
 	AllRecordingGroups = RecordingGroupDrop | RecordingGroupMedia | RecordingGroupIngest |
 		RecordingGroupEncode | RecordingGroupCM | RecordingGroupChapters |
 		RecordingGroupSeries | RecordingGroupViewing
@@ -113,12 +113,14 @@ const (
 // recordingGroupDependencies は、グループの値を API の形へ導出するときに読む別のグループ。
 //
 //   - Media: encodedAssets[].cutStale は、凍結した区間を現在のチャプターの keep 区間と比べる。
+//     media.playbackUrl は、取り消し・失敗で終わった録画の入力を指さないよう、Ingest の
+//     HasAbnormallyEndedRecord を読む。
 //   - Encode: encodeStatus は、完了したプロファイル（Media の再生できる版）を除き、
 //     チャプター未所有の cut プロファイルを awaiting_review にする。
 //
-// 依存先を取得しないと、導出が「チャプター無し」「完了した版無し」と誤って読む。
+// 依存先を取得しないと、導出が未取得のグループの項目を読んで、その場で panic する。
 var recordingGroupDependencies = map[RecordingGroups]RecordingGroups{
-	RecordingGroupMedia:  RecordingGroupChapters,
+	RecordingGroupMedia:  RecordingGroupChapters | RecordingGroupIngest,
 	RecordingGroupEncode: RecordingGroupMedia | RecordingGroupChapters,
 }
 
@@ -167,9 +169,6 @@ func (g RecordingGroups) String() string {
 	return strings.Join(names, "|")
 }
 
-// Has は g が want のすべてを含むかを返す。
-func (g RecordingGroups) Has(want RecordingGroups) bool { return g&want == want }
-
 // RecordingQueryRow は録画読み取りが返す素の DB 事実と射影値を持つ。
 // API 固有の状態導出は、呼び出し側がこの行から行う。
 //
@@ -181,7 +180,7 @@ func (g RecordingGroups) Has(want RecordingGroups) bool { return g&want == want 
 // フィールド（例: row.RecordingDrop != nil）で確かめる。
 //
 // 型で組合せを区別する形（グループの組ごとに行の型を作る、型パラメータで持つ）にしないのは、
-// 今の利用者が全グループの 1 通りで、名前付きの取得形を足すのは後の課題だからである。
+// 今使う組が全グループとドロップだけの 2 通りで、行を型で分ける費用に見合わないからである。
 // 明示的な presence 型（Fetched[T] の Value() で取り出す形）も、誤用を検出するのは同じく
 // 実行時で、全項目の読み手を書き換える費用だけが増える。
 type RecordingQueryRow struct {

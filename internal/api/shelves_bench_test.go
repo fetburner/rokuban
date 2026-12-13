@@ -69,7 +69,7 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 // (c) も (a) の全列と一致する。(a) の未視聴件数は、独立に集計した「再生可能な live 放送イベントのうち、
 // 全録画行を通じて watched 印が無いイベント数」と棚ごとに一致し、合計は 64,600 である。
 // (f) / (q) は、Go で別に集計した期待値（checkFilteredShelves）と全列が一致し、静的な形とも一致する。
-// 測定後だけ、コピーの状態と世代を違えた 4 棚を足し、全形の件数をリテラルと照合する。
+// 測定後だけ、コピーの状態・世代・資産の種類を違えた 5 棚を足し、全形の件数をリテラルと照合する。
 //
 // 既知の 617 ms（playable の MATERIALIZED を外すと数倍遅い）は、現スキーマ・この合成
 // seed では再現しない。617 ms の再現条件は未検証なので (o') が遅いことはアサートしない。
@@ -486,7 +486,7 @@ WHERE id BETWEEN 101 AND 200
 	}
 }
 
-// checkShelfCopyVisibility は計測後に 4 棚を追加し、独立したリテラルで全形の境界を検査する。
+// checkShelfCopyVisibility は計測後に 5 棚を追加し、独立したリテラルで全形の境界を検査する。
 func checkShelfCopyVisibility(t *testing.T, ctx context.Context, pool *pgxpool.Pool, shapes []shelfShape) {
 	t.Helper()
 	// すべてジャンル 7 の期間内で、タイトルに「シリーズ001」を含む。
@@ -496,7 +496,8 @@ WITH cases(value, event_id, kind, asset_gen, copy_gen, state, store) AS (
     VALUES ('可視性待機原本', 801, 'original', 0, 0, 'pending', 'bench'),
            ('可視性旧世代',   802, 'encoded',  2, 1, 'active',  'bench'),
            ('可視性現行派生', 803, 'encoded',  2, 2, 'active',  'bench-other'),
-           ('可視性現行原本', 804, 'original', 0, 0, 'active',  'bench')
+           ('可視性現行原本', 804, 'original', 0, 0, 'active',  'bench'),
+           ('可視性サムネイル', 805, 'thumbnail', 0, 0, 'active', 'bench')
 ), rules AS (
     INSERT INTO label_rules (key, value, keyword, priority)
     SELECT 'series', value, value, 1000 FROM cases RETURNING id, value
@@ -533,10 +534,10 @@ WHERE c.event_id = 803
 DELETE FROM label_rules WHERE priority = 1000 AND value LIKE '可視性%';
 DELETE FROM media_asset_copies c USING media_assets a, recordings r
 WHERE c.media_asset_id = a.id AND a.recording_id = r.id
-  AND r.network_id = 32700 AND r.event_id BETWEEN 801 AND 804;
+  AND r.network_id = 32700 AND r.event_id BETWEEN 801 AND 805;
 DELETE FROM media_assets a USING recordings r
-WHERE a.recording_id = r.id AND r.network_id = 32700 AND r.event_id BETWEEN 801 AND 804;
-DELETE FROM recordings WHERE network_id = 32700 AND event_id BETWEEN 801 AND 804;
+WHERE a.recording_id = r.id AND r.network_id = 32700 AND r.event_id BETWEEN 801 AND 805;
+DELETE FROM recordings WHERE network_id = 32700 AND event_id BETWEEN 801 AND 805;
 `, pgx.QueryExecModeSimpleProtocol); err != nil {
 			t.Errorf("cleaning up copy visibility: %v", err)
 		}
@@ -551,6 +552,7 @@ DELETE FROM recordings WHERE network_id = 32700 AND event_id BETWEEN 801 AND 804
 		{"可視性旧世代", 0},
 		{"可視性現行派生", 1},
 		{"可視性現行原本", 1},
+		{"可視性サムネイル", 0},
 	}
 	results := make([]map[string]shelfResult, len(shapes))
 	for i, shape := range shapes {

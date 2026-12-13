@@ -32,6 +32,10 @@ type RecordingQueryRecording struct {
 	Watched     bool
 	WatchedAt   *time.Time
 	Playable    bool
+	// ExtraCopyStores は、Playable で作る原本に足す現行世代の active なコピーの置き場名。
+	ExtraCopyStores []string
+	// Thumbnail は、現行世代の active なコピーを持つサムネイルを足す。
+	Thumbnail bool
 
 	PlaybackPositionMs  *int64
 	PlaybackUpdatedAt   *time.Time
@@ -116,6 +120,28 @@ func RunRecordingQuery(t *testing.T, newStore NewRecordingQueryStore) {
 	t.Run("store-less reader sees active copies of every store", func(t *testing.T) { runRecordingQueryWithoutStoreName(t, newStore) })
 	t.Run("groups fetch only what is selected and agree with the full row", func(t *testing.T) { runRecordingQueryGroups(t, newStore) })
 	t.Run("groups do not change filters, order, or cursors", func(t *testing.T) { runRecordingQueryGroupsKeepListSemantics(t, newStore) })
+	t.Run("shelves count each playable recording once", func(t *testing.T) { runRecordingQueryShelfPlayableAssets(t, newStore) })
+}
+
+// runRecordingQueryShelfPlayableAssets は、置き場名を持たない読み取りの棚が、再生可能な録画を 1 件ずつ数えることを確かめる。
+// 原本のコピーが 2 つの置き場にある録画も 1 件と数え、サムネイルにしか active なコピーが無い録画は再生可能と数えない。
+func runRecordingQueryShelfPlayableAssets(t *testing.T, newStore NewRecordingQueryStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	base := time.Date(2026, 10, 9, 0, 0, 0, 0, time.UTC)
+	f.NewRecording(t, queryRecording("作品B", base, RecordingQueryRecording{Playable: true, ExtraCopyStores: []string{"contract-edge"}}))
+	f.NewRecording(t, queryRecording("作品B", base.Add(time.Hour), RecordingQueryRecording{Thumbnail: true}))
+
+	shelves, err := f.StoreWithoutName.Shelves(ctx, store.RecordingFilter{})
+	if err != nil {
+		t.Fatalf("Shelves() without a configured store: %v", err)
+	}
+	if len(shelves) != 1 {
+		t.Fatalf("Shelves() returned %d groups, want 1: %+v", len(shelves), shelves)
+	}
+	if got := shelves[0]; got.Count != 2 || got.PlayableCount != 1 || got.UnwatchedCount != 1 {
+		t.Fatalf("shelf count/playable/unwatched = %d/%d/%d, want 2/1/1", got.Count, got.PlayableCount, got.UnwatchedCount)
+	}
 }
 
 // runRecordingQueryWithoutStoreName は置き場名を持たない読み取りが、原本を外した後の encoded 版を

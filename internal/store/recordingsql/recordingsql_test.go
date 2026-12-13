@@ -50,19 +50,28 @@ func (d *markDialect) InIDs(col string, values []int64) string {
 func (*markDialect) ScanDest(dest any) any                 { return dest }
 func (*markDialect) Finish(*store.RecordingQueryRow) error { return nil }
 
+// fullFilter は全項目を埋めた条件。SQL 中の別の語や数字とも、ほかの値とも部分文字列で重ならない
+// 値にして、embeddedValues が 1 つずつ埋め込みを検出できるようにする。
 func fullFilter() store.RecordingFilter {
 	before := time.Date(2020, 2, 10, 0, 0, 0, 0, time.UTC)
 	from := before.Add(-24 * time.Hour)
 	to := before.Add(24 * time.Hour)
-	id, rule, series := int64(100), int64(7), int64(42)
-	encode := []int64{1, 2}
+	id, rule, series := int64(1010101), int64(7070707), int64(4242424)
+	encode := []int64{9191919}
 	return store.RecordingFilter{
-		Q: "needle-q", Genres: []int16{0, 7}, ChannelTypes: []string{"GR"}, Sites: []string{"site-a", "site-b"},
-		Services: []store.RecordingServiceRef{{NetworkID: 32736, ServiceID: 1024}},
-		Status:   "finished", Source: "rule", RuleID: &rule, From: &from, To: &to,
+		Q: "needle-q", Genres: []int16{1357, 2468}, ChannelTypes: []string{"GR"}, Sites: []string{"site-a", "site-b"},
+		Services: []store.RecordingServiceRef{{NetworkID: 32736, ServiceID: 31313}},
+		Status:   "finished", Source: "source-z", RuleID: &rule, From: &from, To: &to,
 		EncodeRecordingIDs: &encode, SeriesOf: &series, Before: &before, BeforeID: &id,
-		SortDesc: true, Limit: 50,
+		SortDesc: true, Limit: 5151,
 	}
+}
+
+// embeddedValues は fullFilter の値が SQL の文字列に現れたら埋め込みとみなす文字列。
+// fullFilter の文字列と数値を 1 つずつ挙げる。日付は 3 つとも年 2020 で代表させる。
+var embeddedValues = []string{
+	"needle-q", "1357", "2468", "GR", "site-a", "site-b", "32736", "31313", "finished", "source-z",
+	"7070707", "2020", "9191919", "4242424", "1010101", "5151",
 }
 
 // assertMarksInOrder は SQL 中のプレースホルダが @1 から順に 1 回ずつ現れることを確かめる。
@@ -106,7 +115,7 @@ func TestListBindsValuesInWrittenOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertMarksInOrder(t, sql, len(d.args))
-		for _, literal := range []string{"needle-q", "site-a", "finished", "rule'", "32736", "2020"} {
+		for _, literal := range embeddedValues {
 			if strings.Contains(sql, literal) {
 				t.Fatalf("groups %v: value %q is embedded in the SQL text:\n%s", groups, literal, sql)
 			}

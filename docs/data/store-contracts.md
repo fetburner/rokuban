@@ -212,13 +212,13 @@ MySQL では、record 同期行の確保を `ON DUPLICATE KEY UPDATE` が既存�
 
 録画一覧・単体取得・棚は `RecordingQuery` に置く。フィルタは OpenAPI の生成型を使わない `RecordingFilter` とし、HTTP パラメータの検証と変換は api が行う。
 
-SQL の組み立ては pgstore に置く。ジャンルの配列の重なり、行値の比較（カーソルと service の組）、キーワードの述語は方言の機能なので、契約は意味だけを持ち、方言は実装に置く。
+一覧・単体取得の SQL と、棚と共有する絞り込みは `recordingsql` が組む。棚の SQL と、方言で意味が違う断片（ジャンルの配列の重なり、キーワードの述語、IN の書き方、置き場の述語など）は pgstore / mysqlstore に置く。契約は意味だけを持つ。カーソルと service の組の行値の比較は両方言で同じ書き方なので、`recordingsql` が組む。
 
 一覧と棚は、共通する検索条件の WHERE を同じ関数で組み立てる。複製すると片方だけ条件が増え、絞り込み結果がずれる。
 
 録画の検索は EPG に結合しない。理由は [検索](search.md) §5「録画検索は rulequery を共有しない」にある。共有するのはキーワードの正規化方言だけである。述語 `keywordClause` は pgstore の番組検索と録画検索が呼び、条件のコンパイラと列名の対応は共有しない。
 
-API のレスポンス状態は `recordingFromListFields` で毎回導出する。導出済みの状態を SQL に焼くと、導出規則を API と DB の両方に持つことになる。
+API のレスポンス状態は `recordingFromListFields`（時間軸の項目は `recordingTimelineItemFromFields`）で毎回導出する。導出済みの状態を SQL に焼くと、導出規則を API と DB の両方に持つことになる。
 
 録画の一覧と単体取得は、要る項目を取得グループで選んで読む。グループの分け方・依存関係・読んでいない項目の表し方は [録画の取得グループ](recording-groups.md) にある。
 
