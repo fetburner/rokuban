@@ -6,11 +6,13 @@ import {
   useListCapacityOverages,
   useListCircuitBreakers,
   useListContinueWatching,
+  useListRecordingTimeline,
   useListRecordings,
   useListReservations,
   type CapacityOverage,
   type CircuitBreaker,
   type Recording,
+  type RecordingTimelineItem,
   type Reservation,
 } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
@@ -34,6 +36,7 @@ const HOME_TIMELINE_RECORDING_LIMIT = 200
 const HOME_TIMELINE_LOOKBACK_MS = 24 * 3_600_000
 
 const EMPTY_RECORDINGS: Recording[] = []
+const EMPTY_TIMELINE_RECORDINGS: RecordingTimelineItem[] = []
 const EMPTY_RESERVATIONS: Reservation[] = []
 const EMPTY_BREAKERS: CircuitBreaker[] = []
 const EMPTY_OVERAGES: CapacityOverage[] = []
@@ -87,7 +90,10 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   // 窓の始点を from に渡すと 0 時より前に始まった日またぎの録画が録画中でも落ちる
   // （測定: home.test.tsx「ホーム管理モード: 0 時をまたぐ録画は窓の左端で切って描く」）。
   // 録画中の件数はチューナー数で抑えられる。
-  const timelineRecordingQuery = useListRecordings(
+  // 時間軸の 3 本は、時間軸が描く項目だけを返す名前付きの形で取る。全項目の一覧より DB の時間と
+  // 転送量が小さい（docs/api/rest.md「ホームの時間軸は名前付きの形で読む」）。全項目の一覧と
+  // キャッシュを分けるが、SSE と再接続の取り直しは `/api/recordings` の前方一致で一緒に効く。
+  const timelineRecordingQuery = useListRecordingTimeline(
     {
       status: 'recording',
       limit: HOME_TIMELINE_RECORDING_LIMIT,
@@ -99,7 +105,7 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   // 測定: home.test.tsx「0 時をまたいで再取得しても前日の項目を窓外へ除き、時間軸を読み込み中に戻さない」。
   // モード切替で購読を外さないので、戻ったときも前の窓の結果を出せる。
   // 測定: home.test.tsx「管理のクエリ購読を保って切り替えると、新しい窓の取得中も前の時間軸を表示する」。
-  const timelineFinishedQuery = useListRecordings(
+  const timelineFinishedQuery = useListRecordingTimeline(
     {
       status: 'finished',
       from: timelineLookbackFrom,
@@ -108,7 +114,7 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
     },
     { query: { enabled: mode === 'ops', placeholderData: keepPreviousData } },
   )
-  const timelineFailedQuery = useListRecordings(
+  const timelineFailedQuery = useListRecordingTimeline(
     {
       status: 'failed',
       from: timelineLookbackFrom,
@@ -219,9 +225,9 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
     timelineWindowStartMs,
     timelineWindowEndMs,
     timelineRecordings: {
-      recording: unwrap(timelineRecordingQuery.data) ?? EMPTY_RECORDINGS,
-      finished: unwrap(timelineFinishedQuery.data) ?? EMPTY_RECORDINGS,
-      failed: unwrap(timelineFailedQuery.data) ?? EMPTY_RECORDINGS,
+      recording: unwrap(timelineRecordingQuery.data) ?? EMPTY_TIMELINE_RECORDINGS,
+      finished: unwrap(timelineFinishedQuery.data) ?? EMPTY_TIMELINE_RECORDINGS,
+      failed: unwrap(timelineFailedQuery.data) ?? EMPTY_TIMELINE_RECORDINGS,
     },
     reservationsForTimeline: reservations,
     activeOverages,

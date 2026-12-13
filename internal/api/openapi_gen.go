@@ -524,6 +524,54 @@ func (e RecordingChaptersSource) Valid() bool {
 	}
 }
 
+// Defines values for RecordingTimelineItemChannelType.
+const (
+	RecordingTimelineItemChannelTypeBS  RecordingTimelineItemChannelType = "BS"
+	RecordingTimelineItemChannelTypeCS  RecordingTimelineItemChannelType = "CS"
+	RecordingTimelineItemChannelTypeGR  RecordingTimelineItemChannelType = "GR"
+	RecordingTimelineItemChannelTypeSKY RecordingTimelineItemChannelType = "SKY"
+)
+
+// Valid indicates whether the value is a known member of the RecordingTimelineItemChannelType enum.
+func (e RecordingTimelineItemChannelType) Valid() bool {
+	switch e {
+	case RecordingTimelineItemChannelTypeBS:
+		return true
+	case RecordingTimelineItemChannelTypeCS:
+		return true
+	case RecordingTimelineItemChannelTypeGR:
+		return true
+	case RecordingTimelineItemChannelTypeSKY:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RecordingTimelineItemStatus.
+const (
+	RecordingTimelineItemStatusCanceled  RecordingTimelineItemStatus = "canceled"
+	RecordingTimelineItemStatusFailed    RecordingTimelineItemStatus = "failed"
+	RecordingTimelineItemStatusFinished  RecordingTimelineItemStatus = "finished"
+	RecordingTimelineItemStatusRecording RecordingTimelineItemStatus = "recording"
+)
+
+// Valid indicates whether the value is a known member of the RecordingTimelineItemStatus enum.
+func (e RecordingTimelineItemStatus) Valid() bool {
+	switch e {
+	case RecordingTimelineItemStatusCanceled:
+		return true
+	case RecordingTimelineItemStatusFailed:
+		return true
+	case RecordingTimelineItemStatusFinished:
+		return true
+	case RecordingTimelineItemStatusRecording:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReservationChannelType.
 const (
 	ReservationChannelTypeBS  ReservationChannelType = "BS"
@@ -1055,6 +1103,27 @@ func (e ListRecordingsParamsOrder) Valid() bool {
 	case Asc:
 		return true
 	case Desc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListRecordingTimelineParamsStatus.
+const (
+	ListRecordingTimelineParamsStatusFailed    ListRecordingTimelineParamsStatus = "failed"
+	ListRecordingTimelineParamsStatusFinished  ListRecordingTimelineParamsStatus = "finished"
+	ListRecordingTimelineParamsStatusRecording ListRecordingTimelineParamsStatus = "recording"
+)
+
+// Valid indicates whether the value is a known member of the ListRecordingTimelineParamsStatus enum.
+func (e ListRecordingTimelineParamsStatus) Valid() bool {
+	switch e {
+	case ListRecordingTimelineParamsStatusFailed:
+		return true
+	case ListRecordingTimelineParamsStatusFinished:
+		return true
+	case ListRecordingTimelineParamsStatusRecording:
 		return true
 	default:
 		return false
@@ -2246,6 +2315,28 @@ type RecordingShelf struct {
 	Value *string `json:"value,omitempty"`
 }
 
+// RecordingTimelineItem ホームの時間軸の 1 件を描くのに要る項目。`Recording` の部分集合で、各項目の意味と値は
+// `Recording` の同名の項目と同じ。
+type RecordingTimelineItem struct {
+	ChannelType RecordingTimelineItemChannelType `json:"channelType"`
+
+	// DropSummary `Recording.dropSummary` と同じ。原本 TS の計測記録があり、計測時のサイズと原本の
+	// 保存サイズが一致するときだけ含む。
+	DropSummary *DropSummary                `json:"dropSummary,omitempty"`
+	DurationMs  int64                       `json:"durationMs"`
+	Id          int64                       `json:"id"`
+	Site        string                      `json:"site"`
+	StartAt     time.Time                   `json:"startAt"`
+	Status      RecordingTimelineItemStatus `json:"status"`
+	Title       string                      `json:"title"`
+}
+
+// RecordingTimelineItemChannelType defines model for RecordingTimelineItem.ChannelType.
+type RecordingTimelineItemChannelType string
+
+// RecordingTimelineItemStatus defines model for RecordingTimelineItem.Status.
+type RecordingTimelineItemStatus string
+
 // Reservation defines model for Reservation.
 type Reservation struct {
 	// ChannelType 予約時点のスナップショット（program_snapshots 由来）。
@@ -2774,6 +2865,21 @@ type ListRecordingsParamsSource string
 // ListRecordingsParamsOrder defines parameters for ListRecordings.
 type ListRecordingsParamsOrder string
 
+// ListRecordingTimelineParams defines parameters for ListRecordingTimeline.
+type ListRecordingTimelineParams struct {
+	Status ListRecordingTimelineParamsStatus `form:"status" json:"status"`
+
+	// From program_start_at がこの時刻以上
+	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
+
+	// To program_start_at がこの時刻未満
+	To    *time.Time `form:"to,omitempty" json:"to,omitempty"`
+	Limit *int       `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListRecordingTimelineParamsStatus defines parameters for ListRecordingTimeline.
+type ListRecordingTimelineParamsStatus string
+
 // PutRecordingPlaybackPositionJSONBody defines parameters for PutRecordingPlaybackPosition.
 type PutRecordingPlaybackPositionJSONBody struct {
 	// PositionMs 原本先頭からのミリ秒
@@ -2911,6 +3017,9 @@ type ServerInterface interface {
 	// ListContinueWatching List recordings to resume
 	// (GET /api/recordings/continue-watching)
 	ListContinueWatching(w http.ResponseWriter, r *http.Request)
+	// ListRecordingTimeline List recordings as home timeline items
+	// (GET /api/recordings/timeline)
+	ListRecordingTimeline(w http.ResponseWriter, r *http.Request, params ListRecordingTimelineParams)
 	// DeleteRecording Soft-delete a recording (move to trash)
 	// (DELETE /api/recordings/{id})
 	DeleteRecording(w http.ResponseWriter, r *http.Request, id int64)
@@ -3175,6 +3284,12 @@ func (_ Unimplemented) ListRecordings(w http.ResponseWriter, r *http.Request, pa
 // ListContinueWatching List recordings to resume
 // (GET /api/recordings/continue-watching)
 func (_ Unimplemented) ListContinueWatching(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListRecordingTimeline List recordings as home timeline items
+// (GET /api/recordings/timeline)
+func (_ Unimplemented) ListRecordingTimeline(w http.ResponseWriter, r *http.Request, params ListRecordingTimelineParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4338,6 +4453,78 @@ func (siw *ServerInterfaceWrapper) ListContinueWatching(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListContinueWatching(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRecordingTimeline operation middleware
+func (siw *ServerInterfaceWrapper) ListRecordingTimeline(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRecordingTimelineParams
+
+	// ------------- Required query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRecordingTimeline(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5730,6 +5917,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/recordings/continue-watching", wrapper.ListContinueWatching)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/recordings/timeline", wrapper.ListRecordingTimeline)
+	})
+	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/recordings/{id}", wrapper.DeleteRecording)
 	})
 	r.Group(func(r chi.Router) {
@@ -6473,6 +6663,42 @@ func (response ListContinueWatching200JSONResponse) VisitListContinueWatchingRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRecordingTimelineRequestObject struct {
+	Params ListRecordingTimelineParams
+}
+
+type ListRecordingTimelineResponseObject interface {
+	VisitListRecordingTimelineResponse(w http.ResponseWriter) error
+}
+
+type ListRecordingTimeline200JSONResponse []RecordingTimelineItem
+
+func (response ListRecordingTimeline200JSONResponse) VisitListRecordingTimelineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRecordingTimeline400JSONResponse ErrorResponse
+
+func (response ListRecordingTimeline400JSONResponse) VisitListRecordingTimelineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -8111,6 +8337,9 @@ type StrictServerInterface interface {
 	// ListContinueWatching List recordings to resume
 	// (GET /api/recordings/continue-watching)
 	ListContinueWatching(ctx context.Context, request ListContinueWatchingRequestObject) (ListContinueWatchingResponseObject, error)
+	// ListRecordingTimeline List recordings as home timeline items
+	// (GET /api/recordings/timeline)
+	ListRecordingTimeline(ctx context.Context, request ListRecordingTimelineRequestObject) (ListRecordingTimelineResponseObject, error)
 	// DeleteRecording Soft-delete a recording (move to trash)
 	// (DELETE /api/recordings/{id})
 	DeleteRecording(ctx context.Context, request DeleteRecordingRequestObject) (DeleteRecordingResponseObject, error)
@@ -8876,6 +9105,32 @@ func (sh *strictHandler) ListContinueWatching(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListContinueWatchingResponseObject); ok {
 		if err := validResponse.VisitListContinueWatchingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRecordingTimeline operation middleware
+func (sh *strictHandler) ListRecordingTimeline(w http.ResponseWriter, r *http.Request, params ListRecordingTimelineParams) {
+	var request ListRecordingTimelineRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRecordingTimeline(ctx, request.(ListRecordingTimelineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRecordingTimeline")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRecordingTimelineResponseObject); ok {
+		if err := validResponse.VisitListRecordingTimelineResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

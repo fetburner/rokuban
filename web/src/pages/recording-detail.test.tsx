@@ -12,6 +12,7 @@ import type {
   Recording,
   RecordingChapters,
 } from '@/api/generated'
+import { getListRecordingTimelineQueryKey } from '@/api/generated'
 import { recordingsQueryKeyPrefix } from '@/lib/events'
 import { recordingDetailQueryKey } from '@/lib/recording-detail-cache'
 import { recordingMedia } from '@/test/recording-media'
@@ -937,6 +938,25 @@ describe('RecordingDetailPage', () => {
     expect(document.querySelector('video')).not.toBeInTheDocument()
   })
 
+  // ホームの時間軸（/api/recordings/timeline）は一覧と別の名前付きキャッシュで、
+  // 先頭要素ごとに一致する invalidate では巻き込まれない。ごみ箱へ移した録画が
+  // 時間軸に残らないよう、ごみ箱へ移す操作（useMoveRecordingToTrash）が明示的に
+  // 捨てていることを見る。
+  it('ごみ箱へ移すと、ホームの時間軸のキャッシュも捨てる', async () => {
+    const user = userEvent.setup()
+    createFakeServer({ recording: sampleRecording({ sizeBytes: 1_000_000 }) })
+
+    const { queryClient } = await renderAt('/recordings/3')
+    const timelineKey = getListRecordingTimelineQueryKey({ status: 'finished', limit: 200 })
+    queryClient.setQueryData(timelineKey, [])
+    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(false)
+
+    await openRecordingMenu()
+    await user.click(screen.getByRole('menuitem', { name: 'ごみ箱へ' }))
+
+    await waitFor(() => expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true))
+  })
+
   // 回帰テスト（issue #232 のレビューで実機再現）: RecordingDetail の下には
   // 削除系（RecordingActions）だけでなく事後エンコード追加
   // （AddEncodeProfilesAction）というもう 1 人の mutater がいる。単体ページの
@@ -1229,6 +1249,22 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
 
     await waitFor(() => expect(screen.getByRole('button', { name: '録画のその他の操作' })).toBeInTheDocument())
     expect(screen.queryByText('復元しました')).not.toBeInTheDocument()
+  })
+
+  // 復元は RecordingActions の経路。ごみ箱へ移す経路（useMoveRecordingToTrash）とは
+  // 別に、ホームの時間軸のキャッシュも捨てていることを見る。
+  it('復元すると、ホームの時間軸のキャッシュも捨てる', async () => {
+    const user = userEvent.setup()
+    createFakeServer({ recording: sampleRecording({ deletedAt: '2026-01-02T00:00:00Z' }) })
+
+    const { queryClient } = await renderAt('/recordings/3')
+    const timelineKey = getListRecordingTimelineQueryKey({ status: 'finished', limit: 200 })
+    queryClient.setQueryData(timelineKey, [])
+    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(false)
+
+    await user.click(await screen.findByRole('button', { name: '復元' }))
+
+    await waitFor(() => expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true))
   })
 
   // issue #457: 失敗時にサーバー本文（`apiErrorMessage`）を汎用文言に付ける。

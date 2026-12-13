@@ -1,7 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 
-import type { CapacityOverage, EncodeQueueSummary, Recording, Reservation, StorageRoot } from '@/api/generated'
+import type {
+  CapacityOverage,
+  EncodeQueueSummary,
+  Recording,
+  RecordingTimelineItem,
+  Reservation,
+  StorageRoot,
+} from '@/api/generated'
 import { EmptyState, ListSkeleton, PageContent } from '@/components/page'
 import {
   formatBytes,
@@ -47,10 +54,11 @@ export type HomeOpsData = {
   nowMs: number
   timelineWindowStartMs: number
   timelineWindowEndMs: number
+  /** 時間軸の録画。`GET /api/recordings/timeline` の項目で、`Recording` の全項目は持たない。 */
   timelineRecordings: {
-    recording: Recording[]
-    finished: Recording[]
-    failed: Recording[]
+    recording: RecordingTimelineItem[]
+    finished: RecordingTimelineItem[]
+    failed: RecordingTimelineItem[]
   }
   reservationsForTimeline: Reservation[]
   activeOverages: CapacityOverage[]
@@ -176,7 +184,7 @@ export function HomeOpsView({
 }
 
 function recordingTimelineEvent(
-  recording: Recording,
+  recording: RecordingTimelineItem,
   kind: Extract<HomeTimelineKind, 'recording' | 'finished' | 'failed'>,
 ): HomeTimelineEvent | null {
   if (

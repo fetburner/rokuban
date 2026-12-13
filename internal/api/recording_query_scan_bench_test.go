@@ -1,9 +1,15 @@
 package api
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -66,7 +72,8 @@ const recordingScanLargeTable = 10_000
 // 実時間は、ストアの経路（pgx・行の Scan を含む）で各 30 回測って t.Logf に出す。判定には使わない。
 //
 // ホームの時間軸の 3 本（#2542）は、ドロップだけの取得グループで読んだ行数を同じ上限で検査し、全グループとの
-// DB 時間と実時間を交互に測って t.Logf に出す。
+// DB 時間と実時間を交互に測って t.Logf に出す。同じ 3 本を REST の一覧と時間軸（#2544）で交互に GET し、
+// HTTP の実時間と応答の大きさも t.Logf に出す（docs/api/rest.md「ホームの時間軸は名前付きの形で読む」）。
 //
 // 棚のハーネスと同じく ROKUBAN_BENCH_DATABASE_URL を渡したときだけ動き、渡された DB を TRUNCATE する。
 // 通常の CI では動かない（docs/api/rest.md「SELECT リストの EXISTS に OFFSET 0 を置く」）。
@@ -224,6 +231,40 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 	}
 
 	runTimelineGroupsBenchmark(t, ctx, pool, recorder, traced, plain, large)
+	runTimelineHTTPBenchmark(t, ctx, pool, plain)
+}
+
+// benchTimeline はホームの時間軸の 1 本。filter はストアへ渡す絞り込み、query は同じ絞り込みの REST の引数。
+type benchTimeline struct {
+	name   string
+	filter store.RecordingFilter
+	query  url.Values
+}
+
+// benchTimelines はホームの時間軸の 3 本を、棚の seed で 200 件ずつ返る窓で作る。
+//
+// 棚の seed は古い録画にだけ原本を置く。完了は原本と drop_stats がそろった 48 時間（2,880 件）を、
+// 失敗は失敗が集まる末尾の 48 時間を窓にする。録画中と失敗の窓には原本が無いので、ドロップの集計は
+// 空振りする。
+func benchTimelines() []benchTimeline {
+	finishedFrom := time.Date(2020, 2, 9, 0, 0, 0, 0, time.UTC)
+	finishedTo := finishedFrom.Add(48 * time.Hour)
+	failedFrom := time.Date(2020, 2, 17, 0, 0, 0, 0, time.UTC)
+	failedTo := failedFrom.Add(48 * time.Hour)
+	window := func(status string, from, to time.Time) url.Values {
+		return url.Values{"status": {status}, "limit": {"200"},
+			"from": {from.Format(time.RFC3339)}, "to": {to.Format(time.RFC3339)}}
+	}
+	return []benchTimeline{
+		{name: "timeline recording", filter: store.RecordingFilter{Status: "recording", Limit: 200, SortDesc: true},
+			query: url.Values{"status": {"recording"}, "limit": {"200"}}},
+		{name: "timeline finished", filter: store.RecordingFilter{
+			Status: "finished", From: &finishedFrom, To: &finishedTo, Limit: 200, SortDesc: true},
+			query: window("finished", finishedFrom, finishedTo)},
+		{name: "timeline failed", filter: store.RecordingFilter{
+			Status: "failed", From: &failedFrom, To: &failedTo, Limit: 200, SortDesc: true},
+			query: window("failed", failedFrom, failedTo)},
+	}
 }
 
 // runTimelineGroupsBenchmark は、ホームの時間軸の 3 本をドロップだけと全グループで測る。
@@ -233,24 +274,7 @@ func runTimelineGroupsBenchmark(t *testing.T, ctx context.Context, pool *pgxpool
 	// 時間軸（#2542）。ホームの時間軸は録画中・完了・失敗の 3 本を 200 件ずつ引き、基本情報とドロップの集計
 	// だけを使う。ドロップだけのグループで読んだ行数が上限に収まることを検査し、全グループとの DB 時間と
 	// 実時間を交互に測って t.Logf に出す（時間は判定しない）。
-	//
-	// 棚の seed は古い録画にだけ原本を置く。完了は原本と drop_stats がそろった 48 時間（2,880 件）を、
-	// 失敗は失敗が集まる末尾の 48 時間を窓にする。録画中と失敗の窓には原本が無いので、ドロップの集計は
-	// 空振りする。
-	finishedFrom := time.Date(2020, 2, 9, 0, 0, 0, 0, time.UTC)
-	finishedTo := finishedFrom.Add(48 * time.Hour)
-	failedFrom := time.Date(2020, 2, 17, 0, 0, 0, 0, time.UTC)
-	failedTo := failedFrom.Add(48 * time.Hour)
-	timelines := []struct {
-		name   string
-		filter store.RecordingFilter
-	}{
-		{name: "timeline recording", filter: store.RecordingFilter{Status: "recording", Limit: 200, SortDesc: true}},
-		{name: "timeline finished", filter: store.RecordingFilter{
-			Status: "finished", From: &finishedFrom, To: &finishedTo, Limit: 200, SortDesc: true}},
-		{name: "timeline failed", filter: store.RecordingFilter{
-			Status: "failed", From: &failedFrom, To: &failedTo, Limit: 200, SortDesc: true}},
-	}
+	timelines := benchTimelines()
 	for _, c := range timelines {
 		t.Run(strings.ReplaceAll(c.name, " ", "_"), func(t *testing.T) {
 			statements := map[store.RecordingGroups]recordedStatement{}
@@ -577,4 +601,133 @@ func logRecordingQueryTimings(t *testing.T, name string, run func() error) {
 	}
 	t.Logf("%s timings (n=%d): median %v, p95 %v, max %v, over 50ms %d; samples %v",
 		name, len(samples), sorted[len(sorted)/2], sorted[len(sorted)*95/100], sorted[len(sorted)-1], over, samples)
+}
+
+// benchHTTPSample は REST を 1 回 GET した結果。wall は応答本文を読み終えるまでの時間。
+type benchHTTPSample struct {
+	wall      time.Duration
+	gzipBytes int
+	rawBytes  int
+	items     int
+}
+
+// getBenchHTTP は gzip を受け付けると名乗って rawURL を GET し、圧縮されたままの本文を読む。
+// 本文は伸長して件数と伸長後のバイト数を数える（ブラウザと同じく gzip を受け取る経路を測る）。
+func getBenchHTTP(t *testing.T, client *http.Client, rawURL string) benchHTTPSample {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	if err != nil {
+		t.Fatalf("building GET %s: %v", rawURL, err)
+	}
+	req.Header.Set("Accept-Encoding", "gzip")
+	start := time.Now()
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", rawURL, err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	wall := time.Since(start)
+	if err != nil {
+		t.Fatalf("reading GET %s: %v", rawURL, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: status = %d, want 200 (body=%s)", rawURL, resp.StatusCode, body)
+	}
+	raw := body
+	if resp.Header.Get("Content-Encoding") == "gzip" {
+		zr, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("gunzipping GET %s: %v", rawURL, err)
+		}
+		if raw, err = io.ReadAll(zr); err != nil {
+			t.Fatalf("gunzipping GET %s: %v", rawURL, err)
+		}
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		t.Fatalf("decoding GET %s: %v", rawURL, err)
+	}
+	return benchHTTPSample{wall: wall, gzipBytes: len(body), rawBytes: len(raw), items: len(items)}
+}
+
+// runTimelineHTTPBenchmark は、ホームの時間軸の 3 本を REST で測る（#2544）。一覧（GET /api/recordings、全項目）と
+// 時間軸（GET /api/recordings/timeline、名前付きの射影）を同じ絞り込みで交互に 50 回ずつ GET し、HTTP の実時間
+// （中央値・最大値）、gzip 後と伸長後の応答バイト数を t.Logf に出す。同じ窓でストアの List（全グループと
+// ドロップだけ）の実時間も交互に測り、HTTP の実時間との差を Go（行の写像・JSON・圧縮・HTTP）の時間として出す。
+// 3 本を順に読む 1 回分（ホームが開くときの要求）の合計も出す。判定はしない。
+func runTimelineHTTPBenchmark(t *testing.T, ctx context.Context, pool *pgxpool.Pool, plain *pgstore.Recordings) {
+	t.Helper()
+	srv := httptest.NewServer(NewRouter(defaultTestRouterConfig(pool)))
+	t.Cleanup(srv.Close)
+	client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+	t.Cleanup(client.CloseIdleConnections)
+
+	median := func(samples []time.Duration) time.Duration {
+		sorted := slices.Clone(samples)
+		slices.Sort(sorted)
+		return sorted[len(sorted)/2]
+	}
+	type variant struct {
+		name   string
+		path   string
+		groups store.RecordingGroups
+	}
+	variants := []variant{
+		{name: "list", path: "/api/recordings", groups: store.AllRecordingGroups},
+		{name: "timeline", path: "/api/recordings/timeline", groups: store.RecordingGroupDrop},
+	}
+	totals := map[string][]time.Duration{}
+	const rounds = 50
+	for _, c := range benchTimelines() {
+		t.Run(strings.ReplaceAll(c.name, " ", "_")+"_http", func(t *testing.T) {
+			httpWall := map[string][]time.Duration{}
+			storeWall := map[string][]time.Duration{}
+			last := map[string]benchHTTPSample{}
+			measure := func(record bool) {
+				for _, v := range variants {
+					sample := getBenchHTTP(t, client, srv.URL+v.path+"?"+c.query.Encode())
+					if sample.items != c.filter.Limit {
+						t.Fatalf("%s %s returned %d items, want %d", c.name, v.name, sample.items, c.filter.Limit)
+					}
+					start := time.Now()
+					if _, err := plain.List(ctx, c.filter, v.groups); err != nil {
+						t.Fatalf("%s %s store: %v", c.name, v.name, err)
+					}
+					if record {
+						httpWall[v.name] = append(httpWall[v.name], sample.wall)
+						storeWall[v.name] = append(storeWall[v.name], time.Since(start))
+						last[v.name] = sample
+					}
+				}
+			}
+			for range 5 {
+				measure(false)
+			}
+			for range rounds {
+				measure(true)
+			}
+			for _, v := range variants {
+				totals[v.name] = append(totals[v.name], httpWall[v.name]...)
+				s := last[v.name]
+				t.Logf("%s %s: HTTP wall median %v max %v; store wall median %v; Go+HTTP %v; bytes gzip %d raw %d",
+					c.name, v.name, median(httpWall[v.name]), slices.Max(httpWall[v.name]),
+					median(storeWall[v.name]), median(httpWall[v.name])-median(storeWall[v.name]), s.gzipBytes, s.rawBytes)
+			}
+			t.Logf("%s: timeline / list = HTTP wall %.2f, bytes gzip %.2f raw %.2f", c.name,
+				float64(median(httpWall["timeline"]))/float64(median(httpWall["list"])),
+				float64(last["timeline"].gzipBytes)/float64(last["list"].gzipBytes),
+				float64(last["timeline"].rawBytes)/float64(last["list"].rawBytes))
+		})
+	}
+	// 3 本を順に読む 1 回分の実時間。各本の i 回目を足す（同じ周回の 3 本を 1 回のホームとみなす）。
+	for _, v := range variants {
+		samples := totals[v.name]
+		perHome := len(samples) / rounds
+		sums := make([]time.Duration, rounds)
+		for i, d := range samples {
+			sums[i%rounds] += d
+		}
+		t.Logf("home 200x%d %s: HTTP wall sum median %v max %v", perHome, v.name, median(sums), slices.Max(sums))
+	}
 }

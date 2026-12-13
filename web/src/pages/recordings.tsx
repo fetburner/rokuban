@@ -41,7 +41,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { shouldAutoLoadNextPage, shouldShowLoadMoreButton } from '@/lib/auto-load'
-import { recordingsQueryKeyPrefix } from '@/lib/events'
+import { recordingTimelineQueryKeyPrefix, recordingsQueryKeyPrefix } from '@/lib/events'
 import { isFirstRequestPending } from '@/lib/first-request'
 import { hasLiveIngestProgress, ingestRefetchIntervalMs } from '@/lib/ingest'
 import { domLayoutMeasurable } from '@/lib/list-virtualization'
@@ -286,8 +286,12 @@ export function RecordingsPage() {
       extendSelectionTo(anchorId, nextId)
     }
   }
+  // ホームの時間軸は別のキャッシュなので、一括のごみ箱・復元・完全削除のあとは一緒に捨てる。
   const invalidateRecordings = () =>
-    queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] })
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] }),
+      queryClient.invalidateQueries({ queryKey: [recordingTimelineQueryKeyPrefix] }),
+    ])
   const reportBulkFailures = (label: string, failed: BulkFailure[]) => {
     if (failed.length === 0) return
     toast({ message: bulkFailureMessage(label, failed), kind: 'error' })

@@ -2,7 +2,11 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { getGetStorageQueryKey, getListReservationsCompactQueryKey } from '@/api/generated'
+import {
+  getGetStorageQueryKey,
+  getListRecordingTimelineQueryKey,
+  getListReservationsCompactQueryKey,
+} from '@/api/generated'
 import {
   epgRefreshIntervalMs,
   operationalRefreshIntervalMs,
@@ -72,6 +76,11 @@ const reservationsCompactKey = getListReservationsCompactQueryKey({ grouping: 's
  * （`docs/frontend/recordings.md` のエンコード状態の収束がこれに依っている）。
  */
 const recordingsKey = ['/api/recordings', { limit: 50 }]
+/**
+ * ホームの時間軸（GET /api/recordings/timeline）のキー。手書きではなく生成キーを使い、
+ * 画面が実際に使うキーが `/api/recordings` の接頭辞に入ることを見る。
+ */
+const recordingTimelineKey = getListRecordingTimelineQueryKey({ status: 'finished', limit: 200 })
 const epgKey = ['/api/sites/tokyo/programs', { start: 'a' }]
 /**
  * 番組リスト（pages/programs.tsx の useInfiniteQuery）のキー。URL ではなく手書きなので、
@@ -101,6 +110,7 @@ type FetchCounts = {
   reservations: number
   reservationsCompact: number
   recordings: number
+  recordingTimeline: number
   reservationDetail: number
   epg: number
   programList: number
@@ -109,7 +119,7 @@ type FetchCounts = {
 }
 
 /**
- * ActiveQueries は観測者付きのクエリを 6 本張る。観測者が居ないと invalidate は
+ * ActiveQueries は観測者付きのクエリを 9 本張る。観測者が居ないと invalidate は
  * stale 化するだけで fetch を起こさないので、「再取得が実際に走ったか」を見る
  * テストではこちらを使う。
  */
@@ -133,6 +143,13 @@ function ActiveQueries({ counts }: { counts: FetchCounts }) {
     queryKey: recordingsKey,
     queryFn: () => {
       counts.recordings += 1
+      return Promise.resolve([])
+    },
+  })
+  useQuery({
+    queryKey: recordingTimelineKey,
+    queryFn: () => {
+      counts.recordingTimeline += 1
       return Promise.resolve([])
     },
   })
@@ -203,6 +220,7 @@ async function renderLevelPaths() {
     reservations: 0,
     reservationsCompact: 0,
     recordings: 0,
+    recordingTimeline: 0,
     reservationDetail: 0,
     epg: 0,
     programList: 0,
@@ -222,6 +240,7 @@ async function renderLevelPaths() {
     reservations: 1,
     reservationsCompact: 1,
     recordings: 1,
+    recordingTimeline: 1,
     reservationDetail: 1,
     epg: 1,
     programList: 1,
@@ -333,12 +352,17 @@ describe('useServerEvents', () => {
     queryClient.setQueryData(key, { queued: 2, running: 1, awaitingReview: 0 })
     queryClient.setQueryData(cmLogosKey, [])
     queryClient.setQueryData(programListKey, [])
+    queryClient.setQueryData(recordingTimelineKey, [])
     renderSubscriber(queryClient)
 
     expect(isStale(queryClient, key)).toBe(false)
     expect(isStale(queryClient, programListKey)).toBe(false)
+    expect(isStale(queryClient, recordingTimelineKey)).toBe(false)
 
     EventSourceStub.last?.emit('recordings')
+
+    // ホームの時間軸は /api/recordings/timeline だが、同じ接頭辞で同時に取り直される
+    expect(isStale(queryClient, recordingTimelineKey)).toBe(true)
 
     expect(isStale(queryClient, key)).toBe(true)
     expect(isStale(queryClient, cmLogosKey)).toBe(true)
@@ -402,6 +426,8 @@ describe('useServerEvents', () => {
     // SSE トピックも NOTIFY も持たず、この周期だけが収束経路なので、予約とは
     // 別に数える（docs/frontend/recordings.md）
     expect(counts.recordings).toBe(2)
+    // ホームの時間軸（/api/recordings/timeline）も録画と同じ 60 秒で取り直す
+    expect(counts.recordingTimeline).toBe(2)
     // 周期は定数ではなくリテラルで押さえる（定数を変えても通るテストにしない）
     expect(operationalRefreshIntervalMs).toBe(60_000)
   })
@@ -598,6 +624,7 @@ describe('useServerEvents', () => {
       reservations: 1,
       reservationsCompact: 1,
       recordings: 1,
+      recordingTimeline: 1,
       reservationDetail: 1,
       epg: 1,
       programList: 1,
@@ -616,6 +643,7 @@ describe('useServerEvents', () => {
       reservations: 2,
       reservationsCompact: 2,
       recordings: 2,
+      recordingTimeline: 2,
       reservationDetail: 2,
       epg: 2,
       programList: 2,

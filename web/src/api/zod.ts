@@ -1492,6 +1492,49 @@ export const ListContinueWatchingResponse = zod.array(ListContinueWatchingRespon
 
 
 /**
+ * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
+ * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
+ *
+ * 絞り込みと並びは `GET /api/recordings` の同名のパラメータと同じ意味である。
+ * `status` は必須。生きている録画（`deleted_at IS NULL`）だけを返し、`status=failed` は
+ * supersede 済みの行を返さない。並びは `program_start_at` の降順で、ページ分割は持たない
+ * （`limit` で打ち切る）。
+ *
+ * `dropSummary` は `Recording.dropSummary` と同じく、計測が済んでいるときだけ含む。
+ * @summary List recordings as home timeline items
+ */
+export const listRecordingTimelineQueryLimitDefault = 50;
+export const listRecordingTimelineQueryLimitMin = 1;
+export const listRecordingTimelineQueryLimitMax = 200;
+
+
+
+export const ListRecordingTimelineQueryParams = zod.object({
+  "status": zod.enum(['recording', 'finished', 'failed']),
+  "from": zod.iso.datetime({"offset":true}).optional().describe('program_start_at がこの時刻以上'),
+  "to": zod.iso.datetime({"offset":true}).optional().describe('program_start_at がこの時刻未満'),
+  "limit": zod.int().min(listRecordingTimelineQueryLimitMin).max(listRecordingTimelineQueryLimitMax).default(listRecordingTimelineQueryLimitDefault)
+})
+
+export const ListRecordingTimelineResponseItem = zod.object({
+  "id": zod.int(),
+  "site": zod.string(),
+  "channelType": zod.enum(['GR', 'BS', 'CS', 'SKY']),
+  "title": zod.string(),
+  "startAt": zod.iso.datetime({"offset":true}),
+  "durationMs": zod.int(),
+  "status": zod.enum(['recording', 'finished', 'canceled', 'failed']),
+  "dropSummary": zod.object({
+  "packets": zod.int(),
+  "drops": zod.int(),
+  "errors": zod.int(),
+  "scrambled": zod.int()
+}).optional().describe('`Recording.dropSummary` と同じ。原本 TS の計測記録があり、計測時のサイズと原本の\n保存サイズが一致するときだけ含む。\n')
+}).describe('ホームの時間軸の 1 件を描くのに要る項目。`Recording` の部分集合で、各項目の意味と値は\n`Recording` の同名の項目と同じ。\n')
+export const ListRecordingTimelineResponse = zod.array(ListRecordingTimelineResponseItem)
+
+
+/**
  * 一覧要素（`GET /api/recordings` の各要素）と同形。単体ページ・skip 理由や
  * 予約からの導線が着地する先。
  *

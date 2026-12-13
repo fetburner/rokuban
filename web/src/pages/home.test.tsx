@@ -6,6 +6,7 @@ import { recordingMedia } from '@/test/recording-media'
 import { HOME_MODE_STORAGE_KEY } from '@/lib/home-mode'
 import { HomePage } from '@/pages/home'
 import { renderInRouter } from '@/test/router'
+import { recordingTimelineList } from '@/test/recording-timeline'
 
 /** 時刻はローカルの 0 時基準で組む（表示に時刻が入るのでタイムゾーンに依存させない）。 */
 const dayStart = new Date(2026, 6, 25, 0, 0, 0, 0)
@@ -168,6 +169,10 @@ type Fixtures = {
  * stubApi はホームが叩く 7 本の GET を振り分ける。`/api/recordings` は `status`
  * クエリで「いま録画中」「完了録画（表示 + ドロップ検出）」「失敗録画（警告）」を
  * 分ける（サーバーの絞り込みを模す）。
+ *
+ * 時間軸（`limit=200`）は名前付きの `/api/recordings/timeline` だけが受け、時間軸の
+ * 項目だけに削った形で返す。遅延・失敗・呼び出し回数の鍵は `/api/recordings` と
+ * 共有する（時間軸と警告は同じ録画の集合を status ごとに読む、という扱いを保つ）。
  */
 function stubApi(fixtures: Fixtures) {
   const pendingResolvers: Array<{ key: string; done: boolean; run: () => void }> = []
@@ -175,7 +180,8 @@ function stubApi(fixtures: Fixtures) {
   const timelineStatusCallCounts = new Map<string, number>()
   const fetchMock = vi.fn((input: string | URL | Request) => {
     const url = new URL(String(input), 'http://localhost')
-    const p = url.pathname
+    const isTimelinePath = url.pathname === '/api/recordings/timeline'
+    const p = isTimelinePath ? '/api/recordings' : url.pathname
     const callCount = (callCounts.get(p) ?? 0) + 1
     callCounts.set(p, callCount)
     const timelineStatus =
@@ -206,7 +212,10 @@ function stubApi(fixtures: Fixtures) {
         const serverFailed = (fixtures.failed ?? []).filter(
           (item) => (item as Recording & { supersededAt?: string }).supersededAt === undefined,
         )
-        if (limit === '200') {
+        if ((limit === '200') !== isTimelinePath) {
+          throw new Error(`home timeline must use /api/recordings/timeline: ${url.pathname}${url.search}`)
+        }
+        if (isTimelinePath) {
           const source = status === 'recording'
             ? fixtures.recording
             : status === 'finished'
@@ -214,7 +223,7 @@ function stubApi(fixtures: Fixtures) {
               : status === 'failed'
                 ? serverFailed
                 : []
-          return jsonResponse((source ?? []).filter(inRange))
+          return jsonResponse(recordingTimelineList((source ?? []).filter(inRange)))
         }
         if (status === 'recording') return jsonResponse(fixtures.recording ?? [])
         if (status === 'finished' && limit === String(DROP_WARNING_SCAN_LIMIT)) {
@@ -1472,9 +1481,12 @@ describe('ホーム: 警告の検出範囲は時間軸の窓から独立して�
     expect(screen.queryByText('置き換え済み擬似失敗')).not.toBeInTheDocument()
     const calls = fetchMock.mock.calls
       .map(([input]) => new URL(String(input), 'http://localhost'))
-      .filter((url) => url.pathname === '/api/recordings')
+      .filter((url) => url.pathname.startsWith('/api/recordings'))
+      .filter((url) => url.pathname !== '/api/recordings/continue-watching')
     expect(calls.every((url) => url.searchParams.has('status'))).toBe(true)
-    const timelineCalls = calls.filter((url) => url.searchParams.get('limit') === '200')
+    // 時間軸は名前付きの形でだけ読み、一覧の全項目（limit=200）は取らない。
+    expect(calls.some((url) => url.pathname === '/api/recordings' && url.searchParams.get('limit') === '200')).toBe(false)
+    const timelineCalls = calls.filter((url) => url.pathname === '/api/recordings/timeline')
     expect(timelineCalls.map((url) => url.searchParams.get('status')).sort()).toEqual([
       'failed', 'finished', 'recording',
     ])
@@ -1617,7 +1629,7 @@ describe('ホーム管理モード: 時間軸の読み込み', () => {
 
     const timelineCalls = fetchMock.mock.calls
       .map(([input]) => new URL(String(input), 'http://localhost'))
-      .filter((url) => url.pathname === '/api/recordings' && url.searchParams.get('limit') === '200')
+      .filter((url) => url.pathname === '/api/recordings/timeline')
     for (const status of ['finished', 'failed']) {
       const calls = timelineCalls.filter((url) => url.searchParams.get('status') === status)
       expect(calls).toHaveLength(2)
@@ -2038,8 +2050,7 @@ describe('ホーム管理モード: 共有時計の暦日境界', () => {
     const timelineRanges = urls
       .filter(
         (url) =>
-          url.pathname === '/api/recordings' &&
-          url.searchParams.get('limit') === '200' &&
+          url.pathname === '/api/recordings/timeline' &&
           url.searchParams.get('status') !== 'recording',
       )
       .map((url) => `${url.searchParams.get('status')} ${url.searchParams.get('from')}|${url.searchParams.get('to')}`)
@@ -2071,8 +2082,7 @@ describe('ホーム管理モード: 共有時計の暦日境界', () => {
       .map(([input]) => new URL(String(input), 'http://localhost'))
       .filter(
         (url) =>
-          url.pathname === '/api/recordings' &&
-          url.searchParams.get('limit') === '200' &&
+          url.pathname === '/api/recordings/timeline' &&
           url.searchParams.get('status') === 'finished',
       )
       .map((url) => `${url.searchParams.get('from')}|${url.searchParams.get('to')}`)
@@ -2172,15 +2182,8 @@ describe('ホーム管理モード: 見るモードだけの取得はしない',
 function managementRequestKind(url: URL): string | null {
   if (url.pathname === '/api/storage') return 'storage'
   if (url.pathname === '/api/encode-queue') return 'encode-queue'
-  if (url.pathname !== '/api/recordings') return null
-  const status = url.searchParams.get('status')
-  if (status === 'recording') {
-    return url.searchParams.get('limit') === '200' ? 'timeline-recording' : null
-  }
-  if (status === 'finished' || status === 'failed') {
-    return url.searchParams.has('from') && url.searchParams.has('to') ? `timeline-${status}` : null
-  }
-  return null
+  if (url.pathname !== '/api/recordings/timeline') return null
+  return `timeline-${url.searchParams.get('status')}`
 }
 
 function managementRequestKinds(urls: URL[]): string[] {

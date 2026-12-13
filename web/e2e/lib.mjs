@@ -247,8 +247,36 @@ export async function installApiStubs(page, handler) {
         route,
       })
     }
+    if (p === '/api/recordings/timeline') {
+      // ホームの時間軸。録画 fixture は `GET /api/recordings` の形（全項目）で書かれているので、
+      // handler には `/api/recordings` として渡し、返す配列を時間軸の項目の形に写す。
+      return handler({
+        path: '/api/recordings',
+        url,
+        json: (body) => json(recordingTimelineFixture(body)),
+        route,
+      })
+    }
     await handler({ path: p, url, json, route })
   })
+}
+
+/**
+ * recordingTimelineFixture は `GET /api/recordings` の fixture を、`GET /api/recordings/timeline` の応答の形に写す。
+ * dropSummary は計測済みの行（一覧と同じく項目がある行）にだけ入れる（サーバーと同じ）。
+ */
+function recordingTimelineFixture(body) {
+  if (!Array.isArray(body)) throw new TypeError('recording fixtures must be arrays')
+  return body.map((recording) => ({
+    id: recording.id,
+    site: recording.site,
+    channelType: recording.channelType,
+    title: recording.title,
+    startAt: recording.startAt,
+    durationMs: recording.durationMs,
+    status: recording.status,
+    ...(recording.dropSummary == null ? {} : { dropSummary: recording.dropSummary }),
+  }))
 }
 
 /**

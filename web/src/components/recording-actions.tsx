@@ -35,7 +35,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { recordingsQueryKeyPrefix } from '@/lib/events'
+import { recordingTimelineQueryKeyPrefix, recordingsQueryKeyPrefix } from '@/lib/events'
 import { encodeSettingsError, keepOriginalLabel, type KeepOriginal } from '@/lib/encode-settings'
 import { encodedAssetLabel, encodedRemovalPlan } from '@/lib/encoded-removal'
 import { formatBytes } from '@/lib/format'
@@ -73,6 +73,8 @@ export function RecordingActions({ recording, trash }: { recording: Recording; t
     // だけを別途再検証する配線はここには要らない（テスト:
     // recording-detail.test.tsx「ごみ箱へ移すと、ナビゲーションなしで…」）。
     void queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] })
+    // ホームの時間軸は別のキャッシュなので一緒に捨てる（ごみ箱・復元・完全削除で集合が変わる）。
+    void queryClient.invalidateQueries({ queryKey: [recordingTimelineQueryKeyPrefix] })
   }
 
   // restore は「復元」ボタン本体と、ごみ箱送りトーストの Undo（下記）の

@@ -104,7 +104,7 @@ const (
 	// RecordingGroupViewing は再生位置と、同じ放送イベントの視聴済み印。
 	RecordingGroupViewing
 
-	// AllRecordingGroups は全グループ。現行の一覧・単体取得はこれを取得する。
+	// AllRecordingGroups は全グループ。現行の REST の一覧・単体取得と再生状態はこれを取得する（ホームの時間軸はドロップだけ）。
 	AllRecordingGroups = RecordingGroupDrop | RecordingGroupMedia | RecordingGroupIngest |
 		RecordingGroupEncode | RecordingGroupCM | RecordingGroupChapters |
 		RecordingGroupSeries | RecordingGroupViewing
@@ -180,7 +180,7 @@ func (g RecordingGroups) String() string {
 // フィールド（例: row.RecordingDrop != nil）で確かめる。
 //
 // 型で組合せを区別する形（グループの組ごとに行の型を作る、型パラメータで持つ）にしないのは、
-// 今の利用者が全グループの 1 通りで、名前付きの取得形を足すのは後の課題だからである。
+// 今使う組が全グループとドロップだけの 2 通りで、行を型で分ける費用に見合わないからである。
 // 明示的な presence 型（Fetched[T] の Value() で取り出す形）も、誤用を検出するのは同じく
 // 実行時で、全項目の読み手を書き換える費用だけが増える。
 type RecordingQueryRow struct {
