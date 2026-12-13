@@ -246,14 +246,14 @@ export function RecordingPlaybackControls(props: RecordingPlaybackControlsProps)
         <>
         {/*
           スマホ（md 未満）では枠全体に暗い幕を敷き、中央に前後チャプターと再生、右上に CC と
-          歯車、下に時刻・✓・全画面とシークバーを置く。md 以上はシークバーを映像に直接重ね、
-          その下（軸の目盛りと操作の行）だけに黒帯を敷く。
+          歯車、下に時刻・✓・全画面とシークバーを置く。md 以上は下端の帯 1 本にまとめる。帯の
+          グラデーションはシークバーの位置でほぼ透明になるよう、上に余白を取らない。
         */}
         <div
           data-testid="player-controls"
           className={cn(
             'absolute inset-0 z-10 flex flex-col justify-end bg-black/25 text-white transition-opacity duration-150',
-            'md:top-auto md:bg-transparent',
+            'md:top-auto md:bg-transparent md:bg-gradient-to-t md:from-black/85 md:to-transparent md:px-3 md:pb-1',
             showControls ? 'opacity-100' : 'pointer-events-none opacity-0',
           )}
           aria-hidden={!showControls}
@@ -277,38 +277,36 @@ export function RecordingPlaybackControls(props: RecordingPlaybackControlsProps)
             className="flex flex-col bg-gradient-to-t from-black/80 to-transparent px-2.5 pt-8 pb-1 md:bg-none md:p-0"
           >
             <PlaybackSeekBar model={seek} />
-            <div className="md:bg-black/80 md:px-3 md:pb-1">
-              <PlaybackOperationBar
-                toolbarSlot={toolbarSlot}
-                transport={{
-                  isPlaying,
-                  showCenterControls,
-                  hasChapters,
-                  onTogglePlay,
-                  onPreviousChapter,
-                  onNextChapter,
-                }}
-                volume={{ muted, volume, onToggleMute, onVolumeChange }}
-                time={playbackTime}
-                chapterButton={menus.chapterButton}
-                episode={{ nextEpisode, onNavigate: onNextEpisodeNavigate }}
-                subtitles={onToggleSubtitles && { enabled: subtitlesEnabled ?? false, onToggle: onToggleSubtitles }}
-                watched={{
-                  visible: showWatched,
-                  value: watched,
-                  pending: watchedPending,
-                  onToggle: watched ? onDeleteWatched : onPutWatched,
-                }}
-                preferences={{
-                  mobileActionsPlacement,
-                  settingsButton: menus.settingsButton,
-                  pictureInPictureEnabled,
-                  pictureInPicture,
-                  onTogglePictureInPicture,
-                }}
-                fullscreen={{ active: isFullscreen, onToggleFullscreen }}
-              />
-            </div>
+            <PlaybackOperationBar
+              toolbarSlot={toolbarSlot}
+              transport={{
+                isPlaying,
+                showCenterControls,
+                hasChapters,
+                onTogglePlay,
+                onPreviousChapter,
+                onNextChapter,
+              }}
+              volume={{ muted, volume, onToggleMute, onVolumeChange }}
+              time={playbackTime}
+              chapterButton={menus.chapterButton}
+              episode={{ nextEpisode, onNavigate: onNextEpisodeNavigate }}
+              subtitles={onToggleSubtitles && { enabled: subtitlesEnabled ?? false, onToggle: onToggleSubtitles }}
+              watched={{
+                visible: showWatched,
+                value: watched,
+                pending: watchedPending,
+                onToggle: watched ? onDeleteWatched : onPutWatched,
+              }}
+              preferences={{
+                mobileActionsPlacement,
+                settingsButton: menus.settingsButton,
+                pictureInPictureEnabled,
+                pictureInPicture,
+                onTogglePictureInPicture,
+              }}
+              fullscreen={{ active: isFullscreen, onToggleFullscreen }}
+            />
           </div>
         </div>
         {/*
