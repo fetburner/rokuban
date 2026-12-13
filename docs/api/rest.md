@@ -324,6 +324,14 @@ PostgreSQL は、外側の行に相関する `EXISTS` を 2 通りに実行で�
 
 SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の実装には置かない。MySQL は SELECT リストの副問い合わせを返す行ごとに実行し、録画 5,000 行と 20,000 行で 50 件の取得はどちらも 3.0 ms だった。
 
+置き忘れや計画の変化で全件の走査が戻ったことは、測定用のテストで検出する。小さなテスト用の DB では `OFFSET 0` を外しても行ごとの実行が選ばれ、通常のテストは落ちないためである。テストは棚の測定ハーネスの 73,000 行の seed に、全録画の `record_sync` と全原本の計測記録を足す。一覧の 50 件・200 件と単体取得を `EXPLAIN (ANALYZE)` し、走査ノードが読んだ行数を表ごとに足す。1 万行以上ある表を、返す 1 件あたり 20 行と固定の 1,000 行を超えて読むと落ちる。
+
+判定に読んだ行数を使うのは、計画の形と実時間が、DB の版・統計・機械で変わるためである。正常な計画は表ごとに 1 件あたり数行を読み、全件の走査は表の 6 万〜7 万行を読むので、上限との間に 1 桁以上の差がある。1 万行に満たない表は検査しない。分類ルールや視聴済みの印のような小さな表は、返す 1 件ごとに全行を読むほうが安いとプランナが選ぶためである。
+
+テストは、ストアが送った文から `OFFSET 0` を外した変異も同じ方法で測り、一覧で上限を超えることを要求する。超えなければ、seed や DB の版が退行を再現できず検査が意味を失ったとして落ちる。単体取得は 1 行なので、変異でも行ごとの実行が選ばれ、この seed では退行を再現しない。
+
+測定用のテストは、棚のハーネスと同じ環境変数を渡したときだけ動き、通常の CI では動かない。実行は 10 秒ほどだが、渡した DB を空にして seed を作り直すので、専用の DB が要る。
+
 <details><summary>根拠</summary>
 
 - `OFFSET 0` を置く箇所: `internal/store/pgstore/recordingquery.go` の `recordingsSelectColumns`
@@ -332,6 +340,12 @@ SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の
 - 2 つの形が返す行: 同じ測定で全列が一致した
 - PostgreSQL 18.6（Docker、2 CPU）での同じ測定: 50 件が 65.7 ms と 7.0 ms、200 件が 77.2 ms と 19.2 ms
 - MySQL の測定: MySQL 9.7（Docker、2 CPU）、`EXPLAIN ANALYZE` で SELECT リストの副問い合わせが `dependent` と表示され、50 行ぶんだけ実行される
+- 退行を検出するテスト: `internal/api/recording_query_scan_bench_test.go` の `TestRecordingQuery_ScanVolumeBenchmark`。環境変数は `ROKUBAN_BENCH_DATABASE_URL`
+- テストが送る文: ストアが実際に送った文を `pgx.QueryTracer` で捕まえて使う。SQL を写さない
+- 読んだ行数の数え方: (`Actual Rows` + `Rows Removed by Filter` + `Rows Removed by Index Recheck`) × `Actual Loops` を、`Relation Name` ごとに足す
+- PostgreSQL 16.15（Linux x86-64、4 CPU）での読んだ行数: 一覧 50 件は `record_sync` 100 行・`recordings` 150 行だった。`OFFSET 0` を外すと、`media_assets` 190,925 行・`record_sync` 146,000 行・`media_asset_ts_scans` 61,975 行になる。200 件も変異では同じ行数で、件数によらない
+- 同じ環境の実時間: ストアの経路で各 30 回測った中央値は、50 件 5.4 ms、200 件 9.9 ms、単体 0.35 ms だった。最大は 10.7 ms で、50 ms を超えた回は無い
+- 1 万行に満たないため検査しない表の例: `label_rules`（50 行）、`recording_watched`（200 行）。視聴済みの印を 60,000 行にすると、一覧は主キーの索引で引き、50 件ぶんだけ読む
 
 </details>
 
