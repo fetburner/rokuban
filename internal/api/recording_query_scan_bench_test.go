@@ -179,6 +179,13 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 		})
 	}
 
+	runTimelineGroupsBenchmark(t, ctx, pool, recorder, traced, plain, large)
+}
+
+// runTimelineGroupsBenchmark は、ホームの時間軸の 3 本をドロップだけと全グループで測る。
+func runTimelineGroupsBenchmark(t *testing.T, ctx context.Context, pool *pgxpool.Pool, recorder *recordingQueryRecorder,
+	traced, plain *pgstore.Recordings, large map[string]int64) {
+	t.Helper()
 	// 時間軸（#2542）。ホームの時間軸は録画中・完了・失敗の 3 本を 200 件ずつ引き、基本情報とドロップの集計
 	// だけを使う。ドロップだけのグループで読んだ行数が上限に収まることを検査し、全グループとの DB 時間と
 	// 実時間を交互に測って t.Logf に出す（時間は判定しない）。

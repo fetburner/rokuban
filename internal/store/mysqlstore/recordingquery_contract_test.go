@@ -98,25 +98,7 @@ VALUES (?, ?, ?, ?, ?, ?, 'contract service', ?, 'contract channel', ?, ?, ?, TR
 			} else if o.Watched {
 				execFixture(t, db, `INSERT INTO recording_watched (recording_id) VALUES (?)`, id)
 			}
-			if o.Playable {
-				assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 100)`, id).LastInsertId()
-				if err != nil {
-					t.Fatalf("reading fixture original ID: %v", err)
-				}
-				execFixture(t, db, `
-INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
-VALUES (?, ?, ?, 'active', 0)`, assetID, recordingQueryContractStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id))
-				if o.DropStats != nil {
-					execFixture(t, db, `
-INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type) VALUES (?, 256, ?, ?, ?, ?, 'video')`,
-						assetID, o.DropStats.Packets, o.DropStats.Drops, o.DropStats.Errors, o.DropStats.Scrambled)
-					execFixture(t, db, `
-INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
-SELECT id, size_bytes, content_revision FROM media_assets WHERE id = ?`, assetID)
-				}
-			} else if o.DropStats != nil {
-				t.Fatalf("fixture DropStats needs Playable")
-			}
+			seedRecordingQueryOriginal(t, db, id, o)
 			if o.PlaybackPositionMs != nil {
 				updatedAt := time.Now().UTC()
 				if o.PlaybackUpdatedAt != nil {
@@ -178,6 +160,31 @@ VALUES (?, 's3-derived', 'api-only/encoded.mp4', 'active', 0)`, encodedID)
 			ArrangeUntilEncoded: arrangeUntilEncoded,
 		}
 	})
+}
+
+// seedRecordingQueryOriginal は Playable の録画に原本と置き場のコピーを置き、DropStats があれば
+// drop_stats と現在の内容の計測記録も置く。
+func seedRecordingQueryOriginal(t *testing.T, db *sql.DB, id int64, o contracttest.RecordingQueryRecording) {
+	t.Helper()
+	if o.Playable {
+		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 100)`, id).LastInsertId()
+		if err != nil {
+			t.Fatalf("reading fixture original ID: %v", err)
+		}
+		execFixture(t, db, `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
+VALUES (?, ?, ?, 'active', 0)`, assetID, recordingQueryContractStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id))
+		if o.DropStats != nil {
+			execFixture(t, db, `
+INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type) VALUES (?, 256, ?, ?, ?, ?, 'video')`,
+				assetID, o.DropStats.Packets, o.DropStats.Drops, o.DropStats.Errors, o.DropStats.Scrambled)
+			execFixture(t, db, `
+INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
+SELECT id, size_bytes, content_revision FROM media_assets WHERE id = ?`, assetID)
+		}
+	} else if o.DropStats != nil {
+		t.Fatalf("fixture DropStats needs Playable")
+	}
 }
 
 // recordingQueryGenres は契約の genres（大分類の値）から、genres 列の JSON と genre_lv1 を作る。
