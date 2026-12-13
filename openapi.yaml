@@ -3526,7 +3526,6 @@ components:
           type: string
           enum: [queued, running, failed, awaiting_review]
 
-    # PID 別 drop_stats の合計。内訳は /api/recordings/{id}/drop-stats。
     RecordingTimelineItem:
       type: object
       description: |
@@ -3559,6 +3558,7 @@ components:
             保存サイズが一致するときだけ含む。
           $ref: "#/components/schemas/DropSummary"
 
+    # PID 別 drop_stats の合計。内訳は /api/recordings/{id}/drop-stats。
     DropSummary:
       type: object
       required: [packets, drops, errors, scrambled]

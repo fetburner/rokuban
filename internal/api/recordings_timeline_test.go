@@ -116,6 +116,10 @@ func TestListRecordingTimeline_MatchesListFields(t *testing.T) {
 			if !slices.Equal(titles, tc.want) {
 				t.Fatalf("timeline titles = %q, want %q", titles, tc.want)
 			}
+			// 件数が違うと、後ろの list[i] で index panic になり失敗の表示が分かりにくくなる
+			if len(timeline) != len(list) {
+				t.Fatalf("timeline has %d items, list has %d", len(timeline), len(list))
+			}
 			wantItems := make([]RecordingTimelineItem, len(list))
 			for i, r := range list {
 				wantItems[i] = timelineItemFromRecording(r)
