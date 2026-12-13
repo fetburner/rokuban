@@ -287,10 +287,11 @@ api は不変条件 1 により site に束縛されず、1 プロセスがレ�
 
 <details><summary>根拠</summary>
 
-- WHERE の組み立てと通常 / ごみ箱一覧の実行経路: `internal/store/pgstore/recordingquery.go`、`buildRecordingsQuery`、`Recordings.List`
+- WHERE の組み立て: `internal/store/recordingsql` の `List`
+- 通常 / ごみ箱一覧の実行経路: `internal/store/pgstore/recordingquery.go` の `Recordings.List`
 - 全軸分の汎用述語が `q` のような選択条件でも残る: `($n IS NULL OR ...)`、`$n IS NULL OR ...`
 - q 検索の式 GIN index: `recordings_title_trgm`、`recordings_description_trgm`
-- 棚と一覧で共有する条件部分: `internal/store/pgstore/recordingquery.go` の `recordingsFilterWhere`
+- 棚と一覧で共有する条件部分: `internal/store/recordingsql` の `FilterClauses`
 - 静的な形との速度差を測った数値を doc コメントに持つ: `internal/store/pgstore/recordingquery.go` の `buildRecordingShelvesQuery`
 - 同じ `arg` クロージャ方式の WHERE builder: `internal/store/pgstore/rulesql.go`、`arg`
 
@@ -334,7 +335,7 @@ SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の
 
 <details><summary>根拠</summary>
 
-- `OFFSET 0` を置く箇所: `internal/store/pgstore/recordingquery.go` の `recordingColumnGroups`
+- `OFFSET 0` を置く箇所: `internal/store/pgstore/recordingquery.go` の `recordingGroupColumns`
 - `OFFSET` のある副問い合わせをハッシュ化の候補にしない: PostgreSQL の `src/backend/optimizer/plan/subselect.c`、`simplify_EXISTS_query`
 - 測定の条件: 棚の測定ハーネスの seed（`internal/api/shelves_bench_test.go`）に、全原本の計測記録と全録画の `record_sync` を足した。`status=finished` で絞り、2 つの形を同じ接続で交互に 60 回実行し、11 回目以降の中央値を取った。PostgreSQL 16.2、Apple M3 Max。計測スクリプトはリポジトリに入れていない
 - 2 つの形が返す行: 同じ測定で全列が一致した

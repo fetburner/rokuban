@@ -230,7 +230,7 @@ MySQL の実装では、置き場名を引数に取る Postgres の関数を、�
 
 - 契約: `internal/store.RecordingQuery` / `RecordingFilter`
 - PostgreSQL 実装: `internal/store/pgstore.Recordings`
-- 一覧と棚の共通条件: `recordingsFilterWhere`
+- 一覧と棚の共通条件と両方言で共有する組み立て: `internal/store/recordingsql`（[録画の取得グループ](recording-groups.md)）
 - キーワードの述語: `keywordClause`
 
 </details>

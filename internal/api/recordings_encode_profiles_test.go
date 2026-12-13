@@ -947,7 +947,7 @@ func TestAddRecordingEncodeProfiles_OriginalDeleted_Returns409(t *testing.T) {
 
 // 原本が deleting（unlink 待ち）の録画も 409。
 //
-// 一覧の射影（internal/store/pgstore/recordingquery.go の recordingJoinClauses の原本の LEFT JOIN）は `copy.state <> 'deleted'` なので
+// 一覧の射影（pgstore の recordingDialect.OriginalJoin の原本の LEFT JOIN）は `copy.state <> 'deleted'` なので
 // deleting の原本でも sizeBytes が付き、UI は「原本あり」と見てボタンを出す。
 // 一方サーバーの判定は GetActiveOriginalMediaAsset（`state = 'active'`）なので
 // ここに落ちる。**この非対称を意図された振る舞いとして固定する** ---

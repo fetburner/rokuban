@@ -9,133 +9,90 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/store/recordingsql"
 )
 
-// 録画一覧（GET /api/recordings、buildRecordingsQuery）と単体取得（RecordingQuery.Get）は、
-// 同じ SELECT リスト・JOIN・Scan の定義（下の recordingBaseColumns と recordingColumnGroups）
-// から SQL を組む。openapi.yaml は単体 GET を「一覧要素と同形」とコミットしているため、
-// 2 つのクエリの射影は常に一致していなければならない。両方が手書きの文字列で別々に SQL を
-// 組んでいた最初の実装では、一方に列を足してももう一方は静かに古い形のまま残り、`Scan` 自体は
-// （列数が揃っている限り）通ってしまった（`encode_profiles`（issue #159）や
+// 録画一覧（GET /api/recordings）と単体取得（RecordingQuery.Get）は、recordingsql が組む同じ
+// SELECT リスト・JOIN・Scan から SQL を作る。openapi.yaml は単体 GET を「一覧要素と同形」と
+// コミットしているため、2 つのクエリの射影は常に一致していなければならない。両方が手書きの
+// 文字列で別々に SQL を組んでいた最初の実装では、一方に列を足してももう一方は静かに古い形の
+// まま残り、`Scan` 自体は（列数が揃っている限り）通ってしまった（`encode_profiles`（issue #159）や
 // `available_encoded_assets`（issue #133、#236）のように列が増えた表。issue #232 のレビュー指摘）。
 //
-// グループ（store.RecordingGroups）ごとに、SELECT の断片・要る JOIN・Scan の宛先を 1 つの
-// 要素に置く。列を足す変更は、その要素の断片と Scan を同じ場所で直す。選んだグループの要素だけを
-// 定義の順に連結するので、列と Scan の順序は組合せによらず揃う（issue #2542）。
+// グループの JOIN・列の並び・Scan の宛先、絞り込みとカーソルの組み立ては、MySQL と共有する
+// recordingsql に置く（issue #2543）。ここには PostgreSQL で意味が決まる断片だけを置く。
 
-// recordingSelect は録画の読み取り SQL の引数を積む。置き場名の引数は、それを読む断片が
-// 現れたときに 1 度だけ積む。Postgres は文の中で使わない引数の型を決められず、
-// 置き場名を読まないグループだけを選んだ文を拒む（42P18）ためである。
-type recordingSelect struct {
+// recordingDialect は PostgreSQL の録画読み取りの断片を返し、1 本の文の引数を積む。置き場名の
+// 引数は、それを読む断片が現れたときに 1 度だけ積む。Postgres は文の中で使わない引数の型を
+// 決められず、置き場名を読まないグループだけを選んだ文を拒む（42P18）ためである。
+type recordingDialect struct {
 	storeName  string
 	storeParam string
 	args       []any
 }
 
-func (q *recordingSelect) arg(v any) string {
-	q.args = append(q.args, v)
-	return fmt.Sprintf("$%d", len(q.args))
+var _ recordingsql.Dialect = (*recordingDialect)(nil)
+
+func (d *recordingDialect) Arg(v any) string {
+	d.args = append(d.args, v)
+	return fmt.Sprintf("$%d", len(d.args))
 }
 
 // store は置き場名を束縛したプレースホルダを返す。NULL なら置き場を限定しない。
-func (q *recordingSelect) store() string {
-	if q.storeParam == "" {
-		q.storeParam = q.arg(mediaStoreNameArg(q.storeName))
+func (d *recordingDialect) store() string {
+	if d.storeParam == "" {
+		d.storeParam = d.Arg(mediaStoreNameArg(d.storeName))
 	}
-	return q.storeParam
+	return d.storeParam
 }
 
-// recordingJoins は FROM recordings r に足す LEFT JOIN の集合。
-type recordingJoins uint8
-
-const (
-	recordingJoinOriginal recordingJoins = 1 << iota
-	recordingJoinPolicy
-	recordingJoinCMAttempt
-	recordingJoinIngestProgress
-	recordingJoinPlaybackPosition
-	recordingJoinDropStats
-)
-
-// recordingJoinClauses は JOIN の断片を書く順に並べる。どの JOIN も r 1 行に高々 1 行を返す
-// （主キー、または集計）ので、選んだ JOIN の組によらず結果の行数は増えない。
-var recordingJoinClauses = []struct {
-	join recordingJoins
-	sql  func(q *recordingSelect) string
-}{
-	{recordingJoinOriginal, func(q *recordingSelect) string {
-		// 原本は削除途中のコピーも含めて読む（削除済みコピーだけを除く）。
-		// 論理資産の kind = 'original' の行を JOIN しても二重計上しないのは、
-		// media_assets_recording_id_kind_profile_key（UNIQUE NULLS NOT DISTINCT
-		// (recording_id, kind, profile)）が recording_id ごとに original を高々 1 行に
-		// 制約しているため。
-		return `
+// OriginalJoin は原本を削除途中のコピーも含めて読む（削除済みコピーだけを除く）。
+// 論理資産の kind = 'original' の行を JOIN しても二重計上しないのは、
+// media_assets_recording_id_kind_profile_key（UNIQUE NULLS NOT DISTINCT
+// (recording_id, kind, profile)）が recording_id ごとに original を高々 1 行に
+// 制約しているため。
+func (d *recordingDialect) OriginalJoin() string {
+	return `
 LEFT JOIN media_assets a
     ON a.recording_id = r.id AND a.kind = 'original' AND EXISTS (
         SELECT 1 FROM media_asset_copies copy
         WHERE copy.media_asset_id = a.id
-          AND (` + q.store() + `::text IS NULL OR copy.store = ` + q.store() + `)
+          AND (` + d.store() + `::text IS NULL OR copy.store = ` + d.store() + `)
           AND copy.state <> 'deleted'
     )`
-	}},
-	{recordingJoinPolicy, func(*recordingSelect) string {
-		return `
-LEFT JOIN recording_processing_policy p ON p.recording_id = r.id`
-	}},
-	{recordingJoinCMAttempt, func(*recordingSelect) string {
-		// 方針変更より前の試行は reconcile が削除するまで残ることがある。
-		// 現在の世代の試行だけを view 越しに射影する。
-		return `
-LEFT JOIN current_cm_attempts ca ON ca.recording_id = r.id`
-	}},
-	{recordingJoinIngestProgress, func(*recordingSelect) string {
-		return `
-LEFT JOIN recording_ingest_progress ip ON ip.recording_id = r.id`
-	}},
-	{recordingJoinPlaybackPosition, func(*recordingSelect) string {
-		return `
-LEFT JOIN recording_playback_positions pp ON pp.recording_id = r.id`
-	}},
-	{recordingJoinDropStats, func(*recordingSelect) string {
-		return `
-LEFT JOIN LATERAL (
-    SELECT sum(ds.packets) AS packets, sum(ds.drops) AS drops,
-           sum(ds.errors) AS errors, sum(ds.scrambled) AS scrambled
-    FROM drop_stats ds
-    JOIN media_assets da ON da.id = ds.media_asset_id
-    WHERE da.recording_id = r.id AND da.kind = 'original'
-) d ON true`
-	}},
 }
 
-// recordingBaseColumns は基本情報（store.RecordingBase）の列。recordings の列だけで JOIN を要らない。
-// 列名を明示する（r.* にしない）のは、この並びが Scan の順序をそのまま決めるため。
-const recordingBaseColumns = `
-    r.id, r.site, r.rule_id, r.source, r.service_name, r.channel_type, r.channel,
-    r.network_id, r.service_id, r.event_id, r.title, r.description,
-    r.program_start_at, r.program_duration_ms, r.status,
-    r.started_at, r.ended_at, r.quality_events, r.deleted_at, r.created_at,
-    r.series_key`
-
-func scanRecordingBase(row *store.RecordingQueryRow) []any {
-	b := &row.RecordingBase
-	return []any{
-		&b.ID, &b.Site, &b.RuleID, &b.Source, &b.ServiceName, &b.ChannelType, &b.Channel,
-		&b.NetworkID, &b.ServiceID, &b.EventID, &b.Title, &b.Description,
-		&b.ProgramStartAt, &b.ProgramDurationMs, &b.Status,
-		&b.StartedAt, &b.EndedAt, &b.QualityEvents, &b.DeletedAt, &b.CreatedAt,
-		&b.SeriesKey,
+func (d *recordingDialect) GroupColumns(g store.RecordingGroups) string {
+	columns, ok := recordingGroupColumns[g]
+	if !ok {
+		panic(fmt.Sprintf("pgstore: no columns for recording group %v", g))
 	}
+	return columns(d)
 }
 
-// recordingColumnGroup は選択グループ 1 つの SELECT の断片（先頭にカンマ）、要る JOIN、
-// Scan の宛先である。scan は行にグループの値を割り当て、断片の列と同じ順の宛先を返す。
-type recordingColumnGroup struct {
-	group   store.RecordingGroups
-	joins   recordingJoins
-	columns func(q *recordingSelect) string
-	scan    func(row *store.RecordingQueryRow) []any
+// Keyword は録画検索のキーワード述語（番組検索と共有する keywordClause）。
+func (d *recordingDialect) Keyword(col, value string) string {
+	return keywordClause(col, value, false, d.Arg)
 }
+
+func (d *recordingDialect) GenresOverlap(genres []int16) string {
+	return "r.genre_lv1 && " + d.Arg(genres) + "::smallint[]"
+}
+
+func (d *recordingDialect) InStrings(col string, values []string) string {
+	return col + " = ANY(" + d.Arg(values) + ")"
+}
+
+// InIDs は空の配列でも 1 つの引数で書く（= ANY('{}') は偽）。
+func (d *recordingDialect) InIDs(col string, values []int64) string {
+	return col + " = ANY(" + d.Arg(values) + "::bigint[])"
+}
+
+// ScanDest は宛先を置き換えない。pgx は text[] と jsonb を宛先の型へ直接読む。
+func (*recordingDialect) ScanDest(dest any) any { return dest }
+
+// Finish は何もしない。配列の並びは SQL の ORDER BY が決める。
+func (*recordingDialect) Finish(*store.RecordingQueryRow) error { return nil }
 
 // SELECT リストの EXISTS は、副問い合わせの末尾に OFFSET 0 を置く。結果は変わらない。
 // 置かないと PostgreSQL は、副問い合わせを r.id と切り離して全件を 1 回実行し、結果を
@@ -143,12 +100,9 @@ type recordingColumnGroup struct {
 // 一覧が、原本と record_sync の全行を毎回走査する。OFFSET のある副問い合わせを、
 // PostgreSQL はこの計画の候補にしない（subselect.c の simplify_EXISTS_query）。
 // 実測は docs/api/rest.md「SELECT リストの EXISTS に OFFSET 0 を置く」にある。
-var recordingColumnGroups = []recordingColumnGroup{
-	{
-		group: store.RecordingGroupDrop,
-		joins: recordingJoinDropStats,
-		columns: func(*recordingSelect) string {
-			return `,
+var recordingGroupColumns = map[store.RecordingGroups]func(d *recordingDialect) string{
+	store.RecordingGroupDrop: func(*recordingDialect) string {
+		return `,
     -- 計測済みでも drop_stats 行が無ければ 0 を返す。未計測を 0 と混同しない判定は
     -- has_measured_drop_summary で行い、集計値の COALESCE を存在判定に使わない。
     COALESCE(d.packets, 0)::bigint      AS drop_packets,
@@ -166,36 +120,27 @@ var recordingColumnGroups = []recordingColumnGroup{
         WHERE scanned_original.recording_id = r.id
         OFFSET 0
     ) AS has_measured_drop_summary`
-		},
-		scan: func(row *store.RecordingQueryRow) []any {
-			g := &store.RecordingDrop{}
-			row.RecordingDrop = g
-			return []any{&g.DropPackets, &g.DropDrops, &g.DropErrors, &g.DropScrambled, &g.HasMeasuredDropSummary}
-		},
 	},
-	{
-		group: store.RecordingGroupMedia,
-		joins: recordingJoinOriginal | recordingJoinIngestProgress,
-		columns: func(q *recordingSelect) string {
-			return `,
+	store.RecordingGroupMedia: func(d *recordingDialect) string {
+		return `,
     a.size_bytes                        AS original_size_bytes,
     -- 副問い合わせの a は外側の LEFT JOIN a を隠す。外側は削除途中のコピーも含むので、
     -- active だけを見る共有述語 activePlaybackOriginalSQL（別名 a 前提）には使えない。
     CASE WHEN ` + recordingPlaybackVisibleSQL + ` THEN COALESCE(
         (SELECT COALESCE(a.ingest_generation, 0)::bigint FROM media_assets a
-         WHERE a.recording_id = r.id AND ` + activePlaybackOriginalSQL(q.store()) + `),
+         WHERE a.recording_id = r.id AND ` + activePlaybackOriginalSQL(d.store()) + `),
         ip.temp_generation
     ) END AS playback_generation,
     -- 録画の再生が読む入力のある置き場。playback_generation と同じ入力（active な原本、無ければ ingest temp）を指す。
     CASE WHEN ` + recordingPlaybackVisibleSQL + ` THEN COALESCE(
         (SELECT c.store FROM media_assets a
-         JOIN LATERAL preferred_active_media_asset_copy(a.id, ` + q.store() + `::text) c ON true
+         JOIN LATERAL preferred_active_media_asset_copy(a.id, ` + d.store() + `::text) c ON true
          WHERE a.recording_id = r.id AND a.kind = 'original'),
         NULLIF(ip.temp_store, '')
     ) END AS playback_store,
     -- 原本・コマの URL に入れる置き場。active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。
     (SELECT c.store FROM media_assets a
-     JOIN LATERAL preferred_active_media_asset_copy(a.id, ` + q.store() + `::text) c ON true
+     JOIN LATERAL preferred_active_media_asset_copy(a.id, ` + d.store() + `::text) c ON true
      WHERE a.recording_id = r.id AND a.kind = 'original') AS original_store,
     -- ブラウザ再生用の観測列（active な encoded のみ）。
     --
@@ -240,23 +185,14 @@ var recordingColumnGroups = []recordingColumnGroup{
         WHERE e.recording_id = r.id
           AND e.kind = 'encoded'
           AND EXISTS (
-              SELECT 1 FROM active_media_asset_copies(e.id, ` + q.store() + `::text)
+              SELECT 1 FROM active_media_asset_copies(e.id, ` + d.store() + `::text)
           )
           AND e.profile IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM removed_encoded_assets x WHERE x.asset_id = e.id)
     ) AS available_encoded_assets`
-		},
-		scan: func(row *store.RecordingQueryRow) []any {
-			g := &store.RecordingMedia{}
-			row.RecordingMedia = g
-			return []any{&g.OriginalSizeBytes, &g.PlaybackGeneration, &g.PlaybackStore, &g.OriginalStore, &g.AvailableEncodedAssets}
-		},
 	},
-	{
-		group: store.RecordingGroupIngest,
-		joins: recordingJoinIngestProgress,
-		columns: func(*recordingSelect) string {
-			return `,
+	store.RecordingGroupIngest: func(*recordingDialect) string {
+		return `,
     -- ingest（原本の取り込み）の状態を導出するための素の事実（issue #212）。
     -- state そのものを SQL で CASE に潰さず事実として出すのは、導出
     -- （ingestProgressFromFields）を DB なしで単体テストできる形に保つため。
@@ -308,19 +244,9 @@ var recordingColumnGroups = []recordingColumnGroup{
     ip.written_bytes  AS ingest_written_bytes,
     ip.expected_bytes AS ingest_expected_bytes,
     ip.observed_at    AS ingest_observed_at`
-		},
-		scan: func(row *store.RecordingQueryRow) []any {
-			g := &store.RecordingIngest{}
-			row.RecordingIngest = g
-			return []any{&g.HasOriginalAsset, &g.HasIngestableRecord, &g.HasAbnormallyEndedRecord,
-				&g.IngestWrittenBytes, &g.IngestExpectedBytes, &g.IngestObservedAt}
-		},
 	},
-	{
-		group: store.RecordingGroupEncode,
-		joins: recordingJoinPolicy,
-		columns: func(*recordingSelect) string {
-			return `,
+	store.RecordingGroupEncode: func(*recordingDialect) string {
+		return `,
     COALESCE(p.keep_original, 'always')::text AS keep_original,
     COALESCE(p.encode_profiles, '{}')::text[] AS encode_profiles,
     -- 完了していないエンコードプロファイルの試行状態（issue #316）。
@@ -340,18 +266,9 @@ var recordingColumnGroups = []recordingColumnGroup{
         FROM recording_encode_attempts ea
         WHERE ea.recording_id = r.id
     ) AS encode_attempts`
-		},
-		scan: func(row *store.RecordingQueryRow) []any {
-			g := &store.RecordingEncode{}
-			row.RecordingEncode = g
-			return []any{&g.KeepOriginal, &g.EncodeProfiles, &g.EncodeAttempts}
-		},
 	},
-	{
-		group: store.RecordingGroupCM,
-		joins: recordingJoinPolicy | recordingJoinCMAttempt,
-		columns: func(*recordingSelect) string {
-			return `,
+	store.RecordingGroupCM: func(*recordingDialect) string {
+		return `,
     COALESCE(p.cm_detect, false)::boolean AS cm_detect,
     EXISTS (SELECT 1 FROM recording_cm_detections d WHERE d.recording_id = r.id OFFSET 0) AS cm_detected,
     (
@@ -366,17 +283,9 @@ var recordingColumnGroups = []recordingColumnGroup{
     ca.state AS cm_attempt_state,
     ca.stage AS cm_attempt_stage,
     ca.error AS cm_attempt_error`
-		},
-		scan: func(row *store.RecordingQueryRow) []any {
-			g := &store.RecordingCM{}
-			row.RecordingCM = g
-			return []any{&g.CMDetect, &g.CMDetected, &g.CMRanges, &g.CMAttemptState, &g.CMAttemptStage, &g.CMAttemptError}
-		},
 	},
-	{
-		group: store.RecordingGroupChapters,
-		columns: func(*recordingSelect) string {
-			return `,
+	store.RecordingGroupChapters: func(*recordingDialect) string {
+		return `,
     -- チャプターの所有とユーザー層（encodedAssets[].cutStale の判定材料）。
     -- **導出（chapters.Derive）は Go 側のまま**で、ここは素の事実だけを射影する
     -- （state そのものを SQL で CASE に潰さない既存の規律と同じ。SQL に
@@ -398,17 +307,9 @@ var recordingColumnGroups = []recordingColumnGroup{
         ),
         '[]'::jsonb
     ) AS chapter_spans`
-		},
-		scan: func(row *store.RecordingQueryRow) []any {
-			g := &store.RecordingChapters{}
-			row.RecordingChapters = g
-			return []any{&g.ChaptersOwned, &g.ChapterSpans}
-		},
 	},
-	{
-		group: store.RecordingGroupSeries,
-		columns: func(*recordingSelect) string {
-			return `,
+	store.RecordingGroupSeries: func(*recordingDialect) string {
+		return `,
     -- 実効シリーズ（recordings.series の材料）。**recording_series ビューを唯一の
     -- 定義にする** --- ここで COALESCE(label_rule_hits の値, r.series_key) を
     -- 書き下すと、棚（ListRecordingShelves）と一覧で実効シリーズの規則が 2 箇所に
@@ -416,18 +317,9 @@ var recordingColumnGroups = []recordingColumnGroup{
     -- （label_rule_hits は PK なので実際には増えないが、読み手がそれを確かめる
     -- 必要がある）を避けるため。一覧は LIMIT 50 なので 1 行 1 回の PK 引き。
     (SELECT s.value FROM recording_series s WHERE s.recording_id = r.id) AS series`
-		},
-		scan: func(row *store.RecordingQueryRow) []any {
-			g := &store.RecordingSeries{}
-			row.RecordingSeries = g
-			return []any{&g.Series}
-		},
 	},
-	{
-		group: store.RecordingGroupViewing,
-		joins: recordingJoinPlaybackPosition,
-		columns: func(*recordingSelect) string {
-			return `,
+	store.RecordingGroupViewing: func(*recordingDialect) string {
+		return `,
     pp.position_ms AS resume_position_ms,
     pp.updated_at AS resume_position_updated_at,
     (
@@ -438,243 +330,12 @@ var recordingColumnGroups = []recordingColumnGroup{
           AND event_recording.service_id = r.service_id
           AND event_recording.program_start_at = r.program_start_at
     ) AS watched_at`
-		},
-		scan: func(row *store.RecordingQueryRow) []any {
-			g := &store.RecordingViewing{}
-			row.RecordingViewing = g
-			return []any{&g.ResumePositionMs, &g.ResumePositionUpdatedAt, &g.WatchedAt}
-		},
 	},
-}
-
-// recordingProjection は選んだグループの SELECT リストと FROM/JOIN 節、Scan を組む。
-// extraJoins はフィルタ・並びが読む JOIN（続きから見るの pp）で、グループを選ばなくても足す。
-type recordingProjection struct {
-	selectAndFrom string
-	groups        []recordingColumnGroup
-}
-
-func buildRecordingProjection(q *recordingSelect, groups store.RecordingGroups, extraJoins recordingJoins) recordingProjection {
-	groups = groups.WithDependencies()
-	var (
-		sql      strings.Builder
-		selected []recordingColumnGroup
-		joins    = extraJoins
-	)
-	sql.WriteString(recordingBaseColumns)
-	for _, g := range recordingColumnGroups {
-		if groups&g.group == 0 {
-			continue
-		}
-		selected = append(selected, g)
-		joins |= g.joins
-		sql.WriteString(g.columns(q))
-	}
-	sql.WriteString("\nFROM recordings r")
-	for _, j := range recordingJoinClauses {
-		if joins&j.join != 0 {
-			sql.WriteString(j.sql(q))
-		}
-	}
-	return recordingProjection{selectAndFrom: sql.String(), groups: selected}
-}
-
-// scan は 1 行を読み、選んだグループだけを行に割り当てる。
-func (p recordingProjection) scan(row recordingRowScanner) (store.RecordingQueryRow, error) {
-	var fields store.RecordingQueryRow
-	dest := scanRecordingBase(&fields)
-	for _, g := range p.groups {
-		dest = append(dest, g.scan(&fields)...)
-	}
-	if err := row.Scan(dest...); err != nil {
-		return store.RecordingQueryRow{}, err
-	}
-	return fields, nil
-}
-
-// buildRecordingsQuery は GET /api/recordings の絞り込み + キーセットページングを
-// 動的 WHERE として組む（pgstore の compileRuleQuery と同じ arg クロージャ方式に倣う。
-// sqlc の静的クエリにしない理由は RecordingQuery.List のコメント参照）。
-//
-// SELECT リストと JOIN は buildRecordingProjection が選んだグループから組む。
-// available_encoded_assets は trash かどうかによらず射影する ---
-// 「ごみ箱では出さない」という規則は recordingFromListFields（Go 側 1 か所）が
-// r.DeletedAt で判定する（Media グループの断片のコメント参照）。
-//
-// **既定は全サイト**（api は不変条件 1 により site に束縛されない）。`?site=`
-// はその上の絞り込みで、「束縛」ではない --- 束縛はプロセスがどの mirakc に
-// 触れるかの話で、絞り込みは読み出しの述語にすぎない。site 軸を service の
-// 識別子に混ぜないのは、混ぜると「あるサイトの録画を全部」がチャンネルの
-// 列挙でしか表せず、service だけが他の軸と違う意味論（組の選言）になるため。
-// storeName が空の api-only 設定では、全置き場の active copy を対象にする。
-func buildRecordingsQuery(f store.RecordingFilter, storeName string, groups store.RecordingGroups) (string, []any, recordingProjection, error) {
-	if (f.Before == nil) != (f.BeforeID == nil) {
-		return "", nil, recordingProjection{}, fmt.Errorf("before and beforeId must be given together")
-	}
-
-	q := &recordingSelect{storeName: storeName}
-	arg := q.arg
-	// 続きから見るは、グループの選択によらず再生位置で絞って並べる。
-	var filterJoins recordingJoins
-	if f.ContinueWatching {
-		filterJoins |= recordingJoinPlaybackPosition
-	}
-	projection := buildRecordingProjection(q, groups, filterJoins)
-
-	var where strings.Builder
-	and := func(clause string) {
-		if where.Len() == 0 {
-			where.WriteString(clause)
-			return
-		}
-		where.WriteString(" AND ")
-		where.WriteString(clause)
-	}
-
-	// trash の有無で基底述語を切り替える。通常一覧では deleted_at だけを絞り、
-	// superseded_at は履歴を保つため絞らない。
-	if f.Trash {
-		and("r.deleted_at IS NOT NULL")
-		and("r.purged_at IS NULL")
-	} else {
-		and("r.deleted_at IS NULL")
-	}
-
-	recordingsFilterWhere(f, and, arg)
-	if f.EncodeRecordingIDs != nil {
-		and("r.id = ANY(" + arg(*f.EncodeRecordingIDs) + "::bigint[])")
-	}
-	// 番組ハブ（`?seriesOf=`）。述語は 1 文で
-	// `E(r) = (SELECT E(o) FROM recordings o WHERE o.id = $n)`。起点の E を先に
-	// 読んでからその値で絞る 2 文にしない --- 間に分類ルールの commit が挟まると、
-	// 起点が自分のハブから消える（docs/data/series.md §8「資源同定: 起点は録画 id」）。
-	//
-	// **`IS NOT DISTINCT FROM` にしない。** 起点の実効シリーズが NULL（自動キーを
-	// 導出できず、どのルールも当たらない録画）のとき、NULL 同士を等しいと見なすと
-	// 「棚の無い録画を全部集めたハブ」が返る。openapi.yaml が約束しているのは
-	// 0 件である。
-	//
-	// 射影は recording_series ビューを唯一の定義として読む（書き下すと棚・一覧・
-	// ハブで実効シリーズの規則が 3 箇所に分かれる）。
-	if f.SeriesOf != nil {
-		and("(SELECT s.value FROM recording_series s WHERE s.recording_id = r.id) = " +
-			"(SELECT s.value FROM recording_series s WHERE s.recording_id = " + arg(*f.SeriesOf) + ")")
-		and("r.superseded_at IS NULL")
-	}
-	if f.ContinueWatching {
-		and("pp.recording_id IS NOT NULL")
-		and("r.deleted_at IS NULL")
-		and("r.purged_at IS NULL")
-		and("r.superseded_at IS NULL")
-		and("r.status IN ('recording', 'finished')")
-		and(`NOT EXISTS (
-            SELECT 1
-            FROM recordings event_recording
-            JOIN recording_watched w ON w.recording_id = event_recording.id
-            WHERE event_recording.network_id = r.network_id
-              AND event_recording.service_id = r.service_id
-              AND event_recording.program_start_at = r.program_start_at
-        )`)
-	}
-
-	// キーセットは (program_start_at, id) の複合で割る（同一 program_start_at
-	// の録画は同時刻開始の別チャンネルで普通に発生するため、単独では
-	// ページ跨ぎで重複・欠落が出る。issue #136 の「罠」）。order=asc では
-	// 不等号を反転する。
-	if f.Before != nil {
-		if f.SortDesc {
-			and("(r.program_start_at, r.id) < (" + arg(*f.Before) + ", " + arg(*f.BeforeID) + ")")
-		} else {
-			and("(r.program_start_at, r.id) > (" + arg(*f.Before) + ", " + arg(*f.BeforeID) + ")")
-		}
-	}
-
-	orderDir := "ASC"
-	if f.SortDesc {
-		orderDir = "DESC"
-	}
-
-	limitPlaceholder := arg(f.Limit)
-
-	orderBy := "r.program_start_at " + orderDir + ", r.id " + orderDir
-	if f.ContinueWatching {
-		orderBy = "pp.updated_at DESC, r.id DESC"
-	}
-
-	sql := `
-SELECT` + projection.selectAndFrom + `
-WHERE ` + where.String() + `
-ORDER BY ` + orderBy + `
-LIMIT ` + limitPlaceholder
-
-	return sql, q.args, projection, nil
-}
-
-// recordingsFilterWhere は録画一覧（buildRecordingsQuery）と棚
-// （buildRecordingShelvesQuery）が共有する絞り込みの述語を、録画 1 件
-// （別名 r）に対して組む。片方だけ直る形にしないため、条件 → WHERE と引数の
-// 変換はここ 1 箇所に置く。ページング・並び順・番組ハブ・エンコード状況・
-// 続きから見る、は録画一覧だけの軸なので buildRecordingsQuery に残す。
-func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(any) string) {
-	// q は条件が実際にあるときだけ節を足す（"$n IS NULL OR ..." 形にしない）。
-	// 判断・pgx の既定 QueryExecModeCacheStatement が SQL テキストを named
-	// prepared statement にするため Postgres が 6 回目以降 generic plan に
-	// 切り替えうること（実測 0.7ms → 290ms）・RecordingQuery.List が
-	// QueryExecModeExec を強制する理由は docs/api/rest.md §動的 WHERE ビルダ
-	// （sqlc の静的クエリにしない）にある。
-	if f.Q != "" {
-		switch f.QTarget {
-		case "title":
-			and(keywordClause("r.title", f.Q, false, arg))
-		default: // "" または "titleDescription"
-			and("(" + keywordClause("r.title", f.Q, false, arg) +
-				" OR " + keywordClause("r.description", f.Q, false, arg) + ")")
-		}
-	}
-	if len(f.Genres) > 0 {
-		and("r.genre_lv1 && " + arg(f.Genres) + "::smallint[]")
-	}
-	if len(f.ChannelTypes) > 0 {
-		and("r.channel_type = ANY(" + arg(f.ChannelTypes) + ")")
-	}
-	if len(f.Sites) > 0 {
-		and("r.site = ANY(" + arg(f.Sites) + ")")
-	}
-	if len(f.Services) > 0 {
-		// 行値の IN。(network_id, service_id) の組で OR する形なので、
-		// network_id と service_id を別々に ANY で絞る（＝直積になる）形とは違う。
-		pairs := make([]string, len(f.Services))
-		for i, service := range f.Services {
-			pairs[i] = "(" + arg(service.NetworkID) + ", " + arg(service.ServiceID) + ")"
-		}
-		and("(r.network_id, r.service_id) IN (" + strings.Join(pairs, ", ") + ")")
-	}
-	if f.Status != "" {
-		and("r.status = " + arg(f.Status))
-		// 通常一覧の status=failed だけは、本物の record に置き換わった擬似
-		// failed 行によるホーム警告の偽陽性を防ぐ。無条件一覧・trash 一覧は
-		// 履歴を維持するため絞らない（docs/frontend/home.md）。
-		if !f.Trash && f.Status == "failed" {
-			and("r.superseded_at IS NULL")
-		}
-	}
-	if f.Source != "" {
-		and("r.source = " + arg(f.Source))
-	}
-	if f.RuleID != nil {
-		and("r.rule_id = " + arg(*f.RuleID))
-	}
-	if f.From != nil {
-		and("r.program_start_at >= " + arg(*f.From))
-	}
-	if f.To != nil {
-		and("r.program_start_at < " + arg(*f.To))
-	}
 }
 
 // buildRecordingShelvesQuery は棚の集計を組む。棚 1 件 = 実効シリーズの値 1 つ。
 // 母集団は生きている録画（`deleted_at IS NULL AND superseded_at IS NULL`）で、
-// 録画中・取り込み待ち・失敗も含む。絞り込み（recordingsFilterWhere。録画一覧と
+// 録画中・取り込み待ち・失敗も含む。絞り込み（recordingsql.FilterClauses。録画一覧と
 // 共有）はこの母集団の録画 1 件ずつに、グループ化の前に当てる。
 //
 // 代表は program_start_at の新しい順で先頭の 1 件。value は画面のシリーズ名に使い、
@@ -693,7 +354,7 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 // （TestListRecordingShelves_FilterKeepsWatchedMarksFromOutsideTheFilter）。
 //
 // **sqlc の静的クエリ（`sqlc.narg` で全条件を受ける形）にしない。** 決め手は共有である。
-// 静的な形では録画一覧（buildRecordingsQuery）と WHERE の組み立てを共有できず、条件を直すと
+// 静的な形では録画一覧（recordingsql.List）と WHERE の組み立てを共有できず、条件を直すと
 // 片方だけ直る。`service` の行値 IN も静的な形に載らない。録画一覧と同じく、条件が
 // あるときだけ節を足し、QueryExecModeExec で毎回計画させる（RecordingQuery.List のコメント）。
 // ハーネスの静的な形（(f_static) / (q_static)）との速さの差は、静的クエリにした効果だけではない。
@@ -740,17 +401,14 @@ func recordingsFilterWhere(f store.RecordingFilter, and func(string), arg func(a
 // 実データでの絶対値は未測定である。本番の playable_count は旧形の recording_count と
 // 全棚で一致し、絞り込みありの形は Go で別に集計した期待値と一致する（ハーネスが検査する）。
 func buildRecordingShelvesQuery(f store.RecordingFilter, storeName string) (string, []any) {
-	args := []any{mediaStoreNameArg(storeName)}
-	arg := func(v any) string {
-		args = append(args, v)
-		return fmt.Sprintf("$%d", len(args))
-	}
+	// 置き場名は常に $1 に置く（下の文が $1 で参照する）。
+	d := &recordingDialect{storeName: storeName}
+	d.store()
 	var where strings.Builder
-	and := func(clause string) {
+	for _, clause := range recordingsql.FilterClauses(d, f) {
 		where.WriteString("\n      AND ")
 		where.WriteString(clause)
 	}
-	recordingsFilterWhere(f, and, arg)
 
 	return `
 WITH playable_assets AS (
@@ -796,15 +454,15 @@ SELECT l.value,
        (array_agg(l.id ORDER BY l.program_start_at DESC, l.id DESC))[1]::bigint AS representative_id
 FROM live l
 GROUP BY l.value
-ORDER BY recording_count DESC, l.value ASC NULLS LAST`, args
+ORDER BY recording_count DESC, l.value ASC NULLS LAST`, d.args
 }
 
-// List は buildRecordingsQuery が組んだ SQL を実行し、store.RecordingQueryRow として返す。
+// List は recordingsql.List が組んだ SQL を実行し、store.RecordingQueryRow として返す。
 //
 // sqlc の静的クエリにしないのは、絞り込み軸ごとに
 // `($n IS NULL OR ...)` 形で条件を足すと汎用プランになり、trgm 式 GIN
 // （recordings_title_trgm 等）を使わないことがあるため（issue #136 の
-// 「罠」）。buildRecordingsQuery は条件が実際にあるときだけ節を足すので、そもそも
+// 「罠」）。recordingsql.List は条件が実際にあるときだけ節を足すので、そもそも
 // 1 つの静的クエリ文字列に収まらない。
 //
 // pgx.QueryExecModeExec を明示するのは、pgx の既定 QueryExecModeCacheStatement
@@ -832,12 +490,13 @@ ORDER BY recording_count DESC, l.value ASC NULLS LAST`, args
 // この崖に落ちる。
 
 func (s *Recordings) List(ctx context.Context, filter store.RecordingFilter, groups store.RecordingGroups) ([]store.RecordingQueryRow, error) {
-	sql, args, projection, err := buildRecordingsQuery(filter, s.storeName, groups)
+	d := &recordingDialect{storeName: s.storeName}
+	sql, projection, err := recordingsql.List(d, filter, groups)
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := s.pool.Query(ctx, sql, append([]any{pgx.QueryExecModeExec}, args...)...)
+	rows, err := s.pool.Query(ctx, sql, append([]any{pgx.QueryExecModeExec}, d.args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("querying recordings: %w", err)
 	}
@@ -845,7 +504,7 @@ func (s *Recordings) List(ctx context.Context, filter store.RecordingFilter, gro
 
 	result := make([]store.RecordingQueryRow, 0, filter.Limit)
 	for rows.Next() {
-		fields, err := projection.scan(rows)
+		fields, err := projection.Scan(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scanning recording row: %w", err)
 		}
@@ -859,13 +518,10 @@ func (s *Recordings) List(ctx context.Context, filter store.RecordingFilter, gro
 
 // Get は録画の素の射影を返す。ごみ箱行も含み、purged の tombstone は返さない。
 func (s *Recordings) Get(ctx context.Context, recordingID int64, groups store.RecordingGroups) (store.RecordingQueryRow, error) {
-	q := &recordingSelect{storeName: s.storeName}
-	projection := buildRecordingProjection(q, groups, 0)
-	sql := `
-SELECT` + projection.selectAndFrom + `
-WHERE r.id = ` + q.arg(recordingID) + ` AND r.purged_at IS NULL`
+	d := &recordingDialect{storeName: s.storeName}
+	sql, projection := recordingsql.Get(d, recordingID, groups)
 
-	fields, err := projection.scan(s.pool.QueryRow(ctx, sql, q.args...))
+	fields, err := projection.Scan(s.pool.QueryRow(ctx, sql, d.args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return store.RecordingQueryRow{}, fmt.Errorf("recording %d: %w", recordingID, store.ErrNotFound)
@@ -897,10 +553,6 @@ func (s *Recordings) Shelves(ctx context.Context, filter store.RecordingFilter) 
 		return nil, fmt.Errorf("iterating recording shelves: %w", err)
 	}
 	return result, nil
-}
-
-type recordingRowScanner interface {
-	Scan(dest ...any) error
 }
 
 var _ store.RecordingQuery = (*Recordings)(nil)
