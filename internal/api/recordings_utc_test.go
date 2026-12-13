@@ -287,12 +287,33 @@ func recordingRowWithAllGroups(base store.RecordingBase) store.RecordingQueryRow
 }
 
 // TestRecordingFromListFields_RejectsPartialRow は、取得していないグループがある行を Recording に
-// 写さないことを固定する。写すと、ドロップ要約・取り込み状態・視聴済みをゼロ値から導出してしまう。
+// 写さないことを固定する。写そうとすると、読んでいないグループの項目を読んだところで panic する。その前に、
+// 足りないグループを名指しするエラーで止める。
 func TestRecordingFromListFields_RejectsPartialRow(t *testing.T) {
 	row := recordingRowWithAllGroups(store.RecordingBase{ID: 3, ProgramStartAt: time.Now(), Status: "finished"})
 	row.RecordingViewing = nil
 	_, err := recordingFromListFields(row, false, profileSets{})
 	if err == nil || !strings.Contains(err.Error(), "viewing") {
 		t.Fatalf("recordingFromListFields(without viewing) error = %v, want an error naming the viewing group", err)
+	}
+}
+
+// TestRecordingFromListFields_TrashedRowKeepsCallerAssets は、ごみ箱の録画を変換しても呼び出し元の行を
+// 書き換えないことを固定する。行の RecordingMedia は埋め込みのポインタで、行の値コピーの間で共有される。
+func TestRecordingFromListFields_TrashedRowKeepsCallerAssets(t *testing.T) {
+	deletedAt := time.Now()
+	row := recordingRowWithAllGroups(store.RecordingBase{ID: 4, ProgramStartAt: time.Now(), Status: "finished", DeletedAt: &deletedAt})
+	assets := json.RawMessage(`[{"profile":"h264","sizeBytes":1000}]`)
+	row.AvailableEncodedAssets = assets
+
+	rec, err := recordingFromListFields(row, true, profileSets{})
+	if err != nil {
+		t.Fatalf("recordingFromListFields: %v", err)
+	}
+	if rec.EncodedAssets != nil {
+		t.Errorf("trashed recording encodedAssets = %v, want omitted", *rec.EncodedAssets)
+	}
+	if string(row.AvailableEncodedAssets) != string(assets) {
+		t.Errorf("caller row AvailableEncodedAssets = %s, want %s (conversion must not mutate it)", row.AvailableEncodedAssets, assets)
 	}
 }

@@ -4,7 +4,8 @@ import "testing"
 
 // TestRecordingGroupsWithDependencies は導出が読む依存先を固定する。依存先を外すと、
 // encodeStatus がチャプター未所有の cut を awaiting_review にできず、cutStale が現在の
-// チャプターと比べられなくなる（api.recordingFromListFields）。
+// チャプターと比べられず、playbackUrl が録画の取り消し・失敗を見られない
+// （api.recordingFromListFields、recordingMediaURLs）。
 func TestRecordingGroupsWithDependencies(t *testing.T) {
 	for _, tc := range []struct {
 		requested RecordingGroups
@@ -12,8 +13,8 @@ func TestRecordingGroupsWithDependencies(t *testing.T) {
 	}{
 		{0, 0},
 		{RecordingGroupDrop, RecordingGroupDrop},
-		{RecordingGroupMedia, RecordingGroupMedia | RecordingGroupChapters},
-		{RecordingGroupEncode, RecordingGroupEncode | RecordingGroupMedia | RecordingGroupChapters},
+		{RecordingGroupMedia, RecordingGroupMedia | RecordingGroupChapters | RecordingGroupIngest},
+		{RecordingGroupEncode, RecordingGroupEncode | RecordingGroupMedia | RecordingGroupChapters | RecordingGroupIngest},
 		{RecordingGroupChapters, RecordingGroupChapters},
 		{RecordingGroupDrop | RecordingGroupViewing, RecordingGroupDrop | RecordingGroupViewing},
 		{AllRecordingGroups, AllRecordingGroups},
