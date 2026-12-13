@@ -83,82 +83,327 @@ func inList[T any](q *recordingSQL, values []T) string {
 	return strings.Join(marks, ", ")
 }
 
-// writeRecordingColumns は一覧と単体取得が共有する SELECT リストを書く。順序は scanRecordingQueryRow と一致させる。
-// 一覧の要素と単体取得を同じ形に保つため、両方がこの 1 関数を通る。
-func writeRecordingColumns(q *recordingSQL) {
-	q.w(`
-r.id, r.site, r.rule_id, r.source, r.service_name, r.channel_type, r.channel,
-r.network_id, r.service_id, r.event_id, r.title, r.description,
-r.program_start_at, r.program_duration_ms, r.status,
-r.started_at, r.ended_at, r.quality_events, r.deleted_at, r.created_at,
-a.size_bytes AS original_size_bytes,
-CASE WHEN `+recordingVisibleSQL+` THEN COALESCE(
-    (SELECT COALESCE(ao.ingest_generation, 0) FROM media_assets ao
-     WHERE ao.recording_id = r.id AND ao.kind = 'original' AND `, q.activeCopy("ao"), `),
-    ip.temp_generation) END AS playback_generation,
-CASE WHEN `+recordingVisibleSQL+` THEN COALESCE(`, q.preferredOriginalStore("r"), `, NULLIF(ip.temp_store, '')) END AS playback_store,
-`, q.preferredOriginalStore("r"), ` AS original_store,
-COALESCE(d.packets, 0) AS drop_packets,
-COALESCE(d.drops, 0) AS drop_drops,
-COALESCE(d.errors, 0) AS drop_errors,
-COALESCE(d.scrambled, 0) AS drop_scrambled,
-COALESCE(p.keep_original, 'always') AS keep_original,
-COALESCE(p.encode_profiles, JSON_ARRAY()) AS encode_profiles,
-(SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('profile', ea.profile, 'state', ea.state)), JSON_ARRAY())
- FROM recording_encode_attempts ea WHERE ea.recording_id = r.id) AS encode_attempts,
-EXISTS (SELECT 1 FROM media_assets o WHERE o.recording_id = r.id AND o.kind = 'original') AS has_original_asset,
-EXISTS (SELECT 1 FROM current_ts_scanned_originals ts
-        JOIN media_assets sa ON sa.id = ts.media_asset_id WHERE sa.recording_id = r.id) AS has_measured_drop_summary,
-EXISTS (SELECT 1 FROM record_sync rs WHERE rs.recording_id = r.id AND rs.status IN ('recording', 'finished')) AS has_ingestable_record,
-EXISTS (SELECT 1 FROM record_sync rs WHERE rs.recording_id = r.id AND rs.status IN ('canceled', 'failed')) AS has_abnormally_ended_record,
-ip.written_bytes AS ingest_written_bytes,
-ip.expected_bytes AS ingest_expected_bytes,
-ip.observed_at AS ingest_observed_at,
-COALESCE(p.cm_detect, FALSE) AS cm_detect,
-EXISTS (SELECT 1 FROM recording_cm_detections cd WHERE cd.recording_id = r.id) AS cm_detected,
-COALESCE((SELECT cd.cm_ranges FROM recording_cm_detections cd WHERE cd.recording_id = r.id), JSON_ARRAY()) AS cm_ranges,
-ca.state AS cm_attempt_state,
-ca.stage AS cm_attempt_stage,
-ca.error AS cm_attempt_error,
-EXISTS (SELECT 1 FROM recording_chapter_ownership co WHERE co.recording_id = r.id) AS chapters_owned,
-COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('startMs', s.start_ms, 'endMs', s.end_ms,
-                                          'label', s.label, 'cut', CAST(IF(s.cut, 'true', 'false') AS JSON)))
-          FROM recording_chapter_spans s WHERE s.recording_id = r.id), JSON_ARRAY()) AS chapter_spans,
-(SELECT rsv.value FROM recording_series rsv WHERE rsv.recording_id = r.id) AS series,
-r.series_key AS series_key,
-pp.position_ms AS resume_position_ms,
-pp.updated_at AS resume_position_updated_at,
-(SELECT MAX(w.watched_at) FROM recording_watched w
- JOIN recordings event_recording ON event_recording.id = w.recording_id
- WHERE event_recording.network_id = r.network_id
-   AND event_recording.service_id = r.service_id
-   AND event_recording.program_start_at = r.program_start_at) AS watched_at,
-`, `COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('profile', e.profile, 'sizeBytes', e.size_bytes,
-                                             'keepRanges', (SELECT k.keep_ranges FROM media_asset_cuts k WHERE k.media_asset_id = e.id)))
-    FROM media_assets e
-    WHERE e.recording_id = r.id AND e.kind = 'encoded' AND e.profile IS NOT NULL AND `, q.activeCopy("e"), `
-      AND NOT EXISTS (SELECT 1 FROM removed_encoded_assets x WHERE x.asset_id = e.id)), JSON_ARRAY()) AS available_encoded_assets`)
-}
+// 録画一覧と単体取得は、同じ SELECT リスト・JOIN・Scan の定義（下の recordingBaseColumns と
+// recordingColumnGroups）から SQL を組む。一覧の要素と単体取得を同じ形に保つため、両方が
+// writeRecordingProjection を通る。グループごとに断片・JOIN・Scan・読み出し後の整形を 1 つの
+// 要素に置き、選んだグループだけを定義の順に連結する。順序は Postgres（pgstore の
+// recordingColumnGroups）と同じにする。
 
-// writeRecordingJoins は一覧と単体取得が共有する FROM と JOIN を書く。
-// 原本は削除途中のコピーも含めて読む（削除済みコピーだけを除く）。読み出す置き場の絞りは storeClause が担う。
-func writeRecordingJoins(q *recordingSQL) {
-	q.w(`
-FROM recordings r
+// recordingJoins は FROM recordings r に足す LEFT JOIN の集合。
+type recordingJoins uint8
+
+const (
+	recordingJoinOriginal recordingJoins = 1 << iota
+	recordingJoinPolicy
+	recordingJoinCMAttempt
+	recordingJoinIngestProgress
+	recordingJoinPlaybackPosition
+	recordingJoinDropStats
+)
+
+// recordingJoinClauses は JOIN の断片を書く順に並べる。どの JOIN も r 1 行に高々 1 行を返す。
+var recordingJoinClauses = []struct {
+	join recordingJoins
+	sql  func(q *recordingSQL) string
+}{
+	{recordingJoinOriginal, func(q *recordingSQL) string {
+		// 原本は削除途中のコピーも含めて読む（削除済みコピーだけを除く）。読み出す置き場の絞りは storeClause が担う。
+		return `
 LEFT JOIN media_assets a ON a.recording_id = r.id AND a.kind = 'original' AND EXISTS (
     SELECT 1 FROM media_asset_copies copy
-    WHERE copy.media_asset_id = a.id AND `, q.storeClause("copy.store"), ` AND copy.state <> 'deleted')
-LEFT JOIN recording_processing_policy p ON p.recording_id = r.id
-LEFT JOIN current_cm_attempts ca ON ca.recording_id = r.id
-LEFT JOIN recording_ingest_progress ip ON ip.recording_id = r.id
-LEFT JOIN recording_playback_positions pp ON pp.recording_id = r.id
+    WHERE copy.media_asset_id = a.id AND ` + q.storeClause("copy.store") + ` AND copy.state <> 'deleted')`
+	}},
+	{recordingJoinPolicy, func(*recordingSQL) string {
+		return `
+LEFT JOIN recording_processing_policy p ON p.recording_id = r.id`
+	}},
+	{recordingJoinCMAttempt, func(*recordingSQL) string {
+		return `
+LEFT JOIN current_cm_attempts ca ON ca.recording_id = r.id`
+	}},
+	{recordingJoinIngestProgress, func(*recordingSQL) string {
+		return `
+LEFT JOIN recording_ingest_progress ip ON ip.recording_id = r.id`
+	}},
+	{recordingJoinPlaybackPosition, func(*recordingSQL) string {
+		return `
+LEFT JOIN recording_playback_positions pp ON pp.recording_id = r.id`
+	}},
+	{recordingJoinDropStats, func(*recordingSQL) string {
+		return `
 LEFT JOIN LATERAL (
     SELECT SUM(ds.packets) AS packets, SUM(ds.drops) AS drops,
            SUM(ds.errors) AS errors, SUM(ds.scrambled) AS scrambled
     FROM drop_stats ds
     JOIN media_assets da ON da.id = ds.media_asset_id
     WHERE da.recording_id = r.id AND da.kind = 'original'
-) d ON TRUE`)
+) d ON TRUE`
+	}},
+}
+
+// recordingBaseColumns は基本情報（store.RecordingBase）の列。
+const recordingBaseColumns = `
+r.id, r.site, r.rule_id, r.source, r.service_name, r.channel_type, r.channel,
+r.network_id, r.service_id, r.event_id, r.title, r.description,
+r.program_start_at, r.program_duration_ms, r.status,
+r.started_at, r.ended_at, r.quality_events, r.deleted_at, r.created_at,
+r.series_key`
+
+func scanRecordingBase(row *store.RecordingQueryRow) []any {
+	b := &row.RecordingBase
+	return []any{
+		&b.ID, &b.Site, &b.RuleID, &b.Source, &b.ServiceName, &b.ChannelType, &b.Channel,
+		&b.NetworkID, &b.ServiceID, &b.EventID, &b.Title, &b.Description,
+		&b.ProgramStartAt, &b.ProgramDurationMs, &b.Status,
+		&b.StartedAt, &b.EndedAt, &b.QualityEvents, &b.DeletedAt, &b.CreatedAt,
+		&b.SeriesKey,
+	}
+}
+
+// recordingColumnGroup は選択グループ 1 つの SELECT の断片（先頭にカンマ）、要る JOIN、Scan の宛先、
+// 読み出し後の整形である。scan は行にグループの値を割り当て、断片の列と同じ順の宛先と、Scan の後に
+// 呼ぶ整形（無ければ nil）を返す。JSON_ARRAYAGG は ORDER BY を受けないので、配列の並びは整形で
+// 決める（Postgres の ORDER BY と同じ順）。
+type recordingColumnGroup struct {
+	group   store.RecordingGroups
+	joins   recordingJoins
+	columns func(q *recordingSQL) string
+	scan    func(row *store.RecordingQueryRow) ([]any, func() error)
+}
+
+var recordingColumnGroups = []recordingColumnGroup{
+	{
+		group: store.RecordingGroupDrop,
+		joins: recordingJoinDropStats,
+		columns: func(*recordingSQL) string {
+			return `,
+COALESCE(d.packets, 0) AS drop_packets,
+COALESCE(d.drops, 0) AS drop_drops,
+COALESCE(d.errors, 0) AS drop_errors,
+COALESCE(d.scrambled, 0) AS drop_scrambled,
+EXISTS (SELECT 1 FROM current_ts_scanned_originals ts
+        JOIN media_assets sa ON sa.id = ts.media_asset_id WHERE sa.recording_id = r.id) AS has_measured_drop_summary`
+		},
+		scan: func(row *store.RecordingQueryRow) ([]any, func() error) {
+			g := &store.RecordingDrop{}
+			row.RecordingDrop = g
+			return []any{&g.DropPackets, &g.DropDrops, &g.DropErrors, &g.DropScrambled, &g.HasMeasuredDropSummary}, nil
+		},
+	},
+	{
+		group: store.RecordingGroupMedia,
+		joins: recordingJoinOriginal | recordingJoinIngestProgress,
+		columns: func(q *recordingSQL) string {
+			return `,
+a.size_bytes AS original_size_bytes,
+CASE WHEN ` + recordingVisibleSQL + ` THEN COALESCE(
+    (SELECT COALESCE(ao.ingest_generation, 0) FROM media_assets ao
+     WHERE ao.recording_id = r.id AND ao.kind = 'original' AND ` + q.activeCopy("ao") + `),
+    ip.temp_generation) END AS playback_generation,
+CASE WHEN ` + recordingVisibleSQL + ` THEN COALESCE(` + q.preferredOriginalStore("r") + `, NULLIF(ip.temp_store, '')) END AS playback_store,
+` + q.preferredOriginalStore("r") + ` AS original_store,
+COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('profile', e.profile, 'sizeBytes', e.size_bytes,
+                                             'keepRanges', (SELECT k.keep_ranges FROM media_asset_cuts k WHERE k.media_asset_id = e.id)))
+    FROM media_assets e
+    WHERE e.recording_id = r.id AND e.kind = 'encoded' AND e.profile IS NOT NULL AND ` + q.activeCopy("e") + `
+      AND NOT EXISTS (SELECT 1 FROM removed_encoded_assets x WHERE x.asset_id = e.id)), JSON_ARRAY()) AS available_encoded_assets`
+		},
+		scan: func(row *store.RecordingQueryRow) ([]any, func() error) {
+			g := &store.RecordingMedia{}
+			row.RecordingMedia = g
+			return []any{&g.OriginalSizeBytes, &g.PlaybackGeneration, &g.PlaybackStore, &g.OriginalStore, &g.AvailableEncodedAssets},
+				func() error {
+					var err error
+					if g.AvailableEncodedAssets, err = sortedJSONArray(g.AvailableEncodedAssets, profileOf); err != nil {
+						return fmt.Errorf("ordering available encoded assets: %w", err)
+					}
+					if g.AvailableEncodedAssets, err = sortAssetKeepRanges(g.AvailableEncodedAssets); err != nil {
+						return fmt.Errorf("ordering keep ranges: %w", err)
+					}
+					return nil
+				}
+		},
+	},
+	{
+		group: store.RecordingGroupIngest,
+		joins: recordingJoinIngestProgress,
+		columns: func(*recordingSQL) string {
+			return `,
+EXISTS (SELECT 1 FROM media_assets o WHERE o.recording_id = r.id AND o.kind = 'original') AS has_original_asset,
+EXISTS (SELECT 1 FROM record_sync rs WHERE rs.recording_id = r.id AND rs.status IN ('recording', 'finished')) AS has_ingestable_record,
+EXISTS (SELECT 1 FROM record_sync rs WHERE rs.recording_id = r.id AND rs.status IN ('canceled', 'failed')) AS has_abnormally_ended_record,
+ip.written_bytes AS ingest_written_bytes,
+ip.expected_bytes AS ingest_expected_bytes,
+ip.observed_at AS ingest_observed_at`
+		},
+		scan: func(row *store.RecordingQueryRow) ([]any, func() error) {
+			g := &store.RecordingIngest{}
+			row.RecordingIngest = g
+			return []any{&g.HasOriginalAsset, &g.HasIngestableRecord, &g.HasAbnormallyEndedRecord,
+				&g.IngestWrittenBytes, &g.IngestExpectedBytes, &g.IngestObservedAt}, nil
+		},
+	},
+	{
+		group: store.RecordingGroupEncode,
+		joins: recordingJoinPolicy,
+		columns: func(*recordingSQL) string {
+			return `,
+COALESCE(p.keep_original, 'always') AS keep_original,
+COALESCE(p.encode_profiles, JSON_ARRAY()) AS encode_profiles,
+(SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('profile', ea.profile, 'state', ea.state)), JSON_ARRAY())
+ FROM recording_encode_attempts ea WHERE ea.recording_id = r.id) AS encode_attempts`
+		},
+		scan: func(row *store.RecordingQueryRow) ([]any, func() error) {
+			g := &store.RecordingEncode{}
+			row.RecordingEncode = g
+			var encodeProfiles []byte
+			return []any{&g.KeepOriginal, &encodeProfiles, &g.EncodeAttempts},
+				func() error {
+					g.EncodeProfiles = []string{}
+					if err := json.Unmarshal(encodeProfiles, &g.EncodeProfiles); err != nil {
+						return fmt.Errorf("decoding encode profiles: %w", err)
+					}
+					var err error
+					if g.EncodeAttempts, err = sortedJSONArray(g.EncodeAttempts, profileOf); err != nil {
+						return fmt.Errorf("ordering encode attempts: %w", err)
+					}
+					return nil
+				}
+		},
+	},
+	{
+		group: store.RecordingGroupCM,
+		joins: recordingJoinPolicy | recordingJoinCMAttempt,
+		columns: func(*recordingSQL) string {
+			return `,
+COALESCE(p.cm_detect, FALSE) AS cm_detect,
+EXISTS (SELECT 1 FROM recording_cm_detections cd WHERE cd.recording_id = r.id) AS cm_detected,
+COALESCE((SELECT cd.cm_ranges FROM recording_cm_detections cd WHERE cd.recording_id = r.id), JSON_ARRAY()) AS cm_ranges,
+ca.state AS cm_attempt_state,
+ca.stage AS cm_attempt_stage,
+ca.error AS cm_attempt_error`
+		},
+		scan: func(row *store.RecordingQueryRow) ([]any, func() error) {
+			g := &store.RecordingCM{}
+			row.RecordingCM = g
+			return []any{&g.CMDetect, &g.CMDetected, &g.CMRanges, &g.CMAttemptState, &g.CMAttemptStage, &g.CMAttemptError},
+				func() error {
+					var err error
+					if g.CMRanges, err = sortedJSONArray(g.CMRanges, startMsOf); err != nil {
+						return fmt.Errorf("ordering cm ranges: %w", err)
+					}
+					return nil
+				}
+		},
+	},
+	{
+		group: store.RecordingGroupChapters,
+		columns: func(*recordingSQL) string {
+			return `,
+EXISTS (SELECT 1 FROM recording_chapter_ownership co WHERE co.recording_id = r.id) AS chapters_owned,
+COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('startMs', s.start_ms, 'endMs', s.end_ms,
+                                          'label', s.label, 'cut', CAST(IF(s.cut, 'true', 'false') AS JSON)))
+          FROM recording_chapter_spans s WHERE s.recording_id = r.id), JSON_ARRAY()) AS chapter_spans`
+		},
+		scan: func(row *store.RecordingQueryRow) ([]any, func() error) {
+			g := &store.RecordingChapters{}
+			row.RecordingChapters = g
+			return []any{&g.ChaptersOwned, &g.ChapterSpans},
+				func() error {
+					var err error
+					if g.ChapterSpans, err = sortedJSONArray(g.ChapterSpans, startMsOf); err != nil {
+						return fmt.Errorf("ordering chapter spans: %w", err)
+					}
+					return nil
+				}
+		},
+	},
+	{
+		group: store.RecordingGroupSeries,
+		columns: func(*recordingSQL) string {
+			return `,
+(SELECT rsv.value FROM recording_series rsv WHERE rsv.recording_id = r.id) AS series`
+		},
+		scan: func(row *store.RecordingQueryRow) ([]any, func() error) {
+			g := &store.RecordingSeries{}
+			row.RecordingSeries = g
+			return []any{&g.Series}, nil
+		},
+	},
+	{
+		group: store.RecordingGroupViewing,
+		joins: recordingJoinPlaybackPosition,
+		columns: func(*recordingSQL) string {
+			return `,
+pp.position_ms AS resume_position_ms,
+pp.updated_at AS resume_position_updated_at,
+(SELECT MAX(w.watched_at) FROM recording_watched w
+ JOIN recordings event_recording ON event_recording.id = w.recording_id
+ WHERE event_recording.network_id = r.network_id
+   AND event_recording.service_id = r.service_id
+   AND event_recording.program_start_at = r.program_start_at) AS watched_at`
+		},
+		scan: func(row *store.RecordingQueryRow) ([]any, func() error) {
+			g := &store.RecordingViewing{}
+			row.RecordingViewing = g
+			return []any{&g.ResumePositionMs, &g.ResumePositionUpdatedAt, &g.WatchedAt}, nil
+		},
+	},
+}
+
+// recordingProjection は選んだグループの Scan を持つ。
+type recordingProjection struct {
+	groups []recordingColumnGroup
+}
+
+// writeRecordingProjection は選んだグループの SELECT リストと FROM/JOIN 節を書く。
+// extraJoins はフィルタ・並びが読む JOIN（続きから見るの pp）で、グループを選ばなくても足す。
+// 断片の中の置き場名の引数は、書いた順に積まれる。
+func writeRecordingProjection(q *recordingSQL, groups store.RecordingGroups, extraJoins recordingJoins) recordingProjection {
+	groups = groups.WithDependencies()
+	var selected []recordingColumnGroup
+	joins := extraJoins
+	q.w(recordingBaseColumns)
+	for _, g := range recordingColumnGroups {
+		if groups&g.group == 0 {
+			continue
+		}
+		selected = append(selected, g)
+		joins |= g.joins
+		q.w(g.columns(q))
+	}
+	q.w("\nFROM recordings r")
+	for _, j := range recordingJoinClauses {
+		if joins&j.join != 0 {
+			q.w(j.sql(q))
+		}
+	}
+	return recordingProjection{groups: selected}
+}
+
+// scan は 1 行を読み、選んだグループだけを行に割り当てる。
+func (p recordingProjection) scan(row recordingRowScanner) (store.RecordingQueryRow, error) {
+	var (
+		fields store.RecordingQueryRow
+		finish []func() error
+		dest   = scanRecordingBase(&fields)
+	)
+	for _, g := range p.groups {
+		d, f := g.scan(&fields)
+		dest = append(dest, d...)
+		if f != nil {
+			finish = append(finish, f)
+		}
+	}
+	if err := row.Scan(dest...); err != nil {
+		return store.RecordingQueryRow{}, err
+	}
+	for _, f := range finish {
+		if err := f(); err != nil {
+			return store.RecordingQueryRow{}, err
+		}
+	}
+	return fields, nil
 }
 
 // narrowSearchPairs は検索語の正規化（narrowEPGSearchRune）が変える文字の対応。SQL の REPLACE 式と
@@ -304,14 +549,18 @@ func recordingListClauses(q *recordingSQL, f store.RecordingFilter) []string {
 }
 
 // List は録画の一覧を返す。
-func (s *RecordingQueries) List(ctx context.Context, filter store.RecordingFilter) ([]store.RecordingQueryRow, error) {
+func (s *RecordingQueries) List(ctx context.Context, filter store.RecordingFilter, groups store.RecordingGroups) ([]store.RecordingQueryRow, error) {
 	if (filter.Before == nil) != (filter.BeforeID == nil) {
 		return nil, fmt.Errorf("before and beforeId must be given together")
 	}
 	q := &recordingSQL{storeName: s.storeName}
 	q.w("SELECT ")
-	writeRecordingColumns(q)
-	writeRecordingJoins(q)
+	// 続きから見るは、グループの選択によらず再生位置で絞って並べる。
+	var filterJoins recordingJoins
+	if filter.ContinueWatching {
+		filterJoins |= recordingJoinPlaybackPosition
+	}
+	projection := writeRecordingProjection(q, groups, filterJoins)
 	clauses := recordingListClauses(q, filter)
 
 	orderDir := "ASC"
@@ -332,7 +581,7 @@ func (s *RecordingQueries) List(ctx context.Context, filter store.RecordingFilte
 
 	result := make([]store.RecordingQueryRow, 0, filter.Limit)
 	for rows.Next() {
-		fields, err := scanRecordingQueryRow(rows)
+		fields, err := projection.scan(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scanning recording row: %w", err)
 		}
@@ -345,14 +594,13 @@ func (s *RecordingQueries) List(ctx context.Context, filter store.RecordingFilte
 }
 
 // Get は録画の素の射影を返す。ごみ箱行も含み、purged の tombstone は返さない。
-func (s *RecordingQueries) Get(ctx context.Context, recordingID int64) (store.RecordingQueryRow, error) {
+func (s *RecordingQueries) Get(ctx context.Context, recordingID int64, groups store.RecordingGroups) (store.RecordingQueryRow, error) {
 	q := &recordingSQL{storeName: s.storeName}
 	q.w("SELECT ")
-	writeRecordingColumns(q)
-	writeRecordingJoins(q)
+	projection := writeRecordingProjection(q, groups, 0)
 	q.w(" WHERE r.id = ", q.arg(recordingID), " AND r.purged_at IS NULL")
 
-	fields, err := scanRecordingQueryRow(s.db.QueryRowContext(ctx, q.text.String(), q.args...))
+	fields, err := projection.scan(s.db.QueryRowContext(ctx, q.text.String(), q.args...))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return store.RecordingQueryRow{}, fmt.Errorf("recording %d: %w", recordingID, store.ErrNotFound)
@@ -444,56 +692,6 @@ ORDER BY g.recording_count DESC, (g.value IS NULL), g.value`)
 
 type recordingRowScanner interface {
 	Scan(dest ...any) error
-}
-
-// scanRecordingQueryRow は writeRecordingColumns の順に 1 行を読み、配列の並びを決める。
-// JSON_ARRAYAGG は ORDER BY を受けないので、並びは読み出し後に Go で決める（Postgres の ORDER BY と同じ順）。
-func scanRecordingQueryRow(row recordingRowScanner) (store.RecordingQueryRow, error) {
-	var (
-		fields         store.RecordingQueryRow
-		encodeProfiles []byte
-	)
-	err := row.Scan(
-		&fields.ID, &fields.Site, &fields.RuleID, &fields.Source, &fields.ServiceName, &fields.ChannelType, &fields.Channel,
-		&fields.NetworkID, &fields.ServiceID, &fields.EventID, &fields.Title, &fields.Description,
-		&fields.ProgramStartAt, &fields.ProgramDurationMs, &fields.Status,
-		&fields.StartedAt, &fields.EndedAt, &fields.QualityEvents, &fields.DeletedAt, &fields.CreatedAt,
-		&fields.OriginalSizeBytes, &fields.PlaybackGeneration, &fields.PlaybackStore, &fields.OriginalStore,
-		&fields.DropPackets, &fields.DropDrops, &fields.DropErrors, &fields.DropScrambled,
-		&fields.KeepOriginal, &encodeProfiles, &fields.EncodeAttempts,
-		&fields.HasOriginalAsset, &fields.HasMeasuredDropSummary,
-		&fields.HasIngestableRecord, &fields.HasAbnormallyEndedRecord,
-		&fields.IngestWrittenBytes, &fields.IngestExpectedBytes, &fields.IngestObservedAt,
-		&fields.CMDetect, &fields.CMDetected, &fields.CMRanges, &fields.CMAttemptState,
-		&fields.CMAttemptStage, &fields.CMAttemptError,
-		&fields.ChaptersOwned, &fields.ChapterSpans,
-		&fields.Series, &fields.SeriesKey,
-		&fields.ResumePositionMs, &fields.ResumePositionUpdatedAt, &fields.WatchedAt,
-		&fields.AvailableEncodedAssets,
-	)
-	if err != nil {
-		return store.RecordingQueryRow{}, err
-	}
-	fields.EncodeProfiles = []string{}
-	if err := json.Unmarshal(encodeProfiles, &fields.EncodeProfiles); err != nil {
-		return store.RecordingQueryRow{}, fmt.Errorf("decoding encode profiles: %w", err)
-	}
-	if fields.EncodeAttempts, err = sortedJSONArray(fields.EncodeAttempts, profileOf); err != nil {
-		return store.RecordingQueryRow{}, fmt.Errorf("ordering encode attempts: %w", err)
-	}
-	if fields.CMRanges, err = sortedJSONArray(fields.CMRanges, startMsOf); err != nil {
-		return store.RecordingQueryRow{}, fmt.Errorf("ordering cm ranges: %w", err)
-	}
-	if fields.ChapterSpans, err = sortedJSONArray(fields.ChapterSpans, startMsOf); err != nil {
-		return store.RecordingQueryRow{}, fmt.Errorf("ordering chapter spans: %w", err)
-	}
-	if fields.AvailableEncodedAssets, err = sortedJSONArray(fields.AvailableEncodedAssets, profileOf); err != nil {
-		return store.RecordingQueryRow{}, fmt.Errorf("ordering available encoded assets: %w", err)
-	}
-	if fields.AvailableEncodedAssets, err = sortAssetKeepRanges(fields.AvailableEncodedAssets); err != nil {
-		return store.RecordingQueryRow{}, fmt.Errorf("ordering keep ranges: %w", err)
-	}
-	return fields, nil
 }
 
 // sortedJSONArray は JSON 配列の要素を key の昇順に並べ直す。同じ key の要素は元の順を保つ。

@@ -162,6 +162,42 @@ VALUES (?, 's3-derived', 'api-only/encoded.mp4', 'active', 0)`, encodedID)
 	})
 }
 
+// seedRecordingQueryAssets は Playable の録画に原本と置き場のコピー（ExtraCopyStores の置き場にも）を置き、
+// DropStats があれば drop_stats と現在の内容の計測記録も置く。Thumbnail ならサムネイルも仕込む。
+func seedRecordingQueryAssets(t *testing.T, db *sql.DB, id int64, o contracttest.RecordingQueryRecording) {
+	t.Helper()
+	if o.Playable {
+		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 100)`, id).LastInsertId()
+		if err != nil {
+			t.Fatalf("reading fixture original ID: %v", err)
+		}
+		for _, copyStore := range append([]string{recordingQueryContractStore}, o.ExtraCopyStores...) {
+			execFixture(t, db, `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
+VALUES (?, ?, ?, 'active', 0)`, assetID, copyStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id))
+		}
+		if o.DropStats != nil {
+			execFixture(t, db, `
+INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type) VALUES (?, 256, ?, ?, ?, ?, 'video')`,
+				assetID, o.DropStats.Packets, o.DropStats.Drops, o.DropStats.Errors, o.DropStats.Scrambled)
+			execFixture(t, db, `
+INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
+SELECT id, size_bytes, content_revision FROM media_assets WHERE id = ?`, assetID)
+		}
+	} else if o.DropStats != nil {
+		t.Fatalf("fixture DropStats needs Playable")
+	}
+	if o.Thumbnail {
+		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'thumbnail', 1)`, id).LastInsertId()
+		if err != nil {
+			t.Fatalf("reading fixture thumbnail ID: %v", err)
+		}
+		execFixture(t, db, `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
+VALUES (?, ?, ?, 'active', 0)`, assetID, recordingQueryContractStore, fmt.Sprintf("contract/%d/thumbnail.jpg", id))
+	}
+}
+
 // recordingQueryGenres は契約の genres（大分類の値）から、genres 列の JSON と genre_lv1 を作る。
 // 値が無ければ genres は NULL、genre_lv1 は空配列になる（録画を作る 3 経路と同じ規則）。
 func recordingQueryGenres(lv1s []int16) (any, string, error) {
@@ -183,31 +219,6 @@ func recordingQueryGenres(lv1s []int16) (any, string, error) {
 		return nil, "", err
 	}
 	return string(encoded), epgGenreLevels(encoded), nil
-}
-
-// seedRecordingQueryAssets は、Playable の原本（ExtraCopyStores の置き場にもコピーを置く）と、Thumbnail のサムネイルを仕込む。
-func seedRecordingQueryAssets(t *testing.T, db *sql.DB, id int64, o contracttest.RecordingQueryRecording) {
-	t.Helper()
-	if o.Playable {
-		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 100)`, id).LastInsertId()
-		if err != nil {
-			t.Fatalf("reading fixture original ID: %v", err)
-		}
-		for _, copyStore := range append([]string{recordingQueryContractStore}, o.ExtraCopyStores...) {
-			execFixture(t, db, `
-INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
-VALUES (?, ?, ?, 'active', 0)`, assetID, copyStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id))
-		}
-	}
-	if o.Thumbnail {
-		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'thumbnail', 1)`, id).LastInsertId()
-		if err != nil {
-			t.Fatalf("reading fixture thumbnail ID: %v", err)
-		}
-		execFixture(t, db, `
-INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
-VALUES (?, ?, ?, 'active', 0)`, assetID, recordingQueryContractStore, fmt.Sprintf("contract/%d/thumbnail.jpg", id))
-	}
 }
 
 // seedRecordingQueryShapes は CM 区間・チャプター・encoded 版（保持区間つき）を仕込む。

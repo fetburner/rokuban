@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -74,63 +75,238 @@ type RecordingFilter struct {
 	Limit int
 }
 
+// RecordingGroups は録画の読み取りで取得する項目グループの集合である。
+// 基本情報（RecordingBase）は常に取得するので、集合には含めない。
+//
+// グループは「その値を求めるのに JOIN や相関副問い合わせが要るか」と「API がどの
+// 項目を一緒に導出するか」で分ける。素の列だけを絞っても効果は小さい
+// （200 件で約 0.1 ms）ので、recordings の列は基本情報にまとめて常に読む。
+// 依存関係（WithDependencies）は API の導出が他のグループの値を読むことから来る。
+type RecordingGroups uint16
+
+const (
+	// RecordingGroupDrop はドロップの集計（drop_stats）と計測済みかの事実。
+	RecordingGroupDrop RecordingGroups = 1 << iota
+	// RecordingGroupMedia は再生・配信の入力（原本の大きさ、再生の世代と置き場、
+	// 原本の置き場、再生できる encoded 版）。
+	RecordingGroupMedia
+	// RecordingGroupIngest は原本の取り込み状態を導出する事実。
+	RecordingGroupIngest
+	// RecordingGroupEncode は処理方針（原本の保持、エンコードプロファイル）と、
+	// 完了していないプロファイルの試行。
+	RecordingGroupEncode
+	// RecordingGroupCM は CM 検出の方針・結果・現在の試行。
+	RecordingGroupCM
+	// RecordingGroupChapters はチャプターの所有とユーザー層の区間。
+	RecordingGroupChapters
+	// RecordingGroupSeries は実効シリーズ（recording_series ビュー）。
+	RecordingGroupSeries
+	// RecordingGroupViewing は再生位置と、同じ放送イベントの視聴済み印。
+	RecordingGroupViewing
+
+	// AllRecordingGroups は全グループ。現行の一覧・単体取得はこれを取得する。
+	AllRecordingGroups = RecordingGroupDrop | RecordingGroupMedia | RecordingGroupIngest |
+		RecordingGroupEncode | RecordingGroupCM | RecordingGroupChapters |
+		RecordingGroupSeries | RecordingGroupViewing
+)
+
+// recordingGroupDependencies は、グループの値を API の形へ導出するときに読む別のグループ。
+//
+//   - Media: encodedAssets[].cutStale は、凍結した区間を現在のチャプターの keep 区間と比べる。
+//     media.playbackUrl は、取り消し・失敗で終わった録画の入力を指さないよう、Ingest の
+//     HasAbnormallyEndedRecord を読む。
+//   - Encode: encodeStatus は、完了したプロファイル（Media の再生できる版）を除き、
+//     チャプター未所有の cut プロファイルを awaiting_review にする。
+//
+// 依存先を取得しないと、導出が未取得のグループの項目を読んで、その場で panic する。
+var recordingGroupDependencies = map[RecordingGroups]RecordingGroups{
+	RecordingGroupMedia:  RecordingGroupChapters | RecordingGroupIngest,
+	RecordingGroupEncode: RecordingGroupMedia | RecordingGroupChapters,
+}
+
+// WithDependencies は g に、導出が読む依存先のグループを推移的に足した集合を返す。
+// 読み取りの実装は、要求された集合ではなくこの集合を取得する。
+func (g RecordingGroups) WithDependencies() RecordingGroups {
+	for {
+		next := g
+		for group, deps := range recordingGroupDependencies {
+			if g&group != 0 {
+				next |= deps
+			}
+		}
+		if next == g {
+			return g
+		}
+		g = next
+	}
+}
+
+var recordingGroupNames = []struct {
+	group RecordingGroups
+	name  string
+}{
+	{RecordingGroupDrop, "drop"},
+	{RecordingGroupMedia, "media"},
+	{RecordingGroupIngest, "ingest"},
+	{RecordingGroupEncode, "encode"},
+	{RecordingGroupCM, "cm"},
+	{RecordingGroupChapters, "chapters"},
+	{RecordingGroupSeries, "series"},
+	{RecordingGroupViewing, "viewing"},
+}
+
+// String はグループの名前を | で並べる。空なら "base"（基本情報だけ）。
+func (g RecordingGroups) String() string {
+	var names []string
+	for _, n := range recordingGroupNames {
+		if g&n.group != 0 {
+			names = append(names, n.name)
+		}
+	}
+	if len(names) == 0 {
+		return "base"
+	}
+	return strings.Join(names, "|")
+}
+
 // RecordingQueryRow は録画読み取りが返す素の DB 事実と射影値を持つ。
 // API 固有の状態導出は、呼び出し側がこの行から行う。
+//
+// 選択グループは埋め込みのポインタで持つ。nil は「取得していない」で、取得した値の
+// NULL・空・0 とは別の状態である（取得したグループの中の NULL は *T の nil、
+// 空や 0 はその値で表す）。取得していないグループの項目を読むと、昇格したフィールドの
+// 参照が nil ポインタを辿って panic する。ゼロ値を「未計測」「未視聴」「0 件」と
+// 誤って読む代わりに、その場で失敗する。グループを取得したかは、埋め込みの
+// フィールド（例: row.RecordingDrop != nil）で確かめる。
+//
+// 型で組合せを区別する形（グループの組ごとに行の型を作る、型パラメータで持つ）にしないのは、
+// 今の利用者が全グループの 1 通りで、名前付きの取得形を足すのは後の課題だからである。
+// 明示的な presence 型（Fetched[T] の Value() で取り出す形）も、誤用を検出するのは同じく
+// 実行時で、全項目の読み手を書き換える費用だけが増える。
 type RecordingQueryRow struct {
-	ID                 int64
-	Site               string
-	RuleID             *int64
-	Source             string
-	ServiceName        string
-	ChannelType        string
-	Channel            string
-	NetworkID          int32
-	ServiceID          int32
-	EventID            int32
-	Title              string
-	Description        *string
-	ProgramStartAt     time.Time
-	ProgramDurationMs  int64
-	Status             string
-	StartedAt          *time.Time
-	EndedAt            *time.Time
-	QualityEvents      json.RawMessage
-	DeletedAt          *time.Time
-	CreatedAt          time.Time
+	RecordingBase
+	*RecordingDrop
+	*RecordingMedia
+	*RecordingIngest
+	*RecordingEncode
+	*RecordingCM
+	*RecordingChapters
+	*RecordingSeries
+	*RecordingViewing
+}
+
+// Groups は行が取得したグループの集合を返す。
+func (r RecordingQueryRow) Groups() RecordingGroups {
+	var g RecordingGroups
+	for _, present := range []struct {
+		ok    bool
+		group RecordingGroups
+	}{
+		{r.RecordingDrop != nil, RecordingGroupDrop},
+		{r.RecordingMedia != nil, RecordingGroupMedia},
+		{r.RecordingIngest != nil, RecordingGroupIngest},
+		{r.RecordingEncode != nil, RecordingGroupEncode},
+		{r.RecordingCM != nil, RecordingGroupCM},
+		{r.RecordingChapters != nil, RecordingGroupChapters},
+		{r.RecordingSeries != nil, RecordingGroupSeries},
+		{r.RecordingViewing != nil, RecordingGroupViewing},
+	} {
+		if present.ok {
+			g |= present.group
+		}
+	}
+	return g
+}
+
+// RecordingBase は録画の基本情報。recordings の列だけで、常に取得する。
+type RecordingBase struct {
+	ID                int64
+	Site              string
+	RuleID            *int64
+	Source            string
+	ServiceName       string
+	ChannelType       string
+	Channel           string
+	NetworkID         int32
+	ServiceID         int32
+	EventID           int32
+	Title             string
+	Description       *string
+	ProgramStartAt    time.Time
+	ProgramDurationMs int64
+	Status            string
+	StartedAt         *time.Time
+	EndedAt           *time.Time
+	QualityEvents     json.RawMessage
+	DeletedAt         *time.Time
+	CreatedAt         time.Time
+	SeriesKey         *string
+}
+
+// RecordingDrop は RecordingGroupDrop の値。
+type RecordingDrop struct {
+	// 計測記録が無いときも 0 になる。未計測を 0 と混同しない判定は HasMeasuredDropSummary で行う。
+	DropPackets            int64
+	DropDrops              int64
+	DropErrors             int64
+	DropScrambled          int64
+	HasMeasuredDropSummary bool
+}
+
+// RecordingMedia は RecordingGroupMedia の値。
+type RecordingMedia struct {
+	OriginalSizeBytes  *int64
 	PlaybackGeneration *int64
 	// PlaybackStore は録画の再生が読む入力（active な原本のコピー、無ければ ingest temp）がある置き場。
 	PlaybackStore *string
 	// OriginalStore は active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。無ければ nil。
-	OriginalStore            *string
-	OriginalSizeBytes        *int64
-	DropPackets              int64
-	DropDrops                int64
-	DropErrors               int64
-	DropScrambled            int64
-	HasMeasuredDropSummary   bool
-	KeepOriginal             string
-	AvailableEncodedAssets   json.RawMessage
-	ResumePositionMs         *int64
-	ResumePositionUpdatedAt  *time.Time
-	WatchedAt                *time.Time
-	EncodeProfiles           []string
-	EncodeAttempts           json.RawMessage
-	ChaptersOwned            bool
-	ChapterSpans             json.RawMessage
-	Series                   *string
-	SeriesKey                *string
+	OriginalStore          *string
+	AvailableEncodedAssets json.RawMessage
+}
+
+// RecordingIngest は RecordingGroupIngest の値。
+type RecordingIngest struct {
 	HasOriginalAsset         bool
 	HasIngestableRecord      bool
 	HasAbnormallyEndedRecord bool
 	IngestWrittenBytes       *int64
 	IngestExpectedBytes      *int64
 	IngestObservedAt         *time.Time
-	CMDetect                 bool
-	CMDetected               bool
-	CMRanges                 json.RawMessage
-	CMAttemptState           *string
-	CMAttemptStage           *string
-	CMAttemptError           *string
+}
+
+// RecordingEncode は RecordingGroupEncode の値。
+type RecordingEncode struct {
+	KeepOriginal   string
+	EncodeProfiles []string
+	EncodeAttempts json.RawMessage
+}
+
+// RecordingCM は RecordingGroupCM の値。
+type RecordingCM struct {
+	CMDetect       bool
+	CMDetected     bool
+	CMRanges       json.RawMessage
+	CMAttemptState *string
+	CMAttemptStage *string
+	CMAttemptError *string
+}
+
+// RecordingChapters は RecordingGroupChapters の値。
+type RecordingChapters struct {
+	ChaptersOwned bool
+	ChapterSpans  json.RawMessage
+}
+
+// RecordingSeries は RecordingGroupSeries の値。
+type RecordingSeries struct {
+	Series *string
+}
+
+// RecordingViewing は RecordingGroupViewing の値。
+type RecordingViewing struct {
+	ResumePositionMs        *int64
+	ResumePositionUpdatedAt *time.Time
+	WatchedAt               *time.Time
 }
 
 // RecordingShelf は棚クエリが返す 1 つの実効シリーズの集計結果。
@@ -145,12 +321,16 @@ type RecordingShelf struct {
 }
 
 // RecordingQuery は録画一覧・単体取得・シリーズ棚の読み取り契約。
-// 各メソッドは一つの読み取りクエリから結果を返す。
+// 各メソッドは一つの読み取りクエリから結果を返す。グループを選んでも SQL は 1 本のままで、
+// 選んだグループの列と JOIN だけを持つ（グループごとに SQL を足す形は往復が増えて遅い）。
 type RecordingQuery interface {
 	// List はフィルタとキーセットページングを適用した録画行を返す。
-	List(ctx context.Context, filter RecordingFilter) ([]RecordingQueryRow, error)
+	// 行は groups.WithDependencies() のグループを持ち、それ以外のグループは nil である。
+	// グループの選択はフィルタ・並び・カーソルの意味を変えない。
+	List(ctx context.Context, filter RecordingFilter, groups RecordingGroups) ([]RecordingQueryRow, error)
 	// Get は purged されていない録画行を返し、対象が無ければ ErrNotFound を返す。
-	Get(ctx context.Context, recordingID int64) (RecordingQueryRow, error)
+	// 行が持つグループは List と同じ規則で決まる。
+	Get(ctx context.Context, recordingID int64, groups RecordingGroups) (RecordingQueryRow, error)
 	// Shelves は生きている録画を実効シリーズごとに集計する。
 	// フィルタは一覧と共有する検索軸（status を含む）に適用する。
 	// trash・seriesOf・EncodeRecordingIDs・ページング・続きから見る条件は使わない。

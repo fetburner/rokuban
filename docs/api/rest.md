@@ -324,14 +324,14 @@ PostgreSQL は、外側の行に相関する `EXISTS` を 2 通りに実行で�
 
 SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の実装には置かない。MySQL は SELECT リストの副問い合わせを返す行ごとに実行し、録画 5,000 行と 20,000 行で 50 件の取得はどちらも 3.0 ms だった。
 
-置き忘れや計画の変化で全件の走査が戻ったことは、測定用のテストで検出する。小さなテスト用の DB では `OFFSET 0` を外しても行ごとの実行が選ばれ、通常のテストは落ちないためである。テストは棚の測定ハーネスの 73,000 行の seed に、全録画の `record_sync` と CM 検出とチャプターの所有、全原本の計測記録、全 encoded の区間の指定を足す。一覧の 50 件・200 件と単体取得を `EXPLAIN (ANALYZE)` し、走査ノードが読んだ行数を表ごとに足す。1 万行以上ある表を、返す件数 × 20 行に 1,000 行を足した数を超えて読むと落ちる。
+置き忘れや計画の変化で全件の走査が戻ったことは、測定用のテストで検出する。小さなテスト用の DB では `OFFSET 0` を外しても行ごとの実行が選ばれ、通常のテストは落ちないためである。テストは棚の測定ハーネスの 73,000 行の seed に、全録画の `record_sync` と CM 検出とチャプターの所有、全原本の計測記録と 4 PID 分のドロップ集計、全 encoded の区間の指定を足す。一覧の 50 件・200 件と単体取得を `EXPLAIN (ANALYZE)` し、走査ノードが読んだ行数を表ごとに足す。1 万行以上ある表を、返す件数 × 20 行に 1,000 行を足した数を超えて読むと落ちる。
 
 一覧のページは、原本のある録画と encoded だけの録画が半分ずつ入るように選ぶ。原本・encoded の 1 件ごとに引く副問い合わせ（コピーを選ぶ関数、計測記録、区間の指定）は、資産の無い録画のページでは一度も実行されず、そこに全件の走査が入っても読んだ行数に出ないためである。SELECT リストの `EXISTS` のハッシュ化は返す行によらず表の全行を読むので、どちらのページでも検出できる。返す行がこれらの経路を通ったことは、該当する表の読んだ行数が 0 でないことで確かめる。
 
-検出できるのは、seed が 1 万行以上を入れた次の 8 表を全件走査する退行だけで、行の無い表や 1 万行に満たない表への `EXISTS` や JOIN の退行は検出しない。
+検出できるのは、seed が 1 万行以上を入れた次の 9 表を全件走査する退行だけで、行の無い表や 1 万行に満たない表への `EXISTS` や JOIN の退行は検出しない。
 
 - `recordings`・`media_assets`・`media_asset_copies`・`label_rule_hits`（棚のハーネスが入れる）
-- `record_sync`・`media_asset_ts_scans`・`recording_cm_detections`・`recording_chapter_ownership`（一覧の seed が足す）
+- `record_sync`・`media_asset_ts_scans`・`drop_stats`・`recording_cm_detections`・`recording_chapter_ownership`（一覧の seed が足す）
 
 判定に読んだ行数を使うのは、計画の形と実時間が、DB の版・統計・機械で変わるためである。正常な計画は表ごとに 1 件あたり十数行以内を読み、この seed の変異では全件の走査が 6 万行以上を読む。上限は、この 2 つの間に置く。1 万行に満たない表は検査しない。分類ルールや視聴済みの印のような小さな表は、返す 1 件ごとに全行を読むほうが安いとプランナが選ぶためである。
 
@@ -341,7 +341,7 @@ SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の
 
 <details><summary>根拠</summary>
 
-- `OFFSET 0` を置く箇所: `internal/store/pgstore/recordingquery.go` の `recordingsSelectColumns`
+- `OFFSET 0` を置く箇所: `internal/store/pgstore/recordingquery.go` の `recordingColumnGroups`
 - `OFFSET` のある副問い合わせをハッシュ化の候補にしない: PostgreSQL の `src/backend/optimizer/plan/subselect.c`、`simplify_EXISTS_query`
 - 測定の条件: 棚の測定ハーネスの seed（`internal/api/shelves_bench_test.go`）に、全原本の計測記録と全録画の `record_sync` を足した。`status=finished` で絞り、2 つの形を同じ接続で交互に 60 回実行し、11 回目以降の中央値を取った。PostgreSQL 16.2、Apple M3 Max。計測スクリプトはリポジトリに入れていない
 - 2 つの形が返す行: 同じ測定で全列が一致した
@@ -351,13 +351,35 @@ SELECT リストに `EXISTS` を足すときも `OFFSET 0` を置く。MySQL の
 - テストが送る文: ストアが実際に送った文を `pgx.QueryTracer` で捕まえて使う。SQL を写さない
 - 読んだ行数の数え方: (`Actual Rows` + `Rows Removed by Filter` + `Rows Removed by Index Recheck`) × `Actual Loops` を、`Relation Name` ごとに足す
 - 測定の環境: PostgreSQL 16.2（Postgres.app、macOS・Apple M3 Max の手元）。一覧は 60,026 番より前の 50 件と 60,101 番より前の 200 件で、単体取得は 1 番（原本）と 62,500 番（encoded）
-- 一覧 50 件が読んだ行数: `recordings` 150・`media_assets` 175・`media_asset_copies` 125・`record_sync` 100 行。`recording_cm_detections` 100・`recording_chapter_ownership` 50・`media_asset_ts_scans` 25・`media_asset_cuts` 25 行も読んだ。200 件は、上の 8 表はどれもちょうど 4 倍だった
+- 一覧 50 件が読んだ行数: `recordings` 150・`media_assets` 175・`media_asset_copies` 125・`record_sync` 100・`drop_stats` 100 行。`recording_cm_detections` 100・`recording_chapter_ownership` 50・`media_asset_ts_scans` 25・`media_asset_cuts` 25 行も読んだ。200 件は、上の 9 表はどれもちょうど 4 倍だった
 - `OFFSET 0` をすべて外すと、50 件は `media_assets` 191,050 行・`record_sync` 146,000 行・`media_asset_ts_scans` 61,975 行を読んだ。`recording_cm_detections` は 73,050 行、`recording_chapter_ownership` は 73,000 行を読んだ。200 件は、`media_assets` が 191,425 行、`recording_cm_detections` が 73,200 行で、ほかの表は 50 件と同じだった
 - SELECT リストの `EXISTS` は 6 か所ある。`OFFSET 0` を 1 か所だけ外しても、一覧の 50 件・200 件はどれも上限を超えて落ちた（`recordingquery.go` を一時的に書き換えて測った。`cm_detected` と `chapters_owned` を含む）
 - 単体取得が読んだ行数: 1 番は `media_assets` 11・`media_asset_copies` 4・`record_sync` 2 行である。62,500 番は `media_assets` 5・`media_asset_copies` 1・`media_asset_cuts` 1 行である。`OFFSET 0` を外しても変わらない
 - 上限との距離（200 件）: 上限は 5,000 行である。正常な計画の最大は `media_assets` の 700 行（上限の 14%）で、全件の走査の最小は `media_asset_ts_scans` の 61,975 行（上限の 12 倍）である
 - PostgreSQL 16.15（Linux x86-64、4 CPU）での実時間: ページを選び直す前の値である。降順の先頭（資産の無い録画）を、ストアの経路で各 30 回測った。中央値は 50 件 5.4 ms、200 件 9.9 ms、単体 0.35 ms で、最大は 10.7 ms、50 ms を超えた回は無い。選び直したページでは再測定していない
 - 1 万行に満たないため検査しない表の例: `label_rules`（50 行）、`recording_watched`（200 行）、`media_asset_cuts`（5,000 行）。視聴済みの印を 60,000 行にすると、一覧は主キーの索引で引き、50 件ぶんだけ読む
+
+</details>
+
+##### 一覧と単体取得は全項目を読む
+
+REST の録画一覧と単体取得は、ストアの全取得グループを読む（[録画の取得グループ](../data/recording-groups.md)）。応答の 1 件は全項目を持つので、一部のグループだけを読んだ行は応答に変換せずエラーにする。
+
+ホームの時間軸は、録画中・完了・失敗の 3 本を 200 件ずつ引き、基本情報とドロップの集計しか使わない。ドロップだけを読むと、3 本とも DB の時間が全項目の 0.09〜0.15 倍になる。時間軸がこの読み方を使うには、名前付きの取得形が要る。その API は、グループを分けた変更には含めていない。
+
+全項目を読む単体取得は、グループを分ける前と比べて遅くなっていない。全グループを選ぶと、分ける前と同じ列・JOIN・副問い合わせの 1 本の SQL になるためである。
+
+時間軸の 3 本は、上の全件走査の測定用テストで、ドロップだけを読んだときに読んだ行数を同じ上限で検査する。全項目との時間も交互に測って出力するが、判定には使わない。
+
+<details><summary>根拠</summary>
+
+- 時間軸の要求: `web/src/pages/home-data.ts`。`status` ごとに `limit` 200、完了と失敗は窓の 24 時間前から
+- 測定の条件: 全件走査の測定用テストの seed、PostgreSQL 16.15（Linux x86-64、4 CPU）、同じ機械の上のクライアント（往復は 0.1 ms 未満）。完了は原本とドロップ集計がそろった 48 時間（2,880 件）を窓にし、失敗は失敗が集まる末尾の 48 時間を窓にした。録画中と失敗の窓には原本が無く、ドロップ集計は空振りする
+- DB の時間（`EXPLAIN (ANALYZE)` の計画と実行の和、各 20 回の中央値）: 分ける前の全項目は、録画中 11.7〜12.7 ms、完了 13.7〜14.1 ms、失敗 13.6〜13.8 ms。ドロップだけは録画中 1.2 ms、完了 1.7 ms、失敗 2.0 ms
+- ストアの経路の実時間（各 50 回の中央値）: 全項目 10.3〜11.9 ms に対し、ドロップだけは 1.7〜2.3 ms。最大はドロップだけで 3.3 ms、全項目で 27.4 ms。50 ms を超えた回は無い
+- 詳細の比較: 分ける前と後を 3 回ずつ交互に、各 200 回の実時間と 30 回の DB の時間を測った。単体取得の DB の時間の中央値は、分ける前 2.3〜2.7 ms、後 2.3〜3.3 ms。実時間は前 0.31〜0.48 ms、後 0.32〜0.52 ms。後の高い値は 3 回のうち 1 回だけで、同じ回は時間軸の全項目も揃って遅く、機械の揺れと見た。50 ms を超えた回は無い
+- 時間軸の検査と時間の出力: `internal/api/recording_query_scan_bench_test.go` の `TestRecordingQuery_ScanVolumeBenchmark` の `timeline_*`
+- 詳細の比較に使ったスクリプト: リポジトリに入れていない（分ける前のストアの API が違うため）
 
 </details>
 

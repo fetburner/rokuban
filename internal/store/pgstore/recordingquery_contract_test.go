@@ -119,25 +119,7 @@ func TestRecordingQueryContract(t *testing.T) {
 					t.Fatalf("marking fixture recording watched: %v", err)
 				}
 			}
-			if o.Playable {
-				assetID := dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
-					p.RelPath = fmt.Sprintf("contract/%s/%d.ts", o.Site, id)
-					p.SizeBytes = 100
-				})
-				for _, copyStore := range o.ExtraCopyStores {
-					if _, err := pool.Exec(ctx, `
-INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
-VALUES ($1, $2, $3, 0, 'active')`, assetID, copyStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id)); err != nil {
-						t.Fatalf("creating fixture copy in %q: %v", copyStore, err)
-					}
-				}
-			}
-			if o.Thumbnail {
-				dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
-					p.Kind = "thumbnail"
-					p.RelPath = fmt.Sprintf("contract/%d/thumbnail.jpg", id)
-				})
-			}
+			seedRecordingQueryAssets(t, ctx, pool, id, o)
 			if o.PlaybackPositionMs != nil {
 				updatedAt := time.Now().UTC()
 				if o.PlaybackUpdatedAt != nil {
@@ -198,6 +180,45 @@ VALUES ($1, $2, $3, 1)`, id, attempt.Profile, attempt.State); err != nil {
 VALUES ($1, $2, $3, 'sites/default/.rokuban-ingest-query-contract', 1, 'test-store')`, id, *options.IngestWrittenBytes, options.IngestExpectedBytes); err != nil {
 			t.Fatalf("creating fixture ingest progress: %v", err)
 		}
+	}
+}
+
+// seedRecordingQueryAssets は Playable の録画に原本（ExtraCopyStores の置き場にもコピー）を置き、DropStats があれば
+// drop_stats と現在の内容の計測記録も置く。Thumbnail ならサムネイルも仕込む。
+func seedRecordingQueryAssets(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id int64, o contracttest.RecordingQueryRecording) {
+	t.Helper()
+	if o.Playable {
+		assetID := dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
+			p.RelPath = fmt.Sprintf("contract/%s/%d.ts", o.Site, id)
+			p.SizeBytes = 100
+		})
+		for _, copyStore := range o.ExtraCopyStores {
+			if _, err := pool.Exec(ctx, `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
+VALUES ($1, $2, $3, 0, 'active')`, assetID, copyStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id)); err != nil {
+				t.Fatalf("creating fixture copy in %q: %v", copyStore, err)
+			}
+		}
+		if o.DropStats != nil {
+			if _, err := pool.Exec(ctx, `
+INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type) VALUES ($1, 256, $2, $3, $4, $5, 'video')`,
+				assetID, o.DropStats.Packets, o.DropStats.Drops, o.DropStats.Errors, o.DropStats.Scrambled); err != nil {
+				t.Fatalf("creating fixture drop stats: %v", err)
+			}
+			if _, err := pool.Exec(ctx, `
+INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
+SELECT id, size_bytes, content_revision FROM media_assets WHERE id = $1`, assetID); err != nil {
+				t.Fatalf("creating fixture ts scan: %v", err)
+			}
+		}
+	} else if o.DropStats != nil {
+		t.Fatalf("fixture DropStats needs Playable")
+	}
+	if o.Thumbnail {
+		dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
+			p.Kind = "thumbnail"
+			p.RelPath = fmt.Sprintf("contract/%d/thumbnail.jpg", id)
+		})
 	}
 }
 

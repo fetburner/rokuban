@@ -493,7 +493,7 @@ func runAttemptFencing(t *testing.T, newFixture NewEncodePolicyFixture) {
 
 func encodePolicyRow(t *testing.T, f EncodePolicyFixture, recordingID int64) store.RecordingQueryRow {
 	t.Helper()
-	row, err := f.Recordings.Get(context.Background(), recordingID)
+	row, err := f.Recordings.Get(context.Background(), recordingID, store.RecordingGroupEncode)
 	if err != nil {
 		t.Fatalf("RecordingQuery.Get(%d).KeepOriginal/EncodeProfiles: %v", recordingID, err)
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,29 +46,29 @@ func TestRecordingFromListFields_NormalizesTimestampsToUTC(t *testing.T) {
 	nonUTC := time.Date(2026, 8, 20, 21, 0, 0, 0, jst)
 
 	written := int64(1234)
-	fields := store.RecordingQueryRow{
-		ID:                  1,
-		Site:                store.DefaultSite,
-		Source:              "manual",
-		ServiceName:         "テスト局",
-		ChannelType:         "GR",
-		Channel:             "27",
-		NetworkID:           1,
-		ServiceID:           1,
-		EventID:             1,
-		Title:               "UTC 正規化の確認用",
-		KeepOriginal:        "always",
-		ProgramStartAt:      nonUTC,
-		ProgramDurationMs:   1800000,
-		Status:              "finished",
-		StartedAt:           &nonUTC,
-		EndedAt:             &nonUTC,
-		DeletedAt:           &nonUTC,
-		CreatedAt:           nonUTC,
-		IngestWrittenBytes:  &written,
-		IngestObservedAt:    &nonUTC,
-		HasIngestableRecord: true,
-	}
+	fields := recordingRowWithAllGroups(store.RecordingBase{
+		ID:                1,
+		Site:              store.DefaultSite,
+		Source:            "manual",
+		ServiceName:       "テスト局",
+		ChannelType:       "GR",
+		Channel:           "27",
+		NetworkID:         1,
+		ServiceID:         1,
+		EventID:           1,
+		Title:             "UTC 正規化の確認用",
+		ProgramStartAt:    nonUTC,
+		ProgramDurationMs: 1800000,
+		Status:            "finished",
+		StartedAt:         &nonUTC,
+		EndedAt:           &nonUTC,
+		DeletedAt:         &nonUTC,
+		CreatedAt:         nonUTC,
+	})
+	fields.KeepOriginal = "always"
+	fields.IngestWrittenBytes = &written
+	fields.IngestObservedAt = &nonUTC
+	fields.HasIngestableRecord = true
 
 	rec, err := recordingFromListFields(fields, true, profileSets{})
 	if err != nil {
@@ -105,7 +106,7 @@ func TestRecordingFromListFields_PreservesCMDetectionAttemptDetails(t *testing.T
 	stage := "area"
 	errorMessage := "the taught logo area is for 1440x1080 but this recording is 1920x1080"
 	state := "failed"
-	rec, err := recordingFromListFields(store.RecordingQueryRow{
+	fields := recordingRowWithAllGroups(store.RecordingBase{
 		ID:             2,
 		Site:           store.DefaultSite,
 		Source:         "manual",
@@ -118,11 +119,12 @@ func TestRecordingFromListFields_PreservesCMDetectionAttemptDetails(t *testing.T
 		Title:          "CM 検出の工程",
 		ProgramStartAt: time.Now(),
 		Status:         "finished",
-		CMDetect:       true,
-		CMAttemptState: &state,
-		CMAttemptStage: &stage,
-		CMAttemptError: &errorMessage,
-	}, false, profileSets{})
+	})
+	fields.CMDetect = true
+	fields.CMAttemptState = &state
+	fields.CMAttemptStage = &stage
+	fields.CMAttemptError = &errorMessage
+	rec, err := recordingFromListFields(fields, false, profileSets{})
 	if err != nil {
 		t.Fatalf("recordingFromListFields: %v", err)
 	}
@@ -265,5 +267,53 @@ func TestGetRecording_MatchesListElement_AcrossSessionTimeZone(t *testing.T) {
 		t.Errorf("session TimeZone=%s (time.Local offset differs by construction): "+
 			"list element and detail response bodies differ:\nlist   = %s\ndetail = %s",
 			zone, rawList[idx], detailBody)
+	}
+}
+
+// recordingRowWithAllGroups は全グループを取得した行を、グループの値をゼロ値にして作る。
+// recordingFromListFields は全グループを読むので、単体テストの行も全グループを持たせる。
+func recordingRowWithAllGroups(base store.RecordingBase) store.RecordingQueryRow {
+	return store.RecordingQueryRow{
+		RecordingBase:     base,
+		RecordingDrop:     &store.RecordingDrop{},
+		RecordingMedia:    &store.RecordingMedia{},
+		RecordingIngest:   &store.RecordingIngest{},
+		RecordingEncode:   &store.RecordingEncode{},
+		RecordingCM:       &store.RecordingCM{},
+		RecordingChapters: &store.RecordingChapters{},
+		RecordingSeries:   &store.RecordingSeries{},
+		RecordingViewing:  &store.RecordingViewing{},
+	}
+}
+
+// TestRecordingFromListFields_RejectsPartialRow は、取得していないグループがある行を Recording に
+// 写さないことを固定する。写そうとすると、読んでいないグループの項目を読んだところで panic する。その前に、
+// 足りないグループを名指しするエラーで止める。
+func TestRecordingFromListFields_RejectsPartialRow(t *testing.T) {
+	row := recordingRowWithAllGroups(store.RecordingBase{ID: 3, ProgramStartAt: time.Now(), Status: "finished"})
+	row.RecordingViewing = nil
+	_, err := recordingFromListFields(row, false, profileSets{})
+	if err == nil || !strings.Contains(err.Error(), "viewing") {
+		t.Fatalf("recordingFromListFields(without viewing) error = %v, want an error naming the viewing group", err)
+	}
+}
+
+// TestRecordingFromListFields_TrashedRowKeepsCallerAssets は、ごみ箱の録画を変換しても呼び出し元の行を
+// 書き換えないことを固定する。行の RecordingMedia は埋め込みのポインタで、行の値コピーの間で共有される。
+func TestRecordingFromListFields_TrashedRowKeepsCallerAssets(t *testing.T) {
+	deletedAt := time.Now()
+	row := recordingRowWithAllGroups(store.RecordingBase{ID: 4, ProgramStartAt: time.Now(), Status: "finished", DeletedAt: &deletedAt})
+	assets := json.RawMessage(`[{"profile":"h264","sizeBytes":1000}]`)
+	row.AvailableEncodedAssets = assets
+
+	rec, err := recordingFromListFields(row, true, profileSets{})
+	if err != nil {
+		t.Fatalf("recordingFromListFields: %v", err)
+	}
+	if rec.EncodedAssets != nil {
+		t.Errorf("trashed recording encodedAssets = %v, want omitted", *rec.EncodedAssets)
+	}
+	if string(row.AvailableEncodedAssets) != string(assets) {
+		t.Errorf("caller row AvailableEncodedAssets = %s, want %s (conversion must not mutate it)", row.AvailableEncodedAssets, assets)
 	}
 }

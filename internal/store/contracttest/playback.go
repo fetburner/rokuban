@@ -142,7 +142,7 @@ func RunPlayback(t *testing.T, newStore NewPlaybackStore) {
 
 func playbackPosition(t *testing.T, f PlaybackFixture, recordingID int64) (int64, bool) {
 	t.Helper()
-	row, err := f.Recordings.Get(context.Background(), recordingID)
+	row, err := f.Recordings.Get(context.Background(), recordingID, store.RecordingGroupViewing)
 	if err != nil {
 		t.Fatalf("RecordingQuery.Get(%d).ResumePositionMs: %v", recordingID, err)
 	}
@@ -154,7 +154,7 @@ func playbackPosition(t *testing.T, f PlaybackFixture, recordingID int64) (int64
 
 func playbackWatched(t *testing.T, f PlaybackFixture, recordingID int64) bool {
 	t.Helper()
-	row, err := f.Recordings.Get(context.Background(), recordingID)
+	row, err := f.Recordings.Get(context.Background(), recordingID, store.RecordingGroupViewing)
 	if err != nil {
 		t.Fatalf("RecordingQuery.Get(%d).WatchedAt: %v", recordingID, err)
 	}

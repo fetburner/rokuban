@@ -279,25 +279,25 @@ func TestIngestProgressFromFields(t *testing.T) {
 	}{
 		{
 			name:      "原本行がある",
-			fields:    store.RecordingQueryRow{HasOriginalAsset: true, HasIngestableRecord: true},
+			fields:    store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{HasOriginalAsset: true, HasIngestableRecord: true}},
 			wantState: "committed",
 		},
 		{
 			name: "原本行と進捗行が同時にある（取り残された進捗行）",
-			fields: store.RecordingQueryRow{
+			fields: store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{
 				HasOriginalAsset:   true,
 				IngestWrittenBytes: &written,
 				IngestObservedAt:   &observed,
-			},
+			}},
 			wantState: "committed",
 		},
 		{
 			name: "進捗行だけ",
-			fields: store.RecordingQueryRow{
+			fields: store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{
 				HasIngestableRecord: true,
 				IngestWrittenBytes:  &written,
 				IngestObservedAt:    &observed,
-			},
+			}},
 			wantState: "transferring",
 		},
 		{
@@ -306,42 +306,42 @@ func TestIngestProgressFromFields(t *testing.T) {
 			// ので行が残りうる。残骸を transferring と読むと、二度と取り込まれない
 			// 録画が恒久的に「取り込み中（停滞）」を名乗る。
 			name: "取り消した record に進捗行が残っている",
-			fields: store.RecordingQueryRow{
+			fields: store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{
 				HasAbnormallyEndedRecord: true,
 				IngestWrittenBytes:       &written,
 				IngestObservedAt:         &observed,
-			},
+			}},
 			wantState: "unknown",
 		},
 		{
 			name: "failed の record に進捗行が残っている",
-			fields: store.RecordingQueryRow{
+			fields: store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{
 				HasAbnormallyEndedRecord: true,
 				IngestWrittenBytes:       &written,
 				IngestObservedAt:         &observed,
-			},
+			}},
 			wantState: "unknown",
 		},
 		{
 			// 原本行があるならそちらが優先する（コミット済みの録画を取り消した
 			// 場合に「取り込み済み」を失わない）。
 			name: "取り消した record でも原本行があれば committed",
-			fields: store.RecordingQueryRow{
+			fields: store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{
 				HasOriginalAsset:         true,
 				HasAbnormallyEndedRecord: true,
 				IngestWrittenBytes:       &written,
 				IngestObservedAt:         &observed,
-			},
+			}},
 			wantState: "committed",
 		},
 		{
 			name:      "ingest が来るはずの record 観測だけ",
-			fields:    store.RecordingQueryRow{HasIngestableRecord: true},
+			fields:    store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{HasIngestableRecord: true}},
 			wantState: "pending",
 		},
 		{
 			name:      "何も無い",
-			fields:    store.RecordingQueryRow{},
+			fields:    store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{}},
 			wantState: "unknown",
 		},
 	} {

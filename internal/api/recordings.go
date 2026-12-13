@@ -190,7 +190,13 @@ func currentKeepRanges(r store.RecordingQueryRow) ([]chapters.Range, error) {
 // includeDeletedAt が true のときだけ deletedAt を載せる（ごみ箱一覧向け）。
 // knownProfiles は encodeJobStatusesFromFields に渡す（doc コメント参照。
 // nil なら「設定から消えたプロファイル」の判定をスキップする）。
+//
+// Recording は全グループの値から導出するので、全グループを取得した行だけを受ける。
+// 取得していないグループを読んで panic する前に、足りないグループを名指しして失敗する。
 func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, profiles profileSets) (Recording, error) {
+	if missing := store.AllRecordingGroups &^ r.Groups(); missing != 0 {
+		return Recording{}, fmt.Errorf("recording %d: groups %v were not fetched", r.ID, missing)
+	}
 	rec := Recording{
 		Id:           r.ID,
 		Site:         r.Site,
@@ -245,14 +251,16 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 	// 出さない --- ごみ箱ではプレイヤーを出さないので値を揃えても使われない。
 	// 一覧（RecordingQuery.List）・単体（RecordingQuery.Get）のどちらも常に SQL で
 	// この列を連結し、この関数を経由するので、判定はここ 1 か所だけで足りる。
+	// r.RecordingMedia は呼び出し元の行と共有するポインタなので、書き換えずに局所変数で受ける。
+	availableEncodedAssets := r.AvailableEncodedAssets
 	if r.DeletedAt != nil {
-		r.AvailableEncodedAssets = nil
+		availableEncodedAssets = nil
 	}
 	// 再生可能な encoded 派生物（observed）。空 `[]`/nil なら省略（omitempty）。
 	var encodedProfileNames []string
-	if len(r.AvailableEncodedAssets) > 0 {
+	if len(availableEncodedAssets) > 0 {
 		var rows []encodedAssetRow
-		if err := json.Unmarshal(r.AvailableEncodedAssets, &rows); err != nil {
+		if err := json.Unmarshal(availableEncodedAssets, &rows); err != nil {
 			return Recording{}, fmt.Errorf("decoding available_encoded_assets for recording %d: %w", r.ID, err)
 		}
 		if len(rows) > 0 {
@@ -400,7 +408,7 @@ func (h *Server) ListRecordings(ctx context.Context, req ListRecordingsRequestOb
 	if h.recordingQuery == nil {
 		return nil, fmt.Errorf("recording query is required")
 	}
-	rows, err := h.recordingQuery.List(ctx, f)
+	rows, err := h.recordingQuery.List(ctx, f, store.AllRecordingGroups)
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings: %w", err)
 	}
@@ -422,7 +430,7 @@ func (h *Server) GetRecording(ctx context.Context, req GetRecordingRequestObject
 	if h.recordingQuery == nil {
 		return nil, fmt.Errorf("recording query is required")
 	}
-	fields, err := h.recordingQuery.Get(ctx, req.Id)
+	fields, err := h.recordingQuery.Get(ctx, req.Id, store.AllRecordingGroups)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return GetRecording404JSONResponse{Error: "recording not found"}, nil
