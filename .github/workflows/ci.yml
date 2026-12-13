@@ -288,6 +288,12 @@ jobs:
       # キーの作り・保存・古い世代の片付けは test-shard と同じ（そちらのコメントを参照）。lane は e2e、slot は shard 番号。
       # Go 依存の判定がどの shard に入るかは、部分実行の対象と実測の配分で run ごとに変わる。restore-keys の
       # 2 行目は shard を外し、別 shard の中身でも std と依存のビルド結果が当たるようにする。
+      - name: Probe go module fetch (temporary, #2485)
+        if: matrix.needs_go == true
+        env:
+          PROBE_JOB: e2e-${{ matrix.shard }}
+          PROBE_PKGS: ./internal/worker ./scripts/citest
+        run: scripts/ci-modcache-probe.sh
       - id: go-e2e-module-cache
         if: matrix.needs_go == true
         uses: actions/cache/restore@v6
@@ -429,6 +435,12 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       # フィクスチャの出力はキャッシュせず、毎回ビルドする。理由は browser-e2e-shard のフィクスチャのコメントと同じ。
       # キーの作り・保存・古い世代の片付けは test-shard と同じ（そちらのコメントを参照）。lane は s3fixture、slot は all。
+      - name: Probe go module fetch (temporary, #2485)
+        env:
+          PROBE_JOB: s3fixture
+          PROBE_PKGS: ./internal/streamer/conformance
+          PROBE_TAGS: s3conformance
+        run: scripts/ci-modcache-probe.sh
       - id: s3-module-cache
         uses: actions/cache/restore@v6
         with:
@@ -553,6 +565,11 @@ jobs:
       # 「The default branch cache is available to other branches.」による。
       # 古い世代は go-build-cache-prune ジョブが消す。モジュールの古いキーは消さず、使われなくなった entry が
       # 消えるのを待つ（同じ Docs:「GitHub will remove any cache entries that have not been accessed in over 7 days.」）。
+      - name: Probe go module fetch (temporary, #2485)
+        env:
+          PROBE_JOB: race-${{ matrix.id }}
+          PROBE_PKGS: ${{ matrix.packages }} gotest.tools/gotestsum
+        run: scripts/ci-modcache-probe.sh
       - id: race-module-cache
         uses: actions/cache/restore@v6
         with:
@@ -670,6 +687,11 @@ jobs:
             echo "goversion=$(go env GOVERSION)"
           } >> "$GITHUB_OUTPUT"
       # キーの作り・保存・古い世代の片付けは test-shard と同じ（そちらのコメントを参照）。lane は mysql、slot は all。
+      - name: Probe go module fetch (temporary, #2485)
+        env:
+          PROBE_JOB: mysql
+          PROBE_PKGS: ${{ env.MYSQL_CONTRACT_PACKAGES }}
+        run: scripts/ci-modcache-probe.sh
       - id: mysql-module-cache
         uses: actions/cache/restore@v6
         with:
