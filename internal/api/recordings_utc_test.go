@@ -287,7 +287,8 @@ func recordingRowWithAllGroups(base store.RecordingBase) store.RecordingQueryRow
 }
 
 // TestRecordingFromListFields_RejectsPartialRow は、取得していないグループがある行を Recording に
-// 写さないことを固定する。写すと、ドロップ要約・取り込み状態・視聴済みをゼロ値から導出してしまう。
+// 写さないことを固定する。写そうとすると、読んでいないグループの項目を読んだところで panic する。その前に、
+// 足りないグループを名指しするエラーで止める。
 func TestRecordingFromListFields_RejectsPartialRow(t *testing.T) {
 	row := recordingRowWithAllGroups(store.RecordingBase{ID: 3, ProgramStartAt: time.Now(), Status: "finished"})
 	row.RecordingViewing = nil
