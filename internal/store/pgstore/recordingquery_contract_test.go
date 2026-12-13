@@ -120,9 +120,22 @@ func TestRecordingQueryContract(t *testing.T) {
 				}
 			}
 			if o.Playable {
-				dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
+				assetID := dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
 					p.RelPath = fmt.Sprintf("contract/%s/%d.ts", o.Site, id)
 					p.SizeBytes = 100
+				})
+				for _, copyStore := range o.ExtraCopyStores {
+					if _, err := pool.Exec(ctx, `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
+VALUES ($1, $2, $3, 0, 'active')`, assetID, copyStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id)); err != nil {
+						t.Fatalf("creating fixture copy in %q: %v", copyStore, err)
+					}
+				}
+			}
+			if o.Thumbnail {
+				dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
+					p.Kind = "thumbnail"
+					p.RelPath = fmt.Sprintf("contract/%d/thumbnail.jpg", id)
 				})
 			}
 			if o.PlaybackPositionMs != nil {
