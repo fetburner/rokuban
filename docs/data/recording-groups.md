@@ -16,12 +16,28 @@
 
 グループごとに SQL を足す形は採らない。往復が 5 ms の環境で、全項目の詳細が 1.65〜1.85 倍に遅くなるためである。
 
-両 DB の実装は、グループごとに列・JOIN・Scan を 1 か所に並べた表から組み立てる。列と Scan の順序がずれると、契約テストが落ちる。同じ型の列どうしのずれは全グループ取得の値の検査で、型の違う列どうしのずれは Scan のエラーか同じ検査で落ちる。ただし、仕込んだ値が同じ項目どうしのずれは検出できない。
+### 両方言で共有する組み立て
+
+両 DB の実装は、同じ理由で変わる定義を 1 つのパッケージで共有し、方言で意味が違う断片だけを各方言に残す。値は埋め込まず、ドライバに束縛する。
+
+共有するパッケージは `internal/store/recordingsql` である。グループと JOIN の対応、Scan の順序（宛先の並び）、一覧・単体取得の WHERE・カーソル・並び、一覧と棚が共有する絞り込みがそれに当たる。グループの列の断片は各方言に置き、並びは Scan の宛先に合わせる。グループに列を足すときは、Scan の宛先 1 か所と、各方言の列の断片を直す。絞り込みの軸を足すときは、組み立てを 1 か所直す。方言に無い演算が要るときだけ、方言の断片を足す。
+
+方言で意味が違う SQL の断片は、各方言が返す。置き場の述語、JSON の集約、キーワードの正規化と照合順序、配列の重なり、IN の書き方である。Scan の宛先の置き換え（JSON 列の読み出し）と、Scan 後の配列の並べ直しは MySQL だけが持ち、PostgreSQL は何もしない。見た目が同じでも照合順序・JSON・NULL の扱いが違う断片は、1 つにしない。PostgreSQL の `OFFSET 0` も、PostgreSQL の列の断片に残す。
+
+値は各方言がドライバのプレースホルダに束縛する。SQL に値を埋め込むと PostgreSQL の文が値ごとに変わり、文の再利用が効かない。値を埋め込んだ試作は、全項目の詳細が 6〜7 倍に遅くなった。共通の組み立ては断片を書く順に方言の `Arg` を呼ぶので、引数の順は SQL 中の出現順と一致する。
+
+共有の前後で、両 DB が送る SQL と引数を 1,192 通りの入力で比べた。PostgreSQL は生の文字列まで全て一致した。MySQL は、空白と改行を除くと、ドロップ集計の `SUM`/`TRUE` が小文字になった差だけだった。生の文字列には字下げや改行の差もあるが、実行結果は変わらない。行数は 1,664 行から 1,424 行になった（共有の組み立て 382 行を含む）。時間の測定は PostgreSQL だけで行った。測定用のテストで測った一覧・単体取得・時間軸の時間は、前後で変わらなかった。SQL を組む時間は前後とも 30 µs 未満（全項目の一覧で前 27 µs、後 24 µs）で、DB の時間に比べて無視できる。
+
+列と Scan の順序がずれると、契約テストが落ちる。同じ型の列どうしのずれは全グループ取得の値の検査で、型の違う列どうしのずれは Scan のエラーか同じ検査で落ちる。ただし、仕込んだ値が同じ項目どうしのずれは検出できない。値の埋め込みと引数の順のずれは、共有の組み立ての単体テストで落ちる。このテストが見るのは共有の組み立てだけで、方言の断片の中で値を埋め込んでも落ちない。
 
 <details><summary>根拠</summary>
 
 - 取得グループと依存関係: `internal/store.RecordingGroups`、`recordingGroupDependencies`、`RecordingQueryRow.Groups`
-- グループごとの列・JOIN・Scan: pgstore の `recordingColumnGroups` と `recordingJoinClauses`、mysqlstore の `recordingColumnGroups`
+- グループと JOIN・Scan の対応、一覧・単体取得・絞り込みの組み立て: `internal/store/recordingsql` の `groupDefs`、`joinClauses`、`List`、`Get`、`FilterClauses`
+- 方言の断片: `recordingsql.Dialect`。pgstore の `recordingDialect` と `recordingGroupColumns`、mysqlstore の `recordingSQL` と `recordingGroupColumns`
+- 値の埋め込みと引数の順の検査: `internal/store/recordingsql/recordingsql_test.go`
+- 共有の前後の SQL・行数・時間: 共有した変更の測定。比較のスクリプトはリポジトリに入れていない
+- 値を埋め込んで詳細が 6〜7 倍: 外部の SQL ビルダーで共有を試した試作の測定
 - 全組合せの照合、全グループ取得の値の検査（`assertRichGroupValues`）、未取得の panic の検査: `internal/store/contracttest/recordingquery_groups.go`
 - 部分取得の行を拒む変換: `internal/api/recordings.go` の `recordingFromListFields`
 - 往復 5 ms で詳細が 1.65〜1.85 倍: グループを分ける方式を比べた試作の測定
