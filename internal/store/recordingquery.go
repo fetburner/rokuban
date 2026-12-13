@@ -113,7 +113,7 @@ const (
 // recordingGroupDependencies は、グループの値を API の形へ導出するときに読む別のグループ。
 //
 //   - Media: encodedAssets[].cutStale は、凍結した区間を現在のチャプターの keep 区間と比べる。
-//     media.playbackUrl は、取り込みが異常終了した録画の入力を指さないよう Ingest の
+//     media.playbackUrl は、取り消し・失敗で終わった録画の入力を指さないよう、Ingest の
 //     HasAbnormallyEndedRecord を読む。
 //   - Encode: encodeStatus は、完了したプロファイル（Media の再生できる版）を除き、
 //     チャプター未所有の cut プロファイルを awaiting_review にする。

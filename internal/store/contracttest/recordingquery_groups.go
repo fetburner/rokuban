@@ -69,9 +69,11 @@ func assertPartialRowAgrees(t *testing.T, label string, requested store.Recordin
 
 // runRecordingQueryGroups は、グループの全組合せについて、取得したグループだけが行にあり、その値が
 // 全グループ取得と一致すること、取得していないグループの読み出しが正常値を返さないことを確かめる。
-// 値の仕込みは項目ごとに違う値にしてあり、グループの中で Scan の宛先を入れ替えると全グループ取得の
-// 検査（assertRichGroupValues）で落ちる。何も仕込まない録画は、取得したグループの NULL・空・0 が
-// 「取得していない」と区別されることを確かめる。
+// 値の仕込みは多くの項目で違う値にしてあり、その項目どうしで Scan の宛先を入れ替えると全グループ取得の
+// 検査（assertRichGroupValues）で落ちる。型の違う項目どうしは、PostgreSQL では値の検査より前に Scan の
+// エラーで落ちる。同じ値の項目（PlaybackStore と OriginalStore、偽の HasIngestableRecord と
+// HasAbnormallyEndedRecord、nil の CM の試行 3 列）どうしの入れ替えは落ちない。何も仕込まない録画は、
+// 取得したグループの NULL・空・0 が「取得していない」と区別されることを確かめる。
 func runRecordingQueryGroups(t *testing.T, newStore NewRecordingQueryStore) {
 	f := newStore(t)
 	ctx := context.Background()
