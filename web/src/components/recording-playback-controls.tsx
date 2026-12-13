@@ -246,14 +246,14 @@ export function RecordingPlaybackControls(props: RecordingPlaybackControlsProps)
         <>
         {/*
           スマホ（md 未満）では枠全体に暗い幕を敷き、中央に前後チャプターと再生、右上に CC と
-          歯車、下に時刻・✓・全画面とシークバーを置く。md 以上は下端の帯 1 本にまとめる。帯の
-          グラデーションはシークバーの位置でほぼ透明になるよう、上に余白を取らない。
+          歯車、下に時刻・✓・全画面とシークバーを置く。md 以上は下端の帯 1 本にまとめる。
+          `bg-gradient-to-t` と書くと、cn がそれを背景色とみなして `md:bg-transparent` を消す。
         */}
         <div
           data-testid="player-controls"
           className={cn(
             'absolute inset-0 z-10 flex flex-col justify-end bg-black/25 text-white transition-opacity duration-150',
-            'md:top-auto md:bg-transparent md:bg-gradient-to-t md:from-black/85 md:to-transparent md:px-3 md:pb-1',
+            'md:top-auto md:bg-transparent md:bg-linear-to-t md:from-black/85 md:to-transparent md:px-3 md:pb-1',
             showControls ? 'opacity-100' : 'pointer-events-none opacity-0',
           )}
           aria-hidden={!showControls}

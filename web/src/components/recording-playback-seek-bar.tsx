@@ -181,8 +181,6 @@ export function PlaybackSeekBar({ model }: { model: PlaybackSeekBarModel }) {
               />
             </div>
           ) : (
-            // レールは不透明の灰にする。シークバーは帯のほぼ透明な上端に載るので、
-            // 半透明の白では明るい映像の上で見えなくなる。
             <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-neutral-400">
               <div className="h-full bg-white" style={{ width: `${(hasTimeline ? seekFraction : playedFraction) * 100}%` }} />
             </div>
