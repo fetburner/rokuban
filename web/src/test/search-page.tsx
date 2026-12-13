@@ -166,9 +166,9 @@ export function stubApi(options?: {
   /** GET /api/sites を先頭から指定回数だけ失敗させる。 */
   sitesFailures?: number
   holdSites?: boolean
-  /** `/api/reservations` の初期値。配列はテストから変更できる。 */
+  /** `/api/reservations/schedule` の初期値。配列はテストから変更できる。 */
   reservations?: Reservation[]
-  /** `/api/reservations` を先頭から指定回数だけ失敗させる。 */
+  /** `/api/reservations/schedule` を先頭から指定回数だけ失敗させる。 */
   reservationsFailures?: number
 }) {
   const searchBodies: ProgramSearchRequest[] = []
@@ -209,7 +209,7 @@ export function stubApi(options?: {
       return Promise.resolve(jsonResponse([]))
     }
 
-    if (url.pathname === '/api/reservations') {
+    if (url.pathname === '/api/reservations/schedule') {
       if (remainingReservationsFailures > 0) {
         remainingReservationsFailures--
         return Promise.resolve(jsonResponse({ error: 'reservations unavailable' }, 500))

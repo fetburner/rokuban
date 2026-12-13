@@ -70,12 +70,21 @@ export function deriveProgramOverlaps(
 }
 
 /**
+ * ReservationOverlapSource は索引を作るのに読む予約の項目。予約画面の一覧（`ReservationListItem`）と、
+ * 番組表・検索が読む予約（`ReservationScheduleItem`）のどちらからも作れるように、共通の項目だけを要求する。
+ */
+export type ReservationOverlapSource = Pick<
+  ReservationListItem,
+  'site' | 'programId' | 'title' | 'startAt' | 'durationMs' | 'state' | 'skip'
+>
+
+/**
  * buildReservationOverlapIndex は生の予約一覧から `deriveProgramOverlaps` 用の
  * 索引を作る。`orphaned` と `skip !== false` の予約を除外し、開始・終了時刻を
  * 一度だけパースする。
  */
 export function buildReservationOverlapIndex(
-  reservations: readonly ReservationListItem[],
+  reservations: readonly ReservationOverlapSource[],
 ): ReservationOverlapEntry[] {
   return reservations
     .filter((r) => r.state !== 'orphaned' && r.skip === false)

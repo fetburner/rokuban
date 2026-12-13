@@ -762,6 +762,36 @@ export const ListReservationsCompactResponse = zod.array(ListReservationsCompact
 
 
 /**
+ * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
+ * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
+ * 項目の値は `GET /api/reservations` の同じ名前の項目と同じ。
+ *
+ * `series`・`overrides`・`createdAt`・`updatedAt`・`dedupSimilarity` は含まない。null で埋めるのではなく項目ごと持たないので、「シリーズが無い」と取り違えない。
+ * `GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たないので、件数や警告を
+ * 全体から求めてよい。並びは `GET /api/reservations` と同じ（site、開始時刻）だが、
+ * クライアントは並びに依存しない。
+ * @summary List reservations as schedule items without effective series
+ */
+export const ListReservationScheduleResponseItem = zod.object({
+  "site": zod.string(),
+  "programId": zod.int(),
+  "source": zod.enum(['rule', 'manual']),
+  "ruleId": zod.int().optional(),
+  "state": zod.enum(['active', 'detached', 'orphaned']),
+  "title": zod.string(),
+  "serviceName": zod.string(),
+  "channelType": zod.enum(['GR', 'BS', 'CS', 'SKY']),
+  "startAt": zod.iso.datetime({"offset":true}),
+  "durationMs": zod.int(),
+  "skip": zod.boolean(),
+  "dedupMatchRecordingId": zod.int().optional().describe('履歴ベース重複排除でマッチした録画の ID（マッチが無ければ省略）。`skip` の理由を「重複」と「除外」に分けるのに使う。')
+}).describe('予約を番組・時間帯と突き合わせるのに要る項目。`Reservation` の部分集合で、実効シリーズを持たない。\n')
+export const ListReservationScheduleResponse = zod.array(ListReservationScheduleResponseItem)
+
+
+/**
  * `(site, programId)` を主キーに予約を読む（issue #99）。このキーで一意に
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
  * —— ブックマーク・共有した URL、TanStack Query の

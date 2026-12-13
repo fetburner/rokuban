@@ -447,6 +447,31 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /api/reservations/schedule:
+    get:
+      operationId: listReservationSchedule
+      summary: List reservations as schedule items without effective series
+      description: |
+        ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
+        全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
+        項目の値は `GET /api/reservations` の同じ名前の項目と同じ。
+
+        `series`・`overrides`・`createdAt`・`updatedAt`・`dedupSimilarity` は含まない。null で埋めるのではなく項目ごと持たないので、「シリーズが無い」と取り違えない。
+        `GET /api/reservations` の契約は変えない。
+
+        **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たないので、件数や警告を
+        全体から求めてよい。並びは `GET /api/reservations` と同じ（site、開始時刻）だが、
+        クライアントは並びに依存しない。
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ReservationScheduleItem"
+
   /api/sites/{site}/programs/{programId}/reservation:
     parameters:
       - $ref: "#/components/parameters/Site"
@@ -4298,6 +4323,46 @@ components:
           x-go-type: "*string"
           description: grouping=time のとき常に null（未評価）。grouping=series のときは `Reservation.series` と同じ実効シリーズ。
         dedupMatchRecordingId:
+          type: integer
+          format: int64
+
+    ReservationScheduleItem:
+      type: object
+      description: |
+        予約を番組・時間帯と突き合わせるのに要る項目。`Reservation` の部分集合で、実効シリーズを持たない。
+      required: [site, programId, source, state, title, serviceName, channelType, startAt, durationMs, skip]
+      properties:
+        site:
+          type: string
+        programId:
+          type: integer
+          format: int64
+        source:
+          type: string
+          enum: [rule, manual]
+        ruleId:
+          type: integer
+          format: int64
+        state:
+          type: string
+          enum: [active, detached, orphaned]
+        title:
+          type: string
+        serviceName:
+          type: string
+        channelType:
+          type: string
+          enum: [GR, BS, CS, SKY]
+        startAt:
+          type: string
+          format: date-time
+        durationMs:
+          type: integer
+          format: int64
+        skip:
+          type: boolean
+        dedupMatchRecordingId:
+          description: 履歴ベース重複排除でマッチした録画の ID（マッチが無ければ省略）。`skip` の理由を「重複」と「除外」に分けるのに使う。
           type: integer
           format: int64
 

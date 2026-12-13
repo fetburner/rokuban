@@ -8,12 +8,12 @@ import {
   useListContinueWatching,
   useListRecordingTimeline,
   useListRecordings,
-  useListReservations,
+  useListReservationSchedule,
   type CapacityOverage,
   type CircuitBreaker,
   type Recording,
   type RecordingTimelineItem,
-  type Reservation,
+  type ReservationScheduleItem,
 } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
 import type { HomeOpsData } from '@/components/home-ops'
@@ -37,7 +37,7 @@ const HOME_TIMELINE_LOOKBACK_MS = 24 * 3_600_000
 
 const EMPTY_RECORDINGS: Recording[] = []
 const EMPTY_TIMELINE_RECORDINGS: RecordingTimelineItem[] = []
-const EMPTY_RESERVATIONS: Reservation[] = []
+const EMPTY_RESERVATIONS: ReservationScheduleItem[] = []
 const EMPTY_BREAKERS: CircuitBreaker[] = []
 const EMPTY_OVERAGES: CapacityOverage[] = []
 
@@ -133,7 +133,7 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   )
 
   // 予約とブレーカーは両モードで共有する。
-  const reservationsQuery = useListReservations()
+  const reservationsQuery = useListReservationSchedule()
   const breakersQuery = useListCircuitBreakers()
   // クエリキーは時頭に量子化する。時境界を越えてキーが変わっても警告は消えない
   // （測定: home.test.tsx「ホーム: 時境界を越えてキーが変わっても警告は消えない」）。

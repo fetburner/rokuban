@@ -249,7 +249,7 @@ desktop では、サムネイルの下端までに入る行だけを出し、入
 
 - 録画の取得を分ける状態: `status=recording|finished|failed`
 - 失敗の取得条件: `status=failed`
-- 録画と予約の取得: 時間軸は `GET /api/recordings/timeline`、警告は `GET /api/recordings`、予約は `GET /api/reservations`。`pages/home.test.tsx`「0 時をまたぐ録画は…」
+- 録画と予約の取得: 時間軸は `GET /api/recordings/timeline`、警告は `GET /api/recordings`、予約は `GET /api/reservations/schedule`。`pages/home.test.tsx`「0 時をまたぐ録画は…」
 
 </details>
 

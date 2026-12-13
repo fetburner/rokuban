@@ -247,6 +247,16 @@ export async function installApiStubs(page, handler) {
         route,
       })
     }
+    if (p === '/api/reservations/schedule') {
+      // ホーム・番組表・検索・ライブ・ルール・容量見込みが読む予約。fixture は `GET /api/reservations` の形（全項目）で
+      // 書かれているので、handler には `/api/reservations` として渡し、返す配列を schedule の項目の形に写す。
+      return handler({
+        path: '/api/reservations',
+        url,
+        json: (body) => json(reservationScheduleFixture(body)),
+        route,
+      })
+    }
     if (p === '/api/recordings/timeline') {
       // ホームの時間軸。録画 fixture は `GET /api/recordings` の形（全項目）で書かれているので、
       // handler には `/api/recordings` として渡し、返す配列を時間軸の項目の形に写す。
@@ -276,6 +286,27 @@ function recordingTimelineFixture(body) {
     durationMs: recording.durationMs,
     status: recording.status,
     ...(recording.dropSummary == null ? {} : { dropSummary: recording.dropSummary }),
+  }))
+}
+
+/**
+ * reservationScheduleFixture は `GET /api/reservations` の fixture を、`GET /api/reservations/schedule` の応答の形に写す。
+ * 実効シリーズ・上書き・作成更新時刻・重複排除の根拠は項目ごと持たない（サーバーと同じ）。
+ */
+export function reservationScheduleFixture(body) {
+  if (!Array.isArray(body)) throw new TypeError('reservation fixtures must be arrays')
+  return body.map((reservation) => ({
+    site: reservation.site,
+    programId: reservation.programId,
+    source: reservation.source,
+    ...(reservation.ruleId == null ? {} : { ruleId: reservation.ruleId }),
+    state: reservation.state,
+    title: reservation.title,
+    serviceName: reservation.serviceName,
+    channelType: reservation.channelType,
+    startAt: reservation.startAt,
+    durationMs: reservation.durationMs,
+    skip: reservation.skip,
   }))
 }
 

@@ -11,7 +11,7 @@ import type {
   listLabelRulesResponse,
   listProgramsResponse,
   listRecordingShelvesResponse,
-  listReservationsResponse,
+  listReservationScheduleResponse,
   listRulesResponse,
   listServicesResponse,
   listSitesResponse,
@@ -55,7 +55,7 @@ export interface ApiRouteBodies {
     204
   >
   'POST /api/programs/search': BodyOf<searchProgramsResponse, 200>
-  'GET /api/reservations': BodyOf<listReservationsResponse, 200>
+  'GET /api/reservations/schedule': BodyOf<listReservationScheduleResponse, 200>
   'GET /api/capacity/overages': BodyOf<listCapacityOveragesResponse, 200>
   'GET /api/encode-profiles': BodyOf<listEncodeProfilesResponse, 200>
 }

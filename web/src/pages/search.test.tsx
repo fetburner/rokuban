@@ -1194,7 +1194,7 @@ describe('複数サイトの検索結果（issue #531）', () => {
       if (url.pathname === '/api/capacity/preview' && method === 'POST') {
         return Promise.resolve(jsonResponse([]))
       }
-      if (url.pathname === '/api/reservations') {
+      if (url.pathname === '/api/reservations/schedule') {
         return Promise.resolve(jsonResponse(initialReservations))
       }
       const intent = /^\/api\/sites\/([^/]+)\/programs\/(\d+)\/intent$/.exec(url.pathname)

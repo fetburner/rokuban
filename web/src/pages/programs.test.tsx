@@ -418,7 +418,7 @@ describe('ProgramsPage の表示形式', () => {
   it('予約一覧から重なり警告を導出し、番組別 overlaps API を取得しない', async () => {
     const { calls } = stubApi({
       ...programsRoutes,
-      'GET /api/reservations': [
+      'GET /api/reservations/schedule': [
         reservation(soon.programId, 'ニュース7'),
         reservation(alsoSoon.programId, '手話ニュース'),
       ],
@@ -443,7 +443,7 @@ describe('ProgramsPage の表示形式', () => {
     const reservations = [reservation(alsoSoon.programId, '手話ニュース')]
     const { calls } = stubApi({
       ...programsRoutes,
-      'GET /api/reservations': reservations,
+      'GET /api/reservations/schedule': reservations,
       'PUT /api/sites/default/programs/:programId/intent': () => {
         reservations.length = 0
       },
@@ -474,7 +474,7 @@ describe('ProgramsPage の表示形式', () => {
     let reservationCalls = 0
     stubApi({
       ...programsRoutes,
-      'GET /api/reservations': () => (++reservationCalls === 1 ? pending : []),
+      'GET /api/reservations/schedule': () => (++reservationCalls === 1 ? pending : []),
     })
     await renderPage()
 
@@ -499,7 +499,7 @@ describe('ProgramsPage の表示形式', () => {
     let reservationCalls = 0
     const { calls } = stubApi({
       ...programsRoutes,
-      'GET /api/reservations': () =>
+      'GET /api/reservations/schedule': () =>
         ++reservationCalls === 1 ? errorResponse(500, 'reservations unavailable') : [],
     })
     await renderPage()
@@ -779,7 +779,7 @@ describe('ProgramsPage の表示形式', () => {
   it('予約状態がリストとグリッドで一致する', async () => {
     stubApi({
       ...programsRoutes,
-      'GET /api/reservations': [reservation(soon.programId, 'ニュース7')],
+      'GET /api/reservations/schedule': [reservation(soon.programId, 'ニュース7')],
     })
     stubMatchMedia(true)
     await renderPage()
@@ -833,7 +833,7 @@ describe('ProgramsPage の表示形式', () => {
     let reservationCalls = 0
     const { calls } = stubApi({
       ...programsRoutes,
-      'GET /api/reservations': () =>
+      'GET /api/reservations/schedule': () =>
         ++reservationCalls === 1 ? errorResponse(500, 'reservations unavailable') : [],
     })
     stubMatchMedia(true)
@@ -859,7 +859,7 @@ describe('ProgramsPage の表示形式', () => {
     let reservationCalls = 0
     const { calls } = stubApi({
       ...programsRoutes,
-      'GET /api/reservations': () =>
+      'GET /api/reservations/schedule': () =>
         ++reservationCalls === 2 ? errorResponse(500, 'reservations unavailable') : [],
     })
     const { queryClient } = await renderPage()
@@ -867,9 +867,9 @@ describe('ProgramsPage の表示形式', () => {
     const reserveButtonBefore = (await screen.findAllByRole('button', { name: '予約' }))[0]!
     expect(reserveButtonBefore).not.toBeDisabled()
 
-    // 2 回目の /api/reservations（再取得）を失敗させる
+    // 2 回目の /api/reservations/schedule（再取得）を失敗させる
     await act(async () => {
-      await queryClient.invalidateQueries({ queryKey: ['/api/reservations'] })
+      await queryClient.invalidateQueries({ queryKey: ['/api/reservations/schedule'] })
     })
     expect(await screen.findByText('予約状態の取得に失敗しました')).toBeInTheDocument()
 
@@ -891,7 +891,7 @@ describe('ProgramsPage の表示形式', () => {
     // 一致するが、別サイトの予約を現在サイトの番組表に重ねてはいけない。
     stubApi({
       ...programsRoutes,
-      'GET /api/reservations': [reservation(soon.programId, 'ニュース7', 'other')],
+      'GET /api/reservations/schedule': [reservation(soon.programId, 'ニュース7', 'other')],
     })
     stubMatchMedia(false)
     const { queryClient } = await renderPage()
@@ -1022,7 +1022,7 @@ describe('ProgramsPage の表示形式', () => {
     // （soon と alsoSoon の両方が予約済みの状態で soon を選択）をグリッド経由で確認する。
     stubApi({
       ...programsRoutes,
-      'GET /api/reservations': [
+      'GET /api/reservations/schedule': [
         reservation(soon.programId, 'ニュース7'),
         reservation(alsoSoon.programId, '手話ニュース'),
       ],
@@ -2070,7 +2070,7 @@ describe('ProgramsPage の予約 / 取消失敗時のエラー本文（issue #45
   it('予約取消が失敗すると、汎用文言にサーバー本文を付けたトーストが出る', async () => {
     stubApi({
       ...programsRoutes,
-      'GET /api/reservations': [reservation(soon.programId, 'ニュース7')],
+      'GET /api/reservations/schedule': [reservation(soon.programId, 'ニュース7')],
       'PUT /api/sites/default/programs/:programId/intent': () =>
         errorResponse(409, 'reservation already cleared'),
     })
@@ -2086,7 +2086,7 @@ describe('ProgramsPage の予約 / 取消失敗時のエラー本文（issue #45
   it('本文の無い失敗（ネットワーク断相当）では末尾に「: 」を残さない', async () => {
     stubApi({
       ...programsRoutes,
-      'GET /api/reservations': [reservation(soon.programId, 'ニュース7')],
+      'GET /api/reservations/schedule': [reservation(soon.programId, 'ニュース7')],
       'PUT /api/sites/default/programs/:programId/intent': () =>
         new Response(null, { status: 500 }),
     })
@@ -2108,7 +2108,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
     // ボタンと衝突し、取消直後の「予約」ボタンを一意に指せない。
     //
     // reservations は可変にしておく --- 取消（1 回目の PUT）成功時にサーバー
-    // 側も本当に未予約になったとみなし、以降の /api/reservations を空にする。
+    // 側も本当に未予約になったとみなし、以降の /api/reservations/schedule を空にする。
     // Undo（2 回目の PUT）はサーバーを戻さない --- 実際にも Undo 成功後の
     // 予約行は次の ruler パスまで再生成されない（レビューで実測済み）。
     // 静的スタブ（常に予約済みを返す）のままだと、Undo 後の「取消」ボタンが
@@ -2117,7 +2117,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
     const reservations = [reservation(soon.programId, 'ニュース7')]
     const { calls } = stubApi({
       ...programsRoutes,
-      'GET /api/reservations': reservations,
+      'GET /api/reservations/schedule': reservations,
       ...programRoutes([soon]),
       'PUT /api/sites/default/programs/:programId/intent': () => {
         reservations.length = 0
@@ -2131,7 +2131,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
     expect(await screen.findByRole('button', { name: '予約' })).toBeInTheDocument()
 
     const reservationsCallsBeforeUndo = calls.filter(
-      (call) => call.url.pathname === '/api/reservations',
+      (call) => call.url.pathname === '/api/reservations/schedule',
     ).length
 
     await userEvent.click(screen.getByRole('button', { name: '元に戻す' }))
@@ -2158,7 +2158,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
     // finally（成功時にも消す）に動かすと、再取得後に一旦「予約」へ
     // ちらつき戻る退行をこの待ち合わせが捉える
     await waitFor(() => {
-      const after = calls.filter((call) => call.url.pathname === '/api/reservations').length
+      const after = calls.filter((call) => call.url.pathname === '/api/reservations/schedule').length
       expect(after).toBeGreaterThan(reservationsCallsBeforeUndo)
     })
     expect(screen.getByRole('button', { name: '取消' })).toBeInTheDocument()
@@ -2166,7 +2166,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
 
   it('Undo が失敗すると、予約への復帰に失敗した旨のトーストが出て、行は「予約」ボタンに戻る（楽観状態の巻き戻し）', async () => {
     // reservations は可変にしておく --- 1 回目（取消）の成功を「サーバー側は
-    // 本当に未予約になった」とみなし、以降の /api/reservations を空にする。
+    // 本当に未予約になった」とみなし、以降の /api/reservations/schedule を空にする。
     // こうしないと（常に予約済みを返す静的スタブのままだと）Undo 失敗時に
     // `setOptimisticReserved(programId, undefined)` を消しても消しても
     // 同じ「取消」ボタンが出てしまい、巻き戻しの有無をテストが区別できない。
@@ -2174,7 +2174,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
     let putCalls = 0
     stubApi({
       ...programsRoutes,
-      'GET /api/reservations': reservations,
+      'GET /api/reservations/schedule': reservations,
       ...programRoutes([soon]),
       'PUT /api/sites/default/programs/:programId/intent': () => {
         putCalls++
@@ -2210,7 +2210,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
   it('取消後に別ページへ遷移しても、トーストの「元に戻す」で予約が復帰する（ページをまたいだ Undo）', async () => {
     const { calls } = stubApi({
       ...programsRoutes,
-      'GET /api/reservations': [reservation(soon.programId, 'ニュース7')],
+      'GET /api/reservations/schedule': [reservation(soon.programId, 'ニュース7')],
       ...programRoutes([soon]),
     })
     const { router } = await renderPage()
@@ -2296,7 +2296,7 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
   it('ルール由来の予約の Undo は DELETE .../intent を送る（PUT ではない）', async () => {
     const { calls } = stubApi({
       ...programsRoutes,
-      'GET /api/reservations': [
+      'GET /api/reservations/schedule': [
         reservation(soon.programId, 'ニュース7', 'default', { source: 'rule', ruleId: 7 }),
       ],
       ...programRoutes([soon]),

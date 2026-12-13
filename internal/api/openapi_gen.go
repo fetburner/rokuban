@@ -674,6 +674,69 @@ func (e ReservationListItemState) Valid() bool {
 	}
 }
 
+// Defines values for ReservationScheduleItemChannelType.
+const (
+	ReservationScheduleItemChannelTypeBS  ReservationScheduleItemChannelType = "BS"
+	ReservationScheduleItemChannelTypeCS  ReservationScheduleItemChannelType = "CS"
+	ReservationScheduleItemChannelTypeGR  ReservationScheduleItemChannelType = "GR"
+	ReservationScheduleItemChannelTypeSKY ReservationScheduleItemChannelType = "SKY"
+)
+
+// Valid indicates whether the value is a known member of the ReservationScheduleItemChannelType enum.
+func (e ReservationScheduleItemChannelType) Valid() bool {
+	switch e {
+	case ReservationScheduleItemChannelTypeBS:
+		return true
+	case ReservationScheduleItemChannelTypeCS:
+		return true
+	case ReservationScheduleItemChannelTypeGR:
+		return true
+	case ReservationScheduleItemChannelTypeSKY:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReservationScheduleItemSource.
+const (
+	ReservationScheduleItemSourceManual ReservationScheduleItemSource = "manual"
+	ReservationScheduleItemSourceRule   ReservationScheduleItemSource = "rule"
+)
+
+// Valid indicates whether the value is a known member of the ReservationScheduleItemSource enum.
+func (e ReservationScheduleItemSource) Valid() bool {
+	switch e {
+	case ReservationScheduleItemSourceManual:
+		return true
+	case ReservationScheduleItemSourceRule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReservationScheduleItemState.
+const (
+	ReservationScheduleItemStateActive   ReservationScheduleItemState = "active"
+	ReservationScheduleItemStateDetached ReservationScheduleItemState = "detached"
+	ReservationScheduleItemStateOrphaned ReservationScheduleItemState = "orphaned"
+)
+
+// Valid indicates whether the value is a known member of the ReservationScheduleItemState enum.
+func (e ReservationScheduleItemState) Valid() bool {
+	switch e {
+	case ReservationScheduleItemStateActive:
+		return true
+	case ReservationScheduleItemStateDetached:
+		return true
+	case ReservationScheduleItemStateOrphaned:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuleChannelTypes.
 const (
 	RuleChannelTypesBS  RuleChannelTypes = "BS"
@@ -2428,6 +2491,33 @@ type ReservationListItemSource string
 // ReservationListItemState defines model for ReservationListItem.State.
 type ReservationListItemState string
 
+// ReservationScheduleItem 予約を番組・時間帯と突き合わせるのに要る項目。`Reservation` の部分集合で、実効シリーズを持たない。
+type ReservationScheduleItem struct {
+	ChannelType ReservationScheduleItemChannelType `json:"channelType"`
+
+	// DedupMatchRecordingId 履歴ベース重複排除でマッチした録画の ID（マッチが無ければ省略）。`skip` の理由を「重複」と「除外」に分けるのに使う。
+	DedupMatchRecordingId *int64                        `json:"dedupMatchRecordingId,omitempty"`
+	DurationMs            int64                         `json:"durationMs"`
+	ProgramId             int64                         `json:"programId"`
+	RuleId                *int64                        `json:"ruleId,omitempty"`
+	ServiceName           string                        `json:"serviceName"`
+	Site                  string                        `json:"site"`
+	Skip                  bool                          `json:"skip"`
+	Source                ReservationScheduleItemSource `json:"source"`
+	StartAt               time.Time                     `json:"startAt"`
+	State                 ReservationScheduleItemState  `json:"state"`
+	Title                 string                        `json:"title"`
+}
+
+// ReservationScheduleItemChannelType defines model for ReservationScheduleItem.ChannelType.
+type ReservationScheduleItemChannelType string
+
+// ReservationScheduleItemSource defines model for ReservationScheduleItem.Source.
+type ReservationScheduleItemSource string
+
+// ReservationScheduleItemState defines model for ReservationScheduleItem.State.
+type ReservationScheduleItemState string
+
 // Rule defines model for Rule.
 type Rule struct {
 	ChannelTypes  *[]RuleChannelTypes `json:"channelTypes,omitempty"`
@@ -3083,6 +3173,9 @@ type ServerInterface interface {
 	// ListReservationsCompact List reservations as compact list items
 	// (GET /api/reservations/compact)
 	ListReservationsCompact(w http.ResponseWriter, r *http.Request, params ListReservationsCompactParams)
+	// ListReservationSchedule List reservations as schedule items without effective series
+	// (GET /api/reservations/schedule)
+	ListReservationSchedule(w http.ResponseWriter, r *http.Request)
 	// ListRules List recording rules
 	// (GET /api/rules)
 	ListRules(w http.ResponseWriter, r *http.Request)
@@ -3416,6 +3509,12 @@ func (_ Unimplemented) ListReservations(w http.ResponseWriter, r *http.Request) 
 // ListReservationsCompact List reservations as compact list items
 // (GET /api/reservations/compact)
 func (_ Unimplemented) ListReservationsCompact(w http.ResponseWriter, r *http.Request, params ListReservationsCompactParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListReservationSchedule List reservations as schedule items without effective series
+// (GET /api/reservations/schedule)
+func (_ Unimplemented) ListReservationSchedule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5093,6 +5192,20 @@ func (siw *ServerInterfaceWrapper) ListReservationsCompact(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// ListReservationSchedule operation middleware
+func (siw *ServerInterfaceWrapper) ListReservationSchedule(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListReservationSchedule(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRules operation middleware
 func (siw *ServerInterfaceWrapper) ListRules(w http.ResponseWriter, r *http.Request) {
 
@@ -5873,6 +5986,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/reservations/compact", wrapper.ListReservationsCompact)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/reservations/schedule", wrapper.ListReservationSchedule)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/sites/{site}/programs/{programId}/reservation", wrapper.GetProgramReservation)
@@ -7520,6 +7636,27 @@ func (response ListReservationsCompact400JSONResponse) VisitListReservationsComp
 	return err
 }
 
+type ListReservationScheduleRequestObject struct {
+}
+
+type ListReservationScheduleResponseObject interface {
+	VisitListReservationScheduleResponse(w http.ResponseWriter) error
+}
+
+type ListReservationSchedule200JSONResponse []ReservationScheduleItem
+
+func (response ListReservationSchedule200JSONResponse) VisitListReservationScheduleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRulesRequestObject struct {
 }
 
@@ -8403,6 +8540,9 @@ type StrictServerInterface interface {
 	// ListReservationsCompact List reservations as compact list items
 	// (GET /api/reservations/compact)
 	ListReservationsCompact(ctx context.Context, request ListReservationsCompactRequestObject) (ListReservationsCompactResponseObject, error)
+	// ListReservationSchedule List reservations as schedule items without effective series
+	// (GET /api/reservations/schedule)
+	ListReservationSchedule(ctx context.Context, request ListReservationScheduleRequestObject) (ListReservationScheduleResponseObject, error)
 	// ListRules List recording rules
 	// (GET /api/rules)
 	ListRules(ctx context.Context, request ListRulesRequestObject) (ListRulesResponseObject, error)
@@ -9705,6 +9845,30 @@ func (sh *strictHandler) ListReservationsCompact(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListReservationsCompactResponseObject); ok {
 		if err := validResponse.VisitListReservationsCompactResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListReservationSchedule operation middleware
+func (sh *strictHandler) ListReservationSchedule(w http.ResponseWriter, r *http.Request) {
+	var request ListReservationScheduleRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListReservationSchedule(ctx, request.(ListReservationScheduleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReservationSchedule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListReservationScheduleResponseObject); ok {
+		if err := validResponse.VisitListReservationScheduleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

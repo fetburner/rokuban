@@ -55,7 +55,7 @@ mirakc の優先度調停では録画が勝つ。Rokuban は予約（desired sta
 
 判定は、予約一覧と視聴対象のチャンネル種別を直接比べる純関数で行う。予約は、site が視聴対象の site と一致するものだけを見る（docs/schema.md §1 の設計原則）。
 
-材料は `GET /api/reservations`（全サイト分。絞り込みパラメータを持たない）が返す `Reservation.channelType` である。これは番組スナップショット由来の値で、視聴対象の `Service.channelType` と直接比較する。
+材料は `GET /api/reservations/schedule`（全サイト分。絞り込みパラメータを持たない）が返す `ReservationScheduleItem.channelType` である。これは番組スナップショット由来の値で、視聴対象の `Service.channelType` と直接比較する。
 
 以前は `Reservation` がチャンネル種別を持たなかった。そのため、視聴対象と同じ種別のサービスに絞って EPG（`GET /api/sites/{site}/programs`）から programId を引き、`(site, programId)` で突き合わせる第 2 クエリが要った。`Reservation.channelType` が追加されたことで、この EPG 側の join 自体が不要になった。
 
@@ -114,7 +114,7 @@ skip の予約は除外する。サーバーの需要計算と同じ規則であ
 
 鮮度は SSE の予約のトピックに相乗りし、専用トピックは作らない（容量バッジと同じ判断）。表示は、選択状態と視聴中の画面の両方に、同じ警告部品で出す。
 
-予約のクエリグループは既に `/api/reservations` を接頭辞に持つので、予約が変わればこの表示も自動で invalidate される。予約一覧は `/api/reservations` から読む。
+予約のクエリグループは既に `/api/reservations` を接頭辞に持つので、予約が変わればこの表示も自動で invalidate される。予約は `/api/reservations/schedule` から読む。
 
 警告部品は、チャンネル名・種別バッジ・番組表への入口と同じ情報欄に置く。再生中かどうかの分岐の外なので、1 箇所の実装で選択中と視聴中の両方の受け入れ条件を満たしている。
 

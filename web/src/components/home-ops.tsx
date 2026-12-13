@@ -6,7 +6,7 @@ import type {
   EncodeQueueSummary,
   Recording,
   RecordingTimelineItem,
-  Reservation,
+  ReservationScheduleItem,
   StorageRoot,
 } from '@/api/generated'
 import { EmptyState, ListSkeleton, PageContent } from '@/components/page'
@@ -60,7 +60,7 @@ export type HomeOpsData = {
     finished: RecordingTimelineItem[]
     failed: RecordingTimelineItem[]
   }
-  reservationsForTimeline: Reservation[]
+  reservationsForTimeline: ReservationScheduleItem[]
   activeOverages: CapacityOverage[]
   timelinePending: boolean
   timelineError: boolean
@@ -71,7 +71,7 @@ export type HomeOpsData = {
   storageError: boolean
   /** 保存見込みの母数（完了録画の取得結果）。 */
   storageSampleRecordings: Recording[] | undefined
-  reservations: Reservation[] | undefined
+  reservations: ReservationScheduleItem[] | undefined
   encodeQueue: EncodeQueueSummary | undefined
   storageRecordingsPending: boolean
   encodeQueuePending: boolean
@@ -214,7 +214,7 @@ function recordingTimelineEvent(
   }
 }
 
-function reservationTimelineEvent(reservation: Reservation): HomeTimelineEvent | null {
+function reservationTimelineEvent(reservation: ReservationScheduleItem): HomeTimelineEvent | null {
   // A skipped reservation is retained as user intent but is not synchronized to mirakc.
   if (reservation.skip) return null
   const startMs = new Date(reservation.startAt).getTime()
@@ -612,7 +612,7 @@ function OpsStorageLine({
 }: {
   roots: StorageRoot[] | undefined
   finishedRecordings: Recording[] | undefined
-  reservations: Reservation[] | undefined
+  reservations: ReservationScheduleItem[] | undefined
   encodeQueue: EncodeQueueSummary | undefined
   nowMs: number
 }) {

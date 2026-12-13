@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
 	"os"
 	"runtime"
 	"slices"
@@ -33,11 +31,12 @@ import (
 //     予約件数以下であることを判定する。ハブ（ListUpcomingProgramsBySeries）は、録画を 1 件作り、
 //     その id を引数にして本番の文をそのまま EXPLAIN する。EPG を足した点では、ハブが EPG 全体の 1/10 未満しか
 //     読まないことと、1 行以上を返すことを判定する。
-//   - HTTP: 本番の GET /api/reservations を NewTestServer で叩く。10 回の捨てる回の後、120 回測る。
-//     p50 / p95 / p99 / 最大値と、50 ms を超えた件数を出す。
-//   - 確保量: 120 回の前後の runtime.MemStats（TotalAlloc / Mallocs）の差を 1 要求あたりに割る。
-//     同じプロセスで動くサーバーの処理と、クライアントの本文の読み込み（io.ReadAll）を含む。
-//     JSON の復号は含まない（本文は捨てる）。GC の回数は含むが、差分は確保の総量を表す。
+//   - HTTP: 本番の GET /api/reservations と、実効シリーズを評価しない GET /api/reservations/schedule を
+//     NewTestServer で交互に叩く（gzip を受け付ける）。10 回ずつ捨てた後、120 回ずつ測る。
+//     経路ごとに p50 / p95 / p99 / 最大値と、50 ms を超えた件数、件数、伸長後と gzip 後の応答バイト数を出す。
+//   - 確保量: 経路ごとに 120 回続けて叩いた前後の runtime.MemStats（TotalAlloc / Mallocs）の差を
+//     1 要求あたりに割る。同じプロセスで動くサーバーの処理と、クライアントの本文の読み込み・伸長・
+//     配列としての復号を含む。GC の回数は含むが、差分は確保の総量を表す。
 //
 // 判定は、系列・行数・NULL 数の一致と、計画の読み行数と、ハブが返す行の有無だけである。
 // SQL・HTTP・確保量は t.Logf に別の行で出す。
@@ -295,52 +294,54 @@ func seriesText(v *string) string {
 	return *v
 }
 
-// measureReservationSeriesHTTP は本番の GET /api/reservations の応答時間と確保量を測る。
+// measureReservationSeriesHTTP は本番の GET /api/reservations と GET /api/reservations/schedule の応答時間・
+// 応答バイト数・確保量を測る。時間は両方を交互に GET して（gzip を受け付ける）、同じ時間帯の揺れを両方に載せる。
+// 確保量は経路ごとに続けて GET した区間の差で出す（交互にすると経路ごとに分けられないため）。
 func measureReservationSeriesHTTP(t *testing.T, pool *pgxpool.Pool, n, unrelated, rules int) {
 	t.Helper()
 	srv := NewTestServer(t, pool)
-	url := srv.URL + "/api/reservations"
 	client := srv.Client()
-	get := func() {
-		resp, err := client.Get(url)
-		if err != nil {
-			t.Fatalf("GET %s: %v", url, err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s status = %d, want 200", url, resp.StatusCode)
-		}
-		if _, err := io.ReadAll(resp.Body); err != nil {
-			t.Fatalf("reading %s: %v", url, err)
-		}
-	}
+	paths := []string{"/api/reservations", "/api/reservations/schedule"}
 	const discard, requests = 10, 120
 	for i := 0; i < discard; i++ {
-		get()
-	}
-	durations := make([]time.Duration, 0, requests)
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	for i := 0; i < requests; i++ {
-		started := time.Now()
-		get()
-		durations = append(durations, time.Since(started))
-	}
-	runtime.ReadMemStats(&after)
-	slices.Sort(durations)
-
-	over50 := 0
-	for _, d := range durations {
-		if d > 50*time.Millisecond {
-			over50++
+		for _, path := range paths {
+			getBenchHTTP(t, client, srv.URL+path)
 		}
 	}
-	t.Logf("[HTTP] %d reservations / +%d unrelated EPG / %d rules: p50 %s, p95 %s, p99 %s, max %s, over 50 ms %d of %d",
-		n, unrelated, rules,
-		nearestRank(durations, 0.50), nearestRank(durations, 0.95), nearestRank(durations, 0.99),
-		durations[len(durations)-1], over50, requests)
-	t.Logf("[ALLOC] %d reservations / +%d unrelated EPG / %d rules: %d bytes/request, %d allocations/request (over %d requests)",
-		n, unrelated, rules, (after.TotalAlloc-before.TotalAlloc)/requests, (after.Mallocs-before.Mallocs)/requests, requests)
+	samples := make([][]benchHTTPSample, len(paths))
+	for i := 0; i < requests; i++ {
+		for j, path := range paths {
+			samples[j] = append(samples[j], getBenchHTTP(t, client, srv.URL+path))
+		}
+	}
+	for j, path := range paths {
+		durations := make([]time.Duration, 0, requests)
+		for _, s := range samples[j] {
+			durations = append(durations, s.wall)
+		}
+		slices.Sort(durations)
+		over50 := 0
+		for _, d := range durations {
+			if d > 50*time.Millisecond {
+				over50++
+			}
+		}
+		last := samples[j][len(samples[j])-1]
+		t.Logf("[HTTP] %s, %d reservations / +%d unrelated EPG / %d rules: p50 %s, p95 %s, p99 %s, max %s, over 50 ms %d of %d; %d items, %d bytes (%d gzip)",
+			path, n, unrelated, rules,
+			nearestRank(durations, 0.50), nearestRank(durations, 0.95), nearestRank(durations, 0.99),
+			durations[len(durations)-1], over50, requests, last.items, last.rawBytes, last.gzipBytes)
+	}
+	for _, path := range paths {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		for i := 0; i < requests; i++ {
+			getBenchHTTP(t, client, srv.URL+path)
+		}
+		runtime.ReadMemStats(&after)
+		t.Logf("[ALLOC] %s, %d reservations / +%d unrelated EPG / %d rules: %d bytes/request, %d allocations/request (over %d requests)",
+			path, n, unrelated, rules, (after.TotalAlloc-before.TotalAlloc)/requests, (after.Mallocs-before.Mallocs)/requests, requests)
+	}
 }
 
 // nearestRank は整列済みの標本から、最近順位法で p 分位を返す。

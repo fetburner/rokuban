@@ -101,6 +101,15 @@ func TestGetReservation_DedupeSkipExposed(t *testing.T) {
 	if !list[0].Skip || list[0].DedupMatchRecordingId == nil {
 		t.Errorf("list entry lost skip/evidence: %+v", list[0])
 	}
+
+	// 実効シリーズを評価しない読み取りも、skip の理由を分ける根拠を持つ（類似度は持たない）。
+	schedule := api.GetJSON[[]api.ReservationScheduleItem](t, srv.URL+"/api/reservations/schedule")
+	if len(schedule) != 1 {
+		t.Fatalf("len(schedule) = %d, want 1", len(schedule))
+	}
+	if !schedule[0].Skip || schedule[0].DedupMatchRecordingId == nil || *schedule[0].DedupMatchRecordingId != recordingID {
+		t.Errorf("schedule entry lost skip/evidence: %+v", schedule[0])
+	}
 }
 
 // TestGetReservation_RecordIntentClearsDedupeSkip は「この番組は重複扱いにしない」

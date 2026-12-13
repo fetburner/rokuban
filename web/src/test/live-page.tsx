@@ -87,7 +87,7 @@ export function stubFetch(options: {
   live?: boolean
   /** 能力 API のステータス。200 以外なら「有効か無効か分からない」状態になる。 */
   capabilitiesStatus?: number
-  /** `GET /api/reservations`（全サイト分）。既定は空 --- 中断予測（issue #235）用。 */
+  /** `GET /api/reservations/schedule`（全サイト分）。既定は空 --- 中断予測（issue #235）用。 */
   reservations?: Reservation[]
   /** サイト名一覧（`GET /api/sites`）。既定は `['default']` の単一サイト。 */
   sites?: string[]
@@ -122,7 +122,7 @@ export function stubFetch(options: {
       }))
     }
 
-    if (url.pathname === '/api/reservations') {
+    if (url.pathname === '/api/reservations/schedule') {
       return Promise.resolve(new Response(JSON.stringify(reservations), { status: 200 }))
     }
 

@@ -405,7 +405,7 @@ async function runIssue1022Acceptance() {
     await page.route('**/api/sites/*/tuners', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
     )
-    await page.route('**/api/reservations', (route) =>
+    await page.route('**/api/reservations/schedule', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
     )
     const isRecordingTs = (url, id) => new URL(url).pathname === recordingTsUrl(id)
@@ -829,7 +829,7 @@ async function runIssue1022FrameChecks(engine = 'chromium') {
       await page.route('**/api/sites/*/services', json([service]))
       await page.route('**/api/sites/*/programs*', json([program]))
       await page.route('**/api/sites/*/tuners', json([]))
-      await page.route('**/api/reservations', json([]))
+      await page.route('**/api/reservations/schedule', json([]))
       await routeStreams(page)
       await page.goto(`${BASE_URL}/live?site=default&service=109001`, { waitUntil: 'domcontentloaded' })
       await page.getByRole('button', { name: /再生/ }).first().click()

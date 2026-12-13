@@ -2,7 +2,7 @@ import {
   type CapacityOverage,
   type CircuitBreaker,
   type Recording,
-  type Reservation,
+  type ReservationScheduleItem,
 } from '@/api/generated'
 import { describeBreakerName } from '@/lib/breaker'
 import { isStationFixableCMStage } from '@/lib/cm-detect-stage'
@@ -62,7 +62,7 @@ export function buildWarnings({
   overages: readonly CapacityOverage[]
   finishedCandidates: readonly Recording[]
   failedRecordings: readonly Recording[]
-  reservations: readonly Reservation[] | undefined
+  reservations: readonly ReservationScheduleItem[] | undefined
   nowMs: number
 }): WarningItem[] {
   const items: WarningItem[] = []

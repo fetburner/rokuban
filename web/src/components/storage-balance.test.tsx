@@ -7,7 +7,7 @@ import { recordingMedia } from '@/test/recording-media'
 import {
   useGetStorage,
   useListRecordings,
-  useListReservations,
+  useListReservationSchedule,
   type Recording,
   type Reservation,
   type StorageRoot,
@@ -118,7 +118,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 /**
  * mockApis は StorageBalance が発行する 3 つの GET を差し替える。
- * `reservationsStatus` を 200 以外にすると `GET /api/reservations` の失敗
+ * `reservationsStatus` を 200 以外にすると `GET /api/reservations/schedule` の失敗
  * （指摘 1 の再現）をシミュレートできる。
  */
 function mockApis(options: {
@@ -142,7 +142,7 @@ function mockApis(options: {
       const filtered = recordings.filter((r) => status === null || r.status === status)
       return Promise.resolve(jsonResponse(filtered.slice(0, limit)))
     }
-    if (url.pathname === '/api/reservations') {
+    if (url.pathname === '/api/reservations/schedule') {
       if (reservationsStatus !== 200) {
         return Promise.resolve(jsonResponse({ error: 'boom' }, reservationsStatus))
       }
@@ -166,7 +166,7 @@ function Harness({ compact = false }: { compact?: boolean }) {
     status: 'finished',
     limit: recentRecordingSampleLimit,
   })
-  const reservationsQuery = useListReservations()
+  const reservationsQuery = useListReservationSchedule()
 
   return (
     <>

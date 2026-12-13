@@ -1684,6 +1684,52 @@ export interface ReservationListItem {
   dedupMatchRecordingId?: number;
 }
 
+export type ReservationScheduleItemSource = typeof ReservationScheduleItemSource[keyof typeof ReservationScheduleItemSource];
+
+
+export const ReservationScheduleItemSource = {
+  rule: 'rule',
+  manual: 'manual',
+} as const;
+
+export type ReservationScheduleItemState = typeof ReservationScheduleItemState[keyof typeof ReservationScheduleItemState];
+
+
+export const ReservationScheduleItemState = {
+  active: 'active',
+  detached: 'detached',
+  orphaned: 'orphaned',
+} as const;
+
+export type ReservationScheduleItemChannelType = typeof ReservationScheduleItemChannelType[keyof typeof ReservationScheduleItemChannelType];
+
+
+export const ReservationScheduleItemChannelType = {
+  GR: 'GR',
+  BS: 'BS',
+  CS: 'CS',
+  SKY: 'SKY',
+} as const;
+
+/**
+ * 予約を番組・時間帯と突き合わせるのに要る項目。`Reservation` の部分集合で、実効シリーズを持たない。
+ */
+export interface ReservationScheduleItem {
+  site: string;
+  programId: number;
+  source: ReservationScheduleItemSource;
+  ruleId?: number;
+  state: ReservationScheduleItemState;
+  title: string;
+  serviceName: string;
+  channelType: ReservationScheduleItemChannelType;
+  startAt: string;
+  durationMs: number;
+  skip: boolean;
+  /** 履歴ベース重複排除でマッチした録画の ID（マッチが無ければ省略）。`skip` の理由を「重複」と「除外」に分けるのに使う。 */
+  dedupMatchRecordingId?: number;
+}
+
 export interface OverlappingReservation {
   programId: number;
   title: string;
@@ -4659,6 +4705,177 @@ export function useListReservationsCompact<TData = Awaited<ReturnType<typeof lis
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListReservationsCompactQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type listReservationScheduleResponse200 = {
+  data: ReservationScheduleItem[]
+  status: 200
+}
+
+export type listReservationScheduleResponseSuccess = (listReservationScheduleResponse200) & {
+  headers: Headers;
+};
+;
+
+export type listReservationScheduleResponse = (listReservationScheduleResponseSuccess)
+
+export const getListReservationScheduleUrl = () => {
+
+
+
+
+  return `/api/reservations/schedule`
+}
+
+/**
+ * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
+ * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
+ * 項目の値は `GET /api/reservations` の同じ名前の項目と同じ。
+ *
+ * `series`・`overrides`・`createdAt`・`updatedAt`・`dedupSimilarity` は含まない。null で埋めるのではなく項目ごと持たないので、「シリーズが無い」と取り違えない。
+ * `GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たないので、件数や警告を
+ * 全体から求めてよい。並びは `GET /api/reservations` と同じ（site、開始時刻）だが、
+ * クライアントは並びに依存しない。
+ * @summary List reservations as schedule items without effective series
+ */
+export const listReservationSchedule = async ( options?: Parameters<typeof customInstance>[1]): Promise<listReservationScheduleResponse> => {
+
+  return customInstance<listReservationScheduleResponse>(getListReservationScheduleUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListReservationScheduleQueryKey = () => {
+    return [
+    `/api/reservations/schedule`
+    ] as const;
+    }
+
+
+export const getListReservationScheduleQueryOptions = <TData = Awaited<ReturnType<typeof listReservationSchedule>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListReservationScheduleQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listReservationSchedule>>> = ({ signal }) => listReservationSchedule({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListReservationScheduleQueryResult = NonNullable<Awaited<ReturnType<typeof listReservationSchedule>>>
+export type ListReservationScheduleQueryError = unknown
+
+
+/**
+ * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
+ * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
+ * 項目の値は `GET /api/reservations` の同じ名前の項目と同じ。
+ *
+ * `series`・`overrides`・`createdAt`・`updatedAt`・`dedupSimilarity` は含まない。null で埋めるのではなく項目ごと持たないので、「シリーズが無い」と取り違えない。
+ * `GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たないので、件数や警告を
+ * 全体から求めてよい。並びは `GET /api/reservations` と同じ（site、開始時刻）だが、
+ * クライアントは並びに依存しない。
+ * @summary List reservations as schedule items without effective series
+ */
+export function useListReservationSchedule<TData = Awaited<ReturnType<typeof listReservationSchedule>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReservationSchedule>>,
+          TError,
+          Awaited<ReturnType<typeof listReservationSchedule>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
+ * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
+ * 項目の値は `GET /api/reservations` の同じ名前の項目と同じ。
+ *
+ * `series`・`overrides`・`createdAt`・`updatedAt`・`dedupSimilarity` は含まない。null で埋めるのではなく項目ごと持たないので、「シリーズが無い」と取り違えない。
+ * `GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たないので、件数や警告を
+ * 全体から求めてよい。並びは `GET /api/reservations` と同じ（site、開始時刻）だが、
+ * クライアントは並びに依存しない。
+ * @summary List reservations as schedule items without effective series
+ */
+export function useListReservationSchedule<TData = Awaited<ReturnType<typeof listReservationSchedule>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listReservationSchedule>>,
+          TError,
+          Awaited<ReturnType<typeof listReservationSchedule>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
+ * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
+ * 項目の値は `GET /api/reservations` の同じ名前の項目と同じ。
+ *
+ * `series`・`overrides`・`createdAt`・`updatedAt`・`dedupSimilarity` は含まない。null で埋めるのではなく項目ごと持たないので、「シリーズが無い」と取り違えない。
+ * `GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たないので、件数や警告を
+ * 全体から求めてよい。並びは `GET /api/reservations` と同じ（site、開始時刻）だが、
+ * クライアントは並びに依存しない。
+ * @summary List reservations as schedule items without effective series
+ */
+export function useListReservationSchedule<TData = Awaited<ReturnType<typeof listReservationSchedule>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
+ * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
+ * 項目の値は `GET /api/reservations` の同じ名前の項目と同じ。
+ *
+ * `series`・`overrides`・`createdAt`・`updatedAt`・`dedupSimilarity` は含まない。null で埋めるのではなく項目ごと持たないので、「シリーズが無い」と取り違えない。
+ * `GET /api/reservations` の契約は変えない。
+ *
+ * **全サイトの予約を返す**。ページ分割・件数の上限・続きの取得は持たないので、件数や警告を
+ * 全体から求めてよい。並びは `GET /api/reservations` と同じ（site、開始時刻）だが、
+ * クライアントは並びに依存しない。
+ * @summary List reservations as schedule items without effective series
+ */
+export function useListReservationSchedule<TData = Awaited<ReturnType<typeof listReservationSchedule>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListReservationScheduleQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

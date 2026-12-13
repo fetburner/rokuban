@@ -235,7 +235,7 @@ function stubApi(fixtures: Fixtures) {
         return jsonResponse([])
       }
       if (p === '/api/recordings/continue-watching') return jsonResponse(fixtures.continueWatching ?? [])
-      if (p === '/api/reservations') return jsonResponse(fixtures.reservations ?? [])
+      if (p === '/api/reservations/schedule') return jsonResponse(fixtures.reservations ?? [])
       if (p === '/api/breakers') return jsonResponse(fixtures.breakers ?? [])
       if (p === '/api/capacity/overages') return jsonResponse(fixtures.overages ?? [])
       if (p === '/api/storage') return jsonResponse(fixtures.storage ?? [])
@@ -276,7 +276,7 @@ function stubApi(fixtures: Fixtures) {
     },
     /**
      * unresolvedCount は `key` 宛で**まだ解決していない**応答の数。`key` はパス
-     * （`/api/reservations`）か、`/api/recordings` なら status 付き
+     * （`/api/reservations/schedule`）か、`/api/recordings` なら status 付き
      * （`/api/recordings?status=failed`）。
      *
      * 「未解決のまま」を前提に書いたテストが、遅延の仕掛けが静かに効かなく
@@ -1058,11 +1058,11 @@ describe('ホーム: 警告セクション', () => {
   it('予約一覧の取得が未解決なら要対応と管理の警告件数を確定しない', async () => {
     const { resolvePending, unresolvedCount } = stubApi({
       reservations: [reservation(23, '遅れて届く録画されず', -3 * HOUR, { state: 'orphaned' })],
-      pendingPaths: new Set(['/api/reservations']),
+      pendingPaths: new Set(['/api/reservations/schedule']),
     })
     renderHome()
 
-    await waitFor(() => expect(unresolvedCount('/api/reservations')).toBe(1))
+    await waitFor(() => expect(unresolvedCount('/api/reservations/schedule')).toBe(1))
     expect(screen.queryByRole('heading', { name: '要対応' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('home-warning-count')).not.toBeInTheDocument()
 
@@ -1568,7 +1568,7 @@ describe('ホーム管理モード: 時間軸の読み込み', () => {
     const { resolvePending } = stubApi({
       recording: [recording(1, '録画中の番組', 'recording')],
       reservations: [reservation(2, '今夜の予約', 2 * HOUR)],
-      pendingPaths: new Set(['/api/reservations']),
+      pendingPaths: new Set(['/api/reservations/schedule']),
     })
     renderHome()
 
