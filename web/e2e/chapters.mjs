@@ -448,7 +448,7 @@ for (const scheme of ['light', 'dark']) {
     .catch(() => false)
   if (!themed) ng.push(`①-c (${scheme}) テーマのクラスが切り替わらない --- 判定の前提が崩れている`)
   const geometry = await page.evaluate(() => {
-    const track = document.querySelector('[data-testid="seek-scrub"] .bg-white\\/30')
+    const track = document.querySelector('[data-testid="seek-scrub"] .bg-neutral-400')
     const fill = track?.firstElementChild
     const thumb = document.querySelector('[data-testid="seek-thumb"]')
     const marker = document.querySelector('[data-testid="chapter-marker"]')

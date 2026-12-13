@@ -106,8 +106,8 @@ export function PlaybackSeekBar({ model }: { model: PlaybackSeekBarModel }) {
         data-testid={liveRecordingTimeline ? 'live-recording-timeline-track' : isLiveTimeline ? 'live-program-timeline-track' : undefined}
         className={cn(
           isLiveTimeline
-            ? 'order-first mt-1 md:order-none md:mt-0 md:mb-1'
-            : 'order-last mt-1 md:order-none md:mt-0 md:mb-1',
+            ? 'order-first mt-1 md:order-none md:mx-3 md:mt-0 md:mb-1'
+            : 'order-last mt-1 md:order-none md:mx-3 md:mt-0 md:mb-1',
           hasTimeline && 'relative',
         )}
       >
@@ -165,7 +165,7 @@ export function PlaybackSeekBar({ model }: { model: PlaybackSeekBarModel }) {
                 ))}
               <div
                 data-testid="live-recording-timeline-recorded"
-                className="absolute inset-y-0 bg-white/40"
+                className="absolute inset-y-0 bg-neutral-400"
                 style={{
                   left: `${axisFraction(liveRecordingTimeline.headSeconds) * 100}%`,
                   width: `${(axisFraction(liveRecordingTimeline.recordedEndSeconds) - axisFraction(liveRecordingTimeline.headSeconds)) * 100}%`,
@@ -181,7 +181,9 @@ export function PlaybackSeekBar({ model }: { model: PlaybackSeekBarModel }) {
               />
             </div>
           ) : (
-            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-white/30">
+            // レールは不透明の灰にする。シークバーは黒帯の上の映像に直接載るので、
+            // 半透明の白では明るい映像の上で見えなくなる。
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-neutral-400">
               <div className="h-full bg-white" style={{ width: `${(hasTimeline ? seekFraction : playedFraction) * 100}%` }} />
             </div>
           )}
@@ -349,81 +351,86 @@ export function PlaybackSeekBar({ model }: { model: PlaybackSeekBarModel }) {
         軸の目盛り（デスクトップだけ。スマホは時刻の表示で足りる）。左端と右端のほかに、通常は先端の
         時刻だけを先端の印の真下に（「押すと先端へ」の説明は印のアクセシブル名と title に置く）、
         延長中は「予定 … ¦」の ¦ を予定終端の印に合わせて置く（ラフ 7。ラフ 6 の文言は利用者の決定で時刻だけに変えた）。
-        置き場は実レイアウトの幅で決める（上の `axisLabelsRef` の effect）。
+        置き場は実レイアウトの幅で決める（上の `axisLabelsRef` の effect）。目盛りはシークバーの下にあるので、
+        操作の行と同じ黒帯に載せる。
       */}
-      {liveRecordingTimeline && (
-        <div
-          ref={axisLabelsRef}
-          data-testid="live-recording-timeline-labels"
-          className="relative mb-1 hidden h-4 text-xs whitespace-nowrap text-white/75 md:block"
-        >
-          <span data-axis-start className="absolute left-0 font-mono">{formatAxisTime(rangeMin)}</span>
-          {liveRecordingExtended ? (
-            <>
-              <span
-                data-testid="live-recording-timeline-planned-label"
-                data-axis-mark={axisFraction(liveRecordingTimeline.plannedEndSeconds)}
-                className="absolute"
-              >
-                予定 <span className="font-mono">{formatAxisTime(liveRecordingTimeline.plannedEndSeconds)}</span>{' '}
-                <span data-axis-pointer>¦</span>
-              </span>
-              <span data-testid="live-recording-timeline-end" data-axis-end className="absolute right-0 text-red-400">
-                延長中 · 先端 <span className="font-mono">{formatAxisTime(liveRecordingTimeline.recordedEndSeconds)}</span>
-              </span>
-            </>
-          ) : (
-            <>
-              <span
-                data-testid="live-recording-live-edge-label"
-                data-axis-mark={axisFraction(liveRecordingTimeline.liveEdgeSeconds)}
-                className="absolute font-mono text-red-400"
-              >
-                {formatAxisTime(liveRecordingTimeline.recordedEndSeconds)}
-              </span>
-              <span data-testid="live-recording-timeline-end" data-axis-end className="absolute right-0">
-                <span className="font-mono">{formatAxisTime(liveRecordingTimeline.plannedEndSeconds)}</span> まで（予定）
-              </span>
-            </>
+      {(liveRecordingTimeline || liveTimeline) && (
+        <div className="hidden bg-black/80 px-3 pb-1 md:block">
+          {liveRecordingTimeline && (
+            <div
+              ref={axisLabelsRef}
+              data-testid="live-recording-timeline-labels"
+              className="relative h-4 text-xs whitespace-nowrap text-white/75"
+            >
+              <span data-axis-start className="absolute left-0 font-mono">{formatAxisTime(rangeMin)}</span>
+              {liveRecordingExtended ? (
+                <>
+                  <span
+                    data-testid="live-recording-timeline-planned-label"
+                    data-axis-mark={axisFraction(liveRecordingTimeline.plannedEndSeconds)}
+                    className="absolute"
+                  >
+                    予定 <span className="font-mono">{formatAxisTime(liveRecordingTimeline.plannedEndSeconds)}</span>{' '}
+                    <span data-axis-pointer>¦</span>
+                  </span>
+                  <span data-testid="live-recording-timeline-end" data-axis-end className="absolute right-0 text-red-400">
+                    延長中 · 先端 <span className="font-mono">{formatAxisTime(liveRecordingTimeline.recordedEndSeconds)}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    data-testid="live-recording-live-edge-label"
+                    data-axis-mark={axisFraction(liveRecordingTimeline.liveEdgeSeconds)}
+                    className="absolute font-mono text-red-400"
+                  >
+                    {formatAxisTime(liveRecordingTimeline.recordedEndSeconds)}
+                  </span>
+                  <span data-testid="live-recording-timeline-end" data-axis-end className="absolute right-0">
+                    <span className="font-mono">{formatAxisTime(liveRecordingTimeline.plannedEndSeconds)}</span> まで（予定）
+                  </span>
+                </>
+              )}
+            </div>
           )}
-        </div>
-      )}
-      {liveTimeline && (
-        <div
-          ref={axisLabelsRef}
-          data-testid="live-program-timeline-labels"
-          className="relative mb-1 hidden h-4 text-xs whitespace-nowrap text-white/75 md:block"
-        >
-          <span data-axis-start data-testid="live-program-start-label" className="absolute left-0">
-            <span className="font-mono">{formatAxisTime(rangeMin)}</span>（{liveTimeline.startClock} 開始）
-          </span>
-          {liveExtended ? (
-            <>
-              <span
-                data-testid="live-program-planned-label"
-                data-axis-mark={axisFraction(liveTimeline.plannedEndSeconds)}
-                className="absolute"
-              >
-                予定 <span className="font-mono">{formatAxisTime(liveTimeline.plannedEndSeconds)}</span>{' '}
-                <span data-axis-pointer>¦</span>
+          {liveTimeline && (
+            <div
+              ref={axisLabelsRef}
+              data-testid="live-program-timeline-labels"
+              className="relative h-4 text-xs whitespace-nowrap text-white/75"
+            >
+              <span data-axis-start data-testid="live-program-start-label" className="absolute left-0">
+                <span className="font-mono">{formatAxisTime(rangeMin)}</span>（{liveTimeline.startClock} 開始）
               </span>
-              <span data-testid="live-program-end-label" data-axis-end className="absolute right-0 text-red-400">
-                延長中 · 先端 <span className="font-mono">{formatAxisTime(liveTimeline.liveEdgeSeconds)}</span>
-              </span>
-            </>
-          ) : (
-            <>
-              <span
-                data-testid="live-program-live-time"
-                data-axis-mark={axisFraction(liveTimeline.liveEdgeSeconds)}
-                className="absolute font-mono text-red-400"
-              >
-                {formatAxisTime(liveTimeline.liveEdgeSeconds)}
-              </span>
-              <span data-testid="live-program-end-label" data-axis-end className="absolute right-0">
-                <span className="font-mono">{formatAxisTime(liveTimeline.plannedEndSeconds)}</span>（{liveTimeline.endClock} 終了）
-              </span>
-            </>
+              {liveExtended ? (
+                <>
+                  <span
+                    data-testid="live-program-planned-label"
+                    data-axis-mark={axisFraction(liveTimeline.plannedEndSeconds)}
+                    className="absolute"
+                  >
+                    予定 <span className="font-mono">{formatAxisTime(liveTimeline.plannedEndSeconds)}</span>{' '}
+                    <span data-axis-pointer>¦</span>
+                  </span>
+                  <span data-testid="live-program-end-label" data-axis-end className="absolute right-0 text-red-400">
+                    延長中 · 先端 <span className="font-mono">{formatAxisTime(liveTimeline.liveEdgeSeconds)}</span>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    data-testid="live-program-live-time"
+                    data-axis-mark={axisFraction(liveTimeline.liveEdgeSeconds)}
+                    className="absolute font-mono text-red-400"
+                  >
+                    {formatAxisTime(liveTimeline.liveEdgeSeconds)}
+                  </span>
+                  <span data-testid="live-program-end-label" data-axis-end className="absolute right-0">
+                    <span className="font-mono">{formatAxisTime(liveTimeline.plannedEndSeconds)}</span>（{liveTimeline.endClock} 終了）
+                  </span>
+                </>
+              )}
+            </div>
           )}
         </div>
       )}
