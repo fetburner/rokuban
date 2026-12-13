@@ -20,7 +20,7 @@ import (
 // `available_encoded_assets`（issue #133、#236）のように列が増えた表。issue #232 のレビュー指摘）。
 //
 // グループの JOIN・列の並び・Scan の宛先、絞り込みとカーソルの組み立ては、MySQL と共有する
-// recordingsql に置く（issue #2543）。ここには PostgreSQL で意味が決まる断片だけを置く。
+// recordingsql に置く（issue #2543）。ここには棚の SQL と、PostgreSQL で意味が決まる断片を置く。
 
 // recordingDialect は PostgreSQL の録画読み取りの断片を返し、1 本の文の引数を積む。置き場名の
 // 引数は、それを読む断片が現れたときに 1 度だけ積む。Postgres は文の中で使わない引数の型を
