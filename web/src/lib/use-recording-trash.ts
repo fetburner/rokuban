@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { restoreRecording as restoreRecordingRequest, useDeleteRecording } from '@/api/generated'
 import { mutationErrorMessage } from '@/lib/mutation-error-message'
-import { recordingsQueryKeyPrefix } from '@/lib/events'
+import { recordingTimelineQueryKeyPrefix, recordingsQueryKeyPrefix } from '@/lib/events'
 import { useToast } from '@/components/toaster'
 
 /**
@@ -14,8 +14,11 @@ export function useMoveRecordingToTrash(recordingId: number) {
   const queryClient = useQueryClient()
   const toast = useToast()
 
-  const invalidate = () =>
+  // ホームの時間軸は別のキャッシュなので、ごみ箱に移した録画を時間軸からも消すために一緒に捨てる。
+  const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] })
+    void queryClient.invalidateQueries({ queryKey: [recordingTimelineQueryKeyPrefix] })
+  }
   const restore = () => {
     restoreRecordingRequest(recordingId)
       .then(invalidate)

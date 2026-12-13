@@ -1030,6 +1030,45 @@ export interface Recording {
   createdAt: string;
 }
 
+export type RecordingTimelineItemChannelType = typeof RecordingTimelineItemChannelType[keyof typeof RecordingTimelineItemChannelType];
+
+
+export const RecordingTimelineItemChannelType = {
+  GR: 'GR',
+  BS: 'BS',
+  CS: 'CS',
+  SKY: 'SKY',
+} as const;
+
+export type RecordingTimelineItemStatus = typeof RecordingTimelineItemStatus[keyof typeof RecordingTimelineItemStatus];
+
+
+export const RecordingTimelineItemStatus = {
+  recording: 'recording',
+  finished: 'finished',
+  canceled: 'canceled',
+  failed: 'failed',
+} as const;
+
+/**
+ * ホームの時間軸の 1 件を描くのに要る項目。`Recording` の部分集合で、各項目の意味と値は
+ * `Recording` の同名の項目と同じ。
+ */
+export interface RecordingTimelineItem {
+  id: number;
+  site: string;
+  channelType: RecordingTimelineItemChannelType;
+  title: string;
+  startAt: string;
+  durationMs: number;
+  status: RecordingTimelineItemStatus;
+  /**
+     * `Recording.dropSummary` と同じ。原本 TS の計測記録があり、計測時のサイズと原本の
+     * 保存サイズが一致するときだけ含む。
+     */
+  dropSummary?: DropSummary;
+}
+
 export type CapacityOverageJammedTypesItem = typeof CapacityOverageJammedTypesItem[keyof typeof CapacityOverageJammedTypesItem];
 
 
@@ -2084,6 +2123,28 @@ export const ListRecordingShelvesSource = {
   rule: 'rule',
   manual: 'manual',
   unattributed: 'unattributed',
+} as const;
+
+export type ListRecordingTimelineParams = {
+  status: ListRecordingTimelineStatus;
+  /** program_start_at がこの時刻以上 */
+  from?: string;
+  /** program_start_at がこの時刻未満 */
+  to?: string;
+  /**
+   * @minimum 1
+   * @maximum 200
+   */
+  limit?: number;
+};
+
+export type ListRecordingTimelineStatus = typeof ListRecordingTimelineStatus[keyof typeof ListRecordingTimelineStatus];
+
+
+export const ListRecordingTimelineStatus = {
+  recording: 'recording',
+  finished: 'finished',
+  failed: 'failed',
 } as const;
 
 export type PutRecordingPlaybackPositionBody = {
@@ -7115,6 +7176,186 @@ export function useListContinueWatching<TData = Awaited<ReturnType<typeof listCo
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getListContinueWatchingQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export type listRecordingTimelineResponse200 = {
+  data: RecordingTimelineItem[]
+  status: 200
+}
+
+export type listRecordingTimelineResponse400 = {
+  data: ErrorResponse
+  status: 400
+}
+
+export type listRecordingTimelineResponseSuccess = (listRecordingTimelineResponse200) & {
+  headers: Headers;
+};
+export type listRecordingTimelineResponseError = (listRecordingTimelineResponse400) & {
+  headers: Headers;
+};
+
+export type listRecordingTimelineResponse = (listRecordingTimelineResponseSuccess | listRecordingTimelineResponseError)
+
+export const getListRecordingTimelineUrl = (params: ListRecordingTimelineParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/recordings/timeline?${stringifiedParams}` : `/api/recordings/timeline`
+}
+
+/**
+ * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
+ * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
+ *
+ * 絞り込みと並びは `GET /api/recordings` の同名のパラメータと同じ意味である。
+ * `status` は必須。生きている録画（`deleted_at IS NULL`）だけを返し、`status=failed` は
+ * supersede 済みの行を返さない。並びは `program_start_at` の降順で、ページ分割は持たない
+ * （`limit` で打ち切る）。
+ *
+ * `dropSummary` は `Recording.dropSummary` と同じく、計測が済んでいるときだけ含む。
+ * @summary List recordings as home timeline items
+ */
+export const listRecordingTimeline = async (params: ListRecordingTimelineParams, options?: Parameters<typeof customInstance>[1]): Promise<listRecordingTimelineResponse> => {
+
+  return customInstance<listRecordingTimelineResponse>(getListRecordingTimelineUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListRecordingTimelineQueryKey = (params?: ListRecordingTimelineParams,) => {
+    return [
+    `/api/recordings/timeline`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListRecordingTimelineQueryOptions = <TData = Awaited<ReturnType<typeof listRecordingTimeline>>, TError = ErrorResponse>(params: ListRecordingTimelineParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListRecordingTimelineQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listRecordingTimeline>>> = ({ signal }) => listRecordingTimeline(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListRecordingTimelineQueryResult = NonNullable<Awaited<ReturnType<typeof listRecordingTimeline>>>
+export type ListRecordingTimelineQueryError = ErrorResponse
+
+
+/**
+ * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
+ * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
+ *
+ * 絞り込みと並びは `GET /api/recordings` の同名のパラメータと同じ意味である。
+ * `status` は必須。生きている録画（`deleted_at IS NULL`）だけを返し、`status=failed` は
+ * supersede 済みの行を返さない。並びは `program_start_at` の降順で、ページ分割は持たない
+ * （`limit` で打ち切る）。
+ *
+ * `dropSummary` は `Recording.dropSummary` と同じく、計測が済んでいるときだけ含む。
+ * @summary List recordings as home timeline items
+ */
+export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listRecordingTimeline>>, TError = ErrorResponse>(
+ params: ListRecordingTimelineParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listRecordingTimeline>>,
+          TError,
+          Awaited<ReturnType<typeof listRecordingTimeline>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
+ * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
+ *
+ * 絞り込みと並びは `GET /api/recordings` の同名のパラメータと同じ意味である。
+ * `status` は必須。生きている録画（`deleted_at IS NULL`）だけを返し、`status=failed` は
+ * supersede 済みの行を返さない。並びは `program_start_at` の降順で、ページ分割は持たない
+ * （`limit` で打ち切る）。
+ *
+ * `dropSummary` は `Recording.dropSummary` と同じく、計測が済んでいるときだけ含む。
+ * @summary List recordings as home timeline items
+ */
+export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listRecordingTimeline>>, TError = ErrorResponse>(
+ params: ListRecordingTimelineParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listRecordingTimeline>>,
+          TError,
+          Awaited<ReturnType<typeof listRecordingTimeline>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
+ * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
+ *
+ * 絞り込みと並びは `GET /api/recordings` の同名のパラメータと同じ意味である。
+ * `status` は必須。生きている録画（`deleted_at IS NULL`）だけを返し、`status=failed` は
+ * supersede 済みの行を返さない。並びは `program_start_at` の降順で、ページ分割は持たない
+ * （`limit` で打ち切る）。
+ *
+ * `dropSummary` は `Recording.dropSummary` と同じく、計測が済んでいるときだけ含む。
+ * @summary List recordings as home timeline items
+ */
+export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listRecordingTimeline>>, TError = ErrorResponse>(
+ params: ListRecordingTimelineParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
+ * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
+ *
+ * 絞り込みと並びは `GET /api/recordings` の同名のパラメータと同じ意味である。
+ * `status` は必須。生きている録画（`deleted_at IS NULL`）だけを返し、`status=failed` は
+ * supersede 済みの行を返さない。並びは `program_start_at` の降順で、ページ分割は持たない
+ * （`limit` で打ち切る）。
+ *
+ * `dropSummary` は `Recording.dropSummary` と同じく、計測が済んでいるときだけ含む。
+ * @summary List recordings as home timeline items
+ */
+export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listRecordingTimeline>>, TError = ErrorResponse>(
+ params: ListRecordingTimelineParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListRecordingTimelineQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

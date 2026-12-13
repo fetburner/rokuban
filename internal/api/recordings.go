@@ -186,6 +186,47 @@ func currentKeepRanges(r store.RecordingQueryRow) ([]chapters.Range, error) {
 	return chapters.KeepRanges(timeline), nil
 }
 
+// dropSummaryFromFields はドロップのグループから DropSummary を作る。計測が済んでいなければ nil。
+//
+// COALESCE で統計の無い行は 0 に見えるため、HasMeasuredDropSummary を別の
+// 事実として判定する。これは原本 TS の計測記録が保存済みサイズと一致する
+// 場合だけ真になる。状態を問わず原本行から判定するので、計測後の tombstone
+// では従来どおり要約を保ち、サイズ変更後の古い計測結果は表示しない。
+//
+// 一覧・単体と時間軸の両方がここを通るので、同じ録画なら同じ値になる。
+func dropSummaryFromFields(r store.RecordingQueryRow) *DropSummary {
+	if !r.HasMeasuredDropSummary {
+		return nil
+	}
+	return &DropSummary{
+		Packets:   r.DropPackets,
+		Drops:     r.DropDrops,
+		Errors:    r.DropErrors,
+		Scrambled: r.DropScrambled,
+	}
+}
+
+// recordingTimelineGroups は時間軸の項目が読む取得グループ。基本情報は常に読む。
+const recordingTimelineGroups = store.RecordingGroupDrop
+
+// recordingTimelineItemFromFields はホームの時間軸の 1 件を作る。項目は Recording の同名の項目と
+// 同じ値にする（recordingFromListFields と同じ変換を使う）。
+func recordingTimelineItemFromFields(r store.RecordingQueryRow) (RecordingTimelineItem, error) {
+	if missing := recordingTimelineGroups &^ r.Groups(); missing != 0 {
+		return RecordingTimelineItem{}, fmt.Errorf("recording %d: groups %v were not fetched", r.ID, missing)
+	}
+	return RecordingTimelineItem{
+		Id:          r.ID,
+		Site:        r.Site,
+		ChannelType: RecordingTimelineItemChannelType(r.ChannelType),
+		Title:       r.Title,
+		StartAt:     r.ProgramStartAt.UTC(),
+		DurationMs:  r.ProgramDurationMs,
+		Status:      RecordingTimelineItemStatus(r.Status),
+		DropSummary: dropSummaryFromFields(r),
+	}, nil
+}
+
 // recordingFromListFields は一覧行を API の Recording に写す。
 // includeDeletedAt が true のときだけ deletedAt を載せる（ごみ箱一覧向け）。
 // knownProfiles は encodeJobStatusesFromFields に渡す（doc コメント参照。
@@ -230,18 +271,7 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 	if includeDeletedAt {
 		rec.DeletedAt = utcTimePtr(r.DeletedAt)
 	}
-	// COALESCE で統計の無い行は 0 に見えるため、HasMeasuredDropSummary を別の
-	// 事実として判定する。これは原本 TS の計測記録が保存済みサイズと一致する
-	// 場合だけ真になる。状態を問わず原本行から判定するので、計測後の tombstone
-	// では従来どおり要約を保ち、サイズ変更後の古い計測結果は表示しない。
-	if r.HasMeasuredDropSummary {
-		rec.DropSummary = &DropSummary{
-			Packets:   r.DropPackets,
-			Drops:     r.DropDrops,
-			Errors:    r.DropErrors,
-			Scrambled: r.DropScrambled,
-		}
-	}
+	rec.DropSummary = dropSummaryFromFields(r)
 	// 原本の取り込み状態。**常に載せる**（省略しない）---
 	// 省略を「取り込み済み」とも「不明」とも読める曖昧な状態にしないため。
 	// 導出の根拠は ingestProgressFromFields の doc コメント参照。
@@ -415,6 +445,42 @@ func (h *Server) ListRecordings(ctx context.Context, req ListRecordingsRequestOb
 		return nil, fmt.Errorf("listing recordings: %w", err)
 	}
 	return ListRecordings200JSONResponse(result), nil
+}
+
+// ListRecordingTimeline はホームの時間軸に置く録画の項目を返す。
+//
+// 一覧（ListRecordings）は応答の 1 件が全項目を持つので全取得グループを読む。時間軸は基本情報と
+// ドロップの集計しか使わないので、ドロップのグループだけを読む。絞り込みは一覧と同じ
+// recordingsFilterFromParams を通し、検証と既定値を一覧と揃える（理由は docs/api/rest.md
+// 「ホームの時間軸は名前付きの形で読む」）。
+func (h *Server) ListRecordingTimeline(ctx context.Context, req ListRecordingTimelineRequestObject) (ListRecordingTimelineResponseObject, error) {
+	if !req.Params.Status.Valid() {
+		return ListRecordingTimeline400JSONResponse{Error: fmt.Sprintf("invalid status %q (want recording, finished or failed)", req.Params.Status)}, nil
+	}
+	status := ListRecordingsParamsStatus(req.Params.Status)
+	f, errMsg := recordingsFilterFromParams(ListRecordingsParams{
+		Status: &status,
+		From:   req.Params.From,
+		To:     req.Params.To,
+		Limit:  req.Params.Limit,
+	})
+	if errMsg != "" {
+		return ListRecordingTimeline400JSONResponse{Error: errMsg}, nil
+	}
+	if h.recordingQuery == nil {
+		return nil, fmt.Errorf("recording query is required")
+	}
+	rows, err := h.recordingQuery.List(ctx, f, recordingTimelineGroups)
+	if err != nil {
+		return nil, fmt.Errorf("listing recording timeline: %w", err)
+	}
+	items := make([]RecordingTimelineItem, len(rows))
+	for i, row := range rows {
+		if items[i], err = recordingTimelineItemFromFields(row); err != nil {
+			return nil, fmt.Errorf("listing recording timeline: %w", err)
+		}
+	}
+	return ListRecordingTimeline200JSONResponse(items), nil
 }
 
 // GetRecording は録画を単体で取得する。一覧要素と同じ形で返す。

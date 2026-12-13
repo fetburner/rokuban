@@ -9,6 +9,7 @@ import {
   getListCMLogosQueryKey,
   getListLabelRulesQueryKey,
   getListRecordingShelvesQueryKey,
+  getListRecordingTimelineQueryKey,
   getListRecordingsQueryKey,
   getListReservationsCompactQueryKey,
   getListReservationsQueryKey,
@@ -94,6 +95,13 @@ export const reservationsQueryKeyPrefix = getListReservationsQueryKey()[0]
  */
 export const reservationsCompactQueryKeyPrefix = getListReservationsCompactQueryKey()[0]
 export const recordingsQueryKeyPrefix = getListRecordingsQueryKey()[0]
+/**
+ * ホームの時間軸（`GET /api/recordings/timeline`）の接頭辞。SSE と再接続の取り直しは
+ * `recordingsQueryKeyPrefix` の前方一致で一緒に効くが、`invalidateQueries({ queryKey })` は
+ * 要素ごとの一致なので、録画の集合を変える操作（ごみ箱・復元・完全削除）の直後に
+ * 取り直すにはこちらも指定する。
+ */
+export const recordingTimelineQueryKeyPrefix = getListRecordingTimelineQueryKey()[0]
 export const capacityOveragesQueryKeyPrefix = getListCapacityOveragesQueryKey()[0]
 export const breakersQueryKeyPrefix = getListCircuitBreakersQueryKey()[0]
 export const cmLogosQueryKeyPrefix = getListCMLogosQueryKey()[0]

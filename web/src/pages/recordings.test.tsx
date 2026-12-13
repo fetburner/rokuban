@@ -9,6 +9,7 @@ import { requireValue } from '@/test/require-value'
 import {
   getGetEncodeQueueQueryKey,
   getGetStorageQueryKey,
+  getListRecordingTimelineQueryKey,
   useListRecordingDropStats,
   type DropStat,
   type EncodeProfileSummary,
@@ -631,6 +632,26 @@ describe('RecordingsPage 複数選択と一括操作', () => {
     expect(screen.getByText('2 件を選択中')).toBeInTheDocument()
     expect(screen.getAllByRole('checkbox')).toHaveLength(2)
     expect(screen.getAllByRole('checkbox').every((checkbox) => (checkbox as HTMLInputElement).checked)).toBe(true)
+  })
+
+  // ホームの時間軸（/api/recordings/timeline）は一覧と別の名前付きキャッシュで、
+  // 先頭要素ごとに一致する invalidate では巻き込まれない。一括で移した録画が
+  // 時間軸に残らないよう、一括操作のあとに明示的に捨てていることを見る。
+  it('一括でごみ箱へ移すと、ホームの時間軸のキャッシュも捨てる', async () => {
+    const user = userEvent.setup()
+    createFakeRecordingsServer({ library: [sampleRecording()] })
+
+    const { queryClient } = await renderPage()
+    await screen.findByText('ライブラリの録画')
+    const timelineKey = getListRecordingTimelineQueryKey({ status: 'finished', limit: 200 })
+    queryClient.setQueryData(timelineKey, [])
+    expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: '選択' }))
+    await user.click(screen.getByRole('button', { name: '読み込み済みの 1 件を選択' }))
+    await user.click(screen.getByRole('button', { name: 'ごみ箱へ' }))
+
+    await waitFor(() => expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(true))
   })
 
   it('ごみ箱送りは全件を試し、成功分だけ Undo して失敗本文を別に出す', async () => {
