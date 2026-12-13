@@ -98,15 +98,7 @@ VALUES (?, ?, ?, ?, ?, ?, 'contract service', ?, 'contract channel', ?, ?, ?, TR
 			} else if o.Watched {
 				execFixture(t, db, `INSERT INTO recording_watched (recording_id) VALUES (?)`, id)
 			}
-			if o.Playable {
-				assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 100)`, id).LastInsertId()
-				if err != nil {
-					t.Fatalf("reading fixture original ID: %v", err)
-				}
-				execFixture(t, db, `
-INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
-VALUES (?, ?, ?, 'active', 0)`, assetID, recordingQueryContractStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id))
-			}
+			seedRecordingQueryAssets(t, db, id, o)
 			if o.PlaybackPositionMs != nil {
 				updatedAt := time.Now().UTC()
 				if o.PlaybackUpdatedAt != nil {
@@ -191,6 +183,31 @@ func recordingQueryGenres(lv1s []int16) (any, string, error) {
 		return nil, "", err
 	}
 	return string(encoded), epgGenreLevels(encoded), nil
+}
+
+// seedRecordingQueryAssets は、Playable の原本（ExtraCopyStores の置き場にもコピーを置く）と、Thumbnail のサムネイルを仕込む。
+func seedRecordingQueryAssets(t *testing.T, db *sql.DB, id int64, o contracttest.RecordingQueryRecording) {
+	t.Helper()
+	if o.Playable {
+		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 100)`, id).LastInsertId()
+		if err != nil {
+			t.Fatalf("reading fixture original ID: %v", err)
+		}
+		for _, copyStore := range append([]string{recordingQueryContractStore}, o.ExtraCopyStores...) {
+			execFixture(t, db, `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
+VALUES (?, ?, ?, 'active', 0)`, assetID, copyStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id))
+		}
+	}
+	if o.Thumbnail {
+		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'thumbnail', 1)`, id).LastInsertId()
+		if err != nil {
+			t.Fatalf("reading fixture thumbnail ID: %v", err)
+		}
+		execFixture(t, db, `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
+VALUES (?, ?, ?, 'active', 0)`, assetID, recordingQueryContractStore, fmt.Sprintf("contract/%d/thumbnail.jpg", id))
+	}
 }
 
 // seedRecordingQueryShapes は CM 区間・チャプター・encoded 版（保持区間つき）を仕込む。
