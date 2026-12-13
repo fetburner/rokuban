@@ -165,7 +165,7 @@ export function PlaybackSeekBar({ model }: { model: PlaybackSeekBarModel }) {
                 ))}
               <div
                 data-testid="live-recording-timeline-recorded"
-                className="absolute inset-y-0 bg-white/40"
+                className="absolute inset-y-0 bg-neutral-400"
                 style={{
                   left: `${axisFraction(liveRecordingTimeline.headSeconds) * 100}%`,
                   width: `${(axisFraction(liveRecordingTimeline.recordedEndSeconds) - axisFraction(liveRecordingTimeline.headSeconds)) * 100}%`,
@@ -181,7 +181,7 @@ export function PlaybackSeekBar({ model }: { model: PlaybackSeekBarModel }) {
               />
             </div>
           ) : (
-            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-white/30">
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 overflow-hidden rounded-full bg-neutral-400">
               <div className="h-full bg-white" style={{ width: `${(hasTimeline ? seekFraction : playedFraction) * 100}%` }} />
             </div>
           )}
