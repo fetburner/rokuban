@@ -18,9 +18,9 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 )
 
-// Dialect は方言ごとに違う断片を返す。1 本の文ごとに作り、Arg が積んだ引数を持つ。
-// 呼び出し側は文を組んだあとにその引数を読んで文を実行する。Projection が Dialect を持ち続けるので、
-// 実行後に行を読むときも ScanDest と Finish が呼ばれる。
+// Dialect は方言ごとに違う断片を返す。呼び出し側は、文 1 本ごとに Dialect の値を作る。この値は
+// Arg が積んだ引数を持ち、呼び出し側が文を組んだあとに読んで文を実行する。Projection が
+// Dialect を持ち続けるので、実行後に行を読むときも ScanDest と Finish が呼ばれる。
 //
 // 断片の中で Arg を呼ぶ順が引数の順になる。共通の組み立ては断片を書く順に呼ぶので、
 // 方言は呼ばれた順に引数を積めばよい。
