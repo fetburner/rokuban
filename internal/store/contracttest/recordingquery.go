@@ -47,6 +47,17 @@ type RecordingQueryRecording struct {
 	ChapterSpans []RecordingQueryChapterSpan
 	// EncodedAssets は active な encoded 版。KeepRanges が nil なら保持区間の無い版（カットでない）。
 	EncodedAssets []RecordingQueryEncodedAsset
+	// DropStats は原本のドロップの集計（PID 1 つ分）と、原本の現在の大きさに一致する計測記録。
+	// Playable と一緒に使う。nil なら計測記録を作らない（未計測）。
+	DropStats *RecordingQueryDropStats
+}
+
+// RecordingQueryDropStats は契約テストで仕込むドロップの集計。
+type RecordingQueryDropStats struct {
+	Packets   int64
+	Drops     int64
+	Errors    int64
+	Scrambled int64
 }
 
 // RecordingQueryChapterSpan は契約テストで仕込むチャプターの区間。Label が空なら label は NULL になる。
@@ -103,6 +114,8 @@ func RunRecordingQuery(t *testing.T, newStore NewRecordingQueryStore) {
 	t.Run("continue watching uses playback and watched facts", func(t *testing.T) { runRecordingQueryContinueWatching(t, newStore) })
 	t.Run("shelves share filtered population with list", func(t *testing.T) { runRecordingQueryShelves(t, newStore) })
 	t.Run("store-less reader sees active copies of every store", func(t *testing.T) { runRecordingQueryWithoutStoreName(t, newStore) })
+	t.Run("groups fetch only what is selected and agree with the full row", func(t *testing.T) { runRecordingQueryGroups(t, newStore) })
+	t.Run("groups do not change filters, order, or cursors", func(t *testing.T) { runRecordingQueryGroupsKeepListSemantics(t, newStore) })
 }
 
 // runRecordingQueryWithoutStoreName は置き場名を持たない読み取りが、原本を外した後の encoded 版を
@@ -113,7 +126,7 @@ func runRecordingQueryWithoutStoreName(t *testing.T, newStore NewRecordingQueryS
 	id := f.NewRecording(t, queryRecording("API only copy visibility fixture", time.Date(2026, 10, 8, 0, 0, 0, 0, time.UTC), RecordingQueryRecording{Playable: true}))
 	f.ArrangeUntilEncoded(t, id)
 
-	row, err := f.StoreWithoutName.Get(ctx, id)
+	row, err := f.StoreWithoutName.Get(ctx, id, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("Get(%d) without a configured store: %v", id, err)
 	}
@@ -131,7 +144,7 @@ func runRecordingQueryWithoutStoreName(t *testing.T, newStore NewRecordingQueryS
 		t.Fatalf("available encoded assets = %+v, want api-only at 5678 bytes", available)
 	}
 
-	rows, err := f.StoreWithoutName.List(ctx, store.RecordingFilter{Limit: 10})
+	rows, err := f.StoreWithoutName.List(ctx, store.RecordingFilter{Limit: 10}, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List() without a configured store: %v", err)
 	}
@@ -166,7 +179,7 @@ func runRecordingQueryGetReadbackFields(t *testing.T, newStore NewRecordingQuery
 		EncodeAttempts:     []RecordingQueryEncodeAttempt{{Profile: "h265", State: "running"}, {Profile: "h264", State: "failed"}},
 		IngestWrittenBytes: &written, IngestExpectedBytes: &expected,
 	}))
-	row, err := f.Store.Get(ctx, id)
+	row, err := f.Store.Get(ctx, id, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("Get(readback fields): %v", err)
 	}
@@ -216,7 +229,7 @@ func runRecordingQueryGetShapes(t *testing.T, newStore NewRecordingQueryStore) {
 	}))
 	empty := f.NewRecording(t, queryRecording("何も持たない", base.Add(time.Minute), RecordingQueryRecording{}))
 
-	row, err := f.Store.Get(ctx, id)
+	row, err := f.Store.Get(ctx, id, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("Get(shapes) error = %v", err)
 	}
@@ -283,7 +296,7 @@ func runRecordingQueryGetShapes(t *testing.T, newStore NewRecordingQueryStore) {
 		t.Errorf("AvailableEncodedAssets = %+v, want %+v", assets, wantAssets)
 	}
 
-	bare, err := f.Store.Get(ctx, empty)
+	bare, err := f.Store.Get(ctx, empty, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("Get(empty) error = %v", err)
 	}
@@ -298,12 +311,12 @@ func runRecordingQueryGetShapes(t *testing.T, newStore NewRecordingQueryStore) {
 func runRecordingQueryGet(t *testing.T, newStore NewRecordingQueryStore) {
 	f := newStore(t)
 	ctx := context.Background()
-	if _, err := f.Store.Get(ctx, -1); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.Store.Get(ctx, -1, store.AllRecordingGroups); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("Get(missing) error = %v, want ErrNotFound", err)
 	}
 	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	trashed := f.NewRecording(t, queryRecording("ごみ箱の行", base, RecordingQueryRecording{Trashed: true}))
-	row, err := f.Store.Get(ctx, trashed)
+	row, err := f.Store.Get(ctx, trashed, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("Get(trashed) error = %v", err)
 	}
@@ -311,7 +324,7 @@ func runRecordingQueryGet(t *testing.T, newStore NewRecordingQueryStore) {
 		t.Fatalf("Get(trashed) = %+v, want row with deleted_at", row)
 	}
 	purged := f.NewRecording(t, queryRecording("purged row", base.Add(time.Minute), RecordingQueryRecording{Trashed: true, Purged: true}))
-	if _, err := f.Store.Get(ctx, purged); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.Store.Get(ctx, purged, store.AllRecordingGroups); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("Get(purged) error = %v, want ErrNotFound", err)
 	}
 }
@@ -378,7 +391,7 @@ func runRecordingQueryFilterAxes(t *testing.T, newStore NewRecordingQueryStore) 
 		SortDesc:           true,
 		Limit:              100,
 	}
-	rows, err := f.Store.List(ctx, filter)
+	rows, err := f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(all filter axes) error = %v", err)
 	}
@@ -389,7 +402,7 @@ func runRecordingQueryFilterAxes(t *testing.T, newStore NewRecordingQueryStore) 
 		}
 	}
 	filter.EncodeRecordingIDs = &[]int64{}
-	rows, err = f.Store.List(ctx, filter)
+	rows, err = f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(empty EncodeRecordingIDs) error = %v", err)
 	}
@@ -405,14 +418,14 @@ func runRecordingQueryKeyword(t *testing.T, newStore NewRecordingQueryStore) {
 	description := f.NewRecording(t, queryRecording("別番組", base.Add(2*time.Minute), RecordingQueryRecording{Description: "ＮＨＫ 特集"}))
 
 	filter := store.RecordingFilter{Q: "nhk 100%_", QTarget: "title", SortDesc: true, Limit: 10}
-	rows, err := f.Store.List(ctx, filter)
+	rows, err := f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(title keyword) error = %v", err)
 	}
 	assertRecordingIDs(t, rows, []int64{literal})
 
 	filter = store.RecordingFilter{Q: "ＮＨＫ", SortDesc: true, Limit: 10}
-	rows, err = f.Store.List(ctx, filter)
+	rows, err = f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(title and description keyword) error = %v", err)
 	}
@@ -431,21 +444,21 @@ func runRecordingQuerySeriesAndTrash(t *testing.T, newStore NewRecordingQuerySto
 	f.NewRecording(t, queryRecording("作品A", base.Add(5*time.Hour), RecordingQueryRecording{Trashed: true, Purged: true}))
 
 	filter := store.RecordingFilter{SeriesOf: &first, SortDesc: true, Limit: 20}
-	rows, err := f.Store.List(ctx, filter)
+	rows, err := f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(seriesOf) error = %v", err)
 	}
 	assertRecordingIDs(t, rows, []int64{second, first})
 
 	filter = store.RecordingFilter{Trash: true, SortDesc: true, Limit: 20}
-	rows, err = f.Store.List(ctx, filter)
+	rows, err = f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(trash) error = %v", err)
 	}
 	assertRecordingIDs(t, rows, []int64{trashed})
 
 	filter = store.RecordingFilter{SortDesc: true, Limit: 20}
-	rows, err = f.Store.List(ctx, filter)
+	rows, err = f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(live) error = %v", err)
 	}
@@ -464,7 +477,7 @@ func runRecordingQuerySeriesOfWithoutSeries(t *testing.T, newStore NewRecordingQ
 	f.NewRecording(t, queryRecording("アニメ　作品X　第1話", base.Add(2*time.Hour), RecordingQueryRecording{}))
 
 	for name, id := range map[string]int64{"no series": nullSeries, "unknown id": 999999} {
-		rows, err := f.Store.List(ctx, store.RecordingFilter{SeriesOf: &id, SortDesc: true, Limit: 20})
+		rows, err := f.Store.List(ctx, store.RecordingFilter{SeriesOf: &id, SortDesc: true, Limit: 20}, store.AllRecordingGroups)
 		if err != nil {
 			t.Fatalf("List(seriesOf, %s) error = %v", name, err)
 		}
@@ -481,7 +494,7 @@ func runRecordingQueryCursor(t *testing.T, newStore NewRecordingQueryStore) {
 	last := f.NewRecording(t, queryRecording("同時刻 C", start, RecordingQueryRecording{}))
 
 	filter := store.RecordingFilter{SortDesc: true, Limit: 3}
-	rows, err := f.Store.List(ctx, filter)
+	rows, err := f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(desc) error = %v", err)
 	}
@@ -489,14 +502,14 @@ func runRecordingQueryCursor(t *testing.T, newStore NewRecordingQueryStore) {
 
 	beforeID := middle
 	filter.Before, filter.BeforeID = &start, &beforeID
-	rows, err = f.Store.List(ctx, filter)
+	rows, err = f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(desc cursor) error = %v", err)
 	}
 	assertRecordingIDs(t, rows, []int64{first})
 
 	filter.SortDesc = false
-	rows, err = f.Store.List(ctx, filter)
+	rows, err = f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(asc cursor) error = %v", err)
 	}
@@ -520,7 +533,7 @@ func runRecordingQueryContinueWatching(t *testing.T, newStore NewRecordingQueryS
 	f.NewRecording(t, queryRecording("位置なし", base.Add(6*time.Minute), RecordingQueryRecording{}))
 
 	filter := store.RecordingFilter{ContinueWatching: true, SortDesc: true, Limit: 10}
-	rows, err := f.Store.List(ctx, filter)
+	rows, err := f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(continue watching) error = %v", err)
 	}
@@ -531,7 +544,7 @@ func runRecordingQueryContinueWatching(t *testing.T, newStore NewRecordingQueryS
 		}
 	}
 	filter.Limit = 1
-	rows, err = f.Store.List(ctx, filter)
+	rows, err = f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(continue watching limit) error = %v", err)
 	}
@@ -552,7 +565,7 @@ func runRecordingQueryShelves(t *testing.T, newStore NewRecordingQueryStore) {
 	f.NewRecording(t, queryRecording("作品A", base, RecordingQueryRecording{Genres: []int16{3}, Watched: true, NetworkID: 100, ServiceID: 200, Site: "osaka"}))
 
 	filter := store.RecordingFilter{Genres: matchGenre, Status: "finished", SortDesc: true, Limit: 10}
-	list, err := f.Store.List(ctx, filter)
+	list, err := f.Store.List(ctx, filter, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("List(shelf filter) error = %v", err)
 	}

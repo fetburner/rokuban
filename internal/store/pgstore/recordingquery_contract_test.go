@@ -120,10 +120,24 @@ func TestRecordingQueryContract(t *testing.T) {
 				}
 			}
 			if o.Playable {
-				dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
+				assetID := dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
 					p.RelPath = fmt.Sprintf("contract/%s/%d.ts", o.Site, id)
 					p.SizeBytes = 100
 				})
+				if o.DropStats != nil {
+					if _, err := pool.Exec(ctx, `
+INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type) VALUES ($1, 256, $2, $3, $4, $5, 'video')`,
+						assetID, o.DropStats.Packets, o.DropStats.Drops, o.DropStats.Errors, o.DropStats.Scrambled); err != nil {
+						t.Fatalf("creating fixture drop stats: %v", err)
+					}
+					if _, err := pool.Exec(ctx, `
+INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
+SELECT id, size_bytes, content_revision FROM media_assets WHERE id = $1`, assetID); err != nil {
+						t.Fatalf("creating fixture ts scan: %v", err)
+					}
+				}
+			} else if o.DropStats != nil {
+				t.Fatalf("fixture DropStats needs Playable")
 			}
 			if o.PlaybackPositionMs != nil {
 				updatedAt := time.Now().UTC()

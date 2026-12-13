@@ -19,7 +19,7 @@ func (h *Server) ListContinueWatching(ctx context.Context, _ ListContinueWatchin
 		SortDesc:         true,
 		ContinueWatching: true,
 		Limit:            continueWatchingLimit,
-	})
+	}, store.AllRecordingGroups)
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings to resume: %w", err)
 	}

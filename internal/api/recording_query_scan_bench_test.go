@@ -57,6 +57,9 @@ const recordingScanLargeTable = 10_000
 //
 // 実時間は、ストアの経路（pgx・行の Scan を含む）で各 30 回測って t.Logf に出す。判定には使わない。
 //
+// ホームの時間軸の 3 本（#2542）は、ドロップだけの取得グループで読んだ行数を同じ上限で検査し、全グループとの
+// DB 時間と実時間を交互に測って t.Logf に出す。
+//
 // 棚のハーネスと同じく ROKUBAN_BENCH_DATABASE_URL を渡したときだけ動き、渡された DB を TRUNCATE する。
 // 通常の CI では動かない（docs/api/rest.md「SELECT リストの EXISTS に OFFSET 0 を置く」）。
 func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
@@ -86,7 +89,7 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 	conn.Release()
 	seedRecordingScanBenchmark(t, pool)
 	reevaluateAndVacuumShelfBenchmark(t, pool)
-	for _, table := range []string{"record_sync", "media_asset_ts_scans"} {
+	for _, table := range []string{"record_sync", "media_asset_ts_scans", "drop_stats"} {
 		if _, err := pool.Exec(ctx, "VACUUM ANALYZE "+table); err != nil {
 			t.Fatalf("vacuum-analyzing %s: %v", table, err)
 		}
@@ -115,15 +118,15 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 		run            func(*pgstore.Recordings) (int, error)
 	}{
 		{name: "list 50", want: 50, mutantDetected: true, run: func(s *pgstore.Recordings) (int, error) {
-			rows, err := s.List(ctx, store.RecordingFilter{Limit: 50, SortDesc: true})
+			rows, err := s.List(ctx, store.RecordingFilter{Limit: 50, SortDesc: true}, store.AllRecordingGroups)
 			return len(rows), err
 		}},
 		{name: "list 200", want: 200, mutantDetected: true, run: func(s *pgstore.Recordings) (int, error) {
-			rows, err := s.List(ctx, store.RecordingFilter{Limit: 200, SortDesc: true})
+			rows, err := s.List(ctx, store.RecordingFilter{Limit: 200, SortDesc: true}, store.AllRecordingGroups)
 			return len(rows), err
 		}},
 		{name: "get", want: 1, run: func(s *pgstore.Recordings) (int, error) {
-			_, err := s.Get(ctx, getID)
+			_, err := s.Get(ctx, getID, store.AllRecordingGroups)
 			return 1, err
 		}},
 	}
@@ -175,18 +178,150 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 			})
 		})
 	}
+
+	// 時間軸（#2542）。ホームの時間軸は録画中・完了・失敗の 3 本を 200 件ずつ引き、基本情報とドロップの集計
+	// だけを使う。ドロップだけのグループで読んだ行数が上限に収まることを検査し、全グループとの DB 時間と
+	// 実時間を交互に測って t.Logf に出す（時間は判定しない）。
+	//
+	// 棚の seed は古い録画にだけ原本を置く。完了は原本と drop_stats がそろった 48 時間（2,880 件）を、
+	// 失敗は失敗が集まる末尾の 48 時間を窓にする。録画中と失敗の窓には原本が無いので、ドロップの集計は
+	// 空振りする。
+	finishedFrom := time.Date(2020, 2, 9, 0, 0, 0, 0, time.UTC)
+	finishedTo := finishedFrom.Add(48 * time.Hour)
+	failedFrom := time.Date(2020, 2, 17, 0, 0, 0, 0, time.UTC)
+	failedTo := failedFrom.Add(48 * time.Hour)
+	timelines := []struct {
+		name   string
+		filter store.RecordingFilter
+	}{
+		{name: "timeline recording", filter: store.RecordingFilter{Status: "recording", Limit: 200, SortDesc: true}},
+		{name: "timeline finished", filter: store.RecordingFilter{
+			Status: "finished", From: &finishedFrom, To: &finishedTo, Limit: 200, SortDesc: true}},
+		{name: "timeline failed", filter: store.RecordingFilter{
+			Status: "failed", From: &failedFrom, To: &failedTo, Limit: 200, SortDesc: true}},
+	}
+	for _, c := range timelines {
+		t.Run(strings.ReplaceAll(c.name, " ", "_"), func(t *testing.T) {
+			statements := map[store.RecordingGroups]recordedStatement{}
+			for _, groups := range []store.RecordingGroups{store.RecordingGroupDrop, store.AllRecordingGroups} {
+				recorder.reset()
+				rows, err := traced.List(ctx, c.filter, groups)
+				if err != nil {
+					t.Fatalf("%s (%v): %v", c.name, groups, err)
+				}
+				if len(rows) != c.filter.Limit {
+					t.Fatalf("%s (%v) returned %d recordings, want %d", c.name, groups, len(rows), c.filter.Limit)
+				}
+				sent := recorder.take()
+				if len(sent) != 1 {
+					t.Fatalf("%s (%v) sent %d statements, want 1", c.name, groups, len(sent))
+				}
+				statements[groups] = sent[0]
+			}
+			limit := int64(c.filter.Limit*recordingScanRowsPerResult + recordingScanRowsSlack)
+			drop := statements[store.RecordingGroupDrop]
+			read := explainRowsRead(t, ctx, pool, drop.sql, drop.args)
+			t.Logf("%s (drop): rows read per table %s (limit %d per large table)", c.name, formatRowsRead(read), limit)
+			for table, rows := range read {
+				if _, checked := large[table]; checked && rows > limit {
+					t.Errorf("%s (drop) read %d rows of %s, want at most %d", c.name, rows, table, limit)
+				}
+			}
+			logRecordingGroupsComparison(t, ctx, pool, c.name, func(groups store.RecordingGroups) error {
+				_, err := plain.List(ctx, c.filter, groups)
+				return err
+			}, statements)
+		})
+	}
+}
+
+// logRecordingGroupsComparison は、ドロップだけと全グループを交互に実行して実時間を各 50 回、
+// EXPLAIN (ANALYZE) の計画時間 + 実行時間（DB 時間）を各 20 回測り、中央値・最大値・50ms 超の数を t.Logf に出す。
+// 交互に測るのは、キャッシュや負荷の揺れを両方に同じだけ載せるためである。判定はしない。
+func logRecordingGroupsComparison(t *testing.T, ctx context.Context, pool *pgxpool.Pool, name string,
+	run func(store.RecordingGroups) error, statements map[store.RecordingGroups]recordedStatement) {
+	t.Helper()
+	variants := []store.RecordingGroups{store.RecordingGroupDrop, store.AllRecordingGroups}
+	for range 5 {
+		for _, groups := range variants {
+			if err := run(groups); err != nil {
+				t.Fatalf("%s (%v) warmup: %v", name, groups, err)
+			}
+		}
+	}
+	wall := map[store.RecordingGroups][]time.Duration{}
+	for range 50 {
+		for _, groups := range variants {
+			start := time.Now()
+			if err := run(groups); err != nil {
+				t.Fatalf("%s (%v): %v", name, groups, err)
+			}
+			wall[groups] = append(wall[groups], time.Since(start))
+		}
+	}
+	db := map[store.RecordingGroups][]time.Duration{}
+	for range 20 {
+		for _, groups := range variants {
+			db[groups] = append(db[groups], explainDBTime(t, ctx, pool, statements[groups].sql, statements[groups].args))
+		}
+	}
+	median := func(samples []time.Duration) time.Duration {
+		sorted := slices.Clone(samples)
+		slices.Sort(sorted)
+		return sorted[len(sorted)/2]
+	}
+	for _, groups := range variants {
+		over := 0
+		for _, sample := range wall[groups] {
+			if sample > 50*time.Millisecond {
+				over++
+			}
+		}
+		t.Logf("%s (%v): DB time median %v max %v; wall median %v max %v, over 50ms %d of %d",
+			name, groups, median(db[groups]), slices.Max(db[groups]),
+			median(wall[groups]), slices.Max(wall[groups]), over, len(wall[groups]))
+	}
+	t.Logf("%s: drop / all = DB time %.2f, wall %.2f", name,
+		float64(median(db[store.RecordingGroupDrop]))/float64(median(db[store.AllRecordingGroups])),
+		float64(median(wall[store.RecordingGroupDrop]))/float64(median(wall[store.AllRecordingGroups])))
+}
+
+// explainDBTime は文を EXPLAIN (ANALYZE, FORMAT JSON) し、計画時間と実行時間の和を返す。
+func explainDBTime(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string, args []any) time.Duration {
+	t.Helper()
+	params := make([]any, 0, len(args)+1)
+	params = append(params, pgx.QueryExecModeExec)
+	for _, arg := range args {
+		if _, ok := arg.(pgx.QueryExecMode); ok {
+			continue
+		}
+		params = append(params, arg)
+	}
+	var raw []byte
+	if err := pool.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sql, params...).Scan(&raw); err != nil {
+		t.Fatalf("EXPLAIN: %v", err)
+	}
+	var plans []struct {
+		PlanningTime  float64 `json:"Planning Time"`
+		ExecutionTime float64 `json:"Execution Time"`
+	}
+	if err := json.Unmarshal(raw, &plans); err != nil || len(plans) != 1 {
+		t.Fatalf("decoding EXPLAIN: %v (%d plans)", err, len(plans))
+	}
+	return time.Duration((plans[0].PlanningTime + plans[0].ExecutionTime) * float64(time.Millisecond))
 }
 
 // offsetZero は、副問い合わせの末尾に置いた OFFSET 0 を前の空白ごと外すための式である。
 var offsetZero = regexp.MustCompile(`\s+OFFSET 0\b`)
 
 // seedRecordingScanBenchmark は、棚の seed に録画の一覧が EXISTS で引く行を足す。
-// 全録画に record_sync を 1 行置き（50 件に 1 件は failed）、全原本に現在の内容の計測記録を置く。
-// 一覧の EXISTS がハッシュ化されると、この 2 表と原本の全行を読む。
+// 全録画に record_sync を 1 行置き（50 件に 1 件は failed）、全原本に現在の内容の計測記録と
+// 4 PID 分の drop_stats を置く（20 件に 1 件はドロップあり）。
+// 一覧の EXISTS がハッシュ化されると、record_sync・計測記録と原本の全行を読む。
 func seedRecordingScanBenchmark(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `
-TRUNCATE record_sync, media_asset_ts_scans;
+TRUNCATE record_sync, media_asset_ts_scans, drop_stats;
 
 INSERT INTO record_sync (site, record_id, recording_id, program_id, status)
 SELECT r.site, 'bench-' || r.id, r.id, r.id,
@@ -196,6 +331,12 @@ FROM recordings r;
 INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
 SELECT a.id, a.size_bytes, a.content_revision
 FROM media_assets a
+WHERE a.kind = 'original';
+
+INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type)
+SELECT a.id, p.pid, 1000000, CASE WHEN a.id % 20 = 0 THEN 3 ELSE 0 END, 0, 0, p.pid_type
+FROM media_assets a
+CROSS JOIN (VALUES (256, 'video'), (272, 'audio'), (273, 'audio'), (304, 'data')) AS p (pid, pid_type)
 WHERE a.kind = 'original';
 `, pgx.QueryExecModeSimpleProtocol); err != nil {
 		t.Fatalf("seeding recording scan benchmark: %v", err)

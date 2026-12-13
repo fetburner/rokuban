@@ -175,7 +175,7 @@ func TestListRecordingsEncodeStatus_TrashOmitsEncodeStatus(t *testing.T) {
 	seedEncodeAttempt(t, pool, id, "h265", "running", nil)
 	// h264 は削除前に完了していた（active な encoded asset）。一覧・単体の
 	// どちらも trash では availableEncodedAssets を Go 側で落とすので
-	// （recordings_query.go の recordingsAvailableEncodedAssetsSelect の
+	// （internal/store/pgstore/recordingquery.go の available_encoded_assets の
 	// コメント参照）、削除後もこの資産が出てこないことを併せて固定する。
 	dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
 		p.Kind = "encoded"
@@ -388,7 +388,11 @@ func TestEncodeJobStatusesFromFields(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fields := store.RecordingQueryRow{ID: 1, EncodeProfiles: tc.desired, ChaptersOwned: tc.chaptersOwned}
+			fields := store.RecordingQueryRow{
+				RecordingBase:     store.RecordingBase{ID: 1},
+				RecordingEncode:   &store.RecordingEncode{EncodeProfiles: tc.desired},
+				RecordingChapters: &store.RecordingChapters{ChaptersOwned: tc.chaptersOwned},
+			}
 			if tc.deleted {
 				now := time.Now()
 				fields.DeletedAt = &now
@@ -449,7 +453,11 @@ func TestEncodeJobStatusesFromFields_PreservesDesiredOrder(t *testing.T) {
 	}
 
 	got, err := encodeJobStatusesFromFields(
-		store.RecordingQueryRow{ID: 1, EncodeProfiles: desired, EncodeAttempts: b},
+		store.RecordingQueryRow{
+			RecordingBase:     store.RecordingBase{ID: 1},
+			RecordingEncode:   &store.RecordingEncode{EncodeProfiles: desired, EncodeAttempts: b},
+			RecordingChapters: &store.RecordingChapters{},
+		},
 		[]string{"done"}, profileSets{})
 	if err != nil {
 		t.Fatalf("encodeJobStatusesFromFields: %v", err)

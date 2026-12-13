@@ -504,7 +504,7 @@ func runInPlaceSeries(t *testing.T, newFixture NewMediaFixture) {
 	if err != nil {
 		t.Fatalf("first RegisterInPlace: %v", err)
 	}
-	row, err := f.Query.Get(ctx, first.RecordingID)
+	row, err := f.Query.Get(ctx, first.RecordingID, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("RecordingQuery.Get(%d) after insert: %v", first.RecordingID, err)
 	}
@@ -528,7 +528,7 @@ func runInPlaceSeries(t *testing.T, newFixture NewMediaFixture) {
 	if second.RecordingID != first.RecordingID {
 		t.Fatalf("second RecordingID = %d, want the same recording %d", second.RecordingID, first.RecordingID)
 	}
-	row, err = f.Query.Get(ctx, second.RecordingID)
+	row, err = f.Query.Get(ctx, second.RecordingID, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("RecordingQuery.Get(%d) after update: %v", second.RecordingID, err)
 	}
@@ -552,7 +552,7 @@ func runInPlaceSeries(t *testing.T, newFixture NewMediaFixture) {
 	if third.RecordingID != first.RecordingID {
 		t.Fatalf("third RecordingID = %d, want the same recording %d", third.RecordingID, first.RecordingID)
 	}
-	row, err = f.Query.Get(ctx, third.RecordingID)
+	row, err = f.Query.Get(ctx, third.RecordingID, store.AllRecordingGroups)
 	if err != nil {
 		t.Fatalf("RecordingQuery.Get(%d) after keyless update: %v", third.RecordingID, err)
 	}
@@ -1500,7 +1500,7 @@ func mediaEncodePolicy(t *testing.T, f MediaFixture, recordingID int64) (store.E
 
 func mediaIngestProgress(t *testing.T, f MediaFixture, recordingID int64) (*int64, *int64) {
 	t.Helper()
-	row, err := f.Query.Get(context.Background(), recordingID)
+	row, err := f.Query.Get(context.Background(), recordingID, store.RecordingGroupIngest)
 	if err != nil {
 		t.Fatalf("RecordingQuery.Get(%d).IngestWrittenBytes/IngestExpectedBytes: %v", recordingID, err)
 	}

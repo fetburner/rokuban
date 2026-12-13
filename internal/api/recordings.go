@@ -190,7 +190,13 @@ func currentKeepRanges(r store.RecordingQueryRow) ([]chapters.Range, error) {
 // includeDeletedAt が true のときだけ deletedAt を載せる（ごみ箱一覧向け）。
 // knownProfiles は encodeJobStatusesFromFields に渡す（doc コメント参照。
 // nil なら「設定から消えたプロファイル」の判定をスキップする）。
+//
+// Recording は全グループの値から導出するので、全グループを取得した行だけを受ける。
+// 取得していないグループを読んで panic する前に、足りないグループを名指しして失敗する。
 func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, profiles profileSets) (Recording, error) {
+	if missing := store.AllRecordingGroups &^ r.Groups(); missing != 0 {
+		return Recording{}, fmt.Errorf("recording %d: groups %v were not fetched", r.ID, missing)
+	}
 	rec := Recording{
 		Id:           r.ID,
 		Site:         r.Site,
@@ -400,7 +406,7 @@ func (h *Server) ListRecordings(ctx context.Context, req ListRecordingsRequestOb
 	if h.recordingQuery == nil {
 		return nil, fmt.Errorf("recording query is required")
 	}
-	rows, err := h.recordingQuery.List(ctx, f)
+	rows, err := h.recordingQuery.List(ctx, f, store.AllRecordingGroups)
 	if err != nil {
 		return nil, fmt.Errorf("listing recordings: %w", err)
 	}
@@ -422,7 +428,7 @@ func (h *Server) GetRecording(ctx context.Context, req GetRecordingRequestObject
 	if h.recordingQuery == nil {
 		return nil, fmt.Errorf("recording query is required")
 	}
-	fields, err := h.recordingQuery.Get(ctx, req.Id)
+	fields, err := h.recordingQuery.Get(ctx, req.Id, store.AllRecordingGroups)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return GetRecording404JSONResponse{Error: "recording not found"}, nil
