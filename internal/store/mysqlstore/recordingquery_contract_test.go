@@ -98,7 +98,7 @@ VALUES (?, ?, ?, ?, ?, ?, 'contract service', ?, 'contract channel', ?, ?, ?, TR
 			} else if o.Watched {
 				execFixture(t, db, `INSERT INTO recording_watched (recording_id) VALUES (?)`, id)
 			}
-			seedRecordingQueryOriginal(t, db, id, o)
+			seedRecordingQueryAssets(t, db, id, o)
 			if o.PlaybackPositionMs != nil {
 				updatedAt := time.Now().UTC()
 				if o.PlaybackUpdatedAt != nil {
@@ -162,18 +162,20 @@ VALUES (?, 's3-derived', 'api-only/encoded.mp4', 'active', 0)`, encodedID)
 	})
 }
 
-// seedRecordingQueryOriginal は Playable の録画に原本と置き場のコピーを置き、DropStats があれば
-// drop_stats と現在の内容の計測記録も置く。
-func seedRecordingQueryOriginal(t *testing.T, db *sql.DB, id int64, o contracttest.RecordingQueryRecording) {
+// seedRecordingQueryAssets は Playable の録画に原本と置き場のコピー（ExtraCopyStores の置き場にも）を置き、
+// DropStats があれば drop_stats と現在の内容の計測記録も置く。Thumbnail ならサムネイルも仕込む。
+func seedRecordingQueryAssets(t *testing.T, db *sql.DB, id int64, o contracttest.RecordingQueryRecording) {
 	t.Helper()
 	if o.Playable {
 		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 100)`, id).LastInsertId()
 		if err != nil {
 			t.Fatalf("reading fixture original ID: %v", err)
 		}
-		execFixture(t, db, `
+		for _, copyStore := range append([]string{recordingQueryContractStore}, o.ExtraCopyStores...) {
+			execFixture(t, db, `
 INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
-VALUES (?, ?, ?, 'active', 0)`, assetID, recordingQueryContractStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id))
+VALUES (?, ?, ?, 'active', 0)`, assetID, copyStore, fmt.Sprintf("contract/%s/%d.ts", o.Site, id))
+		}
 		if o.DropStats != nil {
 			execFixture(t, db, `
 INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type) VALUES (?, 256, ?, ?, ?, ?, 'video')`,
@@ -184,6 +186,15 @@ SELECT id, size_bytes, content_revision FROM media_assets WHERE id = ?`, assetID
 		}
 	} else if o.DropStats != nil {
 		t.Fatalf("fixture DropStats needs Playable")
+	}
+	if o.Thumbnail {
+		assetID, err := execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'thumbnail', 1)`, id).LastInsertId()
+		if err != nil {
+			t.Fatalf("reading fixture thumbnail ID: %v", err)
+		}
+		execFixture(t, db, `
+INSERT INTO media_asset_copies (media_asset_id, store, rel_path, state, generation)
+VALUES (?, ?, ?, 'active', 0)`, assetID, recordingQueryContractStore, fmt.Sprintf("contract/%d/thumbnail.jpg", id))
 	}
 }
 
