@@ -22,7 +22,7 @@ import (
 
 // recordingScanRowsPerResult は、録画の一覧・単体取得が返す録画 1 件あたりに、1 つの表から読んでよい行数の上限である。
 // 返す 1 件ごとに、原本・資産のコピー・計測記録・record_sync などを索引で数行ずつ引くので、正常な計画は
-// 表ごとに 1 件あたり数行に収まる（PostgreSQL 16.2 の実測で、一覧は 1 件あたり最大 3.5 行、単体取得は最大 11 行）。
+// 表ごとに 1 件あたり十数行以内に収まる（PostgreSQL 16.2 の実測で、一覧は 1 件あたり最大 3.5 行、単体取得は最大 11 行）。
 // 副問い合わせがハッシュ化されると、表の全行（この seed の変異で 61,975 行以上）を読む。上限はその間に置く。
 const recordingScanRowsPerResult = 20
 
@@ -45,8 +45,10 @@ const recordingScanLargeTable = 10_000
 // 母集団で測る。検出できるのは、この seed が 1 万行以上を入れた表（recordingScanLargeTable）への全件走査だけで、
 // 行の無い表や 1 万行に満たない表への退行は検出しない。
 //
-// 一覧のページは、原本のある録画と encoded だけの録画が半分ずつ入るものを選ぶ。降順の先頭（70,801〜71,000 番）は
-// 資産を持たず、返す行ごとの副問い合わせが原本・encoded の行を引かないので、退行があっても何も読まない。
+// 一覧のページは、原本のある録画と encoded だけの録画が半分ずつ入るものを選ぶ。原本・encoded の 1 件ごとに引く
+// 副問い合わせ（コピーを選ぶ関数、計測記録、区間の指定）は、資産の無い降順の先頭（70,801〜71,000 番）では
+// 一度も実行されず、そこに全件の走査が入っても読んだ行数に出ない。EXISTS のハッシュ化は返す行によらず表の
+// 全行を読むので、どちらのページでも検出できる。返す行がこれらの経路を通ったことは、wantRead で確かめる。
 //
 // 判定の指標は、EXPLAIN (ANALYZE) の走査ノードが読んだ行数を表ごとに足した値である
 // （(返した行 + Filter で落とした行 + Recheck で落とした行) × ループ数）。計画の文字列や実時間ではなく
@@ -111,8 +113,9 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 	traced := pgstore.NewRecordings(tracedPool, "")
 	plain := pgstore.NewRecordings(pool, "")
 	// seed は 1〜60,000 番に原本、60,001〜65,000 番に原本の無い encoded を置く。program_start_at の降順の先頭
-	// （70,801〜71,000 番）は資産を持たず、返す行ごとの副問い合わせが原本・encoded の行を引く経路を通らない。
-	// そこで一覧は、境の 60,000 番が半分ずつ入るページを、境の外側の 1 行を cursor にして取る。
+	// （70,801〜71,000 番）は資産を持たず、原本・encoded の 1 件ごとに引く副問い合わせが一度も実行されない。
+	// そこで一覧は、60,000 番の前後が半分ずつ入るページを、その外側の 1 行を cursor にして取る。
+	// cursor を引く SELECT は、実時間の測定やサブテストに入らないよう、ケースのループの前に 1 回だけ実行する。
 	const lastOriginalID = 60_000
 	listPage := func(limit int) store.RecordingFilter {
 		cursorID := int64(lastOriginalID + limit/2 + 1)
@@ -122,10 +125,11 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 		}
 		return store.RecordingFilter{Limit: limit, SortDesc: true, Before: &start, BeforeID: &cursorID}
 	}
+	list50, list200 := listPage(50), listPage(200)
 	// 単体取得は、原本・計測記録・record_sync がそろった録画（1 番）と、encoded だけを持つ録画（62,500 番）を引く。
 	const getOriginalID, getEncodedID = 1, 62_500
 	// wantRead は、そのケースが実際に読まなければならない表である。返す行が seed の行に届かなくなると、
-	// 該当の副問い合わせは何も読まず、全件走査の退行があっても上限を超えないので、検査が空振りする。
+	// 原本・encoded の 1 件ごとに引く副問い合わせが実行されず、そこに全件の走査が入っても検査が空振りする。
 	common := []string{"media_assets", "media_asset_copies", "record_sync", "recording_cm_detections", "recording_chapter_ownership"}
 	// mutantDetected は、OFFSET 0 を外した変異が上限を超えることを要求するか。単体取得は 1 行なので、
 	// 変異でもプランナは行ごとの実行を選び、この seed では全件走査を再現しない（PostgreSQL 16.15）。
@@ -139,13 +143,13 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 		{name: "list 50", want: 50, mutantDetected: true,
 			wantRead: slices.Concat(common, []string{"media_asset_ts_scans", "media_asset_cuts"}),
 			run: func(s *pgstore.Recordings) (int, error) {
-				rows, err := s.List(ctx, listPage(50))
+				rows, err := s.List(ctx, list50)
 				return len(rows), err
 			}},
 		{name: "list 200", want: 200, mutantDetected: true,
 			wantRead: slices.Concat(common, []string{"media_asset_ts_scans", "media_asset_cuts"}),
 			run: func(s *pgstore.Recordings) (int, error) {
-				rows, err := s.List(ctx, listPage(200))
+				rows, err := s.List(ctx, list200)
 				return len(rows), err
 			}},
 		{name: "get original", want: 1,
