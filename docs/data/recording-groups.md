@@ -39,7 +39,7 @@
 - 共有の前後の SQL・行数・時間: 共有した変更の測定。比較のスクリプトはリポジトリに入れていない
 - 値を埋め込んで詳細が 6〜7 倍: 外部の SQL ビルダーで共有を試した試作の測定
 - 全組合せの照合と未取得の panic の検査: `internal/store/contracttest/recordingquery_groups.go`
-- 部分取得の行を拒む変換: `internal/api/recordings.go` の `recordingFromListFields` と `recordingTimelineItemFromFields`
+- 要るグループが欠けた行を拒む変換: `internal/api/recordings.go` の `recordingFromListFields` と `recordingTimelineItemFromFields`
 - 往復 5 ms で詳細が 1.65〜1.85 倍: グループを分ける方式を比べた試作の測定
 - 時間軸と詳細の測定値: [REST の判断](../api/rest.md) の「一覧と単体取得は全項目を読む」
 
