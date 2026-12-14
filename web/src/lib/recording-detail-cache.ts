@@ -1,7 +1,7 @@
-import type { QueryClient } from '@tanstack/react-query'
+import type { QueryClient, QueryFilters } from '@tanstack/react-query'
 
-import type { Recording } from '@/api/generated'
-import { recordingsQueryKeyPrefix } from '@/lib/events'
+import { getListContinueWatchingQueryKey, type Recording } from '@/api/generated'
+import { recordingsQueryKeyPrefix, shelvesQueryKeyPrefix } from '@/lib/events'
 
 /**
  * recordingDetailQueryKey は録画詳細ページ自身のクエリキー。
@@ -40,13 +40,19 @@ export type RecordingWatchedTarget = Pick<Recording, 'id' | 'networkId' | 'servi
  * 無効化だけだと、裏にある一覧のキャッシュは古い印のまま stale になり、一覧へ戻ると古い値を一度描いてから
  * 取り直した値に替わる。そこで、既に持っている `Recording` の `watchedAt` だけを書き換えてから無効化する。
  * 書き換えるのは印の有無だけで、行を足したり消したりはしない（絞り込みへの所属・棚の件数は取り直しで決まる）。
+ * 例外は続きからで、契約で決まる行だけを外す。
  *
  * - 印は放送イベント (networkId, serviceId, startAt) で束ねて返るので、同じイベントの行を全部書き換える。
  *   PUT の応答は 204 で時刻を返さないため、印の無い行には手元の時刻を仮に置く。画面は有無しか読まず、
  *   取り直しがサーバーの時刻に置き換える。
  * - PUT は押した録画の再生位置も消すので、その行の `resumePositionMs` を外す。DELETE は位置に触れない。
- * - 書き換えの前に進行中の取得を止める。書き込みより前に出た取得が、後から古い値で上書きしないようにする。
+ * - PUT が成功したら、続きからのキャッシュから同じイベントの行を外す。続きからは視聴済みのイベントを返さない
+ *   契約なので、外した結果は確定値である。DELETE の後は続きからに戻る行がありうるので、取り直しに任せる。
+ * - 書き換えの前に、録画・続きから・棚の進行中の取得を止める。書き込みより前に出た取得が、後から古い値で
+ *   上書きしないようにする。
  * - 最後に必ず無効化する。キャッシュの書き換えは表示を先に寄せるだけで、正本は取り直した値である。
+ *   続きからと棚はキーの先頭が `/api/recordings` と違うので、別に指定する。視聴済みの書き込みは SSE を
+ *   出さないので、指定しないと 60 秒周期の取り直しまで古い値が残る。
  */
 export async function settleRecordingWatched(
   queryClient: QueryClient,
@@ -54,10 +60,26 @@ export async function settleRecordingWatched(
   watched: boolean,
   now: Date = new Date(),
 ) {
-  const filters = { queryKey: [recordingsQueryKeyPrefix] }
-  await queryClient.cancelQueries(filters)
-  queryClient.setQueriesData(filters, (data: unknown) => patchWatchedData(data, target, watched, now.toISOString()))
-  await queryClient.invalidateQueries(filters)
+  const recordings = { queryKey: [recordingsQueryKeyPrefix] }
+  const continueWatching = { queryKey: getListContinueWatchingQueryKey() }
+  const dependents: QueryFilters[] = [recordings, continueWatching, { queryKey: [shelvesQueryKeyPrefix] }]
+  await Promise.all(dependents.map((filters) => queryClient.cancelQueries(filters)))
+  queryClient.setQueriesData(recordings, (data: unknown) => patchWatchedData(data, target, watched, now.toISOString()))
+  if (watched) queryClient.setQueriesData(continueWatching, (data: unknown) => dropWatchedEvent(data, target))
+  await Promise.all(dependents.map((filters) => queryClient.invalidateQueries(filters)))
+}
+
+/** dropWatchedEvent は続きからの応答のうち、視聴済みにした放送イベントの行を外す。エラー応答と形の違う応答には触れない。 */
+function dropWatchedEvent(data: unknown, target: RecordingWatchedTarget): unknown {
+  if (data === null || typeof data !== 'object' || !('status' in data) || data.status !== 200 || !('data' in data)) {
+    return data
+  }
+  const body = data.data
+  if (!Array.isArray(body)) return data
+  const kept = body.filter(
+    (item: unknown) => !isRecordingLike(item) || (item.id !== target.id && !sameBroadcastEvent(item, target)),
+  )
+  return kept.length === body.length ? data : { ...data, data: kept }
 }
 
 function patchWatchedData(data: unknown, target: RecordingWatchedTarget, watched: boolean, nowIso: string): unknown {

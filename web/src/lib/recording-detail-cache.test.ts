@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { describe, expect, it } from 'vitest'
 
-import type { Recording } from '@/api/generated'
+import { getListContinueWatchingQueryKey, type Recording } from '@/api/generated'
 import { recordingsQueryKeyPrefix, shelvesQueryKeyPrefix } from '@/lib/events'
 import { recordingDetailQueryKey, settleRecordingWatched } from '@/lib/recording-detail-cache'
 import { requireValue } from '@/test/require-value'
@@ -26,6 +26,7 @@ const ok = <T,>(data: T) => ({ status: 200 as const, data, headers: new Headers(
 const listKey = [recordingsQueryKeyPrefix, { limit: 50 }] as const
 const infiniteKey = [recordingsQueryKeyPrefix, { limit: 50, q: 'x' }] as const
 const homeKey = [recordingsQueryKeyPrefix, { status: 'finished' }] as const
+const continueKey = getListContinueWatchingQueryKey()
 
 function seed(watchedAt?: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -35,6 +36,7 @@ function seed(watchedAt?: string) {
   queryClient.setQueryData(infiniteKey, { pages: [ok([other]), ok([withWatched(sibling)])], pageParams: [{}, {}] })
   queryClient.setQueryData(homeKey, { status: 500, data: { message: 'x' }, headers: new Headers() })
   queryClient.setQueryData([shelvesQueryKeyPrefix], ok([{ title: '作品', unwatchedCount: 2 }]))
+  queryClient.setQueryData(continueKey, ok([target, sibling, other]))
   return queryClient
 }
 
@@ -92,7 +94,7 @@ describe('settleRecordingWatched', () => {
 
     expect(queryClient.getQueryData(homeKey)).toBe(error)
     expect(queryClient.getQueryData([shelvesQueryKeyPrefix])).toBe(shelves)
-    for (const key of [recordingDetailQueryKey(target.id), listKey, infiniteKey, homeKey]) {
+    for (const key of [recordingDetailQueryKey(target.id), listKey, infiniteKey, homeKey, continueKey, [shelvesQueryKeyPrefix]]) {
       expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true)
     }
   })
@@ -111,5 +113,50 @@ describe('settleRecordingWatched', () => {
     const list = (queryClient.getQueryData(listKey) as Page).data
     expect(at(list, 0).watchedAt).toBeDefined()
     expect(at(list, 1).watchedAt).toBeDefined()
+  })
+
+  it('drops every row of the broadcast event from continue watching after PUT', async () => {
+    const queryClient = seed()
+    const otherBefore = at((queryClient.getQueryData(continueKey) as Page).data, 2)
+
+    await settleRecordingWatched(queryClient, target, true)
+
+    const rows = (queryClient.getQueryData(continueKey) as Page).data
+    expect(rows).toHaveLength(1)
+    expect(at(rows, 0)).toEqual(otherBefore)
+  })
+
+  it('leaves continue watching to the refetch after DELETE', async () => {
+    const queryClient = seed('2026-09-30T00:00:00Z')
+    const before = queryClient.getQueryData(continueKey)
+
+    await settleRecordingWatched(queryClient, target, false)
+
+    expect(queryClient.getQueryData(continueKey)).toBe(before)
+    expect(queryClient.getQueryState(continueKey)?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState([shelvesQueryKeyPrefix])?.isInvalidated).toBe(true)
+  })
+
+  it('does not let a continue watching or shelves fetch that started before the write keep the old value', async () => {
+    const queryClient = seed()
+    const shelvesKey = [shelvesQueryKeyPrefix]
+    let resolveContinue: (value: unknown) => void = () => {}
+    let resolveShelves: (value: unknown) => void = () => {}
+    const inFlight = Promise.all([
+      queryClient
+        .fetchQuery({ queryKey: continueKey, queryFn: () => new Promise((resolve) => (resolveContinue = resolve)) })
+        .catch(() => undefined),
+      queryClient
+        .fetchQuery({ queryKey: shelvesKey, queryFn: () => new Promise((resolve) => (resolveShelves = resolve)) })
+        .catch(() => undefined),
+    ])
+
+    await settleRecordingWatched(queryClient, target, true)
+    resolveContinue(ok([target, sibling, other]))
+    resolveShelves(ok([{ title: '作品', unwatchedCount: 2 }]))
+    await inFlight
+
+    expect((queryClient.getQueryData(continueKey) as Page).data.map((row) => row.id)).toEqual([other.id])
+    expect(queryClient.getQueryState(shelvesKey)?.isInvalidated).toBe(true)
   })
 })
