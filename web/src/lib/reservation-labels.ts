@@ -13,6 +13,15 @@ export type ReservationVerdict =
   | { kind: 'scheduled' }
 
 /**
+ * ReservationVerdictSource は結論を決めるのに読む予約の項目。予約画面の一覧（`ReservationListItem`）と、
+ * ルール画面が読む予約（`ReservationScheduleItem`）のどちらからも決められるように、共通の項目だけを要求する。
+ */
+export type ReservationVerdictSource = Pick<
+  ReservationListItem,
+  'site' | 'state' | 'skip' | 'dedupMatchRecordingId' | 'startAt' | 'durationMs'
+>
+
+/**
  * reservationVerdict は予約について画面が伝える結論を一つ決める。
  *
  * 優先順は「録画されなかった → skip の理由 → 自 site の容量不足区間 → 録画予定」。
@@ -24,7 +33,7 @@ export type ReservationVerdict =
  * 伝え、不足を主張しない（沈黙は録画可能の保証ではない）。
  */
 export function reservationVerdict(
-  reservation: ReservationListItem,
+  reservation: ReservationVerdictSource,
   overages?: readonly CapacityOverage[],
 ): ReservationVerdict {
   if (reservation.state === 'orphaned') return { kind: 'not-recorded' }

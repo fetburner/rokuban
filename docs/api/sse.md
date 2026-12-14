@@ -211,9 +211,9 @@ flowchart TD
 
 | 経過時間 | 対象 | 件数 |
 |---|---|---|
-| 60 秒 | `/api/reservations`、`/api/breakers` | 各 1 → 2 |
+| 60 秒 | `/api/reservations/schedule`（番組表が読む予約）、`/api/breakers` | 各 1 → 2 |
 | 10 分 | `/api/sites/{site}/programs`、`/api/sites/{site}/services` | 各 1 → 2 |
-| 10 分 | `/api/reservations` | 11（初回 + 10 回） |
+| 10 分 | `/api/reservations/schedule` | 11（初回 + 10 回） |
 | 5 分 | `/api/storage`（`/recordings` の `StorageBalance`） | 1 → 2 |
 | 10 分 | `/api/storage`（`/recordings` の `StorageBalance`） | 2 → 3 |
 

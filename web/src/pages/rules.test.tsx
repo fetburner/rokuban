@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { requireValue } from '@/test/require-value'
 
-import { getListReservationsQueryKey, getListRulesQueryKey } from '@/api/generated'
+import { getListReservationScheduleQueryKey, getListRulesQueryKey } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
 import type {
   CapacityOverage,
@@ -150,7 +150,7 @@ function stubApi(
     recordings?: number
   } = {},
   // 行のスイッチ（無効化）が確認に出す件数の母集団。RulesPage は予約一覧と
-  // 同じクエリキーで GET /api/reservations を読む。既定は空。
+  // 同じクエリキーで GET /api/reservations/schedule を読む。既定は空。
   reservations: Reservation[] = [],
   // `GET /api/sites` の応答（既定 `['default']`）。`<ConditionFields>` の
   // サイトチップはレジストリと下書きの和集合が 2 つ以上のときだけ出るので、
@@ -187,7 +187,7 @@ function stubApi(
           : jsonResponse(rule),
       )
     }
-    if (url.pathname === '/api/reservations' && method === 'GET') {
+    if (url.pathname === '/api/reservations/schedule' && method === 'GET') {
       if (failures.reservations !== undefined) {
         return Promise.resolve(
           jsonResponse({ error: '予約数を取得できませんでした' }, failures.reservations),
@@ -531,7 +531,7 @@ describe('RulesPage 予約の稼働状況', () => {
       expect(
         (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.some(
           (call: unknown[]) =>
-            new URL(String(call[0]), 'http://localhost').pathname === '/api/reservations',
+            new URL(String(call[0]), 'http://localhost').pathname === '/api/reservations/schedule',
         ),
       ).toBe(true)
     })
@@ -631,7 +631,7 @@ describe('RulesPage ルールの有効スイッチ', () => {
       globalThis.fetch as unknown as ReturnType<typeof vi.fn>
     ).mock.calls.filter(
       (call: unknown[]) =>
-        new URL(String(call[0]), 'http://localhost').pathname === '/api/reservations',
+        new URL(String(call[0]), 'http://localhost').pathname === '/api/reservations/schedule',
     ).length
     await user.click(screen.getByRole('button', { name: '無効にする' }))
     await waitFor(() => expect(putBodies).toHaveLength(1))
@@ -647,12 +647,12 @@ describe('RulesPage ルールの有効スイッチ', () => {
         globalThis.fetch as unknown as ReturnType<typeof vi.fn>
       ).mock.calls.filter(
         (call: unknown[]) =>
-          new URL(String(call[0]), 'http://localhost').pathname === '/api/reservations',
+          new URL(String(call[0]), 'http://localhost').pathname === '/api/reservations/schedule',
       ).length
       expect(reservationCalls).toBeGreaterThan(reservationCallsBeforeDisable)
     })
     expect(
-      queryClient.getQueryData<{ data: Reservation[] }>(getListReservationsQueryKey())?.data,
+      queryClient.getQueryData<{ data: Reservation[] }>(getListReservationScheduleQueryKey())?.data,
     ).toEqual(reservations)
   })
 
@@ -692,7 +692,7 @@ describe('RulesPage ルールの有効スイッチ', () => {
     expect(putBodies[1]).toMatchObject({ id: 1, body: { enabled: true } })
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'))
     expect(
-      queryClient.getQueryData<{ data: Reservation[] }>(getListReservationsQueryKey())?.data,
+      queryClient.getQueryData<{ data: Reservation[] }>(getListReservationScheduleQueryKey())?.data,
     ).toEqual(reservations)
   })
 
@@ -838,7 +838,7 @@ describe('RulesPage ルールの有効スイッチ', () => {
     let resolveReservations: (() => void) | undefined
     globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/reservations') {
+      if (url.pathname === '/api/reservations/schedule') {
         return new Promise<Response>((resolve) => {
           resolveReservations = () => resolve(jsonResponse([]))
         })
@@ -979,7 +979,7 @@ describe('RulesPage ルールの有効スイッチ', () => {
     let resolveReservations: ((response: Response) => void) | undefined
     globalThis.fetch = vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/reservations') {
+      if (url.pathname === '/api/reservations/schedule') {
         return new Promise<Response>((resolve) => {
           resolveReservations = resolve
         })

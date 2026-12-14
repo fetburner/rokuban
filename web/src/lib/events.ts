@@ -11,6 +11,7 @@ import {
   getListRecordingShelvesQueryKey,
   getListRecordingTimelineQueryKey,
   getListRecordingsQueryKey,
+  getListReservationScheduleQueryKey,
   getListReservationsCompactQueryKey,
   getListReservationsQueryKey,
   getListSitesQueryKey,
@@ -94,6 +95,13 @@ export const reservationsQueryKeyPrefix = getListReservationsQueryKey()[0]
  * 要素ごとの一致なので、操作の直後に取り直すにはこちらも指定する。
  */
 export const reservationsCompactQueryKeyPrefix = getListReservationsCompactQueryKey()[0]
+/**
+ * 予約を番組・時間帯と突き合わせる画面（ホーム・番組表・検索・ライブ・ルール・容量見込み）が読む
+ * `GET /api/reservations/schedule` の接頭辞。SSE と定期取得は `reservationsQueryKeyPrefix` の前方一致で
+ * 一緒に取り直すが、`invalidateQueries({ queryKey })` は要素ごとの一致なので、操作の直後に取り直すには
+ * こちらも指定する。
+ */
+export const reservationScheduleQueryKeyPrefix = getListReservationScheduleQueryKey()[0]
 export const recordingsQueryKeyPrefix = getListRecordingsQueryKey()[0]
 /**
  * ホームの時間軸（`GET /api/recordings/timeline`）の接頭辞。SSE と再接続の取り直しは

@@ -8,7 +8,6 @@ import {
   usePutProgramIntent,
   type ProgramOverridesInput,
   type Reservation,
-  type ReservationListItem,
 } from '@/api/generated'
 import { apiErrorMessage } from '@/api/unwrap'
 import type { ReservableProgram, ReservationActions } from '@/components/program-list'
@@ -17,11 +16,16 @@ import { programIdentity } from '@/lib/all-sites-services'
 import {
   capacityOveragesQueryKeyPrefix,
   programsQueryKeyPrefix,
+  reservationScheduleQueryKeyPrefix,
   reservationsCompactQueryKeyPrefix,
   reservationsQueryKeyPrefix,
 } from '@/lib/events'
 import { mutationErrorMessage } from '@/lib/mutation-error-message'
-import { buildReservationOverlapIndex, deriveProgramOverlaps } from '@/lib/program-overlaps'
+import {
+  buildReservationOverlapIndex,
+  deriveProgramOverlaps,
+  type ReservationOverlapSource,
+} from '@/lib/program-overlaps'
 
 type PutProgramIntent = ReturnType<typeof usePutProgramIntent>['mutateAsync']
 type DeleteProgramIntent = ReturnType<typeof useDeleteProgramIntent>['mutateAsync']
@@ -79,7 +83,7 @@ export function useReservationActions(
   serverReservedIds: ReadonlySet<string>,
   sourceByProgramId: ReadonlyMap<string, Reservation['source']>,
   reservationStateUnknown: boolean,
-  reservations: readonly ReservationListItem[] | undefined,
+  reservations: readonly ReservationOverlapSource[] | undefined,
 ): ReservationActions {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -152,6 +156,7 @@ export function useReservationActions(
   const invalidateReservations = () => {
     void queryClient.invalidateQueries({ queryKey: [reservationsQueryKeyPrefix] })
     void queryClient.invalidateQueries({ queryKey: [reservationsCompactQueryKeyPrefix] })
+    void queryClient.invalidateQueries({ queryKey: [reservationScheduleQueryKeyPrefix] })
     // 容量超過は予約集合からの導出値なので、予約が増減すれば作り直させる。
     // 帯を古いまま残すと「予約したのに不足が消えない / 出ない」になる
     void queryClient.invalidateQueries({ queryKey: [capacityOveragesQueryKeyPrefix] })

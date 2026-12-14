@@ -1,4 +1,4 @@
-import type { CapacityOverage, Reservation } from '@/api/generated'
+import type { CapacityOverage, ReservationScheduleItem } from '@/api/generated'
 import { reservationVerdict } from '@/lib/reservation-labels'
 
 export type RuleActivitySummary = {
@@ -13,7 +13,7 @@ export type RuleActivitySummary = {
  */
 export function summarizeRuleActivity(
   ruleId: number,
-  reservations: readonly Reservation[],
+  reservations: readonly ReservationScheduleItem[],
   overages: readonly CapacityOverage[] | undefined,
 ): RuleActivitySummary {
   let scheduledCount = 0

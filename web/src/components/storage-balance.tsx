@@ -2,7 +2,7 @@ import { ChevronDown, TriangleAlert } from 'lucide-react'
 
 import {
   useListRecordings,
-  useListReservations,
+  useListReservationSchedule,
   useGetStorage,
   type StorageRoot,
 } from '@/api/generated'
@@ -97,7 +97,7 @@ export function StorageBalance({
     status: 'finished',
     limit: recentRecordingSampleLimit,
   })
-  const reservationsQuery = useListReservations()
+  const reservationsQuery = useListReservationSchedule()
 
   const roots = unwrap(storageQuery.data)
   const mediaRoots = roots === undefined ? [] : findMediaRoots(roots)

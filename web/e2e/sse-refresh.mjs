@@ -224,12 +224,12 @@ const programsWallTime = await page.evaluate(() => Date.now())
  * timeout または最後の厳密比較に不足として現れる。
  */
 async function advanceOneOperationalCycle() {
-  await advanceAndWaitForResponses(page, operationalMs, ['/api/reservations', '/api/breakers'])
+  await advanceAndWaitForResponses(page, operationalMs, ['/api/reservations/schedule', '/api/breakers'])
   await page.clock.setSystemTime(programsWallTime)
 }
 
 log('初回ロード後:', Object.fromEntries([...counts.entries()].sort()))
-check('初回: 予約', count('/api/reservations'), 1)
+check('初回: 予約', count('/api/reservations/schedule'), 1)
 check('初回: 番組リスト', count(programs), 1)
 if (ng.length > 0) {
   log('初回ロードで既に期待とずれている。以降の増分は判定できない')
@@ -238,7 +238,7 @@ if (ng.length > 0) {
 
 // 運用状態は 60 秒で取り直す。1 周期進めて着弾を待つ。EPG はまだ動かない
 await advanceOneOperationalCycle()
-check('60 秒後: 予約', count('/api/reservations'), 2)
+check('60 秒後: 予約', count('/api/reservations/schedule'), 2)
 check('60 秒後: ブレーカー', count('/api/breakers'), 2)
 check('60 秒後: 番組リスト（まだ増えない）', count(programs), 1)
 
@@ -249,12 +249,12 @@ for (let i = 0; i < epgMs / operationalMs - 2; i++) {
 }
 // 最後の周期は EPG も対象に含め、運用状態だけの完了で数え始めない。
 await advanceAndWaitForResponses(page, operationalMs, [
-  '/api/reservations', '/api/breakers', programs, services,
+  '/api/reservations/schedule', '/api/breakers', programs, services,
 ])
 await page.clock.setSystemTime(programsWallTime)
 check('10 分後: 番組リスト', count(programs), 2)
 check('10 分後: サービス一覧', count(services), 2)
-check('10 分後: 予約', count('/api/reservations'), 1 + epgMs / operationalMs)
+check('10 分後: 予約', count('/api/reservations/schedule'), 1 + epgMs / operationalMs)
 
 // 予約詳細（別ページ）。URL は /api/sites/... なので、生成キーのままだと
 // EPG グループ（10 分）に落ちる --- ここで見るのは「60 秒側で取り直すこと」。

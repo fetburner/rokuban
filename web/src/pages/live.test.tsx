@@ -89,7 +89,7 @@ function tuner(overrides: Partial<Tuner> = {}): Tuner {
  *
  * `queryClient.isFetching() === 0` だけでは「まだクエリが始まっていない瞬間」を
  * 「解決済み」と読んで通ってしまう（docs/workflow.md「非同期の空虚な成功」）ため、
- * `/api/reservations` が少なくとも 1 回 success になったことも要求する。
+ * `/api/reservations/schedule` が少なくとも 1 回 success になったことも要求する。
  * 「警告が出ない」ことの確認はこれを通してから行う。
  */
 async function interruptionSettled(queryClient: QueryClient): Promise<void> {
@@ -97,7 +97,7 @@ async function interruptionSettled(queryClient: QueryClient): Promise<void> {
     expect(queryClient.isFetching()).toBe(0)
     const statuses = queryClient
       .getQueryCache()
-      .findAll({ queryKey: ['/api/reservations'] })
+      .findAll({ queryKey: ['/api/reservations/schedule'] })
       .map((query) => query.state.status)
     expect(statuses).toContain('success')
   })

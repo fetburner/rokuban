@@ -6,13 +6,13 @@ import { useMemo, useRef, useState } from 'react'
 import {
   getGetRuleQueryKey,
   getGetRuleQueryOptions,
-  getListReservationsQueryKey,
-  getListReservationsQueryOptions,
+  getListReservationScheduleQueryKey,
+  getListReservationScheduleQueryOptions,
   getListRecordingsQueryOptions,
   getListRulesQueryKey,
   useDeleteRule,
   useListCapacityOverages,
-  useListReservations,
+  useListReservationSchedule,
   useListRules,
   useUpdateRule,
   type DeleteRuleResponse,
@@ -78,7 +78,7 @@ import { auxActionClassName, cn } from '@/lib/utils'
 export function RulesPage() {
   const query = useListRules()
   const rules = useMemo(() => unwrap(query.data) ?? [], [query.data])
-  const reservationsQuery = useListReservations()
+  const reservationsQuery = useListReservationSchedule()
   // 一覧の予約が成功したときだけ件数を断定する。失敗時に前回 data が残っていても
   // 「録画予定なし」と誤読させない。
   const reservations = useMemo(
@@ -351,7 +351,7 @@ function RuleRow({
           queryKey: getGetRuleQueryKey(currentRule.id),
         })
         // ruler はレベルトリガーなので、再取得しても次回評価までは予約が残る。
-        void queryClient.invalidateQueries({ queryKey: getListReservationsQueryKey() })
+        void queryClient.invalidateQueries({ queryKey: getListReservationScheduleQueryKey() })
         afterSuccess?.()
       } catch (err) {
         if (optimisticUpdate && previousEnabled !== undefined) {
@@ -413,7 +413,7 @@ function RuleRow({
       }
 
       const [reservationResponse, recordingCount] = await Promise.all([
-        queryClient.fetchQuery(getListReservationsQueryOptions()),
+        queryClient.fetchQuery(getListReservationScheduleQueryOptions()),
         countActiveRecordings(),
       ])
       const reservationCount = (unwrap(reservationResponse) ?? []).filter(

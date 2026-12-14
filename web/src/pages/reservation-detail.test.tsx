@@ -789,6 +789,24 @@ describe('ReservationDetailPage', () => {
     expect(reviveCall).toBeDefined()
   })
 
+  // ホーム・番組表・検索などが読む予約（`GET /api/reservations/schedule`）は別のキーに入る。
+  // `invalidateQueries({ queryKey })` は要素ごとの一致なので、全件一覧のキーだけでは取り直されない。
+  it('取消の「元に戻す」は、ホーム・番組表が読む予約も取り直させる', async () => {
+    const user = userEvent.setup()
+    stubFetch((site, programId) =>
+      site === 'default' && programId === 300000 ? baseReservation({ source: 'manual' }) : null,
+    )
+
+    const { queryClient } = await renderAt('/reservations/default/300000')
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+
+    await cancelFromOverflow(user)
+    await user.click(await screen.findByRole('button', { name: '元に戻す' }))
+    expect(await screen.findByText('予約を元に戻しました')).toBeInTheDocument()
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['/api/reservations/schedule'] })
+  })
+
   // ルール由来の予約は `PUT intent{record}` で戻すと「明示的に record を
   // 主張した予約」に変わり、以後ルールがマッチしなくなっても居座ってしまう
   // （`internal/api/handler.go` の source 導出）。厳密な逆操作は

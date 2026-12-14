@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import {
   useListCapacityOverages,
-  useListReservations,
+  useListReservationSchedule,
   type ProgramSearchMatch,
   type Reservation,
 } from '@/api/generated'
@@ -198,7 +198,7 @@ export function ProgramsPage() {
 
   const allServices = serviceList
   const selectedServiceIds = useMemo(() => new Set(search.service ?? []), [search.service])
-  const reservations = useListReservations()
+  const reservations = useListReservationSchedule()
 
   // 起点はジャンプ先（URL の `day` と `at`）から決める。queryKey に入るので、日付を変えると
   // ページが積み直され、キャッシュ済みのページが古い窓のまま再利用されることもない。

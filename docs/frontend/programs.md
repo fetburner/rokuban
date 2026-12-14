@@ -298,13 +298,13 @@ API が返す番組を、無条件にリストの先頭へ出さない。API は
 
 行ごとに overlaps API を呼ぶと、仮想化で行が表示されるたびに取得が増えるためである。
 
-`GET /api/reservations` の各行を、site・番組 ID・状態・skip・開始時刻・尺で照合する。同じ site・別番組で、状態が孤児でなく、skip でなく、半開区間で重なる予約を表示する。予約状態にかかわらず出し、予約・取消後は一覧を更新する。
+`GET /api/reservations/schedule` の各行を、site・番組 ID・状態・skip・開始時刻・尺で照合する。同じ site・別番組で、状態が孤児でなく、skip でなく、半開区間で重なる予約を表示する。予約状態にかかわらず出し、予約・取消後は一覧を更新する。
 
 この導出は、サーバー overlaps API の、never-scheduled 単独の述語を近似するものである。never-scheduled 後に録画された放送イベントでは、両者の述語が異なる。
 
 <details><summary>根拠</summary>
 
-- 予約一覧から導く重なり: `GET /api/reservations`、`useReservationActions`、`lib/reservation-actions.ts`、`overlapsFor`、`never_scheduled_events`
+- 予約一覧から導く重なり: `GET /api/reservations/schedule`、`lib/reservation-actions.ts` の `overlapsFor`、`never_scheduled_events`
 - 照合の項目: `site`、`programId`、`state`、`skip`
 - 重なり警告の予約条件: `state !== 'orphaned'`、`skip === false`
 

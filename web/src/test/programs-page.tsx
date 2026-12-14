@@ -207,7 +207,7 @@ export const encodeProfiles = [{ name: 'h264', container: 'mp4' as const }]
 export const programsRoutes = {
   'GET /api/sites': ['default'],
   'GET /api/sites/default/services': services,
-  'GET /api/reservations': [],
+  'GET /api/reservations/schedule': [],
   'GET /api/capacity/overages': [],
   'GET /api/encode-profiles': encodeProfiles,
   // AppShell が live ナビの出し分けに読む。programs のテストは live を前提にする。
@@ -355,7 +355,7 @@ export async function overagesSettled(queryClient: QueryClient): Promise<void> {
  */
 export async function reservationsSettled(queryClient: QueryClient): Promise<void> {
   await waitFor(() => {
-    const queries = queryClient.getQueryCache().findAll({ queryKey: ['/api/reservations'] })
+    const queries = queryClient.getQueryCache().findAll({ queryKey: ['/api/reservations/schedule'] })
     expect(queries).not.toHaveLength(0)
     expect(queries.map((q) => q.state.status)).toEqual(queries.map(() => 'success'))
   })

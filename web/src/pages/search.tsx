@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   useGetRule,
-  useListReservations,
+  useListReservationSchedule,
   usePreviewCapacityOverages,
   useSearchPrograms,
   type CapacityPreviewRequest,
@@ -150,7 +150,7 @@ export function SearchPage() {
 
   // 検索結果からの単発予約も番組表と同じ共通経路を使う。予約一覧は全 site を返す
   // ので、同じ programId が複数 site にある場合も site:programId で結び付ける。
-  const reservations = useListReservations()
+  const reservations = useListReservationSchedule()
   // 予約一覧は検索結果の表示そのものには不要なので、取得に失敗しても結果は
   // 残す。
   const reservationList = unwrap(reservations.data)
