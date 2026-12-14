@@ -122,51 +122,7 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 	exactServer := NewTestServer(t, pool)
 	snapshotServer := NewTestServer(t, pool, func(cfg *RouterConfig) { cfg.ShelfSnapshots = snapshots })
 
-	shapes := []shelfShape{
-		{name: "(a) production buildRecordingShelvesQuery", run: func() (map[string]shelfResult, error) {
-			return queryProductionShelves(ctx, pool, store.RecordingFilter{})
-		}},
-		{name: "(o) previous playable-only shape", playableOnly: true, run: func() (map[string]shelfResult, error) {
-			return queryShelves(ctx, pool, previousShelfQuery)
-		}},
-		{name: "(o') previous shape without playable MATERIALIZED", playableOnly: true, run: func() (map[string]shelfResult, error) {
-			return queryShelves(ctx, pool, previousUnmaterializedShelfQuery)
-		}},
-		{name: "(b') production shape with live MATERIALIZED", run: func() (map[string]shelfResult, error) {
-			return queryFullShelves(ctx, pool, liveMaterializedShelfQuery)
-		}},
-		{name: "(c) production shape with playable_assets MATERIALIZED", run: func() (map[string]shelfResult, error) {
-			return queryFullShelves(ctx, pool, materializedAssetsShelfQuery)
-		}},
-		{name: "(o_inline) previous shape with the effective series written inline", playableOnly: true, run: func() (map[string]shelfResult, error) {
-			return queryShelves(ctx, pool, previousInlineShelfQuery)
-		}},
-		{name: "(f) production filtered by genre and period", run: func() (map[string]shelfResult, error) {
-			return queryProductionShelves(ctx, pool, benchGenrePeriodFilter)
-		}},
-		{name: "(f_static) static sqlc.narg shape filtered by genre and period", run: func() (map[string]shelfResult, error) {
-			return queryFullShelves(ctx, pool, staticFilteredShelfQuery, staticShelfArgs(benchGenrePeriodFilter)...)
-		}},
-		{name: "(q) production filtered by keyword", run: func() (map[string]shelfResult, error) {
-			return queryProductionShelves(ctx, pool, benchKeywordFilter)
-		}},
-		{name: "(q_static) static sqlc.narg shape filtered by keyword", run: func() (map[string]shelfResult, error) {
-			return queryFullShelves(ctx, pool, staticFilteredShelfQuery, staticShelfArgs(benchKeywordFilter)...)
-		}},
-		{name: "(s) snapshot read of the unfiltered shelves", run: func() (map[string]shelfResult, error) {
-			rows, served, err := snapshots.SnapshotShelves(ctx, store.RecordingFilter{})
-			if err == nil && !served {
-				err = fmt.Errorf("snapshot did not serve an unfiltered request")
-			}
-			return shelfResultsFromStore(rows), err
-		}, refresh: func() error { return snapshots.RebuildShelves(ctx) }},
-		{name: "(h) HTTP GET /api/recording-shelves, aggregated per request", run: func() (map[string]shelfResult, error) {
-			return getShelfResults(exactServer.URL)
-		}},
-		{name: "(hs) HTTP GET /api/recording-shelves from the snapshot", run: func() (map[string]shelfResult, error) {
-			return getShelfResults(snapshotServer.URL)
-		}, refresh: func() error { return snapshots.RebuildShelves(ctx) }},
-	}
+	shapes := shelfBenchmarkShapes(ctx, pool, snapshots, exactServer.URL, snapshotServer.URL)
 
 	// prepared statement は同じ文の 6 回目から汎用プランに切り替わりうるので、
 	// 判定には 7 回目以降の中央値を使う（序盤の 5 回の中央値も並べて出す）。
@@ -269,6 +225,56 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 	t.Run("copy_visibility", func(t *testing.T) {
 		checkShelfCopyVisibility(t, ctx, pool, shapes)
 	})
+}
+
+// shelfBenchmarkShapes は、TestListRecordingShelves_PlanBenchmark が交互に測る棚クエリの形を並べる。
+// 添字は判定が参照するので、並びを変えるときは呼び出し側の添字も直す。
+func shelfBenchmarkShapes(ctx context.Context, pool *pgxpool.Pool, snapshots *pgstore.ShelfSnapshots, exactURL, snapshotURL string) []shelfShape {
+	return []shelfShape{
+		{name: "(a) production buildRecordingShelvesQuery", run: func() (map[string]shelfResult, error) {
+			return queryProductionShelves(ctx, pool, store.RecordingFilter{})
+		}},
+		{name: "(o) previous playable-only shape", playableOnly: true, run: func() (map[string]shelfResult, error) {
+			return queryShelves(ctx, pool, previousShelfQuery)
+		}},
+		{name: "(o') previous shape without playable MATERIALIZED", playableOnly: true, run: func() (map[string]shelfResult, error) {
+			return queryShelves(ctx, pool, previousUnmaterializedShelfQuery)
+		}},
+		{name: "(b') production shape with live MATERIALIZED", run: func() (map[string]shelfResult, error) {
+			return queryFullShelves(ctx, pool, liveMaterializedShelfQuery)
+		}},
+		{name: "(c) production shape with playable_assets MATERIALIZED", run: func() (map[string]shelfResult, error) {
+			return queryFullShelves(ctx, pool, materializedAssetsShelfQuery)
+		}},
+		{name: "(o_inline) previous shape with the effective series written inline", playableOnly: true, run: func() (map[string]shelfResult, error) {
+			return queryShelves(ctx, pool, previousInlineShelfQuery)
+		}},
+		{name: "(f) production filtered by genre and period", run: func() (map[string]shelfResult, error) {
+			return queryProductionShelves(ctx, pool, benchGenrePeriodFilter)
+		}},
+		{name: "(f_static) static sqlc.narg shape filtered by genre and period", run: func() (map[string]shelfResult, error) {
+			return queryFullShelves(ctx, pool, staticFilteredShelfQuery, staticShelfArgs(benchGenrePeriodFilter)...)
+		}},
+		{name: "(q) production filtered by keyword", run: func() (map[string]shelfResult, error) {
+			return queryProductionShelves(ctx, pool, benchKeywordFilter)
+		}},
+		{name: "(q_static) static sqlc.narg shape filtered by keyword", run: func() (map[string]shelfResult, error) {
+			return queryFullShelves(ctx, pool, staticFilteredShelfQuery, staticShelfArgs(benchKeywordFilter)...)
+		}},
+		{name: "(s) snapshot read of the unfiltered shelves", run: func() (map[string]shelfResult, error) {
+			rows, served, err := snapshots.SnapshotShelves(ctx, store.RecordingFilter{})
+			if err == nil && !served {
+				err = fmt.Errorf("snapshot did not serve an unfiltered request")
+			}
+			return shelfResultsFromStore(rows), err
+		}, refresh: func() error { return snapshots.RebuildShelves(ctx) }},
+		{name: "(h) HTTP GET /api/recording-shelves, aggregated per request", run: func() (map[string]shelfResult, error) {
+			return getShelfResults(exactURL)
+		}},
+		{name: "(hs) HTTP GET /api/recording-shelves from the snapshot", run: func() (map[string]shelfResult, error) {
+			return getShelfResults(snapshotURL)
+		}, refresh: func() error { return snapshots.RebuildShelves(ctx) }},
+	}
 }
 
 type shelfShape struct {

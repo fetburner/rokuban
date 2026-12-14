@@ -63,7 +63,7 @@ func noRebuild(t *testing.T, f *fakeBuilder, during time.Duration) {
 	}
 }
 
-func start(t *testing.T, f *fakeBuilder, cfg Config) context.CancelFunc {
+func start(t *testing.T, f *fakeBuilder, cfg Config) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -74,7 +74,6 @@ func start(t *testing.T, f *fakeBuilder, cfg Config) context.CancelFunc {
 			t.Errorf("Run returned %v, want context.Canceled", err)
 		}
 	})
-	return cancel
 }
 
 func TestRefresher_RebuildsWhenListeningStarts(t *testing.T) {
