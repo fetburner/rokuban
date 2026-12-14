@@ -62,6 +62,22 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs recording-row-font-stability
 ```
 
+### 視聴状態の書き込み後の一覧（`recording-watched-cache.mjs`）
+
+一覧から詳細へ移って視聴済みにし、一覧へ戻ったときに、対象の行が古い印を一度も描かないことを実ブラウザで見る。戻った後の一覧の応答は 1.5 秒遅らせ、取り直しが終わる前の描画を MutationObserver で記録する。
+
+フィクスチャは録画 60 件で、一覧は 2 ページ目まで積んでから詳細へ移る。対象は新しい順の 2 行目である。
+
+- ① 視聴済みにして戻ると、最初の描画から視聴済みで出る。取り直しは 2 ページ目まで引き、積んだページを保つ
+- ② 未視聴に戻して戻ると、最初の描画から未視聴で出る
+- ③ 書き込みが失敗したら、戻った後も印を変えない
+- ④ SSE の接続は、ページの読み直し 1 回につき 1 本のままである
+
+```sh
+pnpm build && pnpm preview --port 4173 --strictPort &
+E2E_URL=http://localhost:4173 node e2e/run.mjs recording-watched-cache
+```
+
 ### 録画一覧の管理情報の初回読み込み
 
 録画が先に表示された状態で管理情報を順に返し、表示済みの録画行が押し下がらないことを見る。観測なしや取得失敗でどちらも表示できない場合は空の帯を畳む。初回要求中には操作の代用品を置かない。
