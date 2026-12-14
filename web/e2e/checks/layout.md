@@ -11,7 +11,7 @@ CI（ubuntu-latest、Chromium）での前後の値は次のとおり。fixture �
 | 版 | 打ち切りまでの送信 | 打ち切り後 16 秒の送信 | 接続 |
 |---|---|---|---|
 | 変更前（src 属性を外すだけ） | 15,360B | 33,792B | 16 秒後も開いたまま |
-| 変更後（外した後に load()） | （CI の値を待つ） | （CI の値を待つ） | （CI の値を待つ） |
+| 変更後（外した後に load()） | 15,360B | 0B | 打ち切りと同時に閉じた |
 
 ```sh
 E2E_URL=http://localhost:4173 node e2e/run.mjs home-resume-frame
