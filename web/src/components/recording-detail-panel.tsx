@@ -56,7 +56,7 @@ import { shouldAutoLoadNextPage, shouldShowLoadMoreButton } from '@/lib/auto-loa
 import { domLayoutMeasurable } from '@/lib/list-virtualization'
 import { lgMediaQuery, useMediaQuery } from '@/lib/use-media-query'
 import { useNow } from '@/lib/use-now'
-import { recordingDetailQueryKey, seedRecordingDetail } from '@/lib/recording-detail-cache'
+import { recordingDetailQueryKey, seedRecordingDetail, settleRecordingWatched } from '@/lib/recording-detail-cache'
 import { isRecordingInputGrowing, isRecordingTsGenerationGap } from '@/lib/recording-playback-source'
 import {
   createPlaybackState,
@@ -366,7 +366,7 @@ export function RecordingDetail({
       if (watched) await putWatchedMutation.mutateAsync({ id: recording.id })
       else await deleteWatchedMutation.mutateAsync({ id: recording.id })
       toast({ message: watched ? '視聴済みにしました' : '未視聴に戻しました' })
-      void queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] })
+      void settleRecordingWatched(queryClient, recording, watched)
     } catch (error) {
       toast({ message: apiErrorMessage(error) ?? '視聴状態の更新に失敗しました', kind: 'error' })
     }
@@ -650,7 +650,7 @@ export function RecordingDetail({
               watchedPending={putWatchedMutation.isPending || deleteWatchedMutation.isPending}
               onPutWatched={() => void updateWatched(true)}
               onDeleteWatched={() => void updateWatched(false)}
-              onWatched={() => void queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] })}
+              onWatched={() => void settleRecordingWatched(queryClient, recording, true)}
               autoPlay={playbackState.autoPlay}
               fullscreenContainerRef={playbackFullscreenContainerRef}
               recordingDurationMs={recordingDisplayDurationMs}
@@ -670,7 +670,7 @@ export function RecordingDetail({
               recordingId={recording.id}
               media={recording.media}
               resumePositionMs={resumePosition}
-              onWatched={() => void queryClient.invalidateQueries({ queryKey: [recordingsQueryKeyPrefix] })}
+              onWatched={() => void settleRecordingWatched(queryClient, recording, true)}
               showWatched={recording.status === 'finished'}
               watched={recording.watchedAt !== undefined}
               watchedPending={putWatchedMutation.isPending || deleteWatchedMutation.isPending}

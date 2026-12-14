@@ -395,6 +395,27 @@ describe('RecordingDetailPage', () => {
         )
       })
 
+      // 裏にある一覧のキャッシュ（画面に無いので取り直されない）も、書き込みの成功で印が付き・外れる。
+      // 一覧へ戻ったときに古い印を一度描かないための契約（#2546）。
+      it('書き込みが成功すると、裏の一覧のキャッシュの印も付け外しする', async () => {
+        const recording = sampleRecording({ ...overrides })
+        createFakeServer({ recording })
+        const user = userEvent.setup()
+        const { queryClient } = await renderAt('/recordings/3')
+        const listKey = [recordingsQueryKeyPrefix, { limit: 50 }]
+        queryClient.setQueryData(listKey, { status: 200, data: [recording], headers: new Headers() })
+        const listed = () => requireValue((queryClient.getQueryData(listKey) as { data: Recording[] }).data[0], 'listed recording')
+
+        if (_name === '原本 TS のみ（プレイヤー内）') {
+          await user.click(await screen.findByTestId('recording-playback-start'))
+          await screen.findByRole('button', { name: '再生設定' })
+        }
+        await user.click(await screen.findByRole('button', button(false)))
+        await waitFor(() => expect(listed().watchedAt).toBeDefined())
+        await user.click(await screen.findByRole('button', button(true)))
+        await waitFor(() => expect(listed().watchedAt).toBeUndefined())
+      })
+
       it('完了していない録画には出さない', async () => {
         createFakeServer({ recording: sampleRecording({ ...overrides, status: 'failed' }) })
         await renderAt('/recordings/3')
