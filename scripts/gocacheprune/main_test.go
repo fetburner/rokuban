@@ -487,8 +487,8 @@ func TestCIWorkflowCacheWritesAreMainOnly(t *testing.T) {
 			}
 		}
 	}
-	if saves < 8 {
-		t.Errorf("found %d save steps for rokuban-go- caches, want at least 8", saves)
+	if saves < 4 {
+		t.Errorf("found %d save steps for rokuban-go- caches, want at least 4", saves)
 	}
 
 	prune := wf.Jobs["go-build-cache-prune"]
@@ -505,5 +505,41 @@ func TestCIWorkflowCacheWritesAreMainOnly(t *testing.T) {
 		if name != "go-build-cache-prune" && job.Permissions["actions"] == "write" {
 			t.Errorf("job %s has actions: write, want it only on go-build-cache-prune", name)
 		}
+	}
+}
+
+// Go のモジュール（GOMODCACHE）はキャッシュしない（#2485。理由と測定は ci.yml の test-shard のコメント）。
+// 測り直さずにジョブごとのモジュールのキャッシュを戻さないよう、rokuban-go-mod- のキーと GOMODCACHE の path を持つ
+// actions/cache の step が無いことを確かめる（path は GOMODCACHE の出力と既定の置き場 pkg/mod の両方を見る）。
+func TestCIWorkflowHasNoGoModuleCache(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatalf("read ci.yml: %v", err)
+	}
+	var wf ciWorkflow
+	if err := yaml.Unmarshal(data, &wf); err != nil {
+		t.Fatalf("unmarshal ci.yml: %v", err)
+	}
+
+	cacheSteps := 0
+	for name, job := range wf.Jobs {
+		for _, s := range job.Steps {
+			if !strings.HasPrefix(s.Uses, "actions/cache") {
+				continue
+			}
+			cacheSteps++
+			key, _ := s.With["key"].(string)
+			restoreKeys, _ := s.With["restore-keys"].(string)
+			path, _ := s.With["path"].(string)
+			if strings.Contains(key, "rokuban-go-mod-") || strings.Contains(restoreKeys, "rokuban-go-mod-") {
+				t.Errorf("job %s step %q uses a Go module cache key (key %q)", name, s.Name, key)
+			}
+			if lower := strings.ToLower(path); strings.Contains(lower, "gomodcache") || strings.Contains(lower, "pkg/mod") {
+				t.Errorf("job %s step %q caches GOMODCACHE (path %q)", name, s.Name, path)
+			}
+		}
+	}
+	if cacheSteps == 0 {
+		t.Errorf("found no actions/cache steps in ci.yml; the workflow was not parsed as expected")
 	}
 }
