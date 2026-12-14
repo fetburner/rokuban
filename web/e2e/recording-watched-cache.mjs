@@ -167,8 +167,9 @@ async function roundTrip(label, buttonName) {
   await page.evaluate(() => window.scrollTo(0, 0))
 
   await page.getByRole('link', { name: target.title, exact: true }).click()
-  await page.getByRole('button', { name: buttonName }).click({ timeout: 15000 })
+  // 押す前に数える。書き込みは押した直後に飛ぶので、押した後に数えると取りこぼす。
   const before = requests.watched.length
+  await page.getByRole('button', { name: buttonName }).click({ timeout: 15000 })
   await page.waitForFunction(() => document.body.textContent.includes('しました') ||
     document.body.textContent.includes('失敗'), undefined, { timeout: 15000 }).catch(() => {})
   if (requests.watched.length === before) ng.push(`${label}: 視聴状態の書き込みが飛ばない`)
