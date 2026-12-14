@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 )
@@ -318,6 +319,33 @@ type RecordingShelf struct {
 	UnwatchedCount   int64
 	LatestStartAt    time.Time
 	RepresentativeID int64
+}
+
+// ErrShelfSnapshotNotBuilt は、棚の写しがまだ一度も作られていないことを表す。
+// 読み手は全件の集計を同期で肩代わりせず、作られるのを待つよう呼び出し元へ返す。
+var ErrShelfSnapshotNotBuilt = errors.New("recording shelf snapshot is not built yet")
+
+// RecordingShelfSnapshots は、絞り込みの無い棚の集計を作り直せる写しとして持つ契約。
+// 写しは RecordingQuery.Shelves の無条件の結果そのもので、実効シリーズや未視聴の
+// 数え方を別に持たない。写しは変更から少し遅れて追いつく（docs/data/series.md「棚の写し」）。
+// PostgreSQL だけが実装する。MySQL は写しを持たず、毎回集計する。
+type RecordingShelfSnapshots interface {
+	// SnapshotShelves は filter が絞り込みを持たないとき、公開中の版の棚を返す（served は true）。
+	// 絞り込みがあれば何も読まずに served を false で返し、呼び出し元は RecordingQuery.Shelves で集計する。
+	// 版がまだ無ければ ErrShelfSnapshotNotBuilt を返す。読む版は 1 つで、2 つの版が混ざらない。
+	SnapshotShelves(ctx context.Context, filter RecordingFilter) (shelves []RecordingShelf, served bool, err error)
+}
+
+// RecordingShelfSnapshotBuilder は棚の写しを作り直す側の契約。
+type RecordingShelfSnapshotBuilder interface {
+	// RebuildShelves は無条件の棚を集計し直し、新しい版として公開する。古い版は消す。
+	// 同時に動く作り直しは 1 本だけで、後から来た作り直しは先の作り直しの commit を待つ。
+	// 公開したら、棚が変わったことを SSE のトピック shelves で知らせる。
+	RebuildShelves(ctx context.Context) error
+	// ListenShelvesDirty は、棚の値を変えうる書き込みの commit を購読する。購読が確立したら
+	// ready を呼び、合図のたびに out へ送る。合図はヒントで、配送は保証しない。
+	// 接続が切れたら error を返し、ctx が終わったら ctx.Err() を返す。
+	ListenShelvesDirty(ctx context.Context, ready func(), out chan<- struct{}) error
 }
 
 // RecordingQuery は録画一覧・単体取得・シリーズ棚の読み取り契約。

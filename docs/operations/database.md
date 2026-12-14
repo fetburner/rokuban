@@ -85,11 +85,13 @@ ingest が `epg.retention_grace` を跨ぐと、既定値で凍結される。�
 
 | ロール | budget |
 |---|---|
-| api | 10 |
+| api | 12 |
 | worker | 床 9 |
 | watcher | 3 |
 | notifier | 3 |
 | streamer | 4 |
+
+api の 12 本のうち 2 本は、棚の写しを作り直す処理が専有する。1 本は 1 プロセスだけが作り直すための排他ロック、もう 1 本は変更の知らせを待つ LISTEN である（[data/series.md](../data/series.md)「棚の写し」）。MySQL は写しを持たないが、budget の表は方言で分けないので同じ本数を数える。
 
 1 プロセスが N サイトを束縛できる（`--sites`）ため、watcher は束縛サイトごとに advisory lock 用コネクションを 1 本専有し続ける。2 サイト目以降は budget にも自動で上乗せする。
 
@@ -100,6 +102,7 @@ ingest が `epg.retention_grace` を跨ぐと、既定値で凍結される。�
 - ロール budget の合算と worker の下限: `internal/db.roleConnBudget`
 - 束縛サイトごとの追加 budget: `internal/db.perSiteConnBudget`
 - マウントした FS 置き場ごとの追加 budget: `internal/db.perStoreConnBudget`
+- api の棚の写しの専有本数: `internal/db.apiShelfSnapshotConns`
 - watcher のリーダー選出の排他ロック専用接続: `role.RunSingletonWith`（方言ごとの実装は `role/pglocker` と `role/mysqllocker`）
 
 </details>
@@ -116,7 +119,7 @@ worker の budget は、床 9 の固定値で、実測に基づく値ではな�
 
 接続数を明示指定するときは、専有される接続の数から下限を求め、足りなければ起動時に失敗させる。
 
-数える対象は「解放が別の接続取得に依存する専有」である。内訳は watcher の advisory lock（1 サイトあたり 1 本）、worker の転送 lock（マウントした FS 置き場ごとに 1 本）、worker / notifier の LISTEN である。合計に余地 1 本を足した値が、`db.max_conns` の下限になる。
+数える対象は「解放が別の接続取得に依存する専有」である。内訳は watcher の advisory lock（1 サイトあたり 1 本）、worker の転送 lock（マウントした FS 置き場ごとに 1 本）、worker / notifier の LISTEN である。api では、棚の写しの排他ロックと LISTEN の 2 本も数える。合計に余地 1 本を足した値が、`db.max_conns` の下限になる。
 
 lock をプール外の接続で張る案は採らない。`db.max_conns` がプロセスの接続上限だという契約を破るためである。転送 lock は pool から借りた接続のまま保持し、unlock に失敗した接続だけを `Hijack` して閉じる。失敗した接続を pool に戻すと、lock を持ったまま他の処理に配られるためである。
 

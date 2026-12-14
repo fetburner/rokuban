@@ -6931,10 +6931,15 @@ export type listRecordingShelvesResponse400 = {
   status: 400
 }
 
+export type listRecordingShelvesResponse503 = {
+  data: ErrorResponse
+  status: 503
+}
+
 export type listRecordingShelvesResponseSuccess = (listRecordingShelvesResponse200) & {
   headers: Headers;
 };
-export type listRecordingShelvesResponseError = (listRecordingShelvesResponse400) & {
+export type listRecordingShelvesResponseError = (listRecordingShelvesResponse400 | listRecordingShelvesResponse503) & {
   headers: Headers;
 };
 
@@ -7003,6 +7008,13 @@ export const getListRecordingShelvesUrl = (params?: ListRecordingShelvesParams,)
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * PostgreSQL では、絞り込みの無い要求は、サーバーが集計しておいた写しを返す。
+ * 写しは録画・資産・視聴済み印・分類ルールの変更から数秒遅れて追いつき、
+ * 追いついたら SSE の `shelves` トピックを送る。写しがまだ無い起動直後は 503 を返す。
+ * 絞り込みのある要求と MySQL は、従来どおり要求のたびに集計する。
  * @summary List series shelves
  */
 export const listRecordingShelves = async (params?: ListRecordingShelvesParams, options?: Parameters<typeof customInstance>[1]): Promise<listRecordingShelvesResponse> => {
@@ -7089,6 +7101,13 @@ export type ListRecordingShelvesQueryError = ErrorResponse
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * PostgreSQL では、絞り込みの無い要求は、サーバーが集計しておいた写しを返す。
+ * 写しは録画・資産・視聴済み印・分類ルールの変更から数秒遅れて追いつき、
+ * 追いついたら SSE の `shelves` トピックを送る。写しがまだ無い起動直後は 503 を返す。
+ * 絞り込みのある要求と MySQL は、従来どおり要求のたびに集計する。
  * @summary List series shelves
  */
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(
@@ -7141,6 +7160,13 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * PostgreSQL では、絞り込みの無い要求は、サーバーが集計しておいた写しを返す。
+ * 写しは録画・資産・視聴済み印・分類ルールの変更から数秒遅れて追いつき、
+ * 追いついたら SSE の `shelves` トピックを送る。写しがまだ無い起動直後は 503 を返す。
+ * 絞り込みのある要求と MySQL は、従来どおり要求のたびに集計する。
  * @summary List series shelves
  */
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(
@@ -7193,6 +7219,13 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * PostgreSQL では、絞り込みの無い要求は、サーバーが集計しておいた写しを返す。
+ * 写しは録画・資産・視聴済み印・分類ルールの変更から数秒遅れて追いつき、
+ * 追いついたら SSE の `shelves` トピックを送る。写しがまだ無い起動直後は 503 を返す。
+ * 絞り込みのある要求と MySQL は、従来どおり要求のたびに集計する。
  * @summary List series shelves
  */
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(
@@ -7239,6 +7272,13 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * PostgreSQL では、絞り込みの無い要求は、サーバーが集計しておいた写しを返す。
+ * 写しは録画・資産・視聴済み印・分類ルールの変更から数秒遅れて追いつき、
+ * 追いついたら SSE の `shelves` トピックを送る。写しがまだ無い起動直後は 503 を返す。
+ * 絞り込みのある要求と MySQL は、従来どおり要求のたびに集計する。
  * @summary List series shelves
  */
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(

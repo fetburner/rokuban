@@ -36,6 +36,7 @@ import (
 	"github.com/fetburner/rokuban/internal/objstore/s3store"
 	"github.com/fetburner/rokuban/internal/role"
 	"github.com/fetburner/rokuban/internal/ruler"
+	"github.com/fetburner/rokuban/internal/shelfsnapshot"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/streamer"
@@ -710,6 +711,23 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		}
 		mounters = append(mounters, streamer.NewRecordingTS(tsMounts))
 	}
+	if slices.Contains(roles, "api") {
+		// 無条件の棚は写しから読み、写しは api ロールのプロセスのうち 1 本が作り直し続ける
+		// （docs/data/series.md「棚の写し」）。生成ルートは全ロールに生えるが、写しを読むのは
+		// 作り直すループと同じ api ロールのプロセスだけにする。api ロールのプロセスが無い構成で
+		// 写しを読むと、誰も作らず 503 のままになるからである。
+		if snapshots := pool.ShelfSnapshots(); snapshots != nil {
+			routerCfg.ShelfSnapshots = snapshots
+			refresher := shelfsnapshot.New(snapshots, shelfsnapshot.DefaultConfig())
+			eg.Go(func() error {
+				err := role.RunSingletonWith(egCtx, pool.Locker(), shelfSnapshotLockName, refresher.Run, nil)
+				if err != nil && !errors.Is(err, context.Canceled) {
+					return fmt.Errorf("shelf snapshot: %w", err)
+				}
+				return nil
+			})
+		}
+	}
 	if slices.Contains(roles, "notifier") {
 		hub := notifier.NewEventHub()
 		source := pool.NotificationSource()
@@ -1005,3 +1023,8 @@ func resolveRoles(cmd *cobra.Command) ([]string, error) {
 func watcherLockName(site string) string {
 	return "watcher:" + site
 }
+
+// shelfSnapshotLockName は棚の写しを作り直すループのリーダー選出のロール名。
+// 作り直しを 1 本にするのは効率のためで、正しさは作り直しの tx の advisory lock が守る
+// （pgstore.ShelfSnapshots.RebuildShelves）。
+const shelfSnapshotLockName = "shelf-snapshot"

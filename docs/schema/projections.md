@@ -342,3 +342,20 @@ ScaledJob の `--once` では、プロセスのメモリが毎回空から始ま
 - 並行する保存で変化を見るのが 1 つだけであること: `TestStorageTransferStoreContract/RecordTransferBacklog_ConcurrentCallsSeeTheChangeOnce`
 
 </details>
+
+## 9.7 recording_shelf_snapshots — 絞り込みの無い棚の写し（使い捨てキャッシュ）
+
+絞り込みの無い録画の棚を、集計した順のまま版ごとに持つ。値は録画と分類ルールの表から作り直せるので、失っても次の作り直しで戻る。
+
+書き手は、api ロールのうち排他ロックを取った 1 プロセスだけである（不変条件 12）。作り直しは 1 トランザクションで新しい版を丸ごと書き、版の表の番号を進め、古い版を消す。読む側は版の表と写しを 1 文で JOIN するので、2 つの版が混ざらない。
+
+版の表は 1 行だけで、まだ 1 回も作っていないことを、行が無いことで表す。写しの行が 0 行で版の行がある状態は、棚が 1 つも無いことを表す。この 2 つを区別して、前者だけを集計中として返す。
+
+設計の理由と、入力の変更を知らせるトリガーは [data/series.md](../data/series.md)「棚の写し」に置く。列の形は migration が権威である。
+
+<details><summary>根拠</summary>
+
+- 版の表: `recording_shelf_snapshot_state`
+- 空の棚を作ったことと、作っていないことの区別: `TestShelfSnapshot_EmptyIsBuilt`
+
+</details>

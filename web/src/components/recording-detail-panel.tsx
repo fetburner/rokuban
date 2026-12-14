@@ -76,6 +76,7 @@ import { shouldShowRecordingSite, sourceLabels } from '@/lib/recording-search'
 import { recordingsQueryKeyPrefix } from '@/lib/events'
 import { programTitle } from '@/lib/program-labels'
 import { nextEpisode } from '@/lib/series'
+import { useShelvesQueryRetry } from '@/lib/shelves'
 import { useMoveRecordingToTrash } from '@/lib/use-recording-trash'
 
 /**
@@ -535,7 +536,10 @@ export function RecordingDetail({
   // （`deleted_at IS NULL AND superseded_at IS NULL`）録画の数で、`seriesOf` の一覧（ごみ箱と
   // supersede 済みを除く）と数え方が同じ。同じ数え方なので、続きを読み進めて全件が揃っても本数は変わらない。
   // 続きが無いときは棚の行から数えるので、取得しない。取れるまでは本数を出さない。
-  const shelvesQuery = useListRecordingShelves(undefined, { query: { enabled: shelfEnabled && shelfSettled && shelfHasMore } })
+  const shelvesRetry = useShelvesQueryRetry()
+  const shelvesQuery = useListRecordingShelves(undefined, {
+    query: { enabled: shelfEnabled && shelfSettled && shelfHasMore, ...shelvesRetry },
+  })
   const shelfCount = unwrap(shelvesQuery.data)?.find((shelf) => shelf.value === recording.series)?.count
   const shelfSummary = !shelfSettled
     ? undefined

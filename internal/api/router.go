@@ -45,6 +45,9 @@ type RouterConfig struct {
 	RecordingTrashStore store.RecordingTrash
 	// RecordingQuery は録画一覧・単体取得・棚の読み取り契約。
 	RecordingQuery store.RecordingQuery
+	// ShelfSnapshots は無条件の棚を写しから読む契約。nil なら棚は毎回集計する（MySQL）。
+	// 写しは置き場を限定しない集計なので、RecordingQuery も置き場を限定しないときだけ渡す。
+	ShelfSnapshots store.RecordingShelfSnapshots
 
 	// ReservationStore はユーザー予約入力と予約読み取りの永続化契約。
 	ReservationStore store.Reservations
@@ -203,6 +206,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 			Capabilities:       Capabilities{Live: cfg.LiveEnabled, CmDetect: cfg.CMDetectEnabled},
 		})
 	handler.originalLocator = cfg.OriginalLocator
+	handler.shelfSnapshots = cfg.ShelfSnapshots
 	handler.storageStores = make(map[string]struct{}, len(cfg.StorageStoreNames))
 	for _, name := range cfg.StorageStoreNames {
 		handler.storageStores[name] = struct{}{}

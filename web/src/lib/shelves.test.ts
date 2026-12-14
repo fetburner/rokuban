@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { requireValue } from '@/test/require-value'
 
 import type { RecordingShelf } from '@/api/generated'
-import { buildShelfRows, shelfInputError, sortShelfRows } from './shelves'
+import { ApiError } from '@/api/client'
+import { buildShelfRows, isShelvesAggregating, shelfInputError, shelvesQueryRetry, sortShelfRows, type ShelvesRetryDefaults } from './shelves'
 
 function shelf(
   value: string | null,
@@ -76,3 +77,46 @@ describe('shelfInputError', () => {
     expect(shelfInputError('作品X', '作品X')).toBeUndefined()
   })
 })
+
+describe('shelvesQueryRetry', () => {
+  const aggregating = new ApiError(503, 'Service Unavailable', { error: 'recording shelves are being aggregated' })
+  const failed = new ApiError(500, 'Internal Server Error', undefined)
+
+  it('集計待ちの 503 だけを集計中と見なす', () => {
+    expect(isShelvesAggregating(aggregating)).toBe(true)
+    expect(isShelvesAggregating(failed)).toBe(false)
+    expect(isShelvesAggregating(new Error('network'))).toBe(false)
+  })
+
+  it('集計待ちは既定より長く、一定の間隔で取り直す', () => {
+    expect(retryOf().retry(3, aggregating)).toBe(true)
+    expect(retryOf().retry(29, aggregating)).toBe(true)
+    expect(retryOf().retry(30, aggregating)).toBe(false)
+    expect(retryOf().retryDelay(1, aggregating)).toBe(2_000)
+    expect(retryOf().retryDelay(10, aggregating)).toBe(2_000)
+  })
+
+  it('クライアントの既定が無ければ、ほかの失敗は TanStack Query と同じく 3 回まで、間隔を延ばして取り直す', () => {
+    expect(retryOf().retry(2, failed)).toBe(true)
+    expect(retryOf().retry(3, failed)).toBe(false)
+    expect(retryOf().retryDelay(0, failed)).toBe(1_000)
+    expect(retryOf().retryDelay(2, failed)).toBe(4_000)
+  })
+
+  it('ほかの失敗はクライアントの既定に従い、集計待ちだけ取り直す', () => {
+    const noRetry = retryOf({ retry: false })
+    expect(noRetry.retry(0, failed)).toBe(false)
+    expect(noRetry.retry(0, aggregating)).toBe(true)
+
+    const custom = retryOf({ retry: (n) => n < 1, retryDelay: 50 })
+    expect(custom.retry(0, failed)).toBe(true)
+    expect(custom.retry(1, failed)).toBe(false)
+    expect(custom.retryDelay(5, failed)).toBe(50)
+    expect(custom.retryDelay(5, aggregating)).toBe(2_000)
+    expect(retryOf({ retry: 1 }).retry(1, failed)).toBe(false)
+  })
+})
+
+function retryOf(defaults?: ShelvesRetryDefaults) {
+  return shelvesQueryRetry(defaults)
+}

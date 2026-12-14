@@ -185,6 +185,20 @@ func (h *dbHandle) RecordingQueries(storeName string) store.RecordingQuery {
 	return pgstore.NewRecordings(h.pg, storeName)
 }
 
+// shelfSnapshots は棚の写しの読み取りと作り直しの契約の和。
+type shelfSnapshots interface {
+	store.RecordingShelfSnapshots
+	store.RecordingShelfSnapshotBuilder
+}
+
+// ShelfSnapshots は無条件の棚の写しを返す。MySQL は写しを持たず毎回集計するので nil を返す。
+func (h *dbHandle) ShelfSnapshots() shelfSnapshots {
+	if h.my != nil {
+		return nil
+	}
+	return pgstore.NewShelfSnapshots(h.pg)
+}
+
 // Reservations は予約の契約の和。LoopMarkers は含めない（LoopMarkers を参照）。
 type reservations interface {
 	store.Reservations

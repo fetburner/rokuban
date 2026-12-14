@@ -414,6 +414,19 @@ $$;
 COMMENT ON FUNCTION public.preferred_readable_media_asset_copy(p_asset_id bigint, p_preferred_store text, p_readable_stores text[]) IS 'preferred_readable_media_asset_copy は、読める置き場の active コピーから p_preferred_store を優先し、無ければ置き場名順で 1 件選ぶ。p_readable_stores が NULL なら全置き場が読める扱い。読めないコピーを選ばない。';
 
 --
+-- Name: recording_shelves_dirty(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.recording_shelves_dirty() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM pg_notify('rokuban_shelves', '');
+    RETURN NULL;
+END;
+$$;
+
+--
 -- Name: recordings_label_rule_sync(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1613,6 +1626,34 @@ CREATE VIEW public.recording_series AS
      LEFT JOIN public.label_rules lr ON ((lr.id = h.label_rule_id)));
 
 --
+-- Name: recording_shelf_snapshot_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.recording_shelf_snapshot_state (
+    singleton boolean DEFAULT true NOT NULL,
+    version bigint NOT NULL,
+    built_at timestamp with time zone NOT NULL,
+    CONSTRAINT recording_shelf_snapshot_state_singleton_check CHECK (singleton),
+    CONSTRAINT recording_shelf_snapshot_state_version_check CHECK ((version > 0))
+);
+
+--
+-- Name: recording_shelf_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.recording_shelf_snapshots (
+    version bigint NOT NULL,
+    "position" integer NOT NULL,
+    value text,
+    title text NOT NULL,
+    recording_count bigint NOT NULL,
+    playable_count bigint NOT NULL,
+    unwatched_count bigint NOT NULL,
+    latest_start_at timestamp with time zone NOT NULL,
+    representative_id bigint NOT NULL
+);
+
+--
 -- Name: recording_watched; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2224,6 +2265,20 @@ ALTER TABLE ONLY public.recording_purge_requests
     ADD CONSTRAINT recording_purge_requests_pkey PRIMARY KEY (recording_id);
 
 --
+-- Name: recording_shelf_snapshot_state recording_shelf_snapshot_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recording_shelf_snapshot_state
+    ADD CONSTRAINT recording_shelf_snapshot_state_pkey PRIMARY KEY (singleton);
+
+--
+-- Name: recording_shelf_snapshots recording_shelf_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.recording_shelf_snapshots
+    ADD CONSTRAINT recording_shelf_snapshots_pkey PRIMARY KEY (version, "position");
+
+--
 -- Name: recording_watched recording_watched_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2524,10 +2579,28 @@ CREATE INDEX reservations_rule_id_idx ON public.reservations USING btree (rule_i
 CREATE TRIGGER circuit_breakers_notify AFTER INSERT OR DELETE OR UPDATE ON public.circuit_breakers FOR EACH ROW EXECUTE FUNCTION public.rokuban_notify('breakers');
 
 --
+-- Name: label_rule_hits label_rule_hits_shelves_dirty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER label_rule_hits_shelves_dirty AFTER INSERT OR DELETE OR UPDATE ON public.label_rule_hits FOR EACH STATEMENT EXECUTE FUNCTION public.recording_shelves_dirty();
+
+--
 -- Name: label_rules label_rules_notify; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER label_rules_notify AFTER INSERT OR DELETE OR UPDATE ON public.label_rules FOR EACH ROW EXECUTE FUNCTION public.rokuban_notify('recordings');
+
+--
+-- Name: label_rules label_rules_shelves_dirty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER label_rules_shelves_dirty AFTER INSERT OR DELETE OR UPDATE OF value ON public.label_rules FOR EACH STATEMENT EXECUTE FUNCTION public.recording_shelves_dirty();
+
+--
+-- Name: media_asset_copies media_asset_copies_shelves_dirty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER media_asset_copies_shelves_dirty AFTER INSERT OR DELETE OR UPDATE OF media_asset_id, state, generation ON public.media_asset_copies FOR EACH STATEMENT EXECUTE FUNCTION public.recording_shelves_dirty();
 
 --
 -- Name: media_asset_copy_transfer_progress media_asset_copy_transfer_progress_abandon_upload; Type: TRIGGER; Schema: public; Owner: -
@@ -2540,6 +2613,12 @@ CREATE TRIGGER media_asset_copy_transfer_progress_abandon_upload BEFORE DELETE O
 --
 
 CREATE TRIGGER media_assets_notify AFTER INSERT OR DELETE OR UPDATE ON public.media_assets FOR EACH ROW EXECUTE FUNCTION public.rokuban_notify('recordings');
+
+--
+-- Name: media_assets media_assets_shelves_dirty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER media_assets_shelves_dirty AFTER INSERT OR DELETE OR UPDATE OF recording_id, kind, derived_generation ON public.media_assets FOR EACH STATEMENT EXECUTE FUNCTION public.recording_shelves_dirty();
 
 --
 -- Name: program_intents program_intents_notify; Type: TRIGGER; Schema: public; Owner: -
@@ -2566,6 +2645,12 @@ CREATE TRIGGER recording_ingest_progress_generation_notify AFTER UPDATE OF temp_
 CREATE TRIGGER recording_ingest_progress_notify AFTER INSERT OR DELETE ON public.recording_ingest_progress FOR EACH ROW EXECUTE FUNCTION public.rokuban_notify('recordings');
 
 --
+-- Name: recording_watched recording_watched_shelves_dirty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER recording_watched_shelves_dirty AFTER INSERT OR DELETE OR UPDATE ON public.recording_watched FOR EACH STATEMENT EXECUTE FUNCTION public.recording_shelves_dirty();
+
+--
 -- Name: recordings recordings_label_rule_sync_insert; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -2582,6 +2667,12 @@ CREATE TRIGGER recordings_label_rule_sync_update AFTER UPDATE OF title ON public
 --
 
 CREATE TRIGGER recordings_notify AFTER INSERT OR DELETE OR UPDATE ON public.recordings FOR EACH ROW EXECUTE FUNCTION public.rokuban_notify('recordings');
+
+--
+-- Name: recordings recordings_shelves_dirty; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER recordings_shelves_dirty AFTER INSERT OR DELETE OR UPDATE OF deleted_at, superseded_at, title, program_start_at, network_id, service_id ON public.recordings FOR EACH STATEMENT EXECUTE FUNCTION public.recording_shelves_dirty();
 
 --
 -- Name: reservations reservations_notify; Type: TRIGGER; Schema: public; Owner: -
