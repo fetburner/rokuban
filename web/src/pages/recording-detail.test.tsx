@@ -404,7 +404,7 @@ describe('RecordingDetailPage', () => {
         const { queryClient } = await renderAt('/recordings/3')
         const listKey = [recordingsQueryKeyPrefix, { limit: 50 }]
         queryClient.setQueryData(listKey, { status: 200, data: [recording], headers: new Headers() })
-        const listed = () => (queryClient.getQueryData(listKey) as { data: Recording[] }).data[0]
+        const listed = () => requireValue((queryClient.getQueryData(listKey) as { data: Recording[] }).data[0], 'listed recording')
 
         if (_name === '原本 TS のみ（プレイヤー内）') {
           await user.click(await screen.findByTestId('recording-playback-start'))
