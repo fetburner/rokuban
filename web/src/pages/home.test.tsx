@@ -602,6 +602,85 @@ describe('ホーム: 見る / 管理モード（issue #1020）', () => {
     }
   })
 
+  it.each(['打ち切り', '動画のエラー'] as const)(
+    '%sで固定画像へ戻したら取得を止め、後から届いたコマでもコマに替えない',
+    async (cause) => {
+      const recordingWithResume = recording(49, '打ち切る主役', 'finished', {
+        resumePositionMs: 330_000,
+        encodedAssets: [{ profile: 'h264', sizeBytes: 100 }],
+      })
+      stubApi({ continueWatching: [recordingWithResume] })
+
+      let fallback: (() => void) | undefined
+      const originalSetTimeout = window.setTimeout.bind(window)
+      const setTimeoutSpy = vi.spyOn(window, 'setTimeout').mockImplementation((handler, timeout, ...args) => {
+        if (timeout === 8_000) {
+          if (typeof handler !== 'function') throw new Error('resume timeout must use a callback')
+          fallback = handler as () => void
+          return 8_049
+        }
+        return originalSetTimeout(handler, timeout, ...args)
+      })
+
+      try {
+        renderHome('/?mode=watch')
+        const video = await screen.findByTestId('home-hero-resume-video')
+        expect(video).toHaveAttribute('src', '/api/media/recordings/49/file?profile=h264&fixture=1')
+        let seekTarget = 0
+        let frameCallback: ((now: number, metadata: VideoFrameCallbackMetadata) => void) | undefined
+        const load = vi.fn()
+        Object.defineProperty(video, 'load', { configurable: true, value: load })
+        Object.defineProperty(video, 'duration', { configurable: true, value: 3600 })
+        Object.defineProperty(video, 'readyState', {
+          configurable: true,
+          value: HTMLMediaElement.HAVE_METADATA,
+        })
+        Object.defineProperty(video, 'currentTime', {
+          configurable: true,
+          get: () => seekTarget,
+          set: (value: number) => { seekTarget = value },
+        })
+        Object.defineProperty(video, 'requestVideoFrameCallback', {
+          configurable: true,
+          value: (callback: (now: number, metadata: VideoFrameCallbackMetadata) => void) => {
+            frameCallback = callback
+            return 1
+          },
+        })
+        act(() => fireEvent.loadedMetadata(video))
+        expect(seekTarget).toBe(330)
+        expect(frameCallback).toBeDefined()
+
+        if (cause === '打ち切り') act(() => fallback?.())
+        else act(() => fireEvent.error(video))
+
+        // src 属性を外した後に load() を呼ぶと、進行中の読み込みが止まる（外すだけでは止まらない）。
+        expect(video).not.toHaveAttribute('src')
+        expect(load).toHaveBeenCalledTimes(1)
+        expect(video).toHaveAttribute('data-resume-state', 'failed')
+        expect(video).toHaveStyle({ opacity: '0' })
+        expect(screen.getByTestId('home-hero-thumbnail-image')).toBeInTheDocument()
+
+        // 打ち切った後に届いたコマ・seeked・メタデータでは ready に戻さず、seek もしない。
+        Object.defineProperty(video, 'readyState', {
+          configurable: true,
+          value: HTMLMediaElement.HAVE_CURRENT_DATA,
+        })
+        act(() => frameCallback?.(0, { mediaTime: 330 } as VideoFrameCallbackMetadata))
+        act(() => fireEvent.seeked(video))
+        seekTarget = 0
+        act(() => fireEvent.loadedMetadata(video))
+        act(() => fallback?.())
+        expect(seekTarget).toBe(0)
+        expect(load).toHaveBeenCalledTimes(1)
+        expect(video).toHaveAttribute('data-resume-state', 'failed')
+        expect(video).toHaveStyle({ opacity: '0' })
+      } finally {
+        setTimeoutSpy.mockRestore()
+      }
+    },
+  )
+
   it.each([
     {
       label: '新着の主役',
