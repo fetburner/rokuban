@@ -190,7 +190,7 @@ async function roundTrip(label, buttonName) {
   const refetches = requests.list.slice(listBefore)
   log(`${label}: 戻った後の対象の行 ${JSON.stringify(marks)}、一覧の GET ${refetches.length} 回` +
     `（2 ページ目 ${refetches.filter((item) => item.before !== null).length} 回、` +
-    `最初の応答まで ${refetches.length > 0 ? refetches[0].at - backAt : '-'}ms）`)
+    `最初の要求まで ${refetches.length > 0 ? refetches[0].at - backAt : '-'}ms）`)
   return { marks, refetches }
 }
 
