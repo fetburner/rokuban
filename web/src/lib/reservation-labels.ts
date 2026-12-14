@@ -14,7 +14,7 @@ export type ReservationVerdict =
 
 /**
  * ReservationVerdictSource は結論を決めるのに読む予約の項目。予約画面の一覧（`ReservationListItem`）と、
- * ルール・ホームが読む予約（`ReservationScheduleItem`）のどちらからも決められるように、共通の項目だけを要求する。
+ * ルール画面が読む予約（`ReservationScheduleItem`）のどちらからも決められるように、共通の項目だけを要求する。
  */
 export type ReservationVerdictSource = Pick<
   ReservationListItem,

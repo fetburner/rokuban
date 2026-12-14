@@ -250,7 +250,7 @@ API パス配下で一致するルートが無いリクエストは、SPA に落
 
 返す形は `ReservationScheduleItem` で、`series`・`overrides`・`createdAt`・`updatedAt`・`dedupSimilarity` を項目ごと持たない。null で埋めないので、受け取った側が「シリーズが無い」と取り違えることはない。
 
-`dedupMatchRecordingId` は持つ。`skip` の理由を「重複」と「除外」に分けるのに要るからである。
+`dedupMatchRecordingId` は持つ。ルール画面は予約の件数を予約画面と同じ判定（`reservationVerdict`）で数える。この判定は `dedupMatchRecordingId` の有無で skip の理由を「重複」と「除外」に分ける。いまの件数は両者を区別しないが、この項目が無いと重複の予約が「除外」と判定される。
 
 ページ分割はしないので、件数や警告は全予約から数えてよい。`GET /api/reservations` の契約は変えない。
 
