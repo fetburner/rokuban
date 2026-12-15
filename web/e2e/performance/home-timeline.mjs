@@ -275,7 +275,7 @@ function median(values) {
 
 const COLUMNS = ['ttfb', 'fcp', 'homeChunkEnd', 'continueEnd', 'finishedEnd', 'decided', 'posterStart', 'posterEnd',
   'usable', 'lcp', 'loadDelay', 'loadDuration', 'renderDelay', 'resumeReady', 'resumeFailed', 'videoBytes',
-  'videoBytesBeforePoster', 'videoEnd', 'cls']
+  'videoBytesBeforePoster', 'videoEnd', 'strip', 'cls']
 
 function summarize(results) {
   const groups = Map.groupBy(results, (r) => `${r.device}/${r.scenario}/${r.variant}`)

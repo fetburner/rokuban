@@ -32,6 +32,18 @@ ffmpeg / ffprobe / Go と Chromium / WebKit を使うローカル判定である
 E2E_URL=http://localhost:4173 node e2e/run.mjs home-hero-decision
 ```
 
+### ホームの録画中の行が出る時点（`home-recording-strip.mjs`）
+
+続きからと完了録画の応答を判定側が保留し、録画中の応答だけを先に返す。主役を 500ms 遅らせたときは、録画中の行が主役より先に出ないことと、出た後に 40px 以上動かないことを見る。押し下げなら行は主役と新着の高さの分だけ動く。フォントの差し替えで動く数 px は許す。
+
+主役を保留し続けたときと、続きからが 500 を返すときは、どちらも行が骨組みの間に出ることと、骨組みが出てから 1.9 秒より前には出ないことを見る。骨組みが出るのは 2 秒の上限を数え始める時点と同じである。500 のときは判定側が完了録画だけ即答し、続きからの再試行を使い切ると失敗表示が出る。行が出た時点で失敗表示が出ておらず骨組みが残っていることも見るので、再試行を使い切るまで待って出す実装は落ちる。
+
+CLS と移動量はログに出すだけで合否に使わない。回線と CPU を絞った本番ビルドの CLS は `performance/home-timeline.mjs` が測る。
+
+```sh
+E2E_URL=http://localhost:4173 node e2e/run.mjs home-recording-strip
+```
+
 ### ボトムタブの高さと本文の下パディング（`programs-bottom-nav.mjs`）
 
 `--bottom-nav-height`（`web/src/index.css`）がボトムタブの実際の描画高さと一致しているかを 390×844 の実ブラウザで見る。jsdom は `getBoundingClientRect` を計算しない（常に 0 を返す）ので、ここで見る値はどれもユニットテストでは原理的に取れない。

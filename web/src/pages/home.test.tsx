@@ -2,7 +2,9 @@ import { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { getListContinueWatchingQueryKey, getListRecordingsQueryKey } from '@/api/generated'
 import type { CapacityOverage, CircuitBreaker, EncodeQueueSummary, Recording, Reservation, StorageRoot } from '@/api/generated'
+import { HOME_RECORDING_STRIP_HERO_WAIT_MS } from '@/components/home-watch'
 import { recordingMedia } from '@/test/recording-media'
 import { HOME_MODE_STORAGE_KEY } from '@/lib/home-mode'
 import { HomePage } from '@/pages/home'
@@ -1750,6 +1752,96 @@ describe('ホーム: 取得失敗はセクションを隠さずエラー表示�
 
     expect(await screen.findByRole('heading', { name: 'ホーム' })).toBeInTheDocument()
     expect(await screen.findByText('録画中の取得に失敗しました')).toBeInTheDocument()
+  })
+})
+
+/**
+ * 録画中の取得が成功で確定したかを QueryClient から読む。「主役を待つ間は行を出さない」を
+ * 確かめる前に、録画中の応答が届いていないだけの空虚な成功を除くために使う。
+ */
+function recordingInProgressStatus(queryClient: QueryClient) {
+  return queryClient.getQueryState(getListRecordingsQueryKey({ status: 'recording' }))?.status
+}
+
+describe('ホーム: 録画中の行は主役を押し下げない', () => {
+  it('主役が決まるまで録画中の行を出さず、主役と同時に出す', async () => {
+    const api = stubApi({
+      recording: [recording(1, '録画中の番組', 'recording')],
+      finished: [recording(90, '主役になる完了録画', 'finished', { sizeBytes: 100 })],
+      pendingPaths: new Set(['/api/recordings/continue-watching']),
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
+    renderHome('/?mode=watch', queryClient)
+
+    await waitFor(() => expect(recordingInProgressStatus(queryClient)).toBe('success'))
+    expect(api.unresolvedCount('/api/recordings/continue-watching')).toBe(1)
+    expect(screen.getByRole('status', { name: '次に見る録画を読み込み中' })).toBeInTheDocument()
+    expect(screen.queryByTestId('home-recording-strip')).not.toBeInTheDocument()
+
+    await act(async () => api.resolvePending())
+    expect(await screen.findByTestId('home-primary-action')).toHaveAttribute('href', '/recordings/90')
+    expect(screen.getByTestId('home-recording-strip')).toHaveTextContent('録画中 1')
+  })
+
+  it('主役が上限を越えて決まらなければ、待たずに録画中の行を出す', async () => {
+    const api = stubApi({
+      recording: [recording(1, '録画中の番組', 'recording')],
+      pendingPaths: new Set(['/api/recordings/continue-watching']),
+    })
+    // 上限のタイマーだけを偽物にする。shouldAdvanceTime で実時間も進むので、waitFor と react-query は動く。
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
+    renderHome('/?mode=watch', queryClient)
+    await waitFor(() => expect(recordingInProgressStatus(queryClient)).toBe('success'))
+    expect(screen.queryByTestId('home-recording-strip')).not.toBeInTheDocument()
+
+    await act(async () => { vi.advanceTimersByTime(HOME_RECORDING_STRIP_HERO_WAIT_MS) })
+    expect(screen.getByTestId('home-recording-strip')).toHaveTextContent('録画中 1')
+    expect(screen.getByRole('status', { name: '次に見る録画を読み込み中' })).toBeInTheDocument()
+    expect(api.unresolvedCount('/api/recordings/continue-watching')).toBe(1)
+  })
+
+  it('主役の問い合わせが 1 度失敗して再試行を待つ間も、上限までは録画中の行を出さず、上限で出す', async () => {
+    stubApi({
+      recording: [recording(1, '録画中の番組', 'recording')],
+      errorPaths: new Set(['/api/recordings/continue-watching']),
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    // 再試行は残したまま、間隔を上限より十分長くして、上限を進めても再試行が走らないようにする。
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: 3, retryDelay: 600_000, staleTime: 0 } },
+    })
+    try {
+      renderHome('/?mode=watch', queryClient)
+      await waitFor(() => expect(recordingInProgressStatus(queryClient)).toBe('success'))
+      await waitFor(() =>
+        expect(queryClient.getQueryState(getListContinueWatchingQueryKey())?.fetchFailureCount).toBe(1),
+      )
+      expect(screen.getByRole('status', { name: '次に見る録画を読み込み中' })).toBeInTheDocument()
+      expect(screen.queryByTestId('home-recording-strip')).not.toBeInTheDocument()
+
+      await act(async () => { vi.advanceTimersByTime(HOME_RECORDING_STRIP_HERO_WAIT_MS) })
+      expect(screen.getByTestId('home-recording-strip')).toHaveTextContent('録画中 1')
+      expect(screen.getByRole('status', { name: '次に見る録画を読み込み中' })).toBeInTheDocument()
+      expect(screen.queryByText('次に見る録画の取得に失敗しました')).not.toBeInTheDocument()
+    } finally {
+      queryClient.clear()
+    }
+  })
+
+  it('録画中の取得失敗は、主役を待たずに出す', async () => {
+    // 主役の 2 本は保留したままにする。主役が決まれば行も出るので、決まる前に出ることを確かめるため。
+    const api = stubApi({
+      errorPaths: new Set(['/api/recordings']),
+      pendingRecordingStatuses: new Set(['finished']),
+      pendingPaths: new Set(['/api/recordings/continue-watching']),
+    })
+    renderHome('/?mode=watch')
+
+    expect(await screen.findByText('録画中の取得に失敗しました')).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: '次に見る録画を読み込み中' })).toBeInTheDocument()
+    expect(api.unresolvedCount('/api/recordings?status=finished')).toBe(1)
+    expect(api.unresolvedCount('/api/recordings/continue-watching')).toBe(1)
   })
 })
 

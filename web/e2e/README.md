@@ -100,6 +100,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 |---|---|
 | ホームの保存位置フレーム（`home-resume-frame.mjs`） | [checks/layout.md](checks/layout.md) |
 | ホームの先頭に出す 1 本が決まる時点（`home-hero-decision.mjs`） | [checks/layout.md](checks/layout.md) |
+| ホームの録画中の行が出る時点（`home-recording-strip.mjs`） | [checks/layout.md](checks/layout.md) |
 | デザイン（`design-*.mjs`） | [checks/design.md](checks/design.md) |
 | README のスクリーンショット（`readme-screenshots.mjs`） | [checks/design.md](checks/design.md) |
 | フォントスケール（`font-scale.mjs`） | [checks/design.md](checks/design.md) |
