@@ -11,6 +11,7 @@
 //   E2E_URL=http://localhost:4173 E2E_BROWSER=webkit node e2e/run.mjs home-resume-frame
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -32,6 +33,16 @@ const RECORDING_ID = 1277
 const PROFILE = 'h264'
 const CUT_PROFILE = 'h264-cut'
 const UNAVAILABLE_PROFILE = 'unavailable'
+const SLOW_PROFILE = 'slow'
+// 遅い回線に見立てて、動画を 1 秒に 2KB ずつ返す。fixture は約 50KB で、保存位置のコマまでは 8 秒で届かない。
+// 打ち切った後も読み込みが続くと、接続は送り終えるまで（打ち切りから約 17 秒）開いたままになる。
+// この条件では、変更前も打ち切りから 16 秒の間にコマへの切り替えは起きなかった。回帰は接続と送信量の判定で見つける。
+const SLOW_CHUNK_BYTES = 1_024
+const SLOW_CHUNK_INTERVAL_MS = 500
+// 接続がすべて閉じた状態がこの時間続いたら、観測を終える。
+const SLOW_SETTLE_MS = 2_000
+// 打ち切りからこの時間が経っても接続が閉じなければ、受信が続いているとみなして観測を終える。
+const SLOW_OBSERVE_LIMIT_MS = 4_000
 const MARKER_FRAME = 492
 const MARKER_SLOT = 6
 const CUT_KEEP_RANGES = [
@@ -183,6 +194,47 @@ await context.addInitScript((markerPixels) => {
   }
 }, fixture.markerPixels)
 
+// slowServer は動画を少しずつ返し、接続ごとに送った量と、接続が閉じた時刻を記録する。
+const slowServer = await startSlowServer(fixture.encodedBytes)
+
+function startSlowServer(bytes) {
+  const connections = []
+  const server = http.createServer((request, response) => {
+    const connection = { startedAt: Date.now(), sentBytes: 0, sent: [], closedAt: undefined }
+    connections.push(connection)
+    response.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': String(bytes.length) })
+    let offset = 0
+    const timer = setInterval(() => {
+      if (offset >= bytes.length) {
+        clearInterval(timer)
+        response.end()
+        return
+      }
+      const chunk = bytes.subarray(offset, offset + SLOW_CHUNK_BYTES)
+      offset += chunk.length
+      response.write(chunk)
+      connection.sentBytes += chunk.length
+      connection.sent.push({ at: Date.now(), bytes: connection.sentBytes })
+    }, SLOW_CHUNK_INTERVAL_MS)
+    response.on('close', () => {
+      clearInterval(timer)
+      connection.closedAt = Date.now()
+    })
+  })
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve({
+        url: `http://127.0.0.1:${server.address().port}/slow.mp4`,
+        connections,
+        close: () => new Promise((done) => {
+          server.closeAllConnections()
+          server.close(() => done())
+        }),
+      })
+    })
+  })
+}
+
 let activeRecording = baseRecording
 const page = await context.newPage()
 const rangeRequests = []
@@ -203,6 +255,8 @@ await installApiStubs(page, async ({ path: apiPath, url, json, route }) => {
   }
   if (apiPath === `/api/media/recordings/${RECORDING_ID}/file`) {
     if (url.searchParams.get('profile') === UNAVAILABLE_PROFILE) return route.fulfill({ status: 404 })
+    // route.fulfill は本文を一度に返すので、少しずつ届く応答は手元のサーバーに流して作る。
+    if (url.searchParams.get('profile') === SLOW_PROFILE) return route.continue({ url: slowServer.url })
     const profile = url.searchParams.get('profile')
     // Hold the first response briefly so the browser can observe the fallback while the seek is pending.
     if (!delayedProfiles.has(profile)) {
@@ -375,8 +429,76 @@ async function checkVideoErrorFallback() {
   log(`  動画失敗時: fallback image ${fallback.width}x${fallback.complete ? 'loaded' : 'loading'}`)
 }
 
+// 8 秒の打ち切りで固定画像へ戻した後に、動画の受信が続かないこと。
+// src 属性を外すだけでは読み込みは止まらず、遅い回線では後から数 MB を受け取ってコマに替わっていた。
+async function checkTimeoutStopsFetch() {
+  activeRecording = {
+    ...baseRecording,
+    media: recordingMedia(RECORDING_ID, [SLOW_PROFILE]),
+    encodedAssets: [{ profile: SLOW_PROFILE, sizeBytes: fixture.encodedBytes.length }],
+  }
+  slowServer.connections.length = 0
+  await page.goto(`${URL_BASE}/?mode=watch`, { waitUntil: 'domcontentloaded' })
+  await page.getByTestId('home-next-watch-thumbnail').waitFor({ timeout: 15_000 })
+  try {
+    await page.waitForFunction(() => (
+      document.querySelector('[data-testid="home-hero-resume-video"]')?.getAttribute('data-resume-state') === 'failed'
+    ), undefined, { timeout: 15_000, polling: 50 })
+  } catch (error) {
+    ng.push(`遅い動画で 8 秒後に固定サムネイルへ戻らない (${error.message})`)
+    return
+  }
+  const failedAt = Date.now()
+  // 打ち切り直後で観測を終えると、受信の継続を見落とす。接続がすべて閉じた状態が SLOW_SETTLE_MS 続くまで見る。
+  const readState = () => page.evaluate(() => {
+    const video = document.querySelector('[data-testid="home-hero-resume-video"]')
+    return { state: video?.getAttribute('data-resume-state'), src: video?.getAttribute('src') ?? null }
+  })
+  const seenStates = ['failed']
+  let states = await readState()
+  let settledAt
+  while (Date.now() - failedAt < SLOW_OBSERVE_LIMIT_MS) {
+    await page.waitForTimeout(250)
+    states = await readState()
+    if (seenStates.at(-1) !== states.state) seenStates.push(states.state)
+    if (slowServer.connections.some((connection) => connection.closedAt === undefined)) {
+      settledAt = undefined
+    } else {
+      settledAt ??= Date.now()
+      if (Date.now() - settledAt >= SLOW_SETTLE_MS) break
+    }
+  }
+  const observedMs = Date.now() - failedAt
+  const connections = slowServer.connections
+  const sentAtFailure = connections.reduce((sum, connection) => (
+    sum + (connection.sent.findLast((item) => item.at <= failedAt)?.bytes ?? 0)
+  ), 0)
+  const sentTotal = connections.reduce((sum, connection) => sum + connection.sentBytes, 0)
+  const afterFailure = sentTotal - sentAtFailure
+  const open = connections.filter((connection) => connection.closedAt === undefined)
+  const closeDelays = connections
+    .filter((connection) => connection.closedAt !== undefined && connection.closedAt >= failedAt)
+    .map((connection) => connection.closedAt - failedAt)
+  const failedAfterMs = failedAt - (connections[0]?.startedAt ?? failedAt)
+  log(`  遅い動画: 打ち切りまで ${failedAfterMs}ms、接続 ${connections.length} 本、` +
+    `打ち切りまでの送信 ${sentAtFailure}B、打ち切りから ${observedMs}ms の送信 ${afterFailure}B` +
+    `（全体 ${fixture.encodedBytes.length}B）、開いたままの接続 ${open.length} 本、` +
+    `閉じるまで ${JSON.stringify(closeDelays)}ms、打ち切り後の状態 ${JSON.stringify(seenStates)}`)
+  if (connections.length === 0) ng.push('遅い動画: 動画の要求が来ない（スタブの誤り）')
+  if (seenStates.length > 1) ng.push(`遅い動画: 打ち切った後に状態が変わった ${JSON.stringify(seenStates)}`)
+  if (states.src !== null) ng.push(`遅い動画: 打ち切った後も src が残る (${states.src})`)
+  // 打ち切りと同時に閉じるはずなので、観測の終わりに開いている接続に加え、閉じるまで 2 秒を超えた接続も止められていないとみなす。
+  if (open.length > 0 || closeDelays.some((delay) => delay > 2_000)) {
+    ng.push(`遅い動画: 打ち切った後も動画の接続を閉じない（閉じるまで ${JSON.stringify(closeDelays)}ms、開いたまま ${open.length} 本）`)
+  }
+  // 打ち切りの時点で送信中だった 1〜2 片までは許す。
+  if (afterFailure > SLOW_CHUNK_BYTES * 2) ng.push(`遅い動画: 打ち切った後も動画を ${afterFailure}B 受け取った`)
+}
+
 log(`\n=== 実ブラウザ: ${BROWSER} ===`)
 await checkHero('非カット版', baseRecording, PROFILE)
 await checkHero('カット版', cutRecording, CUT_PROFILE)
 await checkVideoErrorFallback()
+await checkTimeoutStopsFetch()
+await slowServer.close()
 await finish(ng, browser)

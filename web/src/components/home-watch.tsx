@@ -355,20 +355,42 @@ function HomeThumbnail({
 
     let cancelled = false
     let callbackId: number | undefined
+    let timeout: number | undefined
     const stateKey = `${recording.id}:${resumeVideoSrc}:${resumeTargetSeconds}`
+    const detach = () => {
+      cancelled = true
+      window.clearTimeout(timeout)
+      video.removeEventListener('loadedmetadata', seekToResumePosition)
+      video.removeEventListener('seeked', onSeeked)
+      video.removeEventListener('error', onError)
+      if (callbackId !== undefined) video.cancelVideoFrameCallback?.(callbackId)
+    }
+    // 打ち切ったら取得も止め、固定画像のまま確定する（failed から ready へ戻さない）。
+    // src 属性を外すだけでは進行中の読み込みは止まらないので、外した後に load() で空の資源へ切り替える。
+    // 遅い回線では後からコマに替わらなくなるが、固定画像へ戻した後の受信（数 MB）と途中の差し替えを避ける。
+    const fail = () => {
+      if (cancelled) return
+      detach()
+      video.removeAttribute('src')
+      video.load()
+      setResumeState({ key: stateKey, state: 'failed' })
+    }
+    const succeed = () => {
+      if (cancelled) return
+      window.clearTimeout(timeout)
+      setResumeState({ key: stateKey, state: 'ready' })
+    }
     // 29.97fps 固定でよい理由: ISDB の放送映像は 29.97 で、encode の deinterlace は yadif 既定モード
     // （フレームレートを変えない。internal/ffargs/ffargs.go）、extra_args の許可リスト
     // （extraArgTakesValue）に -r が無い。前提が崩れると毎回 8 秒後に固定画像へ戻り、黙って機能が消える。
     const frameToleranceSeconds = 1 / (30_000 / 1_001) + 0.001
-    const timeout = window.setTimeout(() => setResumeState({ key: stateKey, state: 'failed' }), 8_000)
     const onFrame = (_now: number, metadata: VideoFrameCallbackMetadata) => {
       if (cancelled) return
       if (
         video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         Math.abs(metadata.mediaTime - resumeTargetSeconds) <= frameToleranceSeconds
       ) {
-        window.clearTimeout(timeout)
-        setResumeState({ key: stateKey, state: 'ready' })
+        succeed()
         return
       }
       callbackId = video.requestVideoFrameCallback(onFrame)
@@ -381,8 +403,7 @@ function HomeThumbnail({
         video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
         Math.abs(video.currentTime - resumeTargetSeconds) <= frameToleranceSeconds
       ) {
-        window.clearTimeout(timeout)
-        setResumeState({ key: stateKey, state: 'ready' })
+        succeed()
       }
     }
     const seekToResumePosition = () => {
@@ -392,30 +413,25 @@ function HomeThumbnail({
         video.duration <= resumeTargetSeconds ||
         typeof video.requestVideoFrameCallback !== 'function'
       ) {
-        setResumeState({ key: stateKey, state: 'failed' })
+        fail()
         return
       }
       callbackId = video.requestVideoFrameCallback(onFrame)
       try {
         video.currentTime = resumeTargetSeconds
       } catch {
-        setResumeState({ key: stateKey, state: 'failed' })
+        fail()
       }
     }
-    const onError = () => setResumeState({ key: stateKey, state: 'failed' })
+    const onError = fail
 
+    timeout = window.setTimeout(fail, 8_000)
     video.addEventListener('loadedmetadata', seekToResumePosition)
     video.addEventListener('seeked', onSeeked)
     video.addEventListener('error', onError)
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA) seekToResumePosition()
-    return () => {
-      cancelled = true
-      window.clearTimeout(timeout)
-      video.removeEventListener('loadedmetadata', seekToResumePosition)
-      video.removeEventListener('seeked', onSeeked)
-      video.removeEventListener('error', onError)
-      if (callbackId !== undefined) video.cancelVideoFrameCallback?.(callbackId)
-    }
+    // 片付けでは src に触れない。依存が変わったときは、新しい src が DOM に入った後に片付けが走る。
+    return detach
   }, [recording.id, resumeTargetSeconds, resumeVideoSrc])
 
   const image = (
