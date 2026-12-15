@@ -159,8 +159,9 @@ const differs = (a, b, tolerance = 2) => a.some((value, index) => Math.abs(value
  * `band` は帯の矩形（CSS px。deviceScaleFactor 1 で撮るので画素と一致する）、
  * `ground` はページ地の実画素。
  *
- * 帯の中央の列でページ地と違う行を「つまみ」とし、つまみの上下 3px を除いた残りの行の、
- * 帯の全部の列がページ地と同じかを見る（= レールが地に溶けている）。
+ * 帯の中央の列でページ地と違う行が続く区間のうち、いちばん長いものを「つまみ」とし、
+ * つまみの上下 3px を除いた残りの行の、帯の全部の列がページ地と同じかを見る（= レールが地に溶けている）。
+ * 矢印ボタンのような離れた印は、つまみの外に残るのでレールの違反になる。
  */
 async function measureBar(page, band, ground) {
   const png = await page.screenshot({ animations: 'disabled' })
@@ -171,10 +172,15 @@ async function measureBar(page, band, ground) {
   const pixels = await readScreenshotPixels(page, png, points)
   const center = pixels.slice(0, ys.length)
   const grid = pixels.slice(ys.length)
-  const thumbRows = ys.filter((_, index) => differs(center[index], ground, 8))
-  if (thumbRows.length === 0) return { png, thumbRows: 0 }
-  const thumbTop = Math.min(...thumbRows)
-  const thumbBottom = Math.max(...thumbRows)
+  const runs = []
+  ys.forEach((y, index) => {
+    if (!differs(center[index], ground, 8)) return
+    const last = runs.at(-1)
+    if (last && last.bottom === y - 1) last.bottom = y
+    else runs.push({ top: y, bottom: y })
+  })
+  if (runs.length === 0) return { png, thumbRows: 0 }
+  const { top: thumbTop, bottom: thumbBottom } = runs.reduce((a, b) => (b.bottom - b.top > a.bottom - a.top ? b : a))
   const thumbPixel = center[ys.indexOf(Math.round((thumbTop + thumbBottom) / 2))]
   const railMismatch = []
   ys.forEach((y, row) => {
@@ -184,17 +190,24 @@ async function measureBar(page, band, ground) {
       if (differs(pixel, ground)) railMismatch.push({ x, y, pixel })
     })
   })
-  return { png, thumbRows: thumbRows.length, thumbTop, thumbBottom, thumbPixel, railMismatch }
+  return { png, thumbRows: thumbBottom - thumbTop + 1, thumbTop, thumbBottom, thumbPixel, railMismatch }
 }
 
-/** report は measureBar の結果をログに出し、判定を積む。 */
-function report(label, measured, ground) {
+/**
+ * report は measureBar の結果をログに出し、判定を積む。
+ * `maxThumb` はつまみの長さの上限（表示の割合から見込んだ長さに余裕を足したもの）。
+ * レールに色が付いていると帯の全体が「つまみ」に見えるので、長すぎるつまみはレールが見えている印として落とす。
+ */
+function report(label, measured, ground, maxThumb) {
   if (measured.thumbRows === 0) {
     ng.push(`${label}: 帯の中にページ地と区別できる画素が無い（つまみが見えない）`)
     return
   }
   const ratio = contrast([...measured.thumbPixel, 255], ground)
   log(`  ${label}: 地 rgb(${ground.join(',')}) / つまみ rgb(${measured.thumbPixel.join(',')}) 行 ${measured.thumbTop}〜${measured.thumbBottom} / コントラスト ${ratio.toFixed(2)} / 地と違うレールの画素 ${measured.railMismatch.length}`)
+  if (measured.thumbRows > maxThumb) {
+    ng.push(`${label}: ページ地と違う区間が ${measured.thumbRows}px 続く（つまみの見込みは ${Math.round(maxThumb)}px 以下）。レールに色が付いて見えている`)
+  }
   if (measured.railMismatch.length > 0) {
     const sample = measured.railMismatch[0]
     ng.push(`${label}: つまみの無い行の帯がページ地と違う（${measured.railMismatch.length} 画素。例 (${sample.x}, ${sample.y}) が rgb(${sample.pixel.join(',')})、地は rgb(${ground.join(',')})）。レールが地に溶けていない`)
@@ -287,7 +300,9 @@ for (const theme of ['light', 'dark']) {
       // 棚の下端は画面の外に出ることがある。スクリーンショットは画面の範囲だけなので、そこで切る。
       height: Math.min(Math.floor(geometry.rect.bottom), 900) - Math.ceil(geometry.rect.y),
     }
-    report(`shelf/${theme}`, await measureBar(page, band, ground), ground)
+    // つまみの長さは、トラック（表示の高さ）× 表示の割合。丸めや最小の長さのぶんの余裕を足す。
+    const maxThumb = geometry.clientHeight * (geometry.clientHeight / geometry.scrollHeight) * 1.5 + 16
+    report(`shelf/${theme}`, await measureBar(page, band, ground), ground, maxThumb)
   }
 
   // ページ全体のスクロールバー。棚の高さは画面に収まる予算で決まり、ページはほとんど溢れないので、
@@ -296,14 +311,17 @@ for (const theme of ['light', 'dark']) {
     document.body.style.minHeight = '300vh'
   })
   await page.waitForTimeout(100)
-  const pageGutter = await page.evaluate(() => innerWidth - document.documentElement.clientWidth)
+  const { pageGutter, pageScrollHeight } = await page.evaluate(() => ({
+    pageGutter: innerWidth - document.documentElement.clientWidth,
+    pageScrollHeight: document.documentElement.scrollHeight,
+  }))
   log(`  page/${theme}: バーの幅 ${pageGutter}px`)
   await page.screenshot({ path: path.join(OUT_DIR, `page-${theme}.png`) })
   if (pageGutter <= 0) {
     if (engine === 'chromium') ng.push(`page/${theme}: ページのスクロールバーが描かれていない（幅 ${pageGutter}px）`)
   } else {
     const band = { x: 1440 - pageGutter, y: 0, width: pageGutter, height: 900 }
-    report(`page/${theme}`, await measureBar(page, band, ground), ground)
+    report(`page/${theme}`, await measureBar(page, band, ground), ground, 900 * (900 / pageScrollHeight) * 1.5 + 16)
   }
   await context.close()
 }
