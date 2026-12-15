@@ -104,7 +104,8 @@ await context.addInitScript(({ skeleton, hero, strip, errorText }) => {
 
 /**
  * 1 ケースを開く。主役の 2 本（続きから・完了録画）は hold が返す Promise が解けるまで保留し、
- * continueFails なら続きからは毎回 500 を返す。録画中は即答する。
+ * 録画中は即答する。continueFails なら続きからは毎回 500 を返し、完了録画も保留せずに即答する
+ * （hold は使わない）。
  */
 async function openHome({ hold, continueFails = false }) {
   const page = await context.newPage()
@@ -130,7 +131,7 @@ async function openHome({ hold, continueFails = false }) {
         return
       }
       if (status === 'finished') {
-        await Promise.race([hold(recordingDone), released])
+        if (!continueFails) await Promise.race([hold(recordingDone), released])
         return json(finished)
       }
       return json([])
@@ -202,11 +203,13 @@ await check('主役が上限を越えて遅れる', async (failures) => {
 })
 
 // ③ 主役の問い合わせが失敗する。失敗しても行は上限（②と同じ）で出る。最初の失敗（数十 ms 後）では出さない。
-// 続きからの再試行は 1 秒後で、上限より前に走る。再試行を使い切る約 6.5 秒までは待たない。
-// 再試行の回数や間隔は react-query の設定次第なので、合否は上限の下限と、行が出た時点で骨組みが残り
-// 失敗表示が出ていないことにする。「再試行を使い切るまで待つ」実装は、行が出る前に失敗表示が出て落ちる。
+// 続きからだけが 500 を返し、完了録画は即答する。再試行（1 秒後から）の間は続きからが未解決なので主役は
+// 決まらず、骨組みが残る。再試行を使い切る（react-query の既定で約 7 秒後）と続きからが失敗になり、
+// 主役が null になって失敗表示が出て、骨組みは消える。「再試行を使い切るまで待つ」実装は、行が失敗表示と
+// 同時かその後に出るので、stripWithError か stripWithSkeleton の判定で落ちる。
+// 行は上限（約 2 秒）で出るので、行を待つ 10 秒の waitFor には収まる。
 await check('主役の問い合わせが失敗する', async (failures) => {
-  const home = await openHome({ hold: () => new Promise(() => {}), continueFails: true })
+  const home = await openHome({ continueFails: true })
   try {
     await home.page.locator(STRIP).waitFor({ timeout: 10_000 })
     const s = await home.state()
