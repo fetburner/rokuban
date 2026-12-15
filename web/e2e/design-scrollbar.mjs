@@ -211,7 +211,7 @@ async function measureBar(page, band, ground) {
       else railMismatch.push({ x, y, pixel })
     })
   })
-  return { png, thumbRows: thumbBottom - thumbTop + 1, thumbTop, thumbBottom, thumbPixel, railMismatch, buttonMarks }
+  return { png, thumbRows: thumbBottom - thumbTop + 1, thumbTop, thumbBottom, thumbPixel, railMismatch, buttonMarks, runs, band }
 }
 
 /**
@@ -226,6 +226,8 @@ function report(label, measured, ground, maxThumb) {
   }
   const ratio = contrast([...measured.thumbPixel, 255], ground)
   log(`  ${label}: 地 rgb(${ground.join(',')}) / つまみ rgb(${measured.thumbPixel.join(',')}) 行 ${measured.thumbTop}〜${measured.thumbBottom} / コントラスト ${ratio.toFixed(2)} / 地と違うレールの画素 ${measured.railMismatch.length} / 矢印の場所の印 ${measured.buttonMarks} 画素`)
+  const runText = measured.runs.map((run) => `${run.top}〜${run.bottom}`).join(', ')
+  log(`  ${label}: 帯 y ${measured.band.y}〜${measured.band.y + measured.band.height - 1} / トラック ${measured.band.trackTop}〜${measured.band.trackBottom} / 中央の列の区間 ${runText}`)
   if (measured.thumbRows > maxThumb) {
     ng.push(`${label}: ページ地と違う区間が ${measured.thumbRows}px 続く（つまみの見込みは ${Math.round(maxThumb)}px 以下）。レールに色が付いて見えている`)
   }
@@ -280,6 +282,7 @@ for (const theme of ['light', 'dark']) {
     const rect = element.getBoundingClientRect()
     return {
       rect: { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom },
+      clientTop: element.clientTop,
       offsetWidth: element.offsetWidth,
       clientWidth: element.clientWidth,
       scrollHeight: element.scrollHeight,
@@ -320,8 +323,9 @@ for (const theme of ['light', 'dark']) {
       width: gutter,
       // 棚の下端は画面の外に出ることがある。スクリーンショットは画面の範囲だけなので、そこで切る。
       height: Math.min(Math.floor(geometry.rect.bottom), 900) - Math.ceil(geometry.rect.y),
-      trackTop: Math.ceil(geometry.rect.y),
-      trackBottom: Math.floor(geometry.rect.bottom),
+      // トラックは枠線の内側（パディングボックス）の高さに沿う。
+      trackTop: Math.round(geometry.rect.y + geometry.clientTop),
+      trackBottom: Math.round(geometry.rect.y + geometry.clientTop + geometry.clientHeight),
     }
     // つまみの長さは、トラック（表示の高さ）× 表示の割合。丸めや最小の長さのぶんの余裕を足す。
     const maxThumb = geometry.clientHeight * (geometry.clientHeight / geometry.scrollHeight) * 1.5 + 16
