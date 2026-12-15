@@ -155,13 +155,30 @@ async function shelfApi({ path: apiPath, url, json, route }) {
 const differs = (a, b, tolerance = 2) => a.some((value, index) => Math.abs(value - b[index]) > tolerance)
 
 /**
+ * betweenColors は `pixel` が 2 色 `from` と `to` を結ぶ線分の上（混色）にあるかを見る。
+ * 線分からの距離は 1 チャンネルあたり `tolerance` まで許す。
+ */
+function betweenColors(pixel, from, to, tolerance = 6) {
+  const direction = to.map((value, index) => value - from[index])
+  const length = direction.reduce((sum, value) => sum + value * value, 0)
+  if (length === 0) return !differs(pixel, from, tolerance)
+  const t = direction.reduce((sum, value, index) => sum + value * (pixel[index] - from[index]), 0) / length
+  if (t < -0.05 || t > 1.05) return false
+  return !differs(pixel, from.map((value, index) => value + t * direction[index]), tolerance)
+}
+
+/**
  * measureBar はスクリーンショット上のスクロールバーの帯（縦向き）を測る。
  * `band` は帯の矩形（CSS px。deviceScaleFactor 1 で撮るので画素と一致する）、
  * `ground` はページ地の実画素。
  *
  * 帯の中央の列でページ地と違う行が続く区間のうち、いちばん長いものを「つまみ」とし、
  * つまみの上下 3px を除いた残りの行の、帯の全部の列がページ地と同じかを見る（= レールが地に溶けている）。
- * 矢印ボタンのような離れた印は、つまみの外に残るのでレールの違反になる。
+ * トラックの両端の、バーの幅と同じ高さの正方形は矢印ボタンの場所として別に見る。Linux の Chromium は
+ * 細いバーでも矢印を描き、CSS の標準プロパティでは消せない。そこでは矢印の形は問わず、
+ * どの画素もページ地とつまみの色の間（アンチエイリアスの混色）にあることだけを見る。
+ * ボタンに地と違う面が付いていれば（白いボタンなど）落ちる。
+ * `band.trackTop` / `band.trackBottom` は切り取る前のトラックの上下端。
  */
 async function measureBar(page, band, ground) {
   const png = await page.screenshot({ animations: 'disabled' })
@@ -183,14 +200,18 @@ async function measureBar(page, band, ground) {
   const { top: thumbTop, bottom: thumbBottom } = runs.reduce((a, b) => (b.bottom - b.top > a.bottom - a.top ? b : a))
   const thumbPixel = center[ys.indexOf(Math.round((thumbTop + thumbBottom) / 2))]
   const railMismatch = []
+  let buttonMarks = 0
   ys.forEach((y, row) => {
     if (y >= thumbTop - 3 && y <= thumbBottom + 3) return
+    const inButton = y < band.trackTop + band.width || y >= band.trackBottom - band.width
     xs.forEach((x, column) => {
       const pixel = grid[row * xs.length + column]
-      if (differs(pixel, ground)) railMismatch.push({ x, y, pixel })
+      if (!differs(pixel, ground)) return
+      if (inButton && betweenColors(pixel, ground, thumbPixel)) buttonMarks += 1
+      else railMismatch.push({ x, y, pixel })
     })
   })
-  return { png, thumbRows: thumbBottom - thumbTop + 1, thumbTop, thumbBottom, thumbPixel, railMismatch }
+  return { png, thumbRows: thumbBottom - thumbTop + 1, thumbTop, thumbBottom, thumbPixel, railMismatch, buttonMarks }
 }
 
 /**
@@ -204,7 +225,7 @@ function report(label, measured, ground, maxThumb) {
     return
   }
   const ratio = contrast([...measured.thumbPixel, 255], ground)
-  log(`  ${label}: 地 rgb(${ground.join(',')}) / つまみ rgb(${measured.thumbPixel.join(',')}) 行 ${measured.thumbTop}〜${measured.thumbBottom} / コントラスト ${ratio.toFixed(2)} / 地と違うレールの画素 ${measured.railMismatch.length}`)
+  log(`  ${label}: 地 rgb(${ground.join(',')}) / つまみ rgb(${measured.thumbPixel.join(',')}) 行 ${measured.thumbTop}〜${measured.thumbBottom} / コントラスト ${ratio.toFixed(2)} / 地と違うレールの画素 ${measured.railMismatch.length} / 矢印の場所の印 ${measured.buttonMarks} 画素`)
   if (measured.thumbRows > maxThumb) {
     ng.push(`${label}: ページ地と違う区間が ${measured.thumbRows}px 続く（つまみの見込みは ${Math.round(maxThumb)}px 以下）。レールに色が付いて見えている`)
   }
@@ -299,6 +320,8 @@ for (const theme of ['light', 'dark']) {
       width: gutter,
       // 棚の下端は画面の外に出ることがある。スクリーンショットは画面の範囲だけなので、そこで切る。
       height: Math.min(Math.floor(geometry.rect.bottom), 900) - Math.ceil(geometry.rect.y),
+      trackTop: Math.ceil(geometry.rect.y),
+      trackBottom: Math.floor(geometry.rect.bottom),
     }
     // つまみの長さは、トラック（表示の高さ）× 表示の割合。丸めや最小の長さのぶんの余裕を足す。
     const maxThumb = geometry.clientHeight * (geometry.clientHeight / geometry.scrollHeight) * 1.5 + 16
@@ -320,7 +343,7 @@ for (const theme of ['light', 'dark']) {
   if (pageGutter <= 0) {
     if (engine === 'chromium') ng.push(`page/${theme}: ページのスクロールバーが描かれていない（幅 ${pageGutter}px）`)
   } else {
-    const band = { x: 1440 - pageGutter, y: 0, width: pageGutter, height: 900 }
+    const band = { x: 1440 - pageGutter, y: 0, width: pageGutter, height: 900, trackTop: 0, trackBottom: 900 }
     report(`page/${theme}`, await measureBar(page, band, ground), ground, 900 * (900 / pageScrollHeight) * 1.5 + 16)
   }
   await context.close()
