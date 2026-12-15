@@ -1,0 +1,67 @@
+# README のスクリーンショット（docs/images/readme-*.jpg）を撮り直し、走らせたブランチにコミットする。
+# 判定ではなく撮影なので CI には載せず、画面を変えて README の絵が古くなったときに手で回す。
+# 撮影の中身は web/e2e/readme-screenshots.mjs（説明は web/e2e/checks/design.md）。
+# 手元に実 Chrome が無くても撮れるよう、ランナーイメージの Google Chrome と Playwright の headless shell を使う。
+name: README screenshots (manual)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: readme-screenshots-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # 撮った画像を走らせたブランチへ push する。
+      contents: write
+    steps:
+      # main へ直接 push しない。ブランチを切って走らせ、PR で差し替える。
+      - if: github.ref_name == github.event.repository.default_branch
+        shell: bash
+        run: |
+          echo "::error::既定ブランチでは走らせない。ブランチを切って、そのブランチを指定して走らせる"
+          exit 1
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-web
+      # ライブの 1 枚は実 Chrome（H.264 を MSE へ渡す）、残りは同梱の chromium で撮る。両方を用意する。
+      - uses: ./.github/actions/install-apt-cached
+        with:
+          playwright-browser: chrome
+      - run: pnpm exec playwright install --only-shell chromium
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+      - name: Take README screenshots
+        working-directory: web
+        env:
+          E2E_URL: http://localhost:4173
+          E2E_README_MEDIA_DIR: ${{ runner.temp }}/readme-media
+        run: |
+          pnpm preview --port 4173 --strictPort > "$RUNNER_TEMP/preview.log" 2>&1 &
+          for _ in $(seq 60); do
+            curl --silent --fail --output /dev/null "$E2E_URL" && break
+            sleep 1
+          done
+          pnpm screenshots:readme
+      - uses: actions/upload-artifact@v7
+        with:
+          name: readme-screenshots
+          path: docs/images/readme-*.jpg
+          if-no-files-found: error
+          retention-days: 7
+      - name: Commit screenshots
+        shell: bash
+        run: |
+          if git diff --quiet -- docs/images; then
+            echo "画像に差分なし"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/images/readme-*.jpg
+          git commit -m "docs(readme): スクリーンショットを今の画面で撮り直す"
+          git push origin "HEAD:$GITHUB_REF_NAME"
