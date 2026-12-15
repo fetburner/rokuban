@@ -9,7 +9,7 @@
 //
 // ブラウザはインストール済みの Google Chrome（--channel chrome）か --chrome で指した実行ファイルを、
 // 使い捨ての状態で起動する。通常の CI では回さず、Lighthouse benchmark (opt-in) の home-timeline で
-// main とこの枝のビルドを交互に比べる。ほかの性能測定と同時に回さないよう run.mjs と同じロックを取る。
+// main との分岐点とこの枝のビルドを交互に比べる。ほかの性能測定と同時に回さないよう run.mjs と同じロックを取る。
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { cpus, loadavg, tmpdir } from 'node:os'

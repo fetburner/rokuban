@@ -334,7 +334,11 @@ function HomeThumbnail({
   resumeVideo?: { src: string; targetSeconds: number }
   linkRef?: Ref<HTMLAnchorElement>
 }) {
-  const [failed, setFailed] = useState(false)
+  const imageSrc = hero ? recording.media.thumbnailUrl : recording.media.thumbnailSmallUrl
+  // 失敗は URL ごとに覚える。主役が別の録画に替わっても同じ要素が使い回されるので、真偽値で持つと
+  // 前の録画の失敗が残り、新しい主画像を出さず、主画像を待たずに動画を取りに行く。
+  const [failedImageSrc, setFailedImageSrc] = useState<string>()
+  const failed = failedImageSrc === imageSrc
   const [resumeState, setResumeState] = useState<{
     key: string
     state: 'ready' | 'failed'
@@ -350,7 +354,6 @@ function HomeThumbnail({
   const heroImageSrc = hero ? recording.media.thumbnailUrl : undefined
   const [settledImageSrc, setSettledImageSrc] = useState<string>()
   const heroImageSettled = failed || heroImageSrc === undefined || settledImageSrc === heroImageSrc
-  const settleHeroImage = () => setSettledImageSrc(heroImageSrc)
   const resumeVideoSrc = heroImageSettled ? resumeVideo?.src : undefined
   const resumeTargetSeconds = resumeVideo?.targetSeconds
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -438,22 +441,29 @@ function HomeThumbnail({
     video.addEventListener('seeked', onSeeked)
     video.addEventListener('error', onError)
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA) seekToResumePosition()
-    // 片付けでは src に触れない。依存が変わったときは、新しい src が DOM に入った後に片付けが走る。
-    return detach
+    // 片付けは、新しい描画が DOM に入った後に走る。新しい src が入っていれば、入れた時点で前の取得は
+    // 打ち切られているので src に触れない。src 属性が外れただけ（主役が替わり、新しい主画像を待つ間）では
+    // 取得は止まらないので、load() で空の資源へ切り替える。
+    return () => {
+      detach()
+      if (!video.hasAttribute('src')) video.load()
+    }
   }, [recording.id, resumeTargetSeconds, resumeVideoSrc])
 
+  // 読み込み・失敗した URL は、描画時点の props ではなく要素の src 属性から取る。
+  // 前の主画像の load が新しい描画の後に届いても、新しい主画像を読み込み済みと扱わないため。
   const image = (
     <>
       {!failed ? (
         <img
           data-testid={hero ? 'home-hero-thumbnail-image' : undefined}
-          src={hero ? recording.media.thumbnailUrl : recording.media.thumbnailSmallUrl}
+          src={imageSrc}
           alt=""
           loading={hero ? 'eager' : 'lazy'}
           fetchPriority={hero ? 'high' : undefined}
           className="size-full object-cover"
-          onLoad={hero ? settleHeroImage : undefined}
-          onError={() => setFailed(true)}
+          onLoad={hero ? (event) => setSettledImageSrc(event.currentTarget.getAttribute('src') ?? undefined) : undefined}
+          onError={(event) => setFailedImageSrc(event.currentTarget.getAttribute('src') ?? undefined)}
         />
       ) : (
         <div className="size-full bg-muted" aria-hidden />

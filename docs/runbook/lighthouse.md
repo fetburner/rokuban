@@ -85,15 +85,21 @@ npm --prefix web/e2e/performance run measure -- \
 
 ### ホームの時系列を main と比べる
 
-ホーム（見る）の主画像、LCP、再開フレームのコマが出る時刻、動画の受信量を、main とこの枝のビルドで比べる。
+ホーム（見る）の主画像、LCP、再開フレームのコマが出る時刻、動画の受信量を、main との分岐点とこの枝のビルドで比べる。
 
-GitHub Actions の入力で `home-timeline` を選ぶ。main を別の作業ツリーに取り出し、両方をビルドして交互に測る。条件は Mobile 相当と Desktop 相当の 2 つである。場面は、通常の `typical` と、動画と新着の小画像を止めた `no-video-small` を使う。後者は、主画像と帯域を分け合うものが無いときの下限として読む。ローカルでは次のコマンドを使う。
+GitHub Actions の入力で `home-timeline` を選ぶ。この枝と main の分岐点を別の作業ツリーに取り出し、両方をビルドして交互に測る。枝が main に遅れていても、main 側の変更は差に混ざらない。条件は Mobile 相当と Desktop 相当の 2 つである。場面は、通常の `typical` と、動画と新着の小画像を止めた `no-video-small` を使う。後者は、主画像と帯域を分け合うものが無いときの下限として読む。ローカルでは、次のコマンドで分岐点を取り出し、両方をビルドしてから測る。
 
 ```sh
+git fetch origin main
+git worktree add --detach /tmp/home-base "$(git merge-base origin/main HEAD)"
+(cd /tmp/home-base/web && pnpm install --frozen-lockfile && pnpm build)
 cd web
+pnpm build
 node e2e/performance/home-timeline.mjs --chrome "$CHROME_BINARY" \
-  --dist base=/tmp/main/web/dist --dist change=dist --scenario typical --scenario no-video-small
+  --dist base=/tmp/home-base/web/dist --dist change=dist --scenario typical --scenario no-video-small
 ```
+
+測り終えたら `git worktree remove /tmp/home-base` で作業ツリーを消す。
 
 API とメディアは固定応答なので、実 DB の処理時間は含まない。値は Lighthouse の推計ではなく、回線と CPU を CDP で絞った実時間である。
 

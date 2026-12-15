@@ -522,9 +522,10 @@ async function checkVideoWaitsForHeroImage(label, fail) {
   try {
     await page.goto(`${URL_BASE}/?mode=watch`, { waitUntil: 'domcontentloaded' })
     await page.getByTestId('home-next-watch-thumbnail').waitFor({ timeout: 15_000 })
-    await page.waitForFunction(() => (
-      document.querySelector('[data-testid="home-hero-resume-video"]')?.getAttribute('src') !== null
-    ), undefined, { timeout: 15_000 }).catch(() => ng.push(`${label}: 主画像の後も動画を取りに行かない`))
+    await page.waitForFunction(() => {
+      const video = document.querySelector('[data-testid="home-hero-resume-video"]')
+      return video !== null && video.getAttribute('src') !== null
+    }, undefined, { timeout: 15_000 }).catch(() => ng.push(`${label}: 主画像の後も動画を取りに行かない`))
     await page.waitForTimeout(300)
   } finally {
     page.off('request', onRequest)
@@ -539,17 +540,21 @@ async function checkVideoWaitsForHeroImage(label, fail) {
     `${imageDone && firstVideo ? firstVideo.at - imageDone.at : '-'}ms（${JSON.stringify(events.map((event) => event.kind))}）`)
   if (!imageDone) ng.push(`${label}: 主画像の要求が終わらない（スタブの誤り）`)
   if (!firstVideo) ng.push(`${label}: 動画の要求が来ない`)
-  if (imageDone && firstVideo && firstVideo.at < imageDone.at) {
+  // 主画像は 1.5 秒止めるので、待たずに要求すれば動画の要求は主画像の完了より約 1.5 秒前に出る。
+  // Playwright のイベントが Node に届く順は実際の順と数 ms ずれることがあるので、500ms の余裕を置く。
+  if (imageDone && firstVideo && imageDone.at - firstVideo.at > 500) {
     ng.push(`${label}: 主画像の読み込みが終わる前に動画を要求した（${imageDone.at - firstVideo.at}ms 前）`)
   }
 }
 
 log(`\n=== 実ブラウザ: ${BROWSER} ===`)
-await checkVideoWaitsForHeroImage('主画像の後に動画', false)
-await checkVideoWaitsForHeroImage('主画像が失敗しても動画', true)
 await checkHero('非カット版', baseRecording, PROFILE)
 await checkHero('カット版', cutRecording, CUT_PROFILE)
 await checkVideoErrorFallback()
 await checkTimeoutStopsFetch()
+// checkHero は、動画の最初の応答を止める保留（delayedProfiles）に頼って waiting 状態を観測する。
+// 保留を先に使い切らないよう、主画像を待つ判定は最後に回す。
+await checkVideoWaitsForHeroImage('主画像の後に動画', false)
+await checkVideoWaitsForHeroImage('主画像が失敗しても動画', true)
 await slowServer.close()
 await finish(ng, browser)

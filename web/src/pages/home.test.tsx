@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -295,8 +296,8 @@ async function findResumeVideoAfterHeroImage() {
   return video
 }
 
-function renderHome(path = '/?mode=ops') {
-  return renderInRouter(<HomePage />, { path: '/', initialEntries: [path] })
+function renderHome(path = '/?mode=ops', queryClient?: QueryClient) {
+  return renderInRouter(<HomePage />, { path: '/', initialEntries: [path], queryClient })
 }
 
 /** 「要対応」の行をタイトルで探す（時間軸の詳細一覧や title 属性と取り違えない）。 */
@@ -656,6 +657,60 @@ describe('ホーム: 見る / 管理モード（issue #1020）', () => {
     } finally {
       setTimeoutSpy.mockRestore()
     }
+  })
+
+  it('主役が別の録画に替わったら、新しい主画像を待つ間は前の動画の取得を止める', async () => {
+    const options = { resumePositionMs: 330_000, encodedAssets: [{ profile: 'h264', sizeBytes: 100 }] }
+    const first = recording(52, '替わる前の主役', 'finished', options)
+    const second = recording(53, '替わった後の主役', 'finished', options)
+    const fixtures: Fixtures = { continueWatching: [first] }
+    stubApi(fixtures)
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
+    renderHome('/?mode=watch', queryClient)
+
+    const video = await findResumeVideoAfterHeroImage()
+    expect(video).toHaveAttribute('src', '/api/media/recordings/52/file?profile=h264&fixture=1')
+    const load = vi.fn()
+    Object.defineProperty(video, 'load', { configurable: true, value: load })
+
+    fixtures.continueWatching = [second]
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('src', second.media.thumbnailUrl)
+    })
+
+    // 要素の使い回しが前提。src 属性を外しただけでは取得は止まらないので、load() で止める。
+    expect(screen.getByTestId('home-hero-resume-video')).toBe(video)
+    expect(video).not.toHaveAttribute('src')
+    expect(load).toHaveBeenCalledTimes(1)
+
+    act(() => fireEvent.load(screen.getByTestId('home-hero-thumbnail-image')))
+    expect(video).toHaveAttribute('src', '/api/media/recordings/53/file?profile=h264&fixture=1')
+  })
+
+  it('前の主役の主画像が失敗しても、次の主役の主画像は出して待つ', async () => {
+    const options = { resumePositionMs: 330_000, encodedAssets: [{ profile: 'h264', sizeBytes: 100 }] }
+    const first = recording(54, '主画像が落ちる主役', 'finished', options)
+    const second = recording(55, '次の主役', 'finished', options)
+    const fixtures: Fixtures = { continueWatching: [first] }
+    stubApi(fixtures)
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
+    renderHome('/?mode=watch', queryClient)
+
+    const video = await screen.findByTestId('home-hero-resume-video')
+    act(() => fireEvent.error(screen.getByTestId('home-hero-thumbnail-image')))
+    expect(screen.queryByTestId('home-hero-thumbnail-image')).not.toBeInTheDocument()
+
+    fixtures.continueWatching = [second]
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('src', second.media.thumbnailUrl)
+    })
+    expect(screen.getByTestId('home-hero-resume-video')).toBe(video)
+    expect(video).not.toHaveAttribute('src')
+
+    act(() => fireEvent.load(screen.getByTestId('home-hero-thumbnail-image')))
+    expect(video).toHaveAttribute('src', '/api/media/recordings/55/file?profile=h264&fixture=1')
   })
 
   it.each(['打ち切り', '動画のエラー'] as const)(
