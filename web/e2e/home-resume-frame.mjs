@@ -34,11 +34,15 @@ const PROFILE = 'h264'
 const CUT_PROFILE = 'h264-cut'
 const UNAVAILABLE_PROFILE = 'unavailable'
 const SLOW_PROFILE = 'slow'
-// 遅い回線の代わりに、動画を 1 秒に 2KB ずつ返す。fixture は約 50KB で、保存位置のコマまでは
-// 8 秒で届かず、全体は 20 秒あまりで届く。打ち切った後も受信が続くと、その途中でコマに替わる。
+// 遅い回線に見立てて、動画を 1 秒に 2KB ずつ返す。fixture は約 50KB で、保存位置のコマまでは 8 秒で届かない。
+// 打ち切った後も読み込みが続くと、接続は送り終えるまで（打ち切りから約 17 秒）開いたままになる。
+// この条件では、変更前も打ち切りから 16 秒の間にコマへの切り替えは起きなかった。回帰は接続と送信量の判定で見つける。
 const SLOW_CHUNK_BYTES = 1_024
 const SLOW_CHUNK_INTERVAL_MS = 500
-const SLOW_OBSERVE_MS = 16_000
+// 接続がすべて閉じた状態がこの時間続いたら、観測を終える。
+const SLOW_SETTLE_MS = 2_000
+// 打ち切りからこの時間が経っても接続が閉じなければ、受信が続いているとみなして観測を終える。
+const SLOW_OBSERVE_LIMIT_MS = 4_000
 const MARKER_FRAME = 492
 const MARKER_SLOT = 6
 const CUT_KEEP_RANGES = [
@@ -445,18 +449,26 @@ async function checkTimeoutStopsFetch() {
     return
   }
   const failedAt = Date.now()
-  // 打ち切り直後で観測を終えると、受信の継続を見落とす。動画を全部送り終えられるだけ見続ける。
+  // 打ち切り直後で観測を終えると、受信の継続を見落とす。接続がすべて閉じた状態が SLOW_SETTLE_MS 続くまで見る。
   const readState = () => page.evaluate(() => {
     const video = document.querySelector('[data-testid="home-hero-resume-video"]')
     return { state: video?.getAttribute('data-resume-state'), src: video?.getAttribute('src') ?? null }
   })
   const seenStates = ['failed']
   let states = await readState()
-  while (Date.now() - failedAt < SLOW_OBSERVE_MS) {
+  let settledAt
+  while (Date.now() - failedAt < SLOW_OBSERVE_LIMIT_MS) {
     await page.waitForTimeout(250)
     states = await readState()
     if (seenStates.at(-1) !== states.state) seenStates.push(states.state)
+    if (slowServer.connections.some((connection) => connection.closedAt === undefined)) {
+      settledAt = undefined
+    } else {
+      settledAt ??= Date.now()
+      if (Date.now() - settledAt >= SLOW_SETTLE_MS) break
+    }
   }
+  const observedMs = Date.now() - failedAt
   const connections = slowServer.connections
   const sentAtFailure = connections.reduce((sum, connection) => (
     sum + (connection.sent.findLast((item) => item.at <= failedAt)?.bytes ?? 0)
@@ -469,13 +481,13 @@ async function checkTimeoutStopsFetch() {
     .map((connection) => connection.closedAt - failedAt)
   const failedAfterMs = failedAt - (connections[0]?.startedAt ?? failedAt)
   log(`  遅い動画: 打ち切りまで ${failedAfterMs}ms、接続 ${connections.length} 本、` +
-    `打ち切りまでの送信 ${sentAtFailure}B、打ち切り後 ${SLOW_OBSERVE_MS / 1_000} 秒の送信 ${afterFailure}B` +
+    `打ち切りまでの送信 ${sentAtFailure}B、打ち切りから ${observedMs}ms の送信 ${afterFailure}B` +
     `（全体 ${fixture.encodedBytes.length}B）、開いたままの接続 ${open.length} 本、` +
     `閉じるまで ${JSON.stringify(closeDelays)}ms、打ち切り後の状態 ${JSON.stringify(seenStates)}`)
   if (connections.length === 0) ng.push('遅い動画: 動画の要求が来ない（スタブの誤り）')
   if (seenStates.length > 1) ng.push(`遅い動画: 打ち切った後に状態が変わった ${JSON.stringify(seenStates)}`)
   if (states.src !== null) ng.push(`遅い動画: 打ち切った後も src が残る (${states.src})`)
-  // 送り終えた接続も閉じるので、開いた数ではなく、打ち切りから閉じるまでの時間で見る。
+  // 打ち切りと同時に閉じるはずなので、観測の終わりに開いている接続に加え、閉じるまで 2 秒を超えた接続も止められていないとみなす。
   if (open.length > 0 || closeDelays.some((delay) => delay > 2_000)) {
     ng.push(`遅い動画: 打ち切った後も動画の接続を閉じない（閉じるまで ${JSON.stringify(closeDelays)}ms、開いたまま ${open.length} 本）`)
   }
