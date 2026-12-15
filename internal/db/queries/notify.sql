@@ -9,6 +9,7 @@
 --     rules → "rules"（internal/db/migrations/00001_baseline.sql の
 --     *_notify トリガー定義）。アプリ側からも epg 同期パス完了時に
 --     "epg"（internal/worker/epg.go の epgNotifyTopic）を明示的に送る。
+--     棚の写しを作り直したときは "shelves"（internal/store/pgstore/shelfsnapshot.go）を送る。
 --   - encode 進捗の JSON（serverevent.EncodeProgressEvent）。
 --     internal/worker/encode_progress.go が $1 にそのまま JSON を積む。
 -- notifier 側の振り分けは internal/notifier/notifier.go の decodeNotification

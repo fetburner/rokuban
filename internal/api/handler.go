@@ -23,6 +23,8 @@ type Server struct {
 	playbackStore    store.PlaybackState
 	recordingTrash   store.RecordingTrash
 	recordingQuery   store.RecordingQuery
+	// shelfSnapshots は無条件の棚の写し。nil なら棚は毎回集計する（RouterConfig.ShelfSnapshots）。
+	shelfSnapshots   store.RecordingShelfSnapshots
 	tunerReader      store.TunerReader
 	capacityStore    store.Capacity
 	reservationStore store.Reservations

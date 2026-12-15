@@ -240,6 +240,16 @@ const queryGroups: QueryGroup[] = [
     refreshIntervalMs: operationalRefreshIntervalMs,
   },
   {
+    // 絞り込みの無い棚はサーバーの写しから返る（docs/data/series.md「棚の写し」）。写しは
+    // 録画の変更から数秒遅れて追いつくので、recordings トピックで取り直した直後の棚は
+    // まだ古いことがある。写しが追いついたときに届く shelves トピックで、もう一度取り直す。
+    // 定期取得は recordings グループが同じ接頭辞で持つので、ここでは重ねない。
+    topic: 'shelves',
+    prefixes: [shelvesQueryKeyPrefix],
+    refreshPrefixes: [],
+    refreshIntervalMs: operationalRefreshIntervalMs,
+  },
+  {
     topic: 'breakers',
     prefixes: [breakersQueryKeyPrefix],
     refreshIntervalMs: operationalRefreshIntervalMs,

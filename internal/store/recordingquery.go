@@ -320,6 +320,29 @@ type RecordingShelf struct {
 	RepresentativeID int64
 }
 
+// RecordingShelfSnapshots は、絞り込みの無い棚の集計を作り直せる写しとして持つ契約。
+// 写しは RecordingQuery.Shelves の無条件の結果そのもので、実効シリーズや未視聴の
+// 数え方を別に持たない。写しは変更から少し遅れて追いつく（docs/data/series.md「棚の写し」）。
+// 写しを持たない store はこの契約を実装せず、呼び出し元は毎回集計する。
+type RecordingShelfSnapshots interface {
+	// SnapshotShelves は、filter が絞り込みを持たず、写しが作ってあるとき、公開中の版の棚を返す（served は true）。
+	// 絞り込みがあるか、写しがまだ一度も作られていなければ、何も返さずに served を false で返す。呼び出し元は
+	// RecordingQuery.Shelves で集計する。読む版は 1 つで、2 つの版が混ざらない。
+	SnapshotShelves(ctx context.Context, filter RecordingFilter) (shelves []RecordingShelf, served bool, err error)
+}
+
+// RecordingShelfSnapshotBuilder は棚の写しを作り直す側の契約。
+type RecordingShelfSnapshotBuilder interface {
+	// RebuildShelves は無条件の棚を集計し直し、新しい版として公開する。古い版は消す。
+	// 同時に動く作り直しは 1 本だけで、後から来た作り直しは先の作り直しの commit を待つ。
+	// 公開したら、棚が変わったことを SSE のトピック shelves で知らせる。
+	RebuildShelves(ctx context.Context) error
+	// ListenShelvesDirty は、棚の値を変えうる書き込みの commit を購読する。購読が確立したら
+	// ready を呼び、合図のたびに out へ送る。合図はヒントで、配送は保証しない。
+	// 接続が切れたら error を返し、ctx が終わったら ctx.Err() を返す。
+	ListenShelvesDirty(ctx context.Context, ready func(), out chan<- struct{}) error
+}
+
 // RecordingQuery は録画一覧・単体取得・シリーズ棚の読み取り契約。
 // 各メソッドは一つの読み取りクエリから結果を返す。グループを選んでも SQL は 1 本のままで、
 // 選んだグループの列と JOIN だけを持つ（グループごとに SQL を足す形は往復が増えて遅い）。

@@ -27,8 +27,9 @@ const defaultAPIStatementTimeout = 30 * time.Second
 // pgxpool.Config.MaxConns の既定値として使う（issue #90、docs/operations.md §3）。
 //
 // 根拠（世帯スケール。数値は保守的な上限であり、実測に基づくチューニングは運用開始後に行う）:
-//   - api (10): HTTP リクエストの同時実行に応じる。SSE 配送は notifier が別に持つため
-//     api 自身が保持し続める接続はなく、ブラウザの複数タブ・同時操作を吸収する余裕を見た値
+//   - api (12): HTTP リクエストの同時実行に応じる 10 本に、棚の写しを作り直すループ
+//     （internal/shelfsnapshot）が専有する apiShelfSnapshotConns 本を足した値。SSE 配送は
+//     notifier が別に持つ。10 本はブラウザの複数タブ・同時操作を吸収する余裕を見た値
 //   - worker (9): River の LISTEN 用に 1 本を保持し続け、マウントした FS 置き場 1 つぶんの
 //     転送 advisory lock 用に 1 本を専有し、残りはジョブ claim・進捗書き込み・
 //     `/metrics` のバックログクエリ等に使う。2 つ目以降の置き場は perStoreConnBudget が
@@ -41,7 +42,7 @@ const defaultAPIStatementTimeout = 30 * time.Second
 //   - streamer (4): バイト転送そのものは DB 接続を保持しない（X-Accel-Redirect か
 //     Go のファイル配信）。リクエストごとのメタデータ照会だけで足りる（site 数に依存しない）
 var roleConnBudget = map[string]int32{
-	"api":      10,
+	"api":      10 + apiShelfSnapshotConns,
 	"worker":   workerConnFloor,
 	"watcher":  3,
 	"notifier": 3,
@@ -65,6 +66,12 @@ const (
 	// （cmd/rokuban/server.go の watcher ループが site ごとに role.RunSingletonWith を
 	// 呼ぶ。issue #532）。
 	watcherPerSiteConns = 1
+
+	// apiShelfSnapshotConns は、api ロールの棚の写しを作り直すループが専有するコネクション数。
+	// リーダー選出の advisory lock に 1 本、作り直しの合図の LISTEN に 1 本を、リーダーである間
+	// 保持し続ける。作り直しそのものはさらに 1 本を借りる。ループは PostgreSQL だけで動くが、
+	// 予算は方言に依らない表で決めるので MySQL でも数える（ConnBudget）。
+	apiShelfSnapshotConns = 2
 )
 
 // perSiteConnBudget は、束縛サイトが 2 つ以上のとき roleConnBudget に上乗せする
@@ -230,7 +237,7 @@ func ConnBudget(cfg config.DBConfig, roles []string, numSites, numStores int) (i
 					"connection whose release depends on acquiring another one don't starve the "+
 					"rest of the process's work out of the single shared pool -- watcher's "+
 					"advisory lock (one per bound site), worker's transfer advisory lock (one per mounted fs store), "+
-					"and worker's/notifier's LISTEN "+
+					"worker's/notifier's LISTEN, and api's shelf snapshot advisory lock and LISTEN "+
 					"(docs/operations.md §3)",
 				cfg.MaxConns, roles, numSites, min)
 		}
@@ -315,6 +322,8 @@ func uniqueRoles(roles []string) map[string]struct{} {
 //     store.StorageTransfer.AcquireTransferSourceBandwidth が pool から借りた接続を転送中保持する）
 //   - notifier: ブラウザへの SSE 配送のための LISTEN
 //     （internal/notifier.EventHub.Run が保持し続ける。site 数に依存しない）
+//
+// api の棚の写しのループが専有する接続は apiShelfSnapshotConns で別に数える（minRequiredConns）。
 var dedicatedConnRoles = []string{"watcher", "worker", "notifier"}
 
 // minRequiredConns は、明示された db.max_conns がこのロール集合・束縛サイト数に
@@ -340,6 +349,9 @@ func minRequiredConns(roles []string, numSites, numStores int) int32 {
 	}
 	if slices.Contains(roles, "watcher") && numSites > 1 {
 		dedicated += watcherPerSiteConns * int32(numSites-1)
+	}
+	if slices.Contains(roles, "api") {
+		dedicated += apiShelfSnapshotConns
 	}
 	if slices.Contains(roles, "worker") && numStores > 0 {
 		dedicated += workerPerStoreConns * int32(numStores)

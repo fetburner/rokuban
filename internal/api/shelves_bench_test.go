@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"testing"
@@ -40,7 +43,8 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 //
 // seed の録画は 141 棚のうち 47 棚をアニメ（genre lv1=7）、残りをドラマにする。
 //
-// 測る形は棚クエリ 10 個である（予約一覧は TestReservationSeries_PlanAndHTTPBenchmark）。
+// 測る形は棚クエリ 10 個と、絞り込みの無い棚を写しから読む形・HTTP の 2 形である
+// （予約一覧は TestReservationSeries_PlanAndHTTPBenchmark）。
 //
 //   - (a) 本番: buildRecordingShelvesQuery の絞り込みなし。生きている録画を母集団にして
 //     playable_assets を LEFT JOIN し、再生可能数・未視聴イベント数・latestStartAt を同じ集計から
@@ -54,6 +58,8 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 //   - (f) 本番の組み立てでアニメ × 期間に絞った形。(f_static) は同じ条件を sqlc の静的クエリの
 //     まま `sqlc.narg` で受けた形（staticFilteredShelfQuery）で、prepared statement 経由で回す
 //   - (q) / (q_static) 同じ 2 形をキーワード 1 つで絞った形
+//   - (s) 絞り込みの無い棚を、作っておいた写しから読む形（pgstore.ShelfSnapshots）
+//   - (h) / (hs) HTTP の GET で、毎回集計する API と写しから読む API。応答の JSON の解読まで含む
 //
 // 比較形と期待値も、本番と同じく全置き場の現行世代にある active なコピーを数える。
 // 比較形はコピー表を直接 JOIN し、本番形とはクエリの組み立てと実行方式が違う。
@@ -108,38 +114,15 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 
 	reevaluateAndVacuumShelfBenchmark(t, pool)
 
-	shapes := []shelfShape{
-		{name: "(a) production buildRecordingShelvesQuery", run: func() (map[string]shelfResult, error) {
-			return queryProductionShelves(ctx, pool, store.RecordingFilter{})
-		}},
-		{name: "(o) previous playable-only shape", playableOnly: true, run: func() (map[string]shelfResult, error) {
-			return queryShelves(ctx, pool, previousShelfQuery)
-		}},
-		{name: "(o') previous shape without playable MATERIALIZED", playableOnly: true, run: func() (map[string]shelfResult, error) {
-			return queryShelves(ctx, pool, previousUnmaterializedShelfQuery)
-		}},
-		{name: "(b') production shape with live MATERIALIZED", run: func() (map[string]shelfResult, error) {
-			return queryFullShelves(ctx, pool, liveMaterializedShelfQuery)
-		}},
-		{name: "(c) production shape with playable_assets MATERIALIZED", run: func() (map[string]shelfResult, error) {
-			return queryFullShelves(ctx, pool, materializedAssetsShelfQuery)
-		}},
-		{name: "(o_inline) previous shape with the effective series written inline", playableOnly: true, run: func() (map[string]shelfResult, error) {
-			return queryShelves(ctx, pool, previousInlineShelfQuery)
-		}},
-		{name: "(f) production filtered by genre and period", run: func() (map[string]shelfResult, error) {
-			return queryProductionShelves(ctx, pool, benchGenrePeriodFilter)
-		}},
-		{name: "(f_static) static sqlc.narg shape filtered by genre and period", run: func() (map[string]shelfResult, error) {
-			return queryFullShelves(ctx, pool, staticFilteredShelfQuery, staticShelfArgs(benchGenrePeriodFilter)...)
-		}},
-		{name: "(q) production filtered by keyword", run: func() (map[string]shelfResult, error) {
-			return queryProductionShelves(ctx, pool, benchKeywordFilter)
-		}},
-		{name: "(q_static) static sqlc.narg shape filtered by keyword", run: func() (map[string]shelfResult, error) {
-			return queryFullShelves(ctx, pool, staticFilteredShelfQuery, staticShelfArgs(benchKeywordFilter)...)
-		}},
+	// 写しは測定の前に 1 回作る。作り直しの時間は別に測る（下の rebuild の中央値）。
+	snapshots := pgstore.NewShelfSnapshots(pool)
+	if err := snapshots.RebuildShelves(ctx); err != nil {
+		t.Fatalf("building the shelf snapshot: %v", err)
 	}
+	exactServer := NewTestServer(t, pool)
+	snapshotServer := NewTestServer(t, pool, func(cfg *RouterConfig) { cfg.ShelfSnapshots = snapshots })
+
+	shapes := shelfBenchmarkShapes(ctx, pool, snapshots, exactServer.URL, snapshotServer.URL)
 
 	// prepared statement は同じ文の 6 回目から汎用プランに切り替わりうるので、
 	// 判定には 7 回目以降の中央値を使う（序盤の 5 回の中央値も並べて出す）。
@@ -167,6 +150,19 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 			t.Fatalf("%s shelf count = %d, want 141", shapes[i].name, len(results[i]))
 		}
 	}
+
+	for i := 10; i < len(shapes); i++ {
+		checkSameShelves(t, shapes[i].name, results[i], results[0])
+	}
+	rebuilds := make([]time.Duration, 0, 7)
+	for range cap(rebuilds) {
+		started := time.Now()
+		if err := snapshots.RebuildShelves(ctx); err != nil {
+			t.Fatalf("rebuilding the shelf snapshot: %v", err)
+		}
+		rebuilds = append(rebuilds, time.Since(started))
+	}
+	t.Logf("snapshot rebuild: median %s of %d", median(rebuilds), len(rebuilds))
 
 	production, previous, previousUnmaterialized, liveMaterialized, withMaterializedAssets, previousInline := results[0], results[1], results[2], results[3], results[4], results[5]
 	checkFilteredShelves(t, ctx, pool, "(f)", results[6], results[7], benchGenrePeriodPredicate)
@@ -231,10 +227,62 @@ func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
 	})
 }
 
+// shelfBenchmarkShapes は、TestListRecordingShelves_PlanBenchmark が交互に測る棚クエリの形を並べる。
+// 添字は判定が参照するので、並びを変えるときは呼び出し側の添字も直す。
+func shelfBenchmarkShapes(ctx context.Context, pool *pgxpool.Pool, snapshots *pgstore.ShelfSnapshots, exactURL, snapshotURL string) []shelfShape {
+	return []shelfShape{
+		{name: "(a) production buildRecordingShelvesQuery", run: func() (map[string]shelfResult, error) {
+			return queryProductionShelves(ctx, pool, store.RecordingFilter{})
+		}},
+		{name: "(o) previous playable-only shape", playableOnly: true, run: func() (map[string]shelfResult, error) {
+			return queryShelves(ctx, pool, previousShelfQuery)
+		}},
+		{name: "(o') previous shape without playable MATERIALIZED", playableOnly: true, run: func() (map[string]shelfResult, error) {
+			return queryShelves(ctx, pool, previousUnmaterializedShelfQuery)
+		}},
+		{name: "(b') production shape with live MATERIALIZED", run: func() (map[string]shelfResult, error) {
+			return queryFullShelves(ctx, pool, liveMaterializedShelfQuery)
+		}},
+		{name: "(c) production shape with playable_assets MATERIALIZED", run: func() (map[string]shelfResult, error) {
+			return queryFullShelves(ctx, pool, materializedAssetsShelfQuery)
+		}},
+		{name: "(o_inline) previous shape with the effective series written inline", playableOnly: true, run: func() (map[string]shelfResult, error) {
+			return queryShelves(ctx, pool, previousInlineShelfQuery)
+		}},
+		{name: "(f) production filtered by genre and period", run: func() (map[string]shelfResult, error) {
+			return queryProductionShelves(ctx, pool, benchGenrePeriodFilter)
+		}},
+		{name: "(f_static) static sqlc.narg shape filtered by genre and period", run: func() (map[string]shelfResult, error) {
+			return queryFullShelves(ctx, pool, staticFilteredShelfQuery, staticShelfArgs(benchGenrePeriodFilter)...)
+		}},
+		{name: "(q) production filtered by keyword", run: func() (map[string]shelfResult, error) {
+			return queryProductionShelves(ctx, pool, benchKeywordFilter)
+		}},
+		{name: "(q_static) static sqlc.narg shape filtered by keyword", run: func() (map[string]shelfResult, error) {
+			return queryFullShelves(ctx, pool, staticFilteredShelfQuery, staticShelfArgs(benchKeywordFilter)...)
+		}},
+		{name: "(s) snapshot read of the unfiltered shelves", run: func() (map[string]shelfResult, error) {
+			rows, served, err := snapshots.SnapshotShelves(ctx, store.RecordingFilter{})
+			if err == nil && !served {
+				err = fmt.Errorf("snapshot did not serve an unfiltered request")
+			}
+			return shelfResultsFromStore(rows), err
+		}, refresh: func() error { return snapshots.RebuildShelves(ctx) }},
+		{name: "(h) HTTP GET /api/recording-shelves, aggregated per request", run: func() (map[string]shelfResult, error) {
+			return getShelfResults(exactURL)
+		}},
+		{name: "(hs) HTTP GET /api/recording-shelves from the snapshot", run: func() (map[string]shelfResult, error) {
+			return getShelfResults(snapshotURL)
+		}, refresh: func() error { return snapshots.RebuildShelves(ctx) }},
+	}
+}
+
 type shelfShape struct {
 	name         string
 	playableOnly bool
 	run          func() (map[string]shelfResult, error)
+	// refresh は、seed を変えたあと run の前に呼ぶ。写しを読む形が写しを作り直すのに使う。
+	refresh func() error
 }
 
 // shelfResult は 1 棚ぶんの結果で、形の間で全列を比較する。旧形（playable のみ）は
@@ -556,6 +604,11 @@ DELETE FROM recordings WHERE network_id = 32700 AND event_id BETWEEN 801 AND 805
 	}
 	results := make([]map[string]shelfResult, len(shapes))
 	for i, shape := range shapes {
+		if shape.refresh != nil {
+			if err := shape.refresh(); err != nil {
+				t.Fatalf("%s copy visibility refresh: %v", shape.name, err)
+			}
+		}
 		got, err := shape.run()
 		if err != nil {
 			t.Fatalf("%s copy visibility: %v", shape.name, err)
@@ -774,6 +827,10 @@ func queryProductionShelves(ctx context.Context, pool *pgxpool.Pool, f store.Rec
 	if err != nil {
 		return nil, err
 	}
+	return shelfResultsFromStore(rows), nil
+}
+
+func shelfResultsFromStore(rows []store.RecordingShelf) map[string]shelfResult {
 	out := make(map[string]shelfResult, len(rows))
 	for _, row := range rows {
 		out[shelfKey(row.Value)] = shelfResult{
@@ -782,7 +839,51 @@ func queryProductionShelves(ctx context.Context, pool *pgxpool.Pool, f store.Rec
 			representative: row.RepresentativeID,
 		}
 	}
+	return out
+}
+
+// getShelfResults は HTTP で絞り込みの無い棚を取り、応答の JSON の解読までを含めて測る。
+func getShelfResults(serverURL string) (map[string]shelfResult, error) {
+	resp, err := http.Get(serverURL + "/api/recording-shelves")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET /api/recording-shelves: status %d", resp.StatusCode)
+	}
+	var shelves []RecordingShelf
+	if err := json.NewDecoder(resp.Body).Decode(&shelves); err != nil {
+		return nil, err
+	}
+	out := make(map[string]shelfResult, len(shelves))
+	for _, shelf := range shelves {
+		out[shelfKey(shelf.Value)] = shelfResult{
+			title: shelf.Title, recording: int64(shelf.Count), playable: int64(shelf.PlayableCount),
+			unwatched: int64(shelf.UnwatchedCount), latest: shelf.LatestStartAt,
+			representative: shelf.RepresentativeId,
+		}
+	}
 	return out, nil
+}
+
+// checkSameShelves は 2 つの形の全列が棚ごとに一致することを確かめる。時刻は瞬間で比べる。
+func checkSameShelves(t *testing.T, name string, got, want map[string]shelfResult) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("%s shelf count = %d, want %d", name, len(got), len(want))
+	}
+	for key, w := range want {
+		g, ok := got[key]
+		if !ok || !g.latest.Equal(w.latest) {
+			t.Errorf("shelf %q: %s %+v != (a) %+v", key, name, g, w)
+			continue
+		}
+		g.latest = w.latest
+		if g != w {
+			t.Errorf("shelf %q: %s %+v != (a) %+v", key, name, g, w)
+		}
+	}
 }
 
 // staticFilteredShelfQuery は棚を sqlc の静的クエリのまま `sqlc.narg` で全条件を受けた形である。

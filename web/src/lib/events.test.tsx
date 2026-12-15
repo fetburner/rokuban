@@ -416,6 +416,23 @@ describe('useServerEvents', () => {
     }
   })
 
+  it('shelves のイベントは棚だけを取り直す（棚の写しが追いついた知らせ）', () => {
+    globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const shelvesKey = ['/api/recording-shelves', { key: 'series' }]
+    const recordingsKey = ['/api/recordings', { start: 'a' }]
+    queryClient.setQueryData(shelvesKey, [])
+    queryClient.setQueryData(recordingsKey, [])
+    renderSubscriber(queryClient)
+
+    EventSourceStub.last?.emit('shelves')
+
+    expect(isStale(queryClient, shelvesKey)).toBe(true)
+    expect(isStale(queryClient, recordingsKey)).toBe(false)
+  })
+
   it('購読を解除すると接続を閉じる', () => {
     globalThis.EventSource = EventSourceStub as unknown as typeof EventSource
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

@@ -482,6 +482,24 @@ type RecordingSeries struct {
 	Value       *string
 }
 
+type RecordingShelfSnapshot struct {
+	Version          int64
+	Position         int32
+	Value            *string
+	Title            string
+	RecordingCount   int64
+	PlayableCount    int64
+	UnwatchedCount   int64
+	LatestStartAt    time.Time
+	RepresentativeID int64
+}
+
+type RecordingShelfSnapshotState struct {
+	Singleton bool
+	Version   int64
+	BuiltAt   time.Time
+}
+
 type RecordingWatched struct {
 	RecordingID int64
 	WatchedAt   time.Time

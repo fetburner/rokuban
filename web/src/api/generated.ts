@@ -7003,6 +7003,12 @@ export const getListRecordingShelvesUrl = (params?: ListRecordingShelvesParams,)
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * 絞り込みの無い要求には、録画・資産・視聴済みの印・分類ルールの変更から
+ * 数秒遅れた棚を返すことがある。遅れていた棚が追いついたら、SSE の `shelves`
+ * トピックを送る。絞り込みのある要求は、要求の時点の棚を返す。
  * @summary List series shelves
  */
 export const listRecordingShelves = async (params?: ListRecordingShelvesParams, options?: Parameters<typeof customInstance>[1]): Promise<listRecordingShelvesResponse> => {
@@ -7089,6 +7095,12 @@ export type ListRecordingShelvesQueryError = ErrorResponse
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * 絞り込みの無い要求には、録画・資産・視聴済みの印・分類ルールの変更から
+ * 数秒遅れた棚を返すことがある。遅れていた棚が追いついたら、SSE の `shelves`
+ * トピックを送る。絞り込みのある要求は、要求の時点の棚を返す。
  * @summary List series shelves
  */
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(
@@ -7141,6 +7153,12 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * 絞り込みの無い要求には、録画・資産・視聴済みの印・分類ルールの変更から
+ * 数秒遅れた棚を返すことがある。遅れていた棚が追いついたら、SSE の `shelves`
+ * トピックを送る。絞り込みのある要求は、要求の時点の棚を返す。
  * @summary List series shelves
  */
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(
@@ -7193,6 +7211,12 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * 絞り込みの無い要求には、録画・資産・視聴済みの印・分類ルールの変更から
+ * 数秒遅れた棚を返すことがある。遅れていた棚が追いついたら、SSE の `shelves`
+ * トピックを送る。絞り込みのある要求は、要求の時点の棚を返す。
  * @summary List series shelves
  */
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(
@@ -7239,6 +7263,12 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
  * `trash` / `seriesOf` / `order` / ページング / `encodeState` は受けない。
  * 棚はごみ箱を含まず、並びは固定で、全件を返す。`encodeState` は録画と
  * 待機列の行（録画 × プロファイル）で絞るので、棚の件数が膨らむ。
+ *
+ * ## 鮮度
+ *
+ * 絞り込みの無い要求には、録画・資産・視聴済みの印・分類ルールの変更から
+ * 数秒遅れた棚を返すことがある。遅れていた棚が追いついたら、SSE の `shelves`
+ * トピックを送る。絞り込みのある要求は、要求の時点の棚を返す。
  * @summary List series shelves
  */
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(

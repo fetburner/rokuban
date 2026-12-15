@@ -33,8 +33,11 @@ SSE は OpenAPI に載せず、ルーターへ直接登録して仕様をここ�
 | `reservations` | `reservations` の行トリガー | 予約一覧・予約詳細 |
 | `recordings` | `recordings` / `media_assets` / `recording_ingest_progress` の行トリガー | 録画一覧・録画詳細 |
 | `epg` | EPG 同期ジョブが明示的に `pg_notify` | 番組表グリッド・番組リスト・サービス一覧 |
+| `shelves` | 棚の写しを作り直したプロセスが明示的に `pg_notify` | 録画の棚（シリーズ一覧） |
 | `breakers` | `circuit_breakers` の行トリガー | ブレーカー一覧（バナー） |
 | `rules` | `rules` の行トリガー | なし |
+
+録画の棚は `recordings` でも取り直す。ただし絞り込みの無い棚は写しから返り、写しは数秒遅れて追いつく。そこで写しを作り直した後の `shelves` で、もう一度取り直す（[data/series.md](../data/series.md)「棚の写し」）。
 
 `reservations` の invalidate は容量超過の導出値も一緒に取り直し、`recordings` はサイズ・ドロップ統計も含む。`rules` は現在クライアントが購読していない。notifier は選別せず全トピックを転送し、購読の一覧は `web/src/lib/events.ts` の `queryGroups` が権威である。
 

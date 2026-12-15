@@ -788,11 +788,21 @@ storage:
 	if err != nil {
 		t.Fatalf("building storage policy: %v", err)
 	}
+	// api ロールは棚の写しを作り直す goroutine を eg に登録し、pool の接続を 2 本専有する。
+	// pool を閉じる前に止めて回収しないと、pool.Close が返却を待ち続ける。
+	ctx, cancel := context.WithCancel(ctx)
 	var eg errgroup.Group
 	server, err := buildHTTPServer(ctx, cfg, storagePolicy, []string{"api"}, nil, nil, &dbHandle{pg: pool}, &eg, newRiverEnqueuer(t, pool), nil)
 	if err != nil {
+		cancel()
 		t.Fatalf("building API HTTP server: %v", err)
 	}
+	t.Cleanup(func() {
+		cancel()
+		if err := eg.Wait(); err != nil {
+			t.Errorf("stopping API server goroutines: %v", err)
+		}
+	})
 	httpServer := httptest.NewServer(server.Handler)
 	t.Cleanup(httpServer.Close)
 	return httpServer

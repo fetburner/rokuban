@@ -131,9 +131,9 @@ func (h *Server) ListRecordingShelves(ctx context.Context, req ListRecordingShel
 	if h.recordingQuery == nil {
 		return nil, fmt.Errorf("recording query is required")
 	}
-	rows, err := h.recordingQuery.Shelves(ctx, f)
+	rows, err := h.recordingShelves(ctx, f)
 	if err != nil {
-		return nil, fmt.Errorf("listing recording shelves: %w", err)
+		return nil, err
 	}
 	out := make([]RecordingShelf, 0, len(rows))
 	for _, row := range rows {
@@ -150,6 +150,25 @@ func (h *Server) ListRecordingShelves(ctx context.Context, req ListRecordingShel
 		})
 	}
 	return ListRecordingShelves200JSONResponse(out), nil
+}
+
+// recordingShelves は、写しが答えられる要求（絞り込みが無く、写しが作ってある）には写しを、
+// それ以外には毎回の集計を返す。
+func (h *Server) recordingShelves(ctx context.Context, f store.RecordingFilter) ([]store.RecordingShelf, error) {
+	if h.shelfSnapshots != nil {
+		rows, served, err := h.shelfSnapshots.SnapshotShelves(ctx, f)
+		if err != nil {
+			return nil, fmt.Errorf("reading recording shelf snapshot: %w", err)
+		}
+		if served {
+			return rows, nil
+		}
+	}
+	rows, err := h.recordingQuery.Shelves(ctx, f)
+	if err != nil {
+		return nil, fmt.Errorf("listing recording shelves: %w", err)
+	}
+	return rows, nil
 }
 
 // recordingsFilterFromShelvesParams は棚の絞り込みを、録画一覧と同じ検証
