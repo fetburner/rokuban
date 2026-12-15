@@ -257,13 +257,15 @@ const dragonEpisodes = [
 }))
 const hero = { ...dragonEpisodes[2], resumePositionMs: 17 * MIN + 20_000 }
 
+// 途中まで見たもの（resume あり）はホームの「ほかの続きから」に、未視聴のものは「ほかの新着」に出る。
+// 新着は続きからと重ならないので、両方の行が写るよう分けておく。
 const others = [
-  [21, 'もりのうさぎ 第12話「ちょうちょを追いかけて」', 202, 17, 30, 25],
-  [22, '砂漠紀行 〜風がつくる道〜', 151, 20, 0, 60],
-  [23, 'ふるさと自然紀行「朝霧の森」', 101, 20, 15, 45],
-  [24, 'ドキュメント 雪嶺に挑む', 404, 19, 0, 60],
-  [25, 'まち歩き「城壁の旧市街」', 101, 18, 30, 30],
-].map(([id, title, serviceId, h, m, minutes], i) => ({
+  [21, 'もりのうさぎ 第12話「ちょうちょを追いかけて」', 202, 17, 30, 25, true],
+  [22, '砂漠紀行 〜風がつくる道〜', 151, 20, 0, 60, false],
+  [23, 'ふるさと自然紀行「朝霧の森」', 101, 20, 15, 45, true],
+  [24, 'ドキュメント 雪嶺に挑む', 404, 19, 0, 60, false],
+  [25, 'まち歩き「城壁の旧市街」', 101, 18, 30, 30, false],
+].map(([id, title, serviceId, h, m, minutes, resume], i) => ({
   ...recordingBase,
   ...fromService(services.find((s) => s.serviceId === serviceId)),
   id,
@@ -272,7 +274,7 @@ const others = [
   startAt: iso(jst(h, m, -(i + 1))),
   durationMs: minutes * MIN,
   createdAt: iso(jst(h, m, -(i + 1))),
-  resumePositionMs: (i + 2) * 3 * MIN,
+  ...(resume ? { resumePositionMs: (i + 2) * 3 * MIN } : {}),
 }))
 
 const onAir = {
@@ -291,7 +293,7 @@ const onAir = {
 }
 const recordings = [onAir, ...dragonEpisodes, ...others]
 for (const r of [hero, ...recordings]) r.media = recordingMedia(r.id, (r.encodedAssets ?? []).map((a) => a.profile))
-const continueWatching = [hero, ...others]
+const continueWatching = [hero, ...others.filter((r) => r.resumePositionMs !== undefined)]
 const upcoming = [{
   site: SITE,
   programId: reservations[0].programId,
