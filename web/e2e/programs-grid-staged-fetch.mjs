@@ -167,8 +167,11 @@ if ((await grid.count()) > 0 && (await band.count()) > 0) {
   await page.locator(cellSelector(tailProgram.programId)).waitFor({ timeout: 10000 }).catch(() => {
     ng.push('残りの番組が描かれない')
   })
+  // 境目の番組は帯の上端の近くにある。中ほどまで下げたままだと仮想化で描かれないので、上端へ戻してから数える。
+  await grid.evaluate((element, top) => { element.scrollTop = Math.max(0, top - 300) }, bandTop)
+  await page.locator(cellSelector(boundaryProgram.programId)).first().waitFor({ timeout: 5000 }).catch(() => {})
   const boundaryAfter = await page.locator(cellSelector(boundaryProgram.programId)).count()
-  if (boundaryAfter !== 1) ng.push(`境目をまたぐ番組が 2 回描かれた（${boundaryAfter}）`)
+  if (boundaryAfter !== 1) ng.push(`境目をまたぐ番組が残りの応答の後に 1 回だけ描かれない（${boundaryAfter}）`)
   if (tailRequests !== 1) ng.push(`残りを ${tailRequests} 回取りに行った`)
 }
 
