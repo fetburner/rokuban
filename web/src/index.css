@@ -156,6 +156,9 @@
  * 地と同色だと輪郭が罫線と影しか無くなる。
  */
 :root {
+    /* ブラウザが描く部品（スクロールバー・フォーム部品）をテーマに合わせる。
+       `.dark` 側は dark。docs/frontend/design.md「スクロールバーはテーマに追従させる」 */
+    color-scheme: light;
     --background: var(--paper);
     --foreground: var(--sumi);
     --card: oklch(1 0 0);
@@ -211,6 +214,7 @@
  * 同じ 3 値の役割を入れ替えたもの（地 = 消灯、字 = 紙白、浮いた面 = 墨）。
  */
 .dark {
+    color-scheme: dark;
     --background: var(--tone-950);
     --foreground: var(--paper);
     --card: var(--sumi);
@@ -295,6 +299,20 @@
        個別の `tabular-nums` クラスは統合してここに 1 本化した */
     @apply font-sans tabular-nums;
     }
+  /* スクロールバーはここ 1 箇所で全域に当てる（docs/frontend/design.md
+     「スクロールバーはテーマに追従させる」）。部品ごとに WebKit 独自の擬似要素で
+     整えない --- 標準プロパティを当てた要素では Chromium はその擬似要素を使わないので、
+     書いても効かない（tests/design-tokens.test.ts が src に書かれていないことを見る）。
+
+     レールは透明にして地に溶かし、つまみだけを細く出す。つまみは
+     `--muted-foreground` の不透明度で濃さを決め、新しい色は作らない。不透明度は
+     ライト・ダークとも、つまみとページ地のコントラストが面と線の下限 3 を
+     超える値にする（実測は e2e/design-scrollbar.mjs の出力が権威）。
+     `scrollbar-width` は継承しないので `*` に当てる。 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 85%, transparent) transparent;
+  }
 }
 
 @layer utilities {

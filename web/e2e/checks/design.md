@@ -10,7 +10,7 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 
 # 2) 撮る + 判定する
 (
-  for script in design-screenshots design-home design-layout design-appearance design-interactions; do
+  for script in design-screenshots design-home design-layout design-appearance design-interactions design-scrollbar; do
     E2E_URL=http://localhost:4173 node e2e/run.mjs "$script" || exit "$?"
   done
 )
@@ -76,6 +76,24 @@ pnpm check:colors
 ```
 
 検査が見ていない書き方（動的なクラス名の合成・CSS の名前付き色・3 桁の 16 進・`public/` の資産）は `scripts/check-colors.mjs` に書き出してあり、実行のたびに出力する。
+
+### スクロールバー（`design-scrollbar.mjs`）
+
+スクロールバーがテーマに追従しているかを実画素で測る（[docs/frontend/design.md](../../../docs/frontend/design.md)「スクロールバーはテーマに追従させる」）。対象は、録画詳細のシリーズの棚（40 話のシリーズの第 20 話を 1440×900 で開き、棚を溢れさせる）と、ページ全体のスクロールバーである。ライト・ダークそれぞれで次を見る。
+
+- レール: スクロールバーの帯のうち、つまみの無い行のすべての画素がページ地と同じか。ページ地は棚の余白の実画素で採る
+- つまみ: 帯の中央の列でページ地と違う行をつまみとし、その中央の画素とページ地のコントラストが 3 以上か
+
+**ヘッドレス Chromium は `--hide-scrollbars` 付きで起動するので、そのままではスクロールバーが描かれない。** このスクリプトはそのフラグを外して起動する。バーの幅が 0 のときは NG にして、何も見ずに通らないようにしてある。ページ全体のバーは、ページがほとんど溢れないので、判定のときだけ `body` を縦に伸ばして出す。
+
+撮影もする。棚・ページ全体・番組表グリッド・ホームの時間軸をライト・ダークで撮り、人が見て判断する。
+
+`E2E_BROWSER=webkit` は WebKit で回す診断モードである。Linux の Playwright WebKit はスクロールバーを重ねて描き、幅が 0 になることがある。そのときは画素を測らず、ログに出すだけにする。
+
+```sh
+pnpm build && pnpm preview --port 4173 --strictPort &
+E2E_URL=http://localhost:4173 node e2e/run.mjs design-scrollbar
+```
 
 ### README のスクリーンショット（`readme-screenshots.mjs`）
 
