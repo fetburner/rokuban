@@ -1,6 +1,7 @@
 // ホームの「見る」で、録画中の行が主役と新着に押し下げられないかと、主役が遅い・失敗するときに
 // 行がいつ出るかを実ブラウザで判定する。続きからと完了録画の応答は判定側が保留する。
 // 時刻は主役・行・失敗表示の前後関係と、待ちの上限（2 秒）の下限だけを合否に使う。
+// 主役の問い合わせが失敗するときも、行は同じ上限で出る（最初の失敗では出さない）。
 // 回線と CPU を絞った本番ビルドの CLS は performance/home-timeline.mjs が測る。
 //
 //   cd web && pnpm build
@@ -25,7 +26,8 @@ const SKELETON = '[aria-label="次に見る録画を読み込み中"]'
 const HERO = 'section[aria-label="次に見る 1 本"]'
 const STRIP = '[data-testid="home-recording-strip"]'
 const ERROR_TEXT = '次に見る録画の取得に失敗しました'
-// 録画中の行が主役を待つ上限（home-watch.tsx の HOME_RECORDING_STRIP_HERO_WAIT_MS）。
+// 録画中の行が主役を待つ上限（home-watch.tsx の HOME_RECORDING_STRIP_HERO_WAIT_MS と同じ値を手で写す。
+// tsx は import できないので、変えるときは両方を直す）。
 const HERO_WAIT_MS = 2_000
 // 主役を上限より短く遅らせる時間。録画中の応答の後、この分だけ主役の応答を保留する。
 const SHORT_HOLD_MS = 500
@@ -185,7 +187,8 @@ await check('主役が上限を越えて遅れる', async (failures) => {
   try {
     await home.page.locator(STRIP).waitFor({ timeout: 10_000 })
     const before = await home.state()
-    if (!before.stripWithSkeleton || before.seen.hero !== null) failures.push('録画中の行が骨組みの間に出なかった')
+    if (before.seen.hero !== null) failures.push('主役が録画中の行より先に出た')
+    if (!before.stripWithSkeleton) failures.push('録画中の行が骨組みの間に出なかった')
     const waited = before.seen.strip - before.seen.skeleton
     if (waited < HERO_WAIT_MS - 100) failures.push(`録画中の行が上限より早く出た（骨組みから ${Math.round(waited)}ms）`)
     releaseHero()
@@ -198,18 +201,20 @@ await check('主役が上限を越えて遅れる', async (failures) => {
   }
 })
 
-// ③ 主役の問い合わせが失敗する。行は最初の失敗で出る。上限で出す実装は、再試行（1 秒後）の後に出て落ちる。
+// ③ 主役の問い合わせが失敗する。失敗しても行は上限（②と同じ）で出る。最初の失敗（数十 ms 後）では出さない。
+// 続きからの再試行は 1 秒後で、上限より前に走る。再試行を使い切る約 6.5 秒までは待たない。
+// 再試行の回数や間隔は react-query の設定次第なので、合否は上限の下限と、行が出た時点で骨組みが残り
+// 失敗表示が出ていないことにする。「再試行を使い切るまで待つ」実装は、行が出る前に失敗表示が出て落ちる。
 await check('主役の問い合わせが失敗する', async (failures) => {
   const home = await openHome({ hold: () => new Promise(() => {}), continueFails: true })
   try {
     await home.page.locator(STRIP).waitFor({ timeout: 10_000 })
     const s = await home.state()
-    if (!s.stripWithSkeleton || s.stripWithError) failures.push('録画中の行が骨組みの間に出なかった')
-    const retryAt = s.continueFetches[1]
-    if (retryAt !== undefined && retryAt <= s.seen.strip) {
-      failures.push(`再試行（${Math.round(retryAt - s.continueFetches[0])}ms 後）の後まで行が出なかった`)
-    }
-    log(`  主役の問い合わせが失敗する: 骨組みから ${Math.round(s.seen.strip - s.seen.skeleton)}ms で行、行が出た時点の続きからの要求 ${s.continueFetches.filter((t) => t <= s.seen.strip).length} 本`)
+    if (s.stripWithError) failures.push('失敗表示が録画中の行より先に出た')
+    if (!s.stripWithSkeleton) failures.push('録画中の行が骨組みの間に出なかった')
+    const waited = s.seen.strip - s.seen.skeleton
+    if (waited < HERO_WAIT_MS - 100) failures.push(`録画中の行が上限より早く出た（骨組みから ${Math.round(waited)}ms）`)
+    log(`  主役の問い合わせが失敗する: 骨組みから ${Math.round(waited)}ms で行、行が出た時点の続きからの要求 ${s.continueFetches.filter((t) => t <= s.seen.strip).length} 本`)
   } finally {
     await home.close()
   }

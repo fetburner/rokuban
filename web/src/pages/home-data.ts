@@ -194,11 +194,6 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   )
   const heroError =
     heroChoice === null && (continueWatchingQuery.isError || finishedQuery.isError)
-  // 主役の問い合わせが 1 度失敗し、再試行を待っている。録画中の行はこれ以上主役を待たない
-  // （docs/frontend/home.md「ほかの新着と録画中の行」）。
-  const heroRetrying =
-    heroChoice === undefined &&
-    (continueWatchingQuery.failureCount > 0 || finishedQuery.failureCount > 0)
   const arrivals =
     heroChoice !== undefined &&
     !continueWatchingQuery.isError &&
@@ -217,7 +212,6 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   const watch: HomeWatchData = {
     heroChoice,
     heroError,
-    heroRetrying,
     arrivals,
     continueRest,
     recordingsInProgress,
