@@ -284,7 +284,8 @@ for (const theme of ['light', 'dark']) {
       x: Math.round(geometry.rect.right) - gutter,
       y: Math.ceil(geometry.rect.y),
       width: gutter,
-      height: Math.floor(geometry.rect.bottom) - Math.ceil(geometry.rect.y),
+      // 棚の下端は画面の外に出ることがある。スクリーンショットは画面の範囲だけなので、そこで切る。
+      height: Math.min(Math.floor(geometry.rect.bottom), 900) - Math.ceil(geometry.rect.y),
     }
     report(`shelf/${theme}`, await measureBar(page, band, ground), ground)
   }
