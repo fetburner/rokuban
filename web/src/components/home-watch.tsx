@@ -345,10 +345,18 @@ function HomeThumbnail({
   const currentResumeState = resumeKey === undefined || resumeState?.key !== resumeKey
     ? 'waiting'
     : resumeState.state
-  const resumeVideoSrc = resumeVideo?.src
+  // 再開フレームの動画は、主画像の読み込みが終わってから取りに行く（失敗でもよい）。
+  // 細い回線で同時に取ると帯域を分け合い、主画像（LCP）が遅れるため。
+  const heroImageSrc = hero ? recording.media.thumbnailUrl : undefined
+  const [settledImageSrc, setSettledImageSrc] = useState<string>()
+  const heroImageSettled = failed || heroImageSrc === undefined || settledImageSrc === heroImageSrc
+  const settleHeroImage = () => setSettledImageSrc(heroImageSrc)
+  const resumeVideoSrc = heroImageSettled ? resumeVideo?.src : undefined
   const resumeTargetSeconds = resumeVideo?.targetSeconds
   const videoRef = useRef<HTMLVideoElement>(null)
 
+  // 8 秒の打ち切りは、動画の取得を始めた時（この effect の開始）から数える。
+  // 主画像を待つ間は数えない。数えると、細い回線ほど動画に残る時間が削られるため。
   useEffect(() => {
     const video = videoRef.current
     if (resumeVideoSrc === undefined || resumeTargetSeconds === undefined || !video) return
@@ -444,6 +452,7 @@ function HomeThumbnail({
           loading={hero ? 'eager' : 'lazy'}
           fetchPriority={hero ? 'high' : undefined}
           className="size-full object-cover"
+          onLoad={hero ? settleHeroImage : undefined}
           onError={() => setFailed(true)}
         />
       ) : (
@@ -455,7 +464,7 @@ function HomeThumbnail({
           data-testid="home-hero-resume-video"
           aria-hidden="true"
           tabIndex={-1}
-          src={currentResumeState === 'failed' ? undefined : resumeVideo.src}
+          src={currentResumeState === 'failed' ? undefined : resumeVideoSrc}
           data-resume-state={currentResumeState}
           muted
           playsInline

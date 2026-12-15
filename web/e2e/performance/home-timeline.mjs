@@ -7,8 +7,9 @@
 //   # 試作したビルドと同じ条件で交互に比べる（名前=dist[:シナリオ+シナリオ]）
 //   node e2e/performance/home-timeline.mjs --dist base=dist --dist early=/tmp/dist-early:typical+finished-slow
 //
-// ブラウザはインストール済みの Google Chrome（--channel chrome）を、使い捨ての状態で起動する。
-// CI では回さない。ほかの性能測定と同時に回さないよう run.mjs と同じロックを取る。
+// ブラウザはインストール済みの Google Chrome（--channel chrome）か --chrome で指した実行ファイルを、
+// 使い捨ての状態で起動する。通常の CI では回さず、Lighthouse benchmark (opt-in) の home-timeline で
+// main とこの枝のビルドを交互に比べる。ほかの性能測定と同時に回さないよう run.mjs と同じロックを取る。
 import assert from 'node:assert/strict'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { cpus, loadavg, tmpdir } from 'node:os'
@@ -300,6 +301,8 @@ async function main() {
     samples: { type: 'string', default: '5' },
     media: { type: 'string', default: join(tmpdir(), 'rokuban-home-media') },
     channel: { type: 'string', default: 'chrome' },
+    // 実行ファイルを直に指す（CI の Chrome for Testing）。指すと --channel は使わない。
+    chrome: { type: 'string' },
     out: { type: 'string' },
   } })
   const samples = Number(values.samples)
@@ -335,7 +338,9 @@ async function main() {
       servers.push(server)
       variant.server = server
     }
-    browser = await chromium.launch({ channel: values.channel, headless: true })
+    browser = await chromium.launch(values.chrome
+      ? { executablePath: values.chrome, headless: true }
+      : { channel: values.channel, headless: true })
     const meta = {
       startedAt: new Date().toISOString(), browser: browser.version(), node: process.version,
       cpu: cpus()[0]?.model, loadStart: loadavg(), devices: DEVICES, scenarios: SCENARIOS,

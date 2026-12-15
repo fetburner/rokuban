@@ -11,6 +11,7 @@ on:
           - lighthouse
           - tls-transport
           - epg-window
+          - home-timeline
 
 permissions:
   contents: read
@@ -207,6 +208,38 @@ jobs:
           xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure --
           --epg-window --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5
           --out "$RUNNER_TEMP/epg-window-reports"
+
+      # Builds main and this ref, then alternates them under the same throttled conditions.
+      - name: Compare the home timeline between main and this ref
+        if: ${{ inputs.profile == 'home-timeline' }}
+        shell: bash
+        run: |
+          reports="$RUNNER_TEMP/home-timeline-reports"
+          base="$RUNNER_TEMP/home-timeline-base"
+          mkdir -p "$reports"
+          git fetch --no-tags --depth=1 origin main
+          git worktree add --detach "$base" FETCH_HEAD
+          git -C "$base" rev-parse HEAD | tee "$reports/base-commit.txt"
+          git rev-parse HEAD | tee "$reports/change-commit.txt"
+          for tree in "$base" "$GITHUB_WORKSPACE"; do
+            (cd "$tree/web" && corepack pnpm install --frozen-lockfile --prod=false && corepack pnpm build)
+          done
+          cd web
+          node e2e/performance/home-timeline.mjs --chrome "$CHROME_BINARY" \
+            --dist "base=$base/web/dist" --dist change=dist \
+            --scenario typical --scenario no-video-small --samples 5 \
+            --out "$reports/summary.json" 2>&1 | tee "$reports/console.log"
+
+      - name: Upload home timeline evidence
+        if: ${{ always() && inputs.profile == 'home-timeline' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: home-timeline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/home-timeline-reports/
+            ${{ runner.temp }}/lighthouse-runner.txt
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload EPG window evidence
         if: ${{ always() && inputs.profile == 'epg-window' }}

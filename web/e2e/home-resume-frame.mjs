@@ -239,6 +239,8 @@ let activeRecording = baseRecording
 const page = await context.newPage()
 const rangeRequests = []
 const delayedProfiles = new Set()
+// 主画像の応答を止めておく時間と、失敗させるか。checkVideoWaitsForHeroImage だけが使う。
+const heroImage = { holdMs: 0, fail: false }
 await installApiStubs(page, async ({ path: apiPath, url, json, route }) => {
   const method = route.request().method()
   if (apiPath === '/api/events') return sseKeepAlive(route)
@@ -251,6 +253,8 @@ await installApiStubs(page, async ({ path: apiPath, url, json, route }) => {
   if (apiPath === '/api/storage') return json([])
   if (apiPath === '/api/encode-queue') return json({ queued: 0, running: 0, awaitingReview: 0 })
   if (apiPath === `/api/media/recordings/${RECORDING_ID}/thumbnail`) {
+    if (heroImage.holdMs > 0) await new Promise((resolve) => setTimeout(resolve, heroImage.holdMs))
+    if (heroImage.fail) return route.fulfill({ status: 500 })
     return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: FALLBACK_IMAGE })
   }
   if (apiPath === `/api/media/recordings/${RECORDING_ID}/file`) {
@@ -495,7 +499,54 @@ async function checkTimeoutStopsFetch() {
   if (afterFailure > SLOW_CHUNK_BYTES * 2) ng.push(`遅い動画: 打ち切った後も動画を ${afterFailure}B 受け取った`)
 }
 
+// 再開フレームの動画は、主画像の読み込みが終わる（失敗も含む）まで要求しない。
+// 細い回線で同時に取ると帯域を分け合い、主画像の表示（LCP）が遅れる。
+async function checkVideoWaitsForHeroImage(label, fail) {
+  activeRecording = baseRecording
+  heroImage.holdMs = 1_500
+  heroImage.fail = fail
+  const events = []
+  const thumbnailPath = `/api/media/recordings/${RECORDING_ID}/thumbnail`
+  const filePath = `/api/media/recordings/${RECORDING_ID}/file`
+  const onRequest = (request) => {
+    const { pathname } = new URL(request.url())
+    if (pathname === filePath) events.push({ kind: 'video-request', at: Date.now() })
+  }
+  const onFinished = (request) => {
+    const { pathname } = new URL(request.url())
+    if (pathname === thumbnailPath) events.push({ kind: 'image-done', at: Date.now() })
+  }
+  page.on('request', onRequest)
+  page.on('requestfinished', onFinished)
+  page.on('requestfailed', onFinished)
+  try {
+    await page.goto(`${URL_BASE}/?mode=watch`, { waitUntil: 'domcontentloaded' })
+    await page.getByTestId('home-next-watch-thumbnail').waitFor({ timeout: 15_000 })
+    await page.waitForFunction(() => (
+      document.querySelector('[data-testid="home-hero-resume-video"]')?.getAttribute('src') !== null
+    ), undefined, { timeout: 15_000 }).catch(() => ng.push(`${label}: 主画像の後も動画を取りに行かない`))
+    await page.waitForTimeout(300)
+  } finally {
+    page.off('request', onRequest)
+    page.off('requestfinished', onFinished)
+    page.off('requestfailed', onFinished)
+    heroImage.holdMs = 0
+    heroImage.fail = false
+  }
+  const imageDone = events.find((event) => event.kind === 'image-done')
+  const firstVideo = events.find((event) => event.kind === 'video-request')
+  log(`  ${label}: 主画像の完了から最初の動画の要求まで ` +
+    `${imageDone && firstVideo ? firstVideo.at - imageDone.at : '-'}ms（${JSON.stringify(events.map((event) => event.kind))}）`)
+  if (!imageDone) ng.push(`${label}: 主画像の要求が終わらない（スタブの誤り）`)
+  if (!firstVideo) ng.push(`${label}: 動画の要求が来ない`)
+  if (imageDone && firstVideo && firstVideo.at < imageDone.at) {
+    ng.push(`${label}: 主画像の読み込みが終わる前に動画を要求した（${imageDone.at - firstVideo.at}ms 前）`)
+  }
+}
+
 log(`\n=== 実ブラウザ: ${BROWSER} ===`)
+await checkVideoWaitsForHeroImage('主画像の後に動画', false)
+await checkVideoWaitsForHeroImage('主画像が失敗しても動画', true)
 await checkHero('非カット版', baseRecording, PROFILE)
 await checkHero('カット版', cutRecording, CUT_PROFILE)
 await checkVideoErrorFallback()
