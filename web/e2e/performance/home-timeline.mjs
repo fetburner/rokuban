@@ -17,7 +17,12 @@ import { join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { chromium } from 'playwright'
-import { ListContinueWatchingResponseItem, ListRecordingsResponseItem, ListReservationsResponseItem } from '../../src/api/zod.ts'
+import {
+  ListContinueWatchingResponseItem,
+  ListRecordingsResponseItem,
+  ListReservationScheduleResponseItem,
+  ListReservationsResponseItem,
+} from '../../src/api/zod.ts'
 import { validateFixturesOrExit } from '../lib.mjs'
 import { homeFixtures, makeHomeMedia, startHomeServer } from './home-server.mjs'
 
@@ -38,7 +43,7 @@ const SCENARIOS = {
   typical: { hero: 1 },
   'finished-slow': { hero: 1, delays: { finished: 1000 } },
   'continue-slow': { hero: 1, delays: { continue: 1000 } },
-  'others-slow': { hero: 1, delays: { failed: 1000, reservations: 1000, breakers: 1000, overages: 1000 } },
+  'others-slow': { hero: 1, delays: { failed: 1000, reservations: 1000, schedule: 1000, breakers: 1000, overages: 1000 } },
   'no-continue': { hero: 101, continueCount: 0 },
   // 以下は診断用。和文 webfont の取得を止める（帯域と接続の両方が空く）。
   'no-webfont': { hero: 1, block: ['*noto-sans-jp*'] },
@@ -324,6 +329,7 @@ async function main() {
     ...fixtures.continue.map((item) => ['continue-watching', ListContinueWatchingResponseItem, item]),
     ...[...fixtures.finished, ...fixtures.recording].map((item) => ['recordings', ListRecordingsResponseItem, item]),
     ...fixtures.reservations.map((item) => ['reservations', ListReservationsResponseItem, item]),
+    ...fixtures.schedule.map((item) => ['reservations/schedule', ListReservationScheduleResponseItem, item]),
   ], [])
 
   const lock = join(tmpdir(), 'rokuban-lighthouse-exclusive')

@@ -21,7 +21,8 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.svg', '.json'])
 // DEFAULT_DELAYS_MS は、録画 1 万件の seed の実 API でホームを開いたときの所要時間の中央値の近似
 // （lighthouse.yml の成果物の network-requests にある、回線を絞る前の観測値）。
 export const DEFAULT_DELAYS_MS = Object.freeze({
-  continue: 18, finished: 50, recording: 20, failed: 35, reservations: 20,
+  // schedule（/api/reservations/schedule）は観測値が無いので、reservations と同じにしておく。
+  continue: 18, finished: 50, recording: 20, failed: 35, reservations: 20, schedule: 20,
   breakers: 8, overages: 15, capabilities: 5, sites: 5,
 })
 
@@ -77,17 +78,20 @@ function recording(now, id, extra = {}) {
 export function homeFixtures(now = Date.now()) {
   const range = (n, f) => Array.from({ length: n }, (_, i) => f(i))
   const iso = (ms) => new Date(ms).toISOString()
+  const reservations = range(200, (i) => ({
+    site: 'default', programId: 3_273_601_025_000_00 + i, source: 'manual', state: 'active',
+    title: `気象の窓春 第${i + 1}話「雲の向こうへ」`, serviceName: `放送局 ${i % 48 + 1}`, channelType: 'GR',
+    startAt: iso(now + 3_600_000 + i * 1_800_000), durationMs: 1_800_000,
+    createdAt: iso(now), updatedAt: iso(now), skip: false, series: '気象の窓春',
+  }))
   return {
     continue: range(6, (i) => recording(now, i + 1, { resumePositionMs: 600_000 })),
     finished: range(20, (i) => recording(now, i + 101)),
     recording: [recording(now, 201, { status: 'recording', startAt: iso(now - 600_000), startedAt: iso(now - 600_000), endedAt: undefined, encodedAssets: undefined })],
     failed: [],
-    reservations: range(200, (i) => ({
-      site: 'default', programId: 3_273_601_025_000_00 + i, source: 'manual', state: 'active',
-      title: `気象の窓春 第${i + 1}話「雲の向こうへ」`, serviceName: `放送局 ${i % 48 + 1}`, channelType: 'GR',
-      startAt: iso(now + 3_600_000 + i * 1_800_000), durationMs: 1_800_000,
-      createdAt: iso(now), updatedAt: iso(now), skip: false, series: '気象の窓春',
-    })),
+    reservations,
+    // ホームは予約を /api/reservations/schedule から読む。項目は Reservation の部分集合で、シリーズと日時を持たない。
+    schedule: reservations.map(({ createdAt: _createdAt, updatedAt: _updatedAt, series: _series, ...item }) => item),
     breakers: [], overages: [], capabilities: { live: false, cmDetect: false }, sites: ['default'],
   }
 }
@@ -97,6 +101,7 @@ function apiKey(url) {
   if (pathname === '/api/recordings') return searchParams.get('status') ?? 'unknown'
   return {
     '/api/recordings/continue-watching': 'continue', '/api/reservations': 'reservations',
+    '/api/reservations/schedule': 'schedule',
     '/api/breakers': 'breakers', '/api/capacity/overages': 'overages',
     '/api/capabilities': 'capabilities', '/api/sites': 'sites',
   }[pathname]
