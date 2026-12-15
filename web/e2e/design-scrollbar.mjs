@@ -24,7 +24,7 @@
 // そのときは判定を NG にせず、測れなかったことをログに出す。
 import path from 'node:path'
 
-import { ListRecordingsResponseItem } from '../src/api/zod.ts'
+import { ListRecordingShelvesResponseItem, ListRecordingsResponseItem } from '../src/api/zod.ts'
 import {
   contrast,
   createOpen,
@@ -88,6 +88,19 @@ const episodes = Array.from({ length: episodeCount }, (_, index) => {
   }
 })
 
+// 棚の本数（`GET /api/recording-shelves` の count）。棚に続きがあるとき、見出しの本数はここから出る。
+const shelves = [{
+  value: seriesName,
+  title: seriesName,
+  count: episodeCount,
+  playableCount: episodeCount,
+  unwatchedCount: episodeCount,
+  latestStartAt: episodes.at(-1).startAt,
+  representativeId: episodes.at(-1).id,
+  thumbnailUrl: `/api/media/recordings/${episodes.at(-1).id}/thumbnail`,
+  thumbnailSmallUrl: `/api/media/recordings/${episodes.at(-1).id}/thumbnail?size=small`,
+}]
+
 /** keysetPage は `GET /api/recordings` の並び順・キーセットカーソル・件数上限を行に当てる。 */
 function keysetPage(rows, params) {
   const desc = params.get('order') !== 'asc'
@@ -118,6 +131,7 @@ async function shelfApi({ path: apiPath, url, json, route }) {
     }
     return json([])
   }
+  if (apiPath === '/api/recording-shelves' && method === 'GET') return json(shelves)
   const recordingMatch = /^\/api\/recordings\/(\d+)$/.exec(apiPath)
   if (recordingMatch && method === 'GET') {
     const item = episodes.find((candidate) => candidate.id === Number(recordingMatch[1]))
@@ -190,7 +204,10 @@ function report(label, measured, ground) {
 
 log(`URL: ${URL_BASE}`)
 log('\n=== 契約検証: フィクスチャの zod parse ===')
-await validateFixturesOrExit(episodes.map((item) => [`episodes#${item.id}`, ListRecordingsResponseItem, item]), ng)
+await validateFixturesOrExit([
+  ...episodes.map((item) => [`episodes#${item.id}`, ListRecordingsResponseItem, item]),
+  ...shelves.map((item, index) => [`shelves[${index}]`, ListRecordingShelvesResponseItem, item]),
+], ng)
 
 log('\n=== ⓪ 配っている bundle と dist/ の一致 ===')
 await verifyBundleMatchesOrExit(URL_BASE, ng)
