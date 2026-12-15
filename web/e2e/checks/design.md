@@ -90,7 +90,7 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 pnpm screenshots:readme
 ```
 
-手元に実 Chrome や予告編の取得経路が無いときは、GitHub Actions の「README screenshots (manual)」（`.github/workflows/readme-screenshots.yml`）を作業ブランチに対して手で走らせる。撮った画像はそのブランチにコミットされ、artifact にも残る。既定ブランチでは走らない。
+手元に実 Chrome や予告編の取得経路が無いときは、GitHub Actions で撮る。ワークフローは `.github/workflows/readme-screenshots.yml`（README screenshots (manual)）で、作業ブランチを指定して手で走らせる。撮った画像はそのブランチにコミットされ、artifact にも残る。既定ブランチでは走らない。
 
 ### フォントスケール（`font-scale.mjs`）
 
