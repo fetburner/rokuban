@@ -20,15 +20,19 @@ const HOME_ARRIVAL_CARD_MIN_WIDTH_PX = 176
 const HOME_ARRIVAL_CARD_GAP_PX = 12
 // 1 行の高さが測れないときの見積もり（題名の行とパディングの合計）。
 const HOME_CONTINUE_ROW_FALLBACK_PX = 41
+// 録画中の行が主役の決定を待つ上限。Mobile 相当の計測で主役は画面の読み込みから約 0.4 秒で決まる。
+// 根拠は docs/frontend/home.md「ほかの新着と録画中の行」。
+const HOME_RECORDING_STRIP_HERO_WAIT_MS = 2_000
 
 /**
  * HomeWatchData は「見る」の本文が描く材料で、useHomeData が作る。
  * heroChoice は未解決なら undefined、候補が無い・取得失敗なら null で、
- * 失敗は heroError で区別する。
+ * 失敗は heroError で区別する。heroRetrying は未解決のまま 1 度失敗し、再試行を待っていること。
  */
 export type HomeWatchData = {
   heroChoice: HomeHeroChoice | null | undefined
   heroError: boolean
+  heroRetrying: boolean
   arrivals: Recording[]
   continueRest: Recording[]
   recordingsInProgress: Recording[]
@@ -48,12 +52,23 @@ export function HomeWatchView({
   const {
     heroChoice,
     heroError,
+    heroRetrying,
     arrivals,
     continueRest,
     recordingsInProgress,
     recordingsPending,
     recordingsError,
   } = data
+  const heroPending = heroChoice === undefined
+  const [heroWaitExpired, setHeroWaitExpired] = useState(false)
+  useEffect(() => {
+    if (!heroPending) return
+    const timer = window.setTimeout(() => setHeroWaitExpired(true), HOME_RECORDING_STRIP_HERO_WAIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [heroPending])
+  // 録画中の行は主役と新着の下にある。主役より先に出すと、主役と新着が出たときに押し下げられる。
+  // 主役が遅い・失敗するときは待ち続けず、上限か最初の失敗で出す。
+  const recordingStripReady = !heroPending || heroRetrying || heroWaitExpired
 
   return (
     <PageContent>
@@ -74,7 +89,7 @@ export function HomeWatchView({
           <HomeNewArrivals recordings={arrivals} />
         )}
 
-        {!recordingsPending && recordingsInProgress.length > 0 && (
+        {recordingStripReady && !recordingsPending && recordingsInProgress.length > 0 && (
           <RecordingStrip recordings={recordingsInProgress} />
         )}
         {recordingsError && (
