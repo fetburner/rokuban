@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/fetburner/rokuban/internal/db/sqlcgen"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/recordingsql"
 )
@@ -40,6 +41,8 @@ var (
 )
 
 // SnapshotShelves は、絞り込みが無いときに公開中の版の棚を返す。
+//
+// 版がまだ一度も作られていなければ served を false で返し、呼び出し元に毎回集計させる。
 //
 // 絞り込みの有無は、棚クエリが WHERE に足す節（recordingsql.FilterClauses）が 1 つでもあるかで決める。
 // 写しが答えてよいのは、棚クエリが節を 1 つも足さない要求だけだからである。
@@ -92,7 +95,7 @@ ORDER BY sh.position`)
 		return nil, false, fmt.Errorf("iterating recording shelf snapshot: %w", err)
 	}
 	if !built {
-		return nil, false, store.ErrShelfSnapshotNotBuilt
+		return nil, false, nil
 	}
 	return result, true, nil
 }
@@ -143,7 +146,7 @@ ON CONFLICT (singleton) DO UPDATE SET version = EXCLUDED.version, built_at = EXC
 		return fmt.Errorf("deleting old recording shelf snapshots: %w", err)
 	}
 	// 通知は commit の後に届くので、ブラウザが取り直すときには新しい版が見える。
-	if _, err := tx.Exec(ctx, `SELECT pg_notify('rokuban', 'shelves')`); err != nil {
+	if err := sqlcgen.New(tx).NotifyTopic(ctx, "shelves"); err != nil {
 		return fmt.Errorf("notifying recording shelf snapshot %d: %w", version, err)
 	}
 	if err := tx.Commit(ctx); err != nil {

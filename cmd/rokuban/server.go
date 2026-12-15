@@ -715,7 +715,7 @@ func buildHTTPServer(egCtx context.Context, cfg *config.Config, storagePolicy st
 		// 無条件の棚は写しから読み、写しは api ロールのプロセスのうち 1 本が作り直し続ける
 		// （docs/data/series.md「棚の写し」）。生成ルートは全ロールに生えるが、写しを読むのは
 		// 作り直すループと同じ api ロールのプロセスだけにする。api ロールのプロセスが無い構成で
-		// 写しを読むと、誰も作らず 503 のままになるからである。
+		// 写しを読むと、誰も作り直さず、古い写しを返し続けるからである。
 		if snapshots := pool.ShelfSnapshots(); snapshots != nil {
 			routerCfg.ShelfSnapshots = snapshots
 			refresher := shelfsnapshot.New(snapshots, shelfsnapshot.DefaultConfig())

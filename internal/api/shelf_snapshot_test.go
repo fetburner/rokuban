@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"net/http"
 	"net/url"
 	"reflect"
 	"testing"
@@ -14,7 +12,7 @@ import (
 )
 
 // TestListRecordingShelves_SnapshotServesUnfilteredRequests は、写しを渡した API が、
-// 絞り込みの無い棚を写しから返し、写しがまだ無ければ 503 と Retry-After を返すことを確かめる。
+// 絞り込みの無い棚を写しから返し、写しがまだ無ければ毎回の集計を返すことを確かめる。
 // 写しから返す棚は、写しを渡さない API（毎回の集計）と同じでなければならない。
 func TestListRecordingShelves_SnapshotServesUnfilteredRequests(t *testing.T) {
 	pool := testutil.SetupDB(t)
@@ -27,21 +25,9 @@ func TestListRecordingShelves_SnapshotServesUnfilteredRequests(t *testing.T) {
 	seedPlayableRecording(t, pool, "アニメ　作品X　第2話", 2, base)
 	seedPlayableRecording(t, pool, "無関係な番組", 3, base.Add(-2*time.Hour))
 
-	resp, err := http.Get(withSnapshot.URL + "/api/recording-shelves")
-	if err != nil {
-		t.Fatalf("GET before the first rebuild: %v", err)
-	}
-	var body ErrorResponse
-	decodeErr := json.NewDecoder(resp.Body).Decode(&body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("status before the first rebuild = %d, want 503", resp.StatusCode)
-	}
-	if got := resp.Header.Get("Retry-After"); got == "" {
-		t.Errorf("Retry-After is missing on 503")
-	}
-	if decodeErr != nil || body.Error == "" {
-		t.Errorf("503 body = %+v (%v), want an ErrorResponse", body, decodeErr)
+	// 写しを作る前は、絞り込みの無い要求も毎回集計して答える。
+	if got, want := getShelves(t, withSnapshot.URL, nil), getShelves(t, exact.URL, nil); !reflect.DeepEqual(got, want) || len(got) != 2 {
+		t.Fatalf("unfiltered shelves before the first rebuild = %+v, want %+v (two shelves)", got, want)
 	}
 
 	// 絞り込みのある要求は写しを読まないので、写しが無くても答える。

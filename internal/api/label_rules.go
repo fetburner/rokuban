@@ -131,16 +131,9 @@ func (h *Server) ListRecordingShelves(ctx context.Context, req ListRecordingShel
 	if h.recordingQuery == nil {
 		return nil, fmt.Errorf("recording query is required")
 	}
-	rows, unbuilt, err := h.recordingShelves(ctx, f)
+	rows, err := h.recordingShelves(ctx, f)
 	if err != nil {
 		return nil, err
-	}
-	if unbuilt {
-		retry := shelfSnapshotRetryAfterSeconds
-		return ListRecordingShelves503JSONResponse{
-			Body:    ErrorResponse{Error: "recording shelves are being aggregated"},
-			Headers: ListRecordingShelves503ResponseHeaders{RetryAfter: &retry},
-		}, nil
 	}
 	out := make([]RecordingShelf, 0, len(rows))
 	for _, row := range rows {
@@ -159,30 +152,23 @@ func (h *Server) ListRecordingShelves(ctx context.Context, req ListRecordingShel
 	return ListRecordingShelves200JSONResponse(out), nil
 }
 
-// shelfSnapshotRetryAfterSeconds は、棚の写しがまだ無いときに取り直しを促す秒数。
-// 写しは購読の確立の直後に作るので、起動から数秒で揃う。
-const shelfSnapshotRetryAfterSeconds = 2
-
-// recordingShelves は、絞り込みが無ければ写しを、あれば毎回の集計を返す。
-// 写しがまだ一度も作られていなければ unbuilt を true で返す。全件の集計を同期で肩代わりすると、
-// 起動直後にまとめて来た要求が同じ重い集計を並べて走らせるので、肩代わりしない。
-func (h *Server) recordingShelves(ctx context.Context, f store.RecordingFilter) (rows []store.RecordingShelf, unbuilt bool, err error) {
+// recordingShelves は、写しが答えられる要求（絞り込みが無く、写しが作ってある）には写しを、
+// それ以外には毎回の集計を返す。
+func (h *Server) recordingShelves(ctx context.Context, f store.RecordingFilter) ([]store.RecordingShelf, error) {
 	if h.shelfSnapshots != nil {
 		rows, served, err := h.shelfSnapshots.SnapshotShelves(ctx, f)
-		switch {
-		case errors.Is(err, store.ErrShelfSnapshotNotBuilt):
-			return nil, true, nil
-		case err != nil:
-			return nil, false, fmt.Errorf("reading recording shelf snapshot: %w", err)
-		case served:
-			return rows, false, nil
+		if err != nil {
+			return nil, fmt.Errorf("reading recording shelf snapshot: %w", err)
+		}
+		if served {
+			return rows, nil
 		}
 	}
-	rows, err = h.recordingQuery.Shelves(ctx, f)
+	rows, err := h.recordingQuery.Shelves(ctx, f)
 	if err != nil {
-		return nil, false, fmt.Errorf("listing recording shelves: %w", err)
+		return nil, fmt.Errorf("listing recording shelves: %w", err)
 	}
-	return rows, false, nil
+	return rows, nil
 }
 
 // recordingsFilterFromShelvesParams は棚の絞り込みを、録画一覧と同じ検証

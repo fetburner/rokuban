@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 )
@@ -321,18 +320,14 @@ type RecordingShelf struct {
 	RepresentativeID int64
 }
 
-// ErrShelfSnapshotNotBuilt は、棚の写しがまだ一度も作られていないことを表す。
-// 読み手は全件の集計を同期で肩代わりせず、作られるのを待つよう呼び出し元へ返す。
-var ErrShelfSnapshotNotBuilt = errors.New("recording shelf snapshot is not built yet")
-
 // RecordingShelfSnapshots は、絞り込みの無い棚の集計を作り直せる写しとして持つ契約。
 // 写しは RecordingQuery.Shelves の無条件の結果そのもので、実効シリーズや未視聴の
 // 数え方を別に持たない。写しは変更から少し遅れて追いつく（docs/data/series.md「棚の写し」）。
-// PostgreSQL だけが実装する。MySQL は写しを持たず、毎回集計する。
+// 写しを持たない store はこの契約を実装せず、呼び出し元は毎回集計する。
 type RecordingShelfSnapshots interface {
-	// SnapshotShelves は filter が絞り込みを持たないとき、公開中の版の棚を返す（served は true）。
-	// 絞り込みがあれば何も読まずに served を false で返し、呼び出し元は RecordingQuery.Shelves で集計する。
-	// 版がまだ無ければ ErrShelfSnapshotNotBuilt を返す。読む版は 1 つで、2 つの版が混ざらない。
+	// SnapshotShelves は、filter が絞り込みを持たず、写しが作ってあるとき、公開中の版の棚を返す（served は true）。
+	// 絞り込みがあるか、写しがまだ一度も作られていなければ、何も返さずに served を false で返す。呼び出し元は
+	// RecordingQuery.Shelves で集計する。読む版は 1 つで、2 つの版が混ざらない。
 	SnapshotShelves(ctx context.Context, filter RecordingFilter) (shelves []RecordingShelf, served bool, err error)
 }
 

@@ -1,7 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query'
-import { useMemo } from 'react'
-
-import { ApiError } from '@/api/client'
 import type { RecordingShelf } from '@/api/generated'
 
 /** ShelfRow は画面が描く 1 行。値の無い棚はシリーズを開けないため含めない。 */
@@ -84,71 +80,4 @@ export function valueKeyMismatch(value: string, valueKey: string | undefined): s
   if (valueKey === '') return 'この値は棚キーになりません（記号のみなど）'
   if (valueKey === value) return undefined
   return `この値は棚キー ${valueKey} として扱われます`
-}
-
-/**
- * isShelvesAggregating は、棚の取得がサーバーの集計待ち（503）で失敗したかを返す。
- *
- * 絞り込みの無い棚は、サーバーが集計しておいた写しから返る。写しはサーバーの起動から数秒で
- * できるので、それまでの 503 は失敗ではなく「集計中」として扱う（docs/data/series.md「棚の写し」）。
- */
-export function isShelvesAggregating(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 503
-}
-
-/** 集計待ちの間に取り直す回数の上限。間隔と掛けて 1 分ほど待つ。 */
-const shelvesAggregatingRetries = 30
-/** 集計待ちの間に取り直す間隔（ms）。サーバーが Retry-After で示す秒数と同じにする。 */
-const shelvesAggregatingRetryDelayMs = 2_000
-/** TanStack Query が retry を指定されなかったときの回数。 */
-const tanstackDefaultRetries = 3
-
-type RetryOption = boolean | number | ((failureCount: number, error: Error) => boolean) | undefined
-type RetryDelayOption = number | ((failureCount: number, error: Error) => number) | undefined
-
-/** 集計待ち以外の失敗で、クライアントの既定の retry を TanStack Query と同じ規則で解く。 */
-function fallbackRetry(retry: RetryOption, failureCount: number, error: unknown): boolean {
-  if (typeof retry === 'function') return retry(failureCount, error as Error)
-  if (typeof retry === 'boolean') return retry
-  return failureCount < (retry ?? tanstackDefaultRetries)
-}
-
-/** 集計待ち以外の失敗で、クライアントの既定の retryDelay を TanStack Query と同じ規則で解く。 */
-function fallbackRetryDelay(retryDelay: RetryDelayOption, failureCount: number, error: unknown): number {
-  if (typeof retryDelay === 'function') return retryDelay(failureCount, error as Error)
-  if (typeof retryDelay === 'number') return retryDelay
-  return Math.min(1_000 * 2 ** failureCount, 30_000)
-}
-
-/** shelvesQueryRetry が集計待ち以外の失敗で使う、クライアントの既定の取り直し。 */
-export type ShelvesRetryDefaults = { retry?: RetryOption; retryDelay?: RetryDelayOption }
-
-/**
- * shelvesQueryRetry は棚のクエリに渡す取り直しの設定を作る。集計待ちの 503 は間隔を固定して長めに待ち、
- * ほかの失敗はクライアントの既定（defaults）どおりに扱う。取り直しの間、クエリは pending のままなので、
- * 画面は読み込み中の表示を続ける。
- */
-export function shelvesQueryRetry(defaults: ShelvesRetryDefaults = {}) {
-  return {
-    retry: (failureCount: number, error: unknown): boolean =>
-      isShelvesAggregating(error)
-        ? failureCount < shelvesAggregatingRetries
-        : fallbackRetry(defaults.retry, failureCount, error),
-    retryDelay: (failureCount: number, error: unknown): number =>
-      isShelvesAggregating(error)
-        ? shelvesAggregatingRetryDelayMs
-        : fallbackRetryDelay(defaults.retryDelay, failureCount, error),
-  }
-}
-
-/** useShelvesQueryRetry は、いまの QueryClient の既定を引き継いだ shelvesQueryRetry を返す。 */
-export function useShelvesQueryRetry() {
-  const queryClient = useQueryClient()
-  return useMemo(() => {
-    const queries = queryClient.getDefaultOptions().queries
-    return shelvesQueryRetry({
-      retry: queries?.retry as RetryOption,
-      retryDelay: queries?.retryDelay as RetryDelayOption,
-    })
-  }, [queryClient])
 }

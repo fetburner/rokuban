@@ -40,7 +40,6 @@ import { useReservationActions } from '@/lib/reservation-actions'
 import { programIdentity } from '@/lib/all-sites-services'
 import { useMediaQuery } from '@/lib/use-media-query'
 import { groupReservations } from '@/lib/reservation-groups'
-import { useShelvesQueryRetry } from '@/lib/shelves'
 import {
   loadReservationGrouping,
   saveReservationGrouping,
@@ -56,10 +55,9 @@ export function ReservationsPage() {
   const query = useListReservationsCompact({ grouping })
   const rulesQuery = useListRules()
   const sitesQuery = useListSites()
-  const shelvesRetry = useShelvesQueryRetry()
   const shelvesQuery = useListRecordingShelves(
     { key: ListRecordingShelvesKey.series },
-    { query: { enabled: grouping === 'series', ...shelvesRetry } },
+    { query: { enabled: grouping === 'series' } },
   )
   const reservations = useMemo(() => unwrap(query.data) ?? [], [query.data])
   const rules = useMemo(() => unwrap(rulesQuery.data) ?? [], [rulesQuery.data])

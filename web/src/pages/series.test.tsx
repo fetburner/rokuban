@@ -88,18 +88,6 @@ afterEach(() => {
 })
 
 describe('SeriesPage', () => {
-  it('サーバーが棚を集計している間（503）は失敗ではなく集計中と出す', async () => {
-    stubApi({
-      ...seriesRoutes,
-      'GET /api/recording-shelves': () => jsonResponse({ error: 'recording shelves are being aggregated' }, 503),
-    })
-    renderInRouter(<SeriesPage />, { path: '/series' })
-
-    const content = await screen.findByTestId('page-content')
-    expect(await within(content).findByText('シリーズを集計しています')).toBeInTheDocument()
-    expect(within(content).queryByText('シリーズの取得に失敗しました')).not.toBeInTheDocument()
-  })
-
   it('件数 1 と見られる件数 0 の棚も表示し、NULL の棚だけを除外する', async () => {
     stubApi(seriesRoutes)
     renderInRouter(<SeriesPage />, { path: '/series' })

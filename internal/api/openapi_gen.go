@@ -6726,30 +6726,6 @@ func (response ListRecordingShelves400JSONResponse) VisitListRecordingShelvesRes
 	return err
 }
 
-type ListRecordingShelves503ResponseHeaders struct {
-	RetryAfter *int
-}
-
-type ListRecordingShelves503JSONResponse struct {
-	Body    ErrorResponse
-	Headers ListRecordingShelves503ResponseHeaders
-}
-
-func (response ListRecordingShelves503JSONResponse) VisitListRecordingShelvesResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
-	w.WriteHeader(503)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type ListRecordingsRequestObject struct {
 	Params ListRecordingsParams
 }

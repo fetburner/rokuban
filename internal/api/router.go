@@ -45,7 +45,7 @@ type RouterConfig struct {
 	RecordingTrashStore store.RecordingTrash
 	// RecordingQuery は録画一覧・単体取得・棚の読み取り契約。
 	RecordingQuery store.RecordingQuery
-	// ShelfSnapshots は無条件の棚を写しから読む契約。nil なら棚は毎回集計する（MySQL）。
+	// ShelfSnapshots は無条件の棚を写しから読む契約。nil なら棚は毎回集計する。
 	// 写しは置き場を限定しない集計なので、RecordingQuery も置き場を限定しないときだけ渡す。
 	ShelfSnapshots store.RecordingShelfSnapshots
 

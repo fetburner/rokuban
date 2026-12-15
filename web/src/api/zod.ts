@@ -1392,10 +1392,9 @@ export const ListRecordingsResponse = zod.array(ListRecordingsResponseItem)
  *
  * ## 鮮度
  *
- * PostgreSQL では、絞り込みの無い要求は、サーバーが集計しておいた写しを返す。
- * 写しは録画・資産・視聴済み印・分類ルールの変更から数秒遅れて追いつき、
- * 追いついたら SSE の `shelves` トピックを送る。写しがまだ無い起動直後は 503 を返す。
- * 絞り込みのある要求と MySQL は、従来どおり要求のたびに集計する。
+ * 絞り込みの無い要求には、録画・資産・視聴済みの印・分類ルールの変更から
+ * 数秒遅れた棚を返すことがある。遅れていた棚が追いついたら、SSE の `shelves`
+ * トピックを送る。絞り込みのある要求は、要求の時点の棚を返す。
  * @summary List series shelves
  */
 export const listRecordingShelvesQueryKeyDefault = `series`;

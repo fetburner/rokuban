@@ -34,14 +34,7 @@ import {
   type RecordingsPageSearch,
 } from '@/lib/recording-search'
 import { loadRecordingView, saveRecordingView, type RecordingView } from '@/lib/recording-view'
-import {
-  buildShelfRows,
-  isShelvesAggregating,
-  sortShelfRows,
-  type ShelfRow,
-  type ShelfSort,
-  useShelvesQueryRetry,
-} from '@/lib/shelves'
+import { buildShelfRows, sortShelfRows, type ShelfRow, type ShelfSort } from '@/lib/shelves'
 import { seriesLabelRules } from '@/lib/series'
 import { cn } from '@/lib/utils'
 import { useSearchShortcut } from '@/lib/use-search-shortcut'
@@ -71,8 +64,7 @@ export function SeriesPage() {
       replace: true,
     })
   }
-  const shelvesRetry = useShelvesQueryRetry()
-  const shelvesQuery = useListRecordingShelves(buildListRecordingShelvesParams(search), { query: shelvesRetry })
+  const shelvesQuery = useListRecordingShelves(buildListRecordingShelvesParams(search))
   const rulesQuery = useListLabelRules()
   const labelRules = useMemo(() => unwrap(rulesQuery.data) ?? [], [rulesQuery.data])
   const [view, setView] = useState(loadRecordingView)
@@ -131,8 +123,6 @@ export function SeriesPage() {
           <ErrorState onRetry={() => void shelvesQuery.refetch()}>
             シリーズの取得に失敗しました
           </ErrorState>
-        ) : shelvesQuery.isPending && isShelvesAggregating(shelvesQuery.failureReason) ? (
-          <EmptyState>シリーズを集計しています</EmptyState>
         ) : shelvesQuery.isPending ? (
           <ListSkeleton />
         ) : visibleRows.length === 0 ? (

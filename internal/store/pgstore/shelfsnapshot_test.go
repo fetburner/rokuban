@@ -2,7 +2,6 @@ package pgstore
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"reflect"
 	"sync"
@@ -186,9 +185,9 @@ func TestShelfSnapshot_FollowsEveryInputInBothDirections(t *testing.T) {
 	newPlayable(a2)
 	newPlayable(b1)
 
-	// まだ一度も作っていない写しは読めない。
-	if _, _, err := h.snapshots.SnapshotShelves(h.ctx, store.RecordingFilter{}); !errors.Is(err, store.ErrShelfSnapshotNotBuilt) {
-		t.Fatalf("SnapshotShelves before the first rebuild: err = %v, want ErrShelfSnapshotNotBuilt", err)
+	// まだ一度も作っていない写しは答えない（呼び出し元が毎回集計する）。
+	if shelves, served, err := h.snapshots.SnapshotShelves(h.ctx, store.RecordingFilter{}); err != nil || served || shelves != nil {
+		t.Fatalf("SnapshotShelves before the first rebuild = %v, %v, %v; want nil, false, nil", shelves, served, err)
 	}
 	h.drainDirty()
 	h.rebuild()
@@ -319,8 +318,8 @@ func TestShelfSnapshot_RebuildRepairsAndKeepsOneVersion(t *testing.T) {
 	}
 }
 
-// TestShelfSnapshot_ReadsNeverMixVersions は、作り直しの最中に読んでも、どれか 1 つの版の棚だけが返ることを確かめる。
-// 版ごとに件数を変え、読んだ棚の件数の組がどれかの版のものと一致するかで見る。
+// TestShelfSnapshot_ReadsNeverMixVersions は、作り直しを続けている間に読んでも、毎回、公開中の版の棚がそろって返ることを確かめる。
+// どの版も中身は同じなので、読んだ棚が欠けたり余ったりすれば落ちる。
 func TestShelfSnapshot_ReadsNeverMixVersions(t *testing.T) {
 	h := newShelfSnapshotHarness(t)
 	for i := range 20 {
