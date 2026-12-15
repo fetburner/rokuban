@@ -6,9 +6,6 @@ name: README screenshots (manual)
 
 on:
   workflow_dispatch:
-  # 一時: この PR の最初の撮影用。既定ブランチに無い workflow は dispatch できないため。撮影後に外す。
-  push:
-    branches: [docs/readme-screenshots-ci]
 
 concurrency:
   group: readme-screenshots-${{ github.ref }}
