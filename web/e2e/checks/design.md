@@ -90,6 +90,8 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 pnpm screenshots:readme
 ```
 
+手元に実 Chrome や予告編の取得経路が無いときは、GitHub Actions で撮る。ワークフローは `.github/workflows/readme-screenshots.yml`（README screenshots (manual)）で、作業ブランチを指定して手で走らせる。撮った画像はそのブランチにコミットされ、artifact にも残る。既定ブランチでは走らない。
+
 ### フォントスケール（`font-scale.mjs`）
 
 `node e2e/run.mjs font-scale` は、移行した `text-xs` が実ブラウザで 12px かを測る。390px は fine と coarse（isMobile + hasTouch）の両方で /search・/recordings・/series の入力欄が 16px 以上、1280px は既定の 14px を保つことを確かめる。番組表グリッドとホームの運用時間軸では、横幅が時刻を示すラベルが 11px 以上かを測る。直値 11px を下げる変異と、モバイル入力を 16px 未満にする変異で失敗する。物理 iPhone の Safari で入力欄にフォーカスしたときの拡大は未検証で、実機確認を別途行う。
