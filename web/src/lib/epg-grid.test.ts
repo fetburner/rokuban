@@ -8,6 +8,7 @@ import {
   epgColumnWidthPx,
   groupByChannelType,
   groupProgramsByService,
+  hasLoadingRangeToward,
   hourTicks,
   neighborProgram,
   orderServices,
@@ -392,5 +393,35 @@ describe('orderServices', () => {
     ])
     expect(channelTypeLabel('GR')).toBe('地上波')
     expect(channelTypeLabel('UNKNOWN')).toBe('UNKNOWN')
+  })
+})
+
+describe('hasLoadingRangeToward', () => {
+  const hourMs = 3_600_000
+  const current = { startMs: 5 * hourMs, endMs: 6 * hourMs }
+  const loading = (startHours: number, endHours: number) => ({
+    startMs: startHours * hourMs,
+    endMs: endHours * hourMs,
+    state: 'loading' as const,
+  })
+
+  it('下は後ろ、上は前に読み込み中の区間があるときだけ true', () => {
+    expect(hasLoadingRangeToward(current, 'down', [loading(6, 24)])).toBe(true)
+    expect(hasLoadingRangeToward(current, 'up', [loading(6, 24)])).toBe(false)
+    expect(hasLoadingRangeToward(current, 'up', [loading(0, 1)])).toBe(true)
+    expect(hasLoadingRangeToward(current, 'down', [loading(0, 1)])).toBe(false)
+  })
+
+  it('左右は放送時間と重なる区間だけを数える', () => {
+    expect(hasLoadingRangeToward(current, 'right', [loading(6, 24)])).toBe(false)
+    expect(hasLoadingRangeToward({ ...current, endMs: 7 * hourMs }, 'left', [loading(6, 24)])).toBe(
+      true,
+    )
+  })
+
+  it('失敗した区間は数えない', () => {
+    expect(
+      hasLoadingRangeToward(current, 'down', [{ ...loading(6, 24), state: 'error' }]),
+    ).toBe(false)
   })
 })

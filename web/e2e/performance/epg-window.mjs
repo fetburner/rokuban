@@ -35,7 +35,7 @@ async function buildVariants({ source, buildEnv, binary }, work) {
   binaries.preload = await goBuild('preload')
   const queries = join(web, 'src/pages/programs-queries.ts')
   const original = await readFile(queries, 'utf8')
-  for (const name of ['floor', 'wide']) {
+  for (const name of ['floor', 'wide', 'oneshot']) {
     console.log('Variants: ' + name)
     await writeFile(queries, patchWindowHours(original, EPG_VARIANTS[name]))
     await command('corepack', ['pnpm', 'build'], { cwd: web, env: buildEnv, timeout: 300_000 })

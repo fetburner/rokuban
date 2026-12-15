@@ -185,8 +185,43 @@ export type PlacedProgram<P extends { startAt: string; endAt: string }> = {
   endMs: number
 }
 
+/**
+ * UnloadedRange は軸のうち、まだ番組が届いていない区間（epoch ms の半開区間）。
+ * 取得中なら loading、取得に失敗して再試行を待つなら error。
+ */
+export type UnloadedRange = {
+  startMs: number
+  endMs: number
+  state: 'loading' | 'error'
+}
+
 /** 番組表でフォーカスを移す方向。 */
 export type GridNavigationDirection = 'up' | 'down' | 'left' | 'right'
+
+/**
+ * hasLoadingRangeToward は、番組 `current` から `direction` へ動いた先がまだ
+ * 読み込み中の区間に入りうるかを返す。上下は同じ列の前後、左右は隣の列の
+ * 同じ時刻を見るので、左右は `current` の放送時間と重なる区間だけを数える。
+ * 失敗した区間は届く見込みが無いので数えない。
+ */
+export function hasLoadingRangeToward(
+  current: { startMs: number; endMs: number },
+  direction: GridNavigationDirection,
+  ranges: readonly UnloadedRange[],
+): boolean {
+  return ranges.some((range) => {
+    if (range.state !== 'loading') return false
+    switch (direction) {
+      case 'down':
+        return range.endMs > current.endMs
+      case 'up':
+        return range.startMs < current.startMs
+      case 'left':
+      case 'right':
+        return range.startMs < current.endMs && range.endMs > current.startMs
+    }
+  })
+}
 
 /**
  * groupProgramsByService はサービスごとに番組を開始時刻の昇順で並べて返す。

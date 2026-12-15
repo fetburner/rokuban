@@ -73,6 +73,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | フィクスチャ契約の CI 検証 | [README.md](README.md) |
 | 多 site 番組表（`multi-site.mjs`） | [checks/programs.md](checks/programs.md) |
 | 正時をまたぐグリッド再取得（`programs-grid-hour-boundary.mjs`） | [checks/programs.md](checks/programs.md) |
+| グリッドの 2 段の取得（`programs-grid-staged-fetch.mjs`） | [checks/programs.md](checks/programs.md) |
 | 参照バッジのリンク（`badge-links.mjs`） | [checks/programs.md](checks/programs.md) |
 | シリーズ一覧の分割（`shelves-split.mjs`） | [checks/programs.md](checks/programs.md) |
 | ライブ視聴（`live.mjs`） | [checks/live.md](checks/live.md) |
