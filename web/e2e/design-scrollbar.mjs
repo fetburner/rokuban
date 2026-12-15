@@ -178,7 +178,8 @@ function betweenColors(pixel, from, to, tolerance = 6) {
  * 細いバーでも矢印を描き、CSS の標準プロパティでは消せない。そこでは矢印の形は問わず、
  * どの画素もページ地とつまみの色の間（アンチエイリアスの混色）にあることだけを見る。
  * ボタンに地と違う面が付いていれば（白いボタンなど）落ちる。
- * `band.trackTop` / `band.trackBottom` は切り取る前のトラックの上下端。
+ * `band.trackTop` / `band.trackBottom` は切り取る前のトラックの上下端。棚が画面の下へはみ出すとき、
+ * CI の Chromium は下の矢印を画面の下端（帯の下端）に描いたので、帯の下端の正方形も矢印の場所とする。
  */
 async function measureBar(page, band, ground) {
   const png = await page.screenshot({ animations: 'disabled' })
@@ -203,7 +204,9 @@ async function measureBar(page, band, ground) {
   let buttonMarks = 0
   ys.forEach((y, row) => {
     if (y >= thumbTop - 3 && y <= thumbBottom + 3) return
+    const bandBottom = band.y + band.height
     const inButton = y < band.trackTop + band.width || y >= band.trackBottom - band.width
+      || y >= bandBottom - band.width
     xs.forEach((x, column) => {
       const pixel = grid[row * xs.length + column]
       if (!differs(pixel, ground)) return
