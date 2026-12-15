@@ -528,6 +528,34 @@ describe('ProgramGrid', () => {
     expect(screen.getByText('ch1')).toBeInTheDocument()
     expect(screen.queryByText('ch5')).not.toBeInTheDocument()
   })
+
+  it('すぐフォーカスできた移動のあと、前に保留した移動先へ後から奪われない', () => {
+    renderGrid({
+      services: [service(1024, 'ch1'), service(1032, 'ch2')],
+      programs: [
+        program(1, 1024, 19 * 60, 60), // A: 19:00
+        program(2, 1024, 2 * 60, 60), // B: 02:00（A の上。19:00 付近だけ見えている間は DOM に無い）
+        program(3, 1032, 19 * 60, 60), // C: A の右隣
+      ],
+    })
+    const grid = screen.getByTestId('program-grid')
+    stubViewport(grid, { top: 2280, height: 600 })
+    expect(queryCell(2)).toBeNull()
+
+    // ↑ で B へ移る。B は描かれていないので、移動先として保留される。
+    cell(1).focus()
+    fireEvent.keyDown(cell(1), { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(cell(1))
+
+    // 続けて → で C へ移る。C はすぐフォーカスできる。
+    fireEvent.keyDown(cell(1), { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(cell(3))
+
+    // A・B・C がすべて描かれる大きさにしても、フォーカスは C のまま。
+    stubViewport(grid, { top: 0, height: 4000 })
+    expect(queryCell(2)).not.toBeNull()
+    expect(document.activeElement).toBe(cell(3))
+  })
 })
 
 describe('ProgramGrid の未取得の区間', () => {
@@ -635,5 +663,47 @@ describe('ProgramGrid の未取得の区間', () => {
 
     view.rerender(<ProgramGrid {...gridProps([head, next], [])} />)
     expect(document.activeElement).toBe(cell(1))
+  })
+
+  it('保留した移動ですぐフォーカスできたら、前に保留した移動先へ後から奪われない', () => {
+    const a = program(1, 1024, 19 * 60, 60) // 19:00〜20:00
+    const b = program(2, 1024, 2 * 60, 60) // 02:00〜03:00（19:00 付近だけ見えている間は DOM に無い）
+    const d = program(3, 1024, 20 * 60 + 30, 30) // 20:30〜21:00（後から届く）
+    const loading: UnloadedRange = { startMs: at(20 * 60), endMs: at(24 * 60), state: 'loading' }
+    const view = render(<ProgramGrid {...gridProps([a, b], [loading])} />)
+    const grid = screen.getByTestId('program-grid')
+    stubViewport(grid, { top: 2280, height: 600 })
+    expect(queryCell(2)).toBeNull()
+
+    // ↑ で B へ移る。B は描かれていないので、移動先として保留される。
+    cell(1).focus()
+    fireEvent.keyDown(cell(1), { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(cell(1))
+
+    // ↓ は読み込み中の区間に向かうので、移動そのものを保留する。
+    fireEvent.keyDown(cell(1), { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(cell(1))
+
+    // D が届くと、保留した移動で D にフォーカスが移る。
+    view.rerender(<ProgramGrid {...gridProps([a, b, d], [])} />)
+    expect(document.activeElement).toBe(cell(3))
+
+    // A・B・D がすべて描かれる大きさにしても、フォーカスは D のまま。
+    stubViewport(grid, { top: 0, height: 4000 })
+    expect(queryCell(2)).not.toBeNull()
+    expect(document.activeElement).toBe(cell(3))
+  })
+
+  it('札は site の層より文書順で後に置く（容量不足の帯の上に描く）', () => {
+    render(
+      <ProgramGrid
+        {...gridProps([program(1, 1024, 60, 30)], [tail])}
+        siteOverlay={() => <div data-testid="capacity-band" />}
+      />,
+    )
+
+    const siteOverlay = screen.getByTestId('program-grid-site-overlay')
+    const status = screen.getByTestId('program-grid-unloaded-status')
+    expect(siteOverlay.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })

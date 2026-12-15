@@ -69,6 +69,15 @@ describe('unloadedGridRanges', () => {
     ).toEqual([{ startMs: 6 * hourMs, endMs: 24 * hourMs, state: 'error' }])
   })
 
+  it('失敗した段は、データを持っていても error として返す', () => {
+    expect(
+      unloadedGridRanges([
+        { window: stage(0, 6), data: stage(0, 6), isError: false },
+        { window: stage(6, 24), data: stage(6, 24), isError: true },
+      ]),
+    ).toEqual([{ startMs: 6 * hourMs, endMs: 24 * hourMs, state: 'error' }])
+  })
+
   it('正時で窓が 1 時間進んでも、前の窓のデータが覆う範囲は帯にしない', () => {
     // 新しい窓は [1, 25)、placeholder として残る前の窓は [0, 6) と [6, 24)。
     expect(

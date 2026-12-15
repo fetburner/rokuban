@@ -33,7 +33,7 @@ export function ProgramGridView({
   isPending,
   isError,
   onRetry,
-  unloadedRanges = [],
+  unloadedRanges,
   onRetryUnloaded,
   scrollToMs,
   showSite,
@@ -91,8 +91,8 @@ export function ProgramGridView({
   if (programs.length === 0) {
     // 先頭の数時間に番組が無くても、残りが届けば列ができる。「番組がない」と
     // 言い切るのは、軸の全体が届いてから。
-    if (unloadedRanges.some((range) => range.state === 'loading')) return <ListSkeleton />
-    if (unloadedRanges.length > 0) {
+    if (unloadedRanges?.some((range) => range.state === 'loading')) return <ListSkeleton />
+    if ((unloadedRanges?.length ?? 0) > 0) {
       return (
         <ErrorState onRetry={onRetryUnloaded ?? onRetry}>番組の取得に失敗しました</ErrorState>
       )

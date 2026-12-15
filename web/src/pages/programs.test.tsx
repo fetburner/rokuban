@@ -2403,6 +2403,83 @@ describe('ProgramsPage のグリッドの段階取得', () => {
     expect(tailCalls).toBe(2)
   })
 
+  it('絞り込みを変えた直後は、前の絞り込みの残りを描かず、残りの帯に戻す', async () => {
+    // 外す局（NHKEテレ）の、残りの区間 [6h, 24h) にある番組。
+    const droppedLater = program(4, 1032, 9, '手話ドラマ', 32737)
+    const pendingTail = deferred<ProgramListItem[]>()
+    let narrowedTailRequested = false
+    const base = programRoutes([...allPrograms, droppedLater])
+    stubApi({
+      ...programsRoutes,
+      [programsPath]: (req) => {
+        const narrowed = req.url.searchParams.getAll('service').length > 0
+        if (narrowed && req.url.searchParams.get('start') === tailStartISO) {
+          narrowedTailRequested = true
+          return pendingTail.promise
+        }
+        return base[programsPath](req)
+      },
+    })
+    stubMatchMedia(true)
+    const { router } = await renderPage('/programs?view=grid')
+
+    await screen.findByTestId('program-grid')
+    await waitFor(() => expect(screen.queryByTestId('program-grid-unloaded-band')).toBeNull())
+    expect(document.querySelector(`[data-program-id="${droppedLater.programId}"]`)).not.toBeNull()
+
+    await act(async () => {
+      await router.navigate({
+        to: '/programs',
+        search: { view: 'grid', service: [3273601024] },
+        replace: true,
+      })
+    })
+    // 絞った後の先頭が届いてから残りを取りに行く。残りは止めておく。
+    await waitFor(() => expect(narrowedTailRequested).toBe(true))
+
+    const band = await screen.findByTestId('program-grid-unloaded-band')
+    expect(band).toHaveAttribute('data-state', 'loading')
+    expect(document.querySelector(`[data-program-id="${droppedLater.programId}"]`)).toBeNull()
+
+    await act(async () => {
+      pendingTail.resolve([later])
+      await pendingTail.promise
+    })
+    await waitFor(() => expect(screen.queryByTestId('program-grid-unloaded-band')).toBeNull())
+    expect(document.querySelector(`[data-program-id="${later.programId}"]`)).not.toBeNull()
+    expect(document.querySelector(`[data-program-id="${droppedLater.programId}"]`)).toBeNull()
+  })
+
+  it('残りの取り直しに失敗したら、前の番組を描いたまま帯に再試行を出す', async () => {
+    let tailCalls = 0
+    const base = programRoutes(allPrograms)
+    stubApi({
+      ...programsRoutes,
+      [programsPath]: (req) => {
+        if (req.url.searchParams.get('start') !== tailStartISO) return base[programsPath](req)
+        tailCalls++
+        return tailCalls === 1 ? [later] : errorResponse(500, 'boom')
+      },
+    })
+    stubMatchMedia(true)
+    const { queryClient } = await renderPage('/programs?view=grid')
+
+    await screen.findByTestId('program-grid')
+    await waitFor(() => expect(screen.queryByTestId('program-grid-unloaded-band')).toBeNull())
+    expect(document.querySelector(`[data-program-id="${later.programId}"]`)).not.toBeNull()
+
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: [programsQueryKeyPrefix] })
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('program-grid-unloaded-band')).toHaveAttribute('data-state', 'error'),
+    )
+    expect(screen.getByTestId('program-grid-unloaded-status')).toHaveTextContent('取得できませんでした')
+    // 取り直しに失敗しても、手元の番組は描いたまま。
+    expect(document.querySelector(`[data-program-id="${later.programId}"]`)).not.toBeNull()
+    expect(tailCalls).toBe(2)
+  })
+
   it('先頭に番組が無くても、残りが届くまでは「番組がない」と言わない', async () => {
     const pendingTail = deferred<ProgramListItem[]>()
     let tailRequested = false

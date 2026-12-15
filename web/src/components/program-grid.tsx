@@ -506,10 +506,12 @@ export function ProgramGrid({
       return
     }
     deferredMoveRef.current = null
-    if (!focusProgramCell(scroller, target, services, axis, columnWidthPx)) {
-      pendingFocusRef.current = target
-      measure()
+    if (focusProgramCell(scroller, target, services, axis, columnWidthPx)) {
+      pendingFocusRef.current = null
+      return
     }
+    pendingFocusRef.current = target
+    measure()
   }, [navigablePlacedByService, services, unloadedRanges, axis, columnWidthPx, measure])
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -547,7 +549,10 @@ export function ProgramGrid({
       return
     }
 
-    if (focusProgramCell(event.currentTarget, target, services, axis, columnWidthPx)) return
+    if (focusProgramCell(event.currentTarget, target, services, axis, columnWidthPx)) {
+      pendingFocusRef.current = null
+      return
+    }
     // 目的セルが仮想化でまだ DOM に無い。次の描画でフォーカスする。
     // scrollTop / scrollLeft の変更で onScroll が非同期になるブラウザでも、
     // 次の render で可視判定を確実に更新する。
@@ -729,6 +734,31 @@ export function ProgramGrid({
                 />
               )}
               {overlay?.(axis)}
+              {siteOverlay && (() => {
+                // site ごとに「最初の走か」を判定する。orderServices が種別を
+                // 最外に持つため、GR + BS を両方持つ site は非隣接な複数の走に
+                // 分かれる（siteColumnRanges は隣接判定なので束ねられない）。
+                const seenSites = new Set<string>()
+                return siteColumnRanges.map((range) => {
+                  const isFirstRunForSite = !seenSites.has(range.site)
+                  seenSites.add(range.site)
+                  return (
+                    <div
+                      key={`${range.site}:${range.startColumn}`}
+                      data-testid="program-grid-site-overlay"
+                      data-site={range.site}
+                      className="absolute inset-y-0 overflow-hidden"
+                      style={{
+                        left: range.startColumn * columnWidthPx,
+                        width: range.columnCount * columnWidthPx,
+                      }}
+                    >
+                      {siteOverlay(axis, range.site, isFirstRunForSite)}
+                    </div>
+                  )
+                })
+              })()}
+              {/* 札は容量不足の帯より上に描くので、siteOverlay の後に置く。 */}
               {unloadedRects.map(({ range, rect }) => (
                 <div
                   key={`${range.startMs}:${range.endMs}`}
@@ -765,30 +795,6 @@ export function ProgramGrid({
                   </div>
                 </div>
               ))}
-              {siteOverlay && (() => {
-                // site ごとに「最初の走か」を判定する。orderServices が種別を
-                // 最外に持つため、GR + BS を両方持つ site は非隣接な複数の走に
-                // 分かれる（siteColumnRanges は隣接判定なので束ねられない）。
-                const seenSites = new Set<string>()
-                return siteColumnRanges.map((range) => {
-                  const isFirstRunForSite = !seenSites.has(range.site)
-                  seenSites.add(range.site)
-                  return (
-                    <div
-                      key={`${range.site}:${range.startColumn}`}
-                      data-testid="program-grid-site-overlay"
-                      data-site={range.site}
-                      className="absolute inset-y-0 overflow-hidden"
-                      style={{
-                        left: range.startColumn * columnWidthPx,
-                        width: range.columnCount * columnWidthPx,
-                      }}
-                    >
-                      {siteOverlay(axis, range.site, isFirstRunForSite)}
-                    </div>
-                  )
-                })
-              })()}
             </div>
           </div>
         </div>

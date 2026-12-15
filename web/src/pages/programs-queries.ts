@@ -56,8 +56,12 @@ function gridStages(window: ProgramsWindow): { head: ProgramsWindow; tail: Progr
   }
 }
 
-/** GridStageData は段ごとの応答。取りに行った窓を持たせ、placeholder の間も何を覆っているかが分かるようにする。 */
-type GridStageData = ProgramsWindow & { programs: SiteProgram[] }
+/** GridStageData は段ごとの応答。取りに行った窓と絞り込みを持たせ、placeholder の間も何を覆っているかが分かるようにする。 */
+type GridStageData = ProgramsWindow & { programs: SiteProgram[]; filterKey: string }
+
+function gridFilterKey(sites: string[], service: number[] | undefined): string {
+  return JSON.stringify([sites, service ?? null])
+}
 
 /**
  * mergeStagePrograms は 2 段の応答を 1 つの番組一覧にまとめる。境界をまたぐ番組は
@@ -98,16 +102,19 @@ function subtractWindows(window: ProgramsWindow, covered: readonly ProgramsWindo
  * 段ごとに返す。正時の切り替えでは前の窓のデータが新しい窓の大部分を覆うので、
  * 帯は新しく軸に入った末尾の 1 時間だけに出る。日付を飛ぶと前の窓は新しい窓と
  * 重ならないので、全体が帯になる。
+ * 失敗した段は、前のデータを持っていても覆っているとみなさない。取り直しの失敗を札で示すためである。
  */
 export function unloadedGridRanges(
   stages: readonly {
     window: ProgramsWindow | null
-    data: GridStageData | undefined
+    data: ProgramsWindow | undefined
     isError: boolean
   }[],
 ): UnloadedRange[] {
   const covered = stages.flatMap((stage) =>
-    stage.data === undefined ? [] : [{ startMs: stage.data.startMs, endMs: stage.data.endMs }],
+    stage.data === undefined || stage.isError
+      ? []
+      : [{ startMs: stage.data.startMs, endMs: stage.data.endMs }],
   )
   return stages.flatMap((stage) =>
     stage.window === null
@@ -183,8 +190,9 @@ export function useProgramsQueries({
   const selectedGridWindow = useMemo(() => gridWindow(originMs, limitMs), [originMs, limitMs])
   const stages = useMemo(() => gridStages(selectedGridWindow), [selectedGridWindow])
   const gridEnabled = showGrid && sites.length > 0
-  // 先頭 6 時間を先に取り、届いたら残りを取る。2 つを同時に投げないのは、
-  // 先頭の応答（＝最初に見える範囲）をサーバーの処理で後回しにさせないため。
+  // 窓や絞り込みが変わったら、先頭 6 時間を先に取り、届いてから残りを取る。2 つを
+  // 同時に投げないのは、先頭の応答（＝最初に見える範囲）をサーバーの処理で後回しに
+  // させないため。invalidate による取り直しでは、手元のデータを描いたまま 2 つを同時に取り直す。
   const headQuery = useQuery({
     queryKey: [programsQueryKeyPrefix, 'grid', 'head', sites, originMs, stages.head.endMs, service],
     enabled: gridEnabled,
@@ -196,6 +204,7 @@ export function useProgramsQueries({
     queryFn: async (): Promise<GridStageData> => ({
       ...stages.head,
       programs: await fetchPrograms(sites, stages.head, service),
+      filterKey: gridFilterKey(sites, service),
     }),
   })
   const tailQuery = useQuery({
@@ -217,12 +226,23 @@ export function useProgramsQueries({
     queryFn: async (): Promise<GridStageData> => {
       const tail = stages.tail
       if (tail === null) throw new Error('グリッドの残りの窓がありません')
-      return { ...tail, programs: await fetchPrograms(sites, tail, service) }
+      return {
+        ...tail,
+        programs: await fetchPrograms(sites, tail, service),
+        filterKey: gridFilterKey(sites, service),
+      }
     },
   })
 
   const headData = headQuery.data
-  const tailData = stages.tail === null ? undefined : tailQuery.data
+  // 先頭と別の絞り込み（sites・service）で取った残りは使わない。絞り込みを変えた直後の
+  // 残りの placeholder は前の絞り込みのデータなので、混ぜると外した局の番組が残りの区間に描かれる。
+  const tailData =
+    stages.tail === null ||
+    headData === undefined ||
+    tailQuery.data?.filterKey !== headData.filterKey
+      ? undefined
+      : tailQuery.data
   const headUpdatedAt = headQuery.dataUpdatedAt
   const tailUpdatedAt = tailQuery.dataUpdatedAt
   const gridPrograms = useMemo(

@@ -648,11 +648,11 @@ export function ProgramsPage() {
             updateSearch((s) => ({ ...s, cond: toggleSearchGenre(s.cond, genre) }))
           }}
           matchedProgramIds={matchedProgramIds}
+          unloadedRanges={gridQuery.unloadedRanges}
+          onRetryUnloaded={gridQuery.retryUnloaded}
           // グリッドではサービスが列そのもの（構造）なので、リストと違って
           // サービスの取得失敗を「名前が出ないだけ」に落とせない。列が 0 本の
           // グリッドは「番組がない」と見分けがつかないので、取得状態を合わせる
-          unloadedRanges={gridQuery.unloadedRanges}
-          onRetryUnloaded={gridQuery.retryUnloaded}
           isPending={gridQuery.isPending || servicesPending}
           isError={gridQuery.isError || servicesError}
           onRetry={() => {
