@@ -979,8 +979,12 @@ describe('ProgramsPage の表示形式', () => {
     // 勝手に再オープンしてフォーカスを閉じ込めてしまう。
     stubApi({
       ...programsRoutes,
+      // グリッドは先頭 6 時間と残りの 2 段で取るので、1 回の invalidate で一覧を
+      // 2 回呼ぶ。1 回目の invalidate（3・4 回目の呼び出し）の両方から番組を外す。
       ...programRoutes(allPrograms, (callIndex) =>
-        callIndex === 2 ? allPrograms.filter((p) => p.programId !== soon.programId) : undefined,
+        callIndex === 3 || callIndex === 4
+          ? allPrograms.filter((p) => p.programId !== soon.programId)
+          : undefined,
       ),
     })
     stubMatchMedia(true)
@@ -1137,9 +1141,13 @@ describe('ProgramsPage の容量超過の帯', () => {
         .map((call) => call.url)
         .filter((url) => url.pathname === pathname)
         .map((url) => `${url.searchParams.get('start')}|${url.searchParams.get('end')}`)
-    const freshWindow = `${new Date(origin).toISOString()}|${new Date(origin + 24 * 3_600_000).toISOString()}`
+    const windowOf = (fromHours: number, toHours: number) =>
+      `${new Date(origin + fromHours * 3_600_000).toISOString()}|${new Date(origin + toHours * 3_600_000).toISOString()}`
+    const freshWindow = windowOf(0, 24)
     await waitFor(() => expect(windowsOf('/api/capacity/overages')).not.toHaveLength(0))
-    expect(windowsOf('/api/sites/default/programs')).toEqual([freshWindow])
+    // 番組は先頭 6 時間を取ってから残りを取る。どちらも新しい時刻の窓。
+    await waitFor(() => expect(windowsOf('/api/sites/default/programs')).toHaveLength(2))
+    expect(windowsOf('/api/sites/default/programs')).toEqual([windowOf(0, 6), windowOf(6, 24)])
     expect(windowsOf('/api/capacity/overages')).toEqual([freshWindow])
   })
 
@@ -1237,7 +1245,15 @@ describe('ProgramsPage の容量超過の帯', () => {
       // placeholder 中は旧キーの絶対時刻データを新しい軸へ投影する。
       // 日付目盛りと現在時刻・放送終了判定は新しいレンダー時刻へ追従させる。
       expect(screen.getByTestId('program-grid')).toBeInTheDocument()
-      expect(screen.queryByText('読み込み中')).not.toBeInTheDocument()
+      // 前の窓のデータが新しい窓の 23 時間を覆うので、未取得の帯は新しく軸に
+      // 入った末尾の 1 時間だけに出る（top が height の 23 倍）。
+      const bands = screen.getAllByTestId('program-grid-unloaded-band')
+      expect(bands).toHaveLength(1)
+      const band = requireValue(bands[0])
+      expect(band).toHaveAttribute('data-state', 'loading')
+      expect(Number.parseFloat(band.style.top)).toBeCloseTo(
+        23 * Number.parseFloat(band.style.height),
+      )
       expect(screen.getAllByTestId('program-grid-tick')[0]).toHaveTextContent('13:00')
       expect(screen.getByTestId('program-grid-now-line')).toBeInTheDocument()
       expect(screen.getByTestId('program-grid-now-time')).toHaveTextContent('13:20')
@@ -1257,7 +1273,7 @@ describe('ProgramsPage の容量超過の帯', () => {
         const gridQuery = queryClient
           .getQueryCache()
           .findAll({ queryKey: [programsQueryKeyPrefix, 'grid'] })
-          .find((query) => query.queryKey[3] === nextOrigin)
+          .find((query) => query.queryKey[2] === 'head' && query.queryKey[4] === nextOrigin)
         const overageQuery = queryClient
           .getQueryCache()
           .findAll({ queryKey: ['/api/capacity/overages'] })
@@ -1303,7 +1319,10 @@ describe('ProgramsPage の容量超過の帯', () => {
         const gridQuery = queryClient
           .getQueryCache()
           .findAll({ queryKey: [programsQueryKeyPrefix, 'grid'] })
-          .find((query) => query.queryKey[3] === midnightOrigin.getTime())
+          .find(
+            (query) =>
+              query.queryKey[2] === 'head' && query.queryKey[4] === midnightOrigin.getTime(),
+          )
         const overageQuery = queryClient
           .getQueryCache()
           .findAll({ queryKey: ['/api/capacity/overages'] })
@@ -2315,5 +2334,101 @@ describe('ProgramsPage の取消 Undo（issue #453）', () => {
       expect(reviveCall).toBeDefined()
       expect(intentCalls.filter((call) => call.method === 'PUT')).toHaveLength(1)
     })
+  })
+})
+
+describe('ProgramsPage のグリッドの段階取得', () => {
+  const tailStartISO = new Date(origin + 6 * 3_600_000).toISOString()
+  const programsPath = 'GET /api/sites/default/programs'
+
+  it('先頭 6 時間を先に描き、残りは届くまで読み込み中の帯にする', async () => {
+    const pendingTail = deferred<ProgramListItem[]>()
+    const base = programRoutes(allPrograms)
+    const { calls } = stubApi({
+      ...programsRoutes,
+      [programsPath]: (req) =>
+        req.url.searchParams.get('start') === tailStartISO
+          ? pendingTail.promise
+          : base[programsPath](req),
+    })
+    stubMatchMedia(true)
+    await renderPage('/programs?view=grid')
+
+    await screen.findByTestId('program-grid')
+    expect(document.querySelector(`[data-program-id="${soon.programId}"]`)).not.toBeNull()
+    const band = await screen.findByTestId('program-grid-unloaded-band')
+    expect(band).toHaveAttribute('data-state', 'loading')
+    expect(screen.getByTestId('program-grid')).toHaveAttribute('aria-busy', 'true')
+    // 残りは先頭が届いてから 1 回だけ取りに行く。
+    expect(
+      calls.filter(
+        (call) =>
+          call.url.pathname === '/api/sites/default/programs' &&
+          call.url.searchParams.get('start') === tailStartISO,
+      ),
+    ).toHaveLength(1)
+
+    await act(async () => {
+      pendingTail.resolve([later])
+      await pendingTail.promise
+    })
+    await waitFor(() => expect(screen.queryByTestId('program-grid-unloaded-band')).toBeNull())
+    expect(screen.getByTestId('program-grid')).not.toHaveAttribute('aria-busy')
+  })
+
+  it('残りの取得に失敗したら帯に再試行を出し、押すと取り直す', async () => {
+    let tailCalls = 0
+    const base = programRoutes(allPrograms)
+    stubApi({
+      ...programsRoutes,
+      [programsPath]: (req) => {
+        if (req.url.searchParams.get('start') !== tailStartISO) return base[programsPath](req)
+        tailCalls++
+        return tailCalls === 1 ? errorResponse(500, 'boom') : [later]
+      },
+    })
+    stubMatchMedia(true)
+    await renderPage('/programs?view=grid')
+
+    await screen.findByTestId('program-grid')
+    await waitFor(() =>
+      expect(screen.getByTestId('program-grid-unloaded-band')).toHaveAttribute('data-state', 'error'),
+    )
+    // 先頭は描けているので、グリッド全体を失敗表示にはしない。
+    expect(document.querySelector(`[data-program-id="${soon.programId}"]`)).not.toBeNull()
+    expect(screen.getByTestId('program-grid-unloaded-status')).toHaveTextContent('取得できませんでした')
+
+    await userEvent.click(screen.getByRole('button', { name: '再試行' }))
+    await waitFor(() => expect(screen.queryByTestId('program-grid-unloaded-band')).toBeNull())
+    expect(tailCalls).toBe(2)
+  })
+
+  it('先頭に番組が無くても、残りが届くまでは「番組がない」と言わない', async () => {
+    const pendingTail = deferred<ProgramListItem[]>()
+    let tailRequested = false
+    stubApi({
+      ...programsRoutes,
+      [programsPath]: (req) => {
+        if (req.url.searchParams.get('start') !== tailStartISO) return []
+        tailRequested = true
+        return pendingTail.promise
+      },
+    })
+    stubMatchMedia(true)
+    await renderPage('/programs?view=grid')
+
+    // 先頭（空）が届いて残りを取りに行った時点で、まだ空とは言わない。
+    await waitFor(() => expect(tailRequested).toBe(true))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(screen.queryByText('この時間帯の番組がありません')).toBeNull()
+    expect(screen.queryByText('番組の取得に失敗しました')).toBeNull()
+
+    await act(async () => {
+      pendingTail.resolve([later])
+      await pendingTail.promise
+    })
+    await screen.findByTestId('program-grid')
   })
 })

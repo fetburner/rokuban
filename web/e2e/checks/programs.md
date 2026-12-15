@@ -28,6 +28,15 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs programs-grid-hour-boundary
 ```
 
+### グリッドの 2 段の取得（`programs-grid-staged-fetch.mjs`）
+
+グリッドの残りの 18 時間の応答を保留し、未取得の帯と「読み込み中」の札が出て、領域が busy になることを確認する。帯の中ほどまでスクロールしても、札がヘッダの下に留まることを実ブラウザで測る。残りが届いたら帯が消え、境目をまたぐ番組が 1 回だけ描かれることも見る。残りの取得を失敗させ、再試行の札から取り直せることも確かめる。
+
+```sh
+pnpm build && pnpm preview --port 4173 --strictPort &
+E2E_URL=http://localhost:4173 node e2e/run.mjs programs-grid-staged-fetch
+```
+
 ### 参照バッジのリンク（`badge-links.mjs`）
 
 容量不足バッジ（予約一覧）から番組表へのリンク。見るのは主に 2 点 --- ①バッジが行本体の詳細リンクの中に入れ子の `<a>` として置かれておらず、クリックすると番組表（`/programs?view=grid&at=...`）へ飛ぶこと。②`lg` 以上ではリンクが積んだ `view=grid` どおりグリッド表示になり、不足区間の帯がスクロール後に可視範囲へ入っていること（②' として「今日」ボタンを押した後 `at` の位置ではなく現在時刻へスクロールし直すことも見る）。加えて③として `lg` 未満（グリッドが出ずリスト表示のまま）でもクリックが機能しエラーにならないことまで見る --- ①②は 1280px でしか開かないため、この経路を通さないと隠れたバグに気付けない。

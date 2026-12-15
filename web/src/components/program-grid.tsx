@@ -10,6 +10,7 @@ import {
   axisHeightPx,
   epgColumnWidthPx,
   groupProgramsByService,
+  hasLoadingRangeToward,
   hourTicks,
   neighborProgram,
   scaledScrollTopPx,
@@ -20,7 +21,10 @@ import {
   type GridNavigationDirection,
   type PlacedProgram,
   type TimeAxis,
+  type UnloadedRange,
 } from '@/lib/epg-grid'
+import { Skeleton } from '@/components/page'
+import { Button } from '@/components/ui/button'
 import { formatTime } from '@/lib/format'
 import { genreLabel, genreTint } from '@/lib/genre'
 import { useNow } from '@/lib/use-now'
@@ -74,6 +78,27 @@ type Viewport = {
 
 /** 初回計測までの間に使う viewport。この間は visibleServices を空にして、セルとサービス見出しを描かない。 */
 const emptyViewport: Viewport = { top: 0, left: 0, width: 0, height: 0 }
+
+/**
+ * focusProgramCell は目的の番組までスクロールし、そのセルが DOM にあれば
+ * フォーカスして true を返す。仮想化でまだ描かれていなければ false。
+ */
+function focusProgramCell(
+  scroller: HTMLDivElement,
+  target: PlacedProgram<SiteProgram>,
+  services: readonly SiteService[],
+  axis: TimeAxis,
+  columnWidthPx: number,
+): boolean {
+  scrollProgramIntoView(scroller, target, services, axis, columnWidthPx)
+  const targetCell = programCellForProgram(scroller, target.program)
+  if (!targetCell) return false
+  targetCell.focus({ preventScroll: true })
+  return true
+}
+
+/** 未取得の区間が無いときの既定値。描画ごとに新しい配列を作ると、それに依存する effect が毎回走る。 */
+const noUnloadedRanges: readonly UnloadedRange[] = []
 
 /** フォーカス移動後に目的セルを DOM から探すための identity。 */
 function programCellIdentity(program: SiteProgram): string {
@@ -244,6 +269,8 @@ export function ProgramGrid({
   gutterOverlay,
   showSite = false,
   matchedProgramIds,
+  unloadedRanges = noUnloadedRanges,
+  onRetryUnloaded,
 }: {
   /** 列。渡された順に左から並べる（並び順は lib/epg-grid.ts の orderServices）。 */
   services: SiteService[]
@@ -288,9 +315,22 @@ export function ProgramGrid({
    * 要素を返す点は `overlay` と同じ --- 座標系（`spanToPx` の top）も共有する。
    */
   gutterOverlay?: (axis: TimeAxis) => React.ReactNode
+  /**
+   * 軸のうちまだ番組が届いていない区間。読み込み中は骨組み表示の縞をセルの下に
+   * 敷き、帯が見えている間は画面上端に「読み込み中」の札を留める。失敗した区間には
+   * 再試行の札を出す。
+   */
+  unloadedRanges?: readonly UnloadedRange[]
+  /** 失敗した区間の再試行。 */
+  onRetryUnloaded?: () => void
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const pendingFocusRef = useRef<PlacedProgram<SiteProgram> | null>(null)
+  // 未取得の区間の手前で押された矢印キー。区間が届いたら移動をやり直す。
+  const deferredMoveRef = useRef<{
+    from: PlacedProgram<SiteProgram>
+    direction: GridNavigationDirection
+  } | null>(null)
   // null は初回計測の前だけを表し、計測結果の幅や高さが 0 の場合と区別する。
   const [measuredViewport, setViewport] = useState<Viewport | null>(null)
   const viewport = measuredViewport ?? emptyViewport
@@ -426,6 +466,10 @@ export function ProgramGrid({
   // 初回だけ全列のセルを作って捨てる必要はない。
   const visibleServices =
     measuredViewport === null ? [] : services.slice(columnRange.start, columnRange.end)
+  const unloadedRects = unloadedRanges.flatMap((range) => {
+    const rect = spanToPx(axis, range.startMs, range.endMs)
+    return rect === null ? [] : [{ range, rect }]
+  })
   const nowTopPx =
     currentMs >= axis.startMs && currentMs < axis.endMs ? timeToPx(axis, currentMs) : null
 
@@ -442,7 +486,35 @@ export function ProgramGrid({
     cell.focus({ preventScroll: true })
   }, [placedByService, viewport])
 
+  // 保留した矢印キーの移動を、番組が届いたところでやり直す。フォーカスが
+  // 押したときのセルから離れていれば（クリック・Tab 等）、その移動はもう求められて
+  // いないので捨てる。
+  useLayoutEffect(() => {
+    const deferred = deferredMoveRef.current
+    const scroller = scrollerRef.current
+    if (!deferred || !scroller) return
+    const fromCell = programCellForProgram(scroller, deferred.from.program)
+    if (fromCell === null || document.activeElement !== fromCell) {
+      deferredMoveRef.current = null
+      return
+    }
+    const target = neighborProgram(navigablePlacedByService, services, deferred.from, deferred.direction)
+    if (!target) {
+      if (!hasLoadingRangeToward(deferred.from, deferred.direction, unloadedRanges)) {
+        deferredMoveRef.current = null
+      }
+      return
+    }
+    deferredMoveRef.current = null
+    if (!focusProgramCell(scroller, target, services, axis, columnWidthPx)) {
+      pendingFocusRef.current = target
+      measure()
+    }
+  }, [navigablePlacedByService, services, unloadedRanges, axis, columnWidthPx, measure])
+
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // 保留中の移動は、次にどのキーが押されても捨てる（押し直しを優先する）。
+    deferredMoveRef.current = null
     // 修飾キー付きの矢印（Alt+←/→ の「戻る」、Cmd+←/→、Shift+↑ 等）は奪わない
     // （recording-player.tsx / live-player.tsx と同じ規約）。
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
@@ -467,20 +539,19 @@ export function ProgramGrid({
     const current = placedProgramForCell(placedByService, cell)
     if (!current) return
     const target = neighborProgram(navigablePlacedByService, services, current, direction)
-    if (!target) return
-
-    const scroller = event.currentTarget
-    pendingFocusRef.current = target
-    scrollProgramIntoView(scroller, target, services, axis, columnWidthPx)
-    const targetCell = programCellForProgram(scroller, target.program)
-    if (targetCell) {
-      pendingFocusRef.current = null
-      targetCell.focus({ preventScroll: true })
+    if (!target) {
+      // 隣がまだ届いていない区間にあるなら、届いたときに動けるよう覚えておく。
+      if (hasLoadingRangeToward(current, direction, unloadedRanges)) {
+        deferredMoveRef.current = { from: current, direction }
+      }
       return
     }
 
+    if (focusProgramCell(event.currentTarget, target, services, axis, columnWidthPx)) return
+    // 目的セルが仮想化でまだ DOM に無い。次の描画でフォーカスする。
     // scrollTop / scrollLeft の変更で onScroll が非同期になるブラウザでも、
     // 次の render で可視判定を確実に更新する。
+    pendingFocusRef.current = target
     measure()
   }
 
@@ -496,6 +567,7 @@ export function ProgramGrid({
       tabIndex={0}
       role="region"
       aria-label="番組表"
+      aria-busy={unloadedRanges.some((range) => range.state === 'loading') || undefined}
       // 高さは親から与える（h-full）。内側だけがスクロールする箱にしないと
       // ページ全体が 2880px 伸びて sticky なヘッダが効かない。高さの予算を
       // 持つのは呼び出し側（ページヘッダとバナーの高さを知っているのはそちら）。
@@ -611,6 +683,22 @@ export function ProgramGrid({
               />
             ))}
 
+            {unloadedRects.map(({ range, rect }) => (
+              <div
+                key={`${range.startMs}:${range.endMs}`}
+                data-testid="program-grid-unloaded-band"
+                data-state={range.state}
+                className="pointer-events-none absolute inset-x-0"
+                style={{ top: rect.topPx, height: rect.heightPx }}
+              >
+                {range.state === 'loading' ? (
+                  <Skeleton className="size-full rounded-none" />
+                ) : (
+                  <div className="size-full bg-muted/50" />
+                )}
+              </div>
+            ))}
+
             {visibleServices.map((service, index) => (
               <ServiceColumn
                 key={siteServiceKey(service.site, service.networkId, service.serviceId)}
@@ -641,6 +729,42 @@ export function ProgramGrid({
                 />
               )}
               {overlay?.(axis)}
+              {unloadedRects.map(({ range, rect }) => (
+                <div
+                  key={`${range.startMs}:${range.endMs}`}
+                  className="absolute inset-x-0"
+                  style={{ top: rect.topPx, height: rect.heightPx }}
+                >
+                  {/* 帯が見えている間は札を画面の上端（ヘッダの下）と左端（時間軸の右）に
+                      留める。帯は数千 px になりうるので、帯の先頭に置くだけだと
+                      スクロールした先で何の空白か分からない。 */}
+                  <div
+                    data-testid="program-grid-unloaded-status"
+                    role="status"
+                    className="sticky mt-2 ml-2 flex w-max items-center gap-2 rounded-md border border-border bg-background px-2 py-1 text-xs shadow-sm"
+                    style={{ top: headerHeightPx + 8, left: gutterWidthPx + 8 }}
+                  >
+                    {range.state === 'loading' ? (
+                      <span>読み込み中</span>
+                    ) : (
+                      <>
+                        <span>取得できませんでした</span>
+                        {onRetryUnloaded && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            className="pointer-events-auto"
+                            onClick={onRetryUnloaded}
+                          >
+                            再試行
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
               {siteOverlay && (() => {
                 // site ごとに「最初の走か」を判定する。orderServices が種別を
                 // 最外に持つため、GR + BS を両方持つ site は非隣接な複数の走に

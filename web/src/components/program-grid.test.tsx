@@ -5,7 +5,7 @@ import { requireValue } from '@/test/require-value'
 import type { ProgramListItem } from '@/api/generated'
 import { ProgramGrid } from '@/components/program-grid'
 import { programIdentity, type SiteProgram, type SiteService } from '@/lib/all-sites-services'
-import { spanToPx, type TimeAxis } from '@/lib/epg-grid'
+import { spanToPx, type TimeAxis, type UnloadedRange } from '@/lib/epg-grid'
 import { formatTime } from '@/lib/format'
 
 /** 軸はローカル時刻の 0 時基準（hourTicks がローカルの毎時 0 分を返すため）。 */
@@ -70,6 +70,8 @@ function renderGrid({
   onSelect = vi.fn(),
   overlay,
   showSite = false,
+  unloadedRanges,
+  onRetryUnloaded,
 }: {
   services?: SiteService[]
   programs?: SiteProgram[]
@@ -79,6 +81,8 @@ function renderGrid({
   onSelect?: (program: SiteProgram) => void
   overlay?: (axis: TimeAxis) => React.ReactNode
   showSite?: boolean
+  unloadedRanges?: UnloadedRange[]
+  onRetryUnloaded?: () => void
 } = {}) {
   const view = render(
     <ProgramGrid
@@ -91,6 +95,8 @@ function renderGrid({
       now={now}
       overlay={overlay}
       showSite={showSite}
+      unloadedRanges={unloadedRanges}
+      onRetryUnloaded={onRetryUnloaded}
     />,
   )
   return { ...view, onSelect }
@@ -521,5 +527,113 @@ describe('ProgramGrid', () => {
     // ヘッダも同じ範囲で間引く（列だけ消えて名前が残ると対応がずれる）
     expect(screen.getByText('ch1')).toBeInTheDocument()
     expect(screen.queryByText('ch5')).not.toBeInTheDocument()
+  })
+})
+
+describe('ProgramGrid の未取得の区間', () => {
+  const tail: UnloadedRange = { startMs: at(6 * 60), endMs: at(24 * 60), state: 'loading' }
+
+  function gridProps(programs: SiteProgram[], unloadedRanges: UnloadedRange[]) {
+    return {
+      services: [service(1024, 'NHK総合')],
+      programs,
+      axis,
+      reservationByProgramId: new Set<string>(),
+      selectedProgramId: null,
+      onSelect: vi.fn(),
+      now: at(60),
+      unloadedRanges,
+    }
+  }
+
+  it('読み込み中の区間には骨組み表示の帯と「読み込み中」の札を出し、領域を busy にする', () => {
+    renderGrid({ programs: [program(1, 1024, 60, 30)], now: at(60), unloadedRanges: [tail] })
+
+    const band = screen.getByTestId('program-grid-unloaded-band')
+    const rect = requireValue(spanToPx(axis, tail.startMs, tail.endMs) ?? undefined)
+    expect(band).toHaveAttribute('data-state', 'loading')
+    expect(band.style.top).toBe(`${rect.topPx}px`)
+    expect(band.style.height).toBe(`${rect.heightPx}px`)
+    expect(band.querySelector('.scanlines')).not.toBeNull()
+    expect(screen.getByTestId('program-grid-unloaded-status')).toHaveTextContent('読み込み中')
+    expect(screen.getByTestId('program-grid')).toHaveAttribute('aria-busy', 'true')
+  })
+
+  it('区間が無ければ帯も札も出さず、busy にもしない', () => {
+    renderGrid({ programs: [program(1, 1024, 60, 30)], now: at(60) })
+
+    expect(screen.queryByTestId('program-grid-unloaded-band')).toBeNull()
+    expect(screen.queryByTestId('program-grid-unloaded-status')).toBeNull()
+    expect(screen.getByTestId('program-grid')).not.toHaveAttribute('aria-busy')
+  })
+
+  it('失敗した区間には再試行の札を出し、縞は敷かない', () => {
+    const onRetryUnloaded = vi.fn()
+    renderGrid({
+      programs: [program(1, 1024, 60, 30)],
+      now: at(60),
+      unloadedRanges: [{ ...tail, state: 'error' }],
+      onRetryUnloaded,
+    })
+
+    const band = screen.getByTestId('program-grid-unloaded-band')
+    expect(band).toHaveAttribute('data-state', 'error')
+    expect(band.querySelector('.scanlines')).toBeNull()
+    expect(screen.getByTestId('program-grid-unloaded-status')).toHaveTextContent('取得できませんでした')
+    expect(screen.getByTestId('program-grid')).not.toHaveAttribute('aria-busy')
+    fireEvent.click(screen.getByRole('button', { name: '再試行' }))
+    expect(onRetryUnloaded).toHaveBeenCalledOnce()
+  })
+
+  it('読み込み中の区間の手前で押した矢印は、番組が届いたら移る', () => {
+    const head = program(1, 1024, 5 * 60, 30)
+    const next = program(2, 1024, 7 * 60, 30)
+    const view = render(<ProgramGrid {...gridProps([head], [tail])} />)
+
+    cell(1).focus()
+    fireEvent.keyDown(cell(1), { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(cell(1))
+
+    view.rerender(<ProgramGrid {...gridProps([head, next], [])} />)
+    expect(document.activeElement).toBe(cell(2))
+  })
+
+  it('届く前に別のキーを押すと、保留した移動は捨てる', () => {
+    const head = program(1, 1024, 5 * 60, 30)
+    const next = program(2, 1024, 7 * 60, 30)
+    const view = render(<ProgramGrid {...gridProps([head], [tail])} />)
+
+    cell(1).focus()
+    fireEvent.keyDown(cell(1), { key: 'ArrowDown' })
+    fireEvent.keyDown(cell(1), { key: 'Escape' })
+
+    view.rerender(<ProgramGrid {...gridProps([head, next], [])} />)
+    expect(document.activeElement).toBe(cell(1))
+  })
+
+  it('届く前にフォーカスが離れたら、保留した移動は捨てる', () => {
+    const head = program(1, 1024, 5 * 60, 30)
+    const next = program(2, 1024, 7 * 60, 30)
+    const view = render(<ProgramGrid {...gridProps([head], [tail])} />)
+
+    cell(1).focus()
+    fireEvent.keyDown(cell(1), { key: 'ArrowDown' })
+    const grid = screen.getByTestId('program-grid')
+    grid.focus()
+
+    view.rerender(<ProgramGrid {...gridProps([head, next], [])} />)
+    expect(document.activeElement).toBe(grid)
+  })
+
+  it('失敗した区間の手前では移動を保留しない', () => {
+    const head = program(1, 1024, 5 * 60, 30)
+    const next = program(2, 1024, 7 * 60, 30)
+    const view = render(<ProgramGrid {...gridProps([head], [{ ...tail, state: 'error' }])} />)
+
+    cell(1).focus()
+    fireEvent.keyDown(cell(1), { key: 'ArrowDown' })
+
+    view.rerender(<ProgramGrid {...gridProps([head, next], [])} />)
+    expect(document.activeElement).toBe(cell(1))
   })
 })

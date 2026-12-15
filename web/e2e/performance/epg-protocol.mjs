@@ -28,12 +28,15 @@ export const EPG_SURFACES = [
 ]
 
 // `build` names the binary; `filtered` is the product's channel filter on the current build.
+// The grid fetches its window in two steps: the first `gridHeadHours`, then the rest.
+// `oneshot` fetches the whole grid window at once, as the page did before the split.
 export const EPG_VARIANTS = Object.freeze({
-  current: { build: 'current', listHours: 6, gridHours: 24 },
-  floor: { build: 'floor', listHours: 1, gridHours: 6 },
-  wide: { build: 'wide', listHours: 24, gridHours: 24 },
-  preload: { build: 'preload', listHours: 6, gridHours: 24 },
-  filtered: { build: 'current', listHours: 6, gridHours: 24, filter: 12 },
+  current: { build: 'current', listHours: 6, gridHours: 24, gridHeadHours: 6 },
+  floor: { build: 'floor', listHours: 1, gridHours: 6, gridHeadHours: 6 },
+  wide: { build: 'wide', listHours: 24, gridHours: 24, gridHeadHours: 6 },
+  preload: { build: 'preload', listHours: 6, gridHours: 24, gridHeadHours: 6 },
+  filtered: { build: 'current', listHours: 6, gridHours: 24, gridHeadHours: 6, filter: 12 },
+  oneshot: { build: 'oneshot', listHours: 6, gridHours: 24, gridHeadHours: 24 },
 })
 
 export const EPG_DATASETS = Object.freeze({
@@ -56,6 +59,8 @@ export function epgConditions() {
     ['filtered', ['d48v', 'd96v'], EPG_SURFACES],
     // The grid already fetches 24 hours, so only the list differs.
     ['wide', ['d48v', 'd96v'], EPG_SURFACES.filter((s) => s.surface === 'list')],
+    // The list does not use the grid's steps, so only the grid differs.
+    ['oneshot', ['d12v', 'd48v', 'd96v'], EPG_SURFACES.filter((s) => s.surface === 'grid')],
   ]
   return plan.flatMap(([variant, datasets, surfaces]) =>
     datasets.flatMap((dataset) => surfaces.map((surface) => ({ variant, dataset, ...surface }))))
@@ -78,9 +83,10 @@ export function serviceIDs(count) {
   return Array.from({ length: count }, (_, i) => (32736 + Math.floor(i / 3)) * 100_000 + 1025 + i)
 }
 
+// The programs of the first request, which is the one the page shows first.
 export function expectedPrograms({ variant, dataset, surface }) {
-  const { listHours, gridHours, filter } = EPG_VARIANTS[variant]
-  const hours = surface === 'grid' ? gridHours : listHours
+  const { listHours, gridHours, gridHeadHours, filter } = EPG_VARIANTS[variant]
+  const hours = surface === 'grid' ? Math.min(gridHours, gridHeadHours) : listHours
   const services = filter ?? EPG_DATASETS[dataset].services
   return { hours, services, count: services * hours * SLOTS_PER_HOUR }
 }
@@ -91,8 +97,9 @@ export function pagePath({ variant, surface }) {
   return filter ? path + '&service=' + encodeURIComponent(JSON.stringify(serviceIDs(filter))) : path
 }
 
-export function patchWindowHours(source, { listHours, gridHours }) {
-  return Object.entries({ listWindowHours: listHours, gridWindowHours: gridHours }).reduce((text, [name, hours]) => {
+export function patchWindowHours(source, { listHours, gridHours, gridHeadHours }) {
+  const constants = { listWindowHours: listHours, gridWindowHours: gridHours, gridHeadHours }
+  return Object.entries(constants).reduce((text, [name, hours]) => {
     const pattern = new RegExp(`^const ${name} = \\d+$`, 'gm')
     assert.equal(text.match(pattern)?.length, 1, 'expected exactly one ' + name + ' constant')
     return text.replace(pattern, `const ${name} = ${hours}`)
@@ -100,10 +107,10 @@ export function patchWindowHours(source, { listHours, gridHours }) {
 }
 
 // Starts the same request the page will issue, before the application bundle runs.
+// The list window and the grid's first step are both 6 hours, so the view does not matter.
 const preloadScript = `(()=>{if(location.pathname!=='/programs')return;
-const grid=new URLSearchParams(location.search).get('view')==='grid'&&matchMedia('(min-width: 64rem)').matches;
 const from=new Date();from.setMinutes(0,0,0);
-const query=new URLSearchParams({start:from.toISOString(),end:new Date(from.getTime()+(grid?24:6)*3600000).toISOString()});
+const query=new URLSearchParams({start:from.toISOString(),end:new Date(from.getTime()+6*3600000).toISOString()});
 const link=document.createElement('link');link.rel='preload';link.as='fetch';link.crossOrigin='anonymous';
 link.href='/api/sites/default/programs?'+query;document.head.append(link)})()`
 

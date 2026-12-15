@@ -10,30 +10,35 @@ const web = join(import.meta.dirname, '../..')
 test('conditions fix the program counts and every iteration covers all of them', () => {
   const count = (variant, dataset, surface) => expectedPrograms({ variant, dataset, surface }).count
   assert.equal(count('current', 'd48v', 'list'), 576)
-  assert.equal(count('current', 'd48v', 'grid'), 2304)
+  // The grid shows the programs of its first 6-hour step first.
+  assert.equal(count('current', 'd48v', 'grid'), 576)
+  assert.equal(count('oneshot', 'd48v', 'grid'), 2304)
   assert.equal(count('floor', 'd96v', 'list'), 192)
   assert.equal(count('floor', 'd12v', 'grid'), 144)
   assert.equal(count('wide', 'd48v', 'list'), 2304)
-  assert.equal(count('filtered', 'd96v', 'grid'), 576)
-  assert.equal(epgConditions().length, 40)
+  assert.equal(count('filtered', 'd96v', 'grid'), 144)
+  assert.equal(epgConditions().length, 43)
   const schedule = epgSchedule(5)
-  assert.equal(schedule.length, 200)
+  assert.equal(schedule.length, 215)
   for (const iteration of [1, 2, 3, 4, 5]) {
     const keys = schedule.filter((s) => s.iteration === iteration)
       .map((s) => [s.variant, s.dataset, s.surface, s.device].join('/'))
-    assert.equal(new Set(keys).size, 40)
+    assert.equal(new Set(keys).size, 43)
   }
   const first = (iteration) => schedule.find((s) => s.iteration === iteration)
   assert.notDeepEqual([first(1).variant, first(1).dataset], [first(3).variant, first(3).dataset])
 })
 
-test('variants patch exactly the two window constants of the current page source', () => {
+test('variants patch exactly the three window constants of the current page source', () => {
   const source = readFileSync(join(web, 'src/pages/programs-queries.ts'), 'utf8')
-  const patched = patchWindowHours(source, { listHours: 1, gridHours: 6 })
+  const hours = { listHours: 1, gridHours: 6, gridHeadHours: 24 }
+  const patched = patchWindowHours(source, hours)
   assert.match(patched, /^const listWindowHours = 1$/m)
   assert.match(patched, /^const gridWindowHours = 6$/m)
-  assert.throws(() => patchWindowHours('const listWindowHours = 6\n', { listHours: 1, gridHours: 6 }), /gridWindowHours/)
-  assert.throws(() => patchWindowHours(source + '\nconst listWindowHours = 2\n', { listHours: 1, gridHours: 6 }), /listWindowHours/)
+  assert.match(patched, /^const gridHeadHours = 24$/m)
+  assert.throws(() => patchWindowHours('const listWindowHours = 6\nconst gridHeadHours = 6\n', hours), /gridWindowHours/)
+  assert.throws(() => patchWindowHours(source + '\nconst listWindowHours = 2\n', hours), /listWindowHours/)
+  assert.throws(() => patchWindowHours(source.replace('const gridHeadHours', 'let gridHeadHours'), hours), /gridHeadHours/)
 })
 
 test('the injected preload requests the same program window as the page', () => {
@@ -52,7 +57,7 @@ test('the injected preload requests the same program window as the page', () => 
   const [link] = run('?view=list', false)
   assert.equal(link.href, '/api/sites/default/programs?start=2026-12-08T02%3A00%3A00.000Z&end=2026-12-08T08%3A00%3A00.000Z')
   assert.deepEqual([link.rel, link.as, link.crossOrigin], ['preload', 'fetch', 'anonymous'])
-  assert.match(run('?view=grid', true)[0].href, /end=2026-12-09T02%3A00%3A00.000Z$/)
+  assert.match(run('?view=grid', true)[0].href, /end=2026-12-08T08%3A00%3A00.000Z$/)
   assert.match(run('?view=grid', false)[0].href, /end=2026-12-08T08%3A00%3A00.000Z$/)
   assert.throws(() => injectPreload('<html></html>'), /head/)
 })
@@ -206,7 +211,7 @@ test('the report and the CSV carry every condition and sample', () => {
   assert.ok(report.includes('| current | d12v | list | mobile | 420 (420–420) | 15 | 185 | 100 | 110 |'))
   assert.equal(report.split('| floor | d48v | grid | desktop |').length, 3)
   const [header, first, ...rest] = samplesCSV(samples).trimEnd().split('\n')
-  assert.equal(rest.length, 39)
+  assert.equal(rest.length, 42)
   assert.equal(header.split(',').length, first.split(',').length)
   assert.ok(header.startsWith('variant,dataset,surface,device,iteration,readyMs,'))
   assert.ok(first.startsWith('current,d48r,list,mobile,1,1400,900,'))

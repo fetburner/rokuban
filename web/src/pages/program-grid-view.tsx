@@ -10,7 +10,7 @@ import { Dialog, DialogClose, DialogContent } from '@/components/ui/dialog'
 import type { CapacityOverage } from '@/api/generated'
 import type { ReservationActions } from '@/components/program-list'
 import { programIdentity, siteServiceKey, type SiteProgram, type SiteService } from '@/lib/all-sites-services'
-import type { TimeAxis } from '@/lib/epg-grid'
+import type { TimeAxis, UnloadedRange } from '@/lib/epg-grid'
 
 /**
  * ProgramGridView はグリッド表示。選択した番組を通常ダイアログで開く。
@@ -33,6 +33,8 @@ export function ProgramGridView({
   isPending,
   isError,
   onRetry,
+  unloadedRanges = [],
+  onRetryUnloaded,
   scrollToMs,
   showSite,
   selectedGenres,
@@ -54,6 +56,10 @@ export function ProgramGridView({
   isError: boolean
   /** isError のときの再試行（番組・チャンネルの両方の取得を取り直す）。 */
   onRetry: () => void
+  /** 軸のうちまだ番組が届いていない区間。`ProgramGrid` に帯として描かせる。 */
+  unloadedRanges?: readonly UnloadedRange[]
+  /** 未取得の区間の取得に失敗したときの再試行。 */
+  onRetryUnloaded?: () => void
   /** グリッドの初期スクロール先（issue #233 M6-5）。`ProgramGrid` にそのまま渡す。 */
   scrollToMs?: number
   showSite: boolean
@@ -82,7 +88,17 @@ export function ProgramGridView({
 
   if (isError) return <ErrorState onRetry={onRetry}>番組の取得に失敗しました</ErrorState>
   if (isPending) return <ListSkeleton />
-  if (programs.length === 0) return <EmptyState>この時間帯の番組がありません</EmptyState>
+  if (programs.length === 0) {
+    // 先頭の数時間に番組が無くても、残りが届けば列ができる。「番組がない」と
+    // 言い切るのは、軸の全体が届いてから。
+    if (unloadedRanges.some((range) => range.state === 'loading')) return <ListSkeleton />
+    if (unloadedRanges.length > 0) {
+      return (
+        <ErrorState onRetry={onRetryUnloaded ?? onRetry}>番組の取得に失敗しました</ErrorState>
+      )
+    }
+    return <EmptyState>この時間帯の番組がありません</EmptyState>
+  }
 
   return (
     <div
@@ -165,6 +181,8 @@ export function ProgramGridView({
           scrollToMs={scrollToMs}
           showSite={showSite}
           matchedProgramIds={matchedProgramIds}
+          unloadedRanges={unloadedRanges}
+          onRetryUnloaded={onRetryUnloaded}
           // 帯はセルより上・ヘッダより下の層に入る。軸を受け取って同じ
           // spanToPx を通すので、帯と番組セルは同じ時刻で必ず同じ位置に来る。
           // `announce` は site の最初の走だけ true --- GR + BS を両方持つ site は
