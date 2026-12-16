@@ -47,6 +47,10 @@ RETURNING *;
 -- name: DeleteRule :execrows
 DELETE FROM rules WHERE id = $1;
 
+-- name: ListAllRuleTextMatches :many
+SELECT * FROM rule_text_matches
+ORDER BY rule_id, seq;
+
 -- name: ListRuleTextMatches :many
 SELECT * FROM rule_text_matches
 WHERE rule_id = $1
@@ -58,6 +62,10 @@ VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: DeleteRuleTextMatches :exec
 DELETE FROM rule_text_matches WHERE rule_id = $1;
+
+-- name: ListAllRuleServices :many
+SELECT * FROM rule_services
+ORDER BY rule_id, network_id, service_id;
 
 -- name: ListRuleServices :many
 SELECT * FROM rule_services
@@ -71,6 +79,10 @@ VALUES ($1, $2, $3);
 -- name: DeleteRuleServices :exec
 DELETE FROM rule_services WHERE rule_id = $1;
 
+-- name: ListAllRuleChannelTypes :many
+SELECT * FROM rule_channel_types
+ORDER BY rule_id, channel_type;
+
 -- name: ListRuleChannelTypes :many
 SELECT * FROM rule_channel_types
 WHERE rule_id = $1
@@ -82,6 +94,10 @@ VALUES ($1, $2);
 
 -- name: DeleteRuleChannelTypes :exec
 DELETE FROM rule_channel_types WHERE rule_id = $1;
+
+-- name: ListAllRuleGenres :many
+SELECT * FROM rule_genres
+ORDER BY rule_id, genre_lv1;
 
 -- name: ListRuleGenres :many
 SELECT * FROM rule_genres
@@ -95,6 +111,10 @@ VALUES ($1, $2);
 -- name: DeleteRuleGenres :exec
 DELETE FROM rule_genres WHERE rule_id = $1;
 
+-- name: ListAllRuleTimes :many
+SELECT * FROM rule_times
+ORDER BY rule_id, seq;
+
 -- name: ListRuleTimes :many
 SELECT * FROM rule_times
 WHERE rule_id = $1
@@ -106,6 +126,10 @@ VALUES ($1, $2, $3, $4, $5);
 
 -- name: DeleteRuleTimes :exec
 DELETE FROM rule_times WHERE rule_id = $1;
+
+-- name: ListAllRuleSites :many
+SELECT * FROM rule_sites
+ORDER BY rule_id, site;
 
 -- name: ListRuleSites :many
 SELECT * FROM rule_sites

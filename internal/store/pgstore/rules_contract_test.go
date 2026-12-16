@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/reservation"
+	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/contracttest"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
@@ -22,6 +23,11 @@ func TestRulesContract(t *testing.T) {
 		reservations := NewReservations(pool)
 		return contracttest.RulesFixture{
 			Store: rules, Import: rules, Reservations: reservations, Pass: reservations, AllSites: allSites,
+			ObserveRuleReads: func(t *testing.T, afterFirstSelect func()) (store.Rules, func() int64) {
+				t.Helper()
+				observed, count := newObservedSelectPool(t, pool, afterFirstSelect)
+				return NewRules(observed, allSites), count
+			},
 			SeedReservation: func(t *testing.T, ruleID int64, withIntent bool) (string, int64) {
 				t.Helper()
 				site, programID := seedReservationProgram(t, pool, contracttest.ReservationProgramOptions{

@@ -35,39 +35,62 @@ func NewRules(pool *pgxpool.Pool, siteNames []string) *Rules {
 	return &Rules{pool: pool, siteNames: append([]string(nil), siteNames...)}
 }
 
-// List は子条件を含むルールを優先度降順、ID 昇順で返す。
+// List は子条件を含むルールを同じスナップショットから、優先度降順、ID 昇順で返す。
 func (s *Rules) List(ctx context.Context) ([]store.Rule, error) {
-	q := sqlcgen.New(s.pool)
-	rows, err := q.ListRules(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("listing rules: %w", err)
-	}
-	out := make([]store.Rule, 0, len(rows))
-	for _, row := range rows {
-		rule, err := loadRule(ctx, q, row)
+	return readRuleSnapshot(ctx, s.pool, func(q *sqlcgen.Queries) ([]store.Rule, error) {
+		rows, err := q.ListRules(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("loading rule %d: %w", row.ID, err)
+			return nil, fmt.Errorf("listing rules: %w", err)
 		}
-		out = append(out, rule)
-	}
-	return out, nil
+		out := make([]store.Rule, len(rows))
+		byID := make(map[int64]*store.Rule, len(rows))
+		for i, row := range rows {
+			out[i] = ruleFromSQL(row)
+			out[i].Sites = []string{}
+			byID[row.ID] = &out[i]
+		}
+		if len(out) != 0 {
+			if err := loadAllRuleChildren(ctx, q, byID); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	})
 }
 
-// Get は子条件を含むルールを返す。
+// Get は同じスナップショットから子条件を含むルールを返す。
 func (s *Rules) Get(ctx context.Context, id int64) (store.Rule, error) {
-	q := sqlcgen.New(s.pool)
-	row, err := q.GetRule(ctx, id)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return store.Rule{}, fmt.Errorf("rule %d: %w", id, store.ErrNotFound)
+	return readRuleSnapshot(ctx, s.pool, func(q *sqlcgen.Queries) (store.Rule, error) {
+		row, err := q.GetRule(ctx, id)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return store.Rule{}, fmt.Errorf("rule %d: %w", id, store.ErrNotFound)
+			}
+			return store.Rule{}, fmt.Errorf("getting rule %d: %w", id, err)
 		}
-		return store.Rule{}, fmt.Errorf("getting rule %d: %w", id, err)
-	}
-	rule, err := loadRule(ctx, q, row)
+		rule, err := loadRule(ctx, q, row)
+		if err != nil {
+			return store.Rule{}, fmt.Errorf("loading rule %d: %w", id, err)
+		}
+		return rule, nil
+	})
+}
+
+func readRuleSnapshot[T any](ctx context.Context, pool *pgxpool.Pool, read func(*sqlcgen.Queries) (T, error)) (T, error) {
+	var zero T
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return store.Rule{}, fmt.Errorf("loading rule %d: %w", id, err)
+		return zero, fmt.Errorf("beginning rule snapshot: %w", err)
 	}
-	return rule, nil
+	defer rollback(tx)
+	result, err := read(sqlcgen.New(tx))
+	if err != nil {
+		return zero, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return zero, fmt.Errorf("committing rule snapshot: %w", err)
+	}
+	return result, nil
 }
 
 // Sites は保存済みの対象 site を返す。ルールが無い場合は空の一覧を返す。

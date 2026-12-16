@@ -352,6 +352,170 @@ func (q *Queries) InsertRuleTime(ctx context.Context, arg InsertRuleTimeParams) 
 	return err
 }
 
+const listAllRuleChannelTypes = `-- name: ListAllRuleChannelTypes :many
+SELECT rule_id, channel_type FROM rule_channel_types
+ORDER BY rule_id, channel_type
+`
+
+func (q *Queries) ListAllRuleChannelTypes(ctx context.Context) ([]RuleChannelType, error) {
+	rows, err := q.db.Query(ctx, listAllRuleChannelTypes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RuleChannelType
+	for rows.Next() {
+		var i RuleChannelType
+		if err := rows.Scan(&i.RuleID, &i.ChannelType); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllRuleGenres = `-- name: ListAllRuleGenres :many
+SELECT rule_id, genre_lv1 FROM rule_genres
+ORDER BY rule_id, genre_lv1
+`
+
+func (q *Queries) ListAllRuleGenres(ctx context.Context) ([]RuleGenre, error) {
+	rows, err := q.db.Query(ctx, listAllRuleGenres)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RuleGenre
+	for rows.Next() {
+		var i RuleGenre
+		if err := rows.Scan(&i.RuleID, &i.GenreLv1); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllRuleServices = `-- name: ListAllRuleServices :many
+SELECT rule_id, network_id, service_id FROM rule_services
+ORDER BY rule_id, network_id, service_id
+`
+
+func (q *Queries) ListAllRuleServices(ctx context.Context) ([]RuleService, error) {
+	rows, err := q.db.Query(ctx, listAllRuleServices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RuleService
+	for rows.Next() {
+		var i RuleService
+		if err := rows.Scan(&i.RuleID, &i.NetworkID, &i.ServiceID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllRuleSites = `-- name: ListAllRuleSites :many
+SELECT rule_id, site FROM rule_sites
+ORDER BY rule_id, site
+`
+
+func (q *Queries) ListAllRuleSites(ctx context.Context) ([]RuleSite, error) {
+	rows, err := q.db.Query(ctx, listAllRuleSites)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RuleSite
+	for rows.Next() {
+		var i RuleSite
+		if err := rows.Scan(&i.RuleID, &i.Site); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllRuleTextMatches = `-- name: ListAllRuleTextMatches :many
+SELECT rule_id, seq, target, mode, value, case_sensitive, negate FROM rule_text_matches
+ORDER BY rule_id, seq
+`
+
+func (q *Queries) ListAllRuleTextMatches(ctx context.Context) ([]RuleTextMatch, error) {
+	rows, err := q.db.Query(ctx, listAllRuleTextMatches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RuleTextMatch
+	for rows.Next() {
+		var i RuleTextMatch
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.Seq,
+			&i.Target,
+			&i.Mode,
+			&i.Value,
+			&i.CaseSensitive,
+			&i.Negate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllRuleTimes = `-- name: ListAllRuleTimes :many
+SELECT rule_id, seq, weekdays, start_sec, end_sec FROM rule_times
+ORDER BY rule_id, seq
+`
+
+func (q *Queries) ListAllRuleTimes(ctx context.Context) ([]RuleTime, error) {
+	rows, err := q.db.Query(ctx, listAllRuleTimes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RuleTime
+	for rows.Next() {
+		var i RuleTime
+		if err := rows.Scan(
+			&i.RuleID,
+			&i.Seq,
+			&i.Weekdays,
+			&i.StartSec,
+			&i.EndSec,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuleChannelTypes = `-- name: ListRuleChannelTypes :many
 SELECT rule_id, channel_type FROM rule_channel_types
 WHERE rule_id = $1
