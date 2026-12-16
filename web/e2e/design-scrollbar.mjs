@@ -8,6 +8,9 @@
 //   - つまみ: つまみの画素とページ地のコントラストが、面と線の下限 3 以上
 //     （docs/frontend/design.md「コントラストは毎回測る」）
 //
+// 棚は画面の下へはみ出すことがあるので、判定の前にページを下端まで送って棚を画面に収める。
+// 収まらないときは判定せず NG にする。ページ全体のバーの地は body の地と比べる。
+//
 // **Playwright のヘッドレス Chromium は `--hide-scrollbars` 付きで起動する。** そのままでは
 // スクロールバーが描かれず（棚の offsetWidth と clientWidth が等しい）、判定が何も見ずに通る。
 // このスクリプトはそのフラグを外して起動し、スクロールバーの幅が 0 のときは NG にする。
@@ -178,8 +181,8 @@ function betweenColors(pixel, from, to, tolerance = 6) {
  * 細いバーでも矢印を描き、CSS の標準プロパティでは消せない。そこでは矢印の形は問わず、
  * どの画素もページ地とつまみの色の間（アンチエイリアスの混色）にあることだけを見る。
  * ボタンに地と違う面が付いていれば（白いボタンなど）落ちる。
- * `band.trackTop` / `band.trackBottom` は切り取る前のトラックの上下端。棚が画面の下へはみ出すとき、
- * CI の Chromium は下の矢印を画面の下端（帯の下端）に描いたので、帯の下端の正方形も矢印の場所とする。
+ * `band.trackTop` / `band.trackBottom` はトラックの上下端。判定の前に棚を画面に収めるので、
+ * 矢印の場所はトラック両端だけで足りる。
  */
 async function measureBar(page, band, ground) {
   const png = await page.screenshot({ animations: 'disabled' })
@@ -204,9 +207,7 @@ async function measureBar(page, band, ground) {
   let buttonMarks = 0
   ys.forEach((y, row) => {
     if (y >= thumbTop - 3 && y <= thumbBottom + 3) return
-    const bandBottom = band.y + band.height
     const inButton = y < band.trackTop + band.width || y >= band.trackBottom - band.width
-      || y >= bandBottom - band.width
     xs.forEach((x, column) => {
       const pixel = grid[row * xs.length + column]
       if (!differs(pixel, ground)) return
@@ -281,58 +282,71 @@ for (const theme of ['light', 'dark']) {
   // 先頭で「新しい回」の自動読み込みが走っても、つまみの位置が変わるだけで判定は変わらない。
   await page.waitForTimeout(500)
   const shelf = page.getByTestId('series-shelf-scroll')
+  // 棚は画面の下へはみ出すことがある。ジオメトリを取る前にページを下端まで送り、棚を画面に収める。
+  await page.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight))
+  await page.waitForTimeout(100)
   const geometry = await shelf.evaluate((element) => {
     const rect = element.getBoundingClientRect()
+    const style = getComputedStyle(element)
     return {
       rect: { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom },
+      innerHeight: window.innerHeight,
+      clientLeft: element.clientLeft,
       clientTop: element.clientTop,
+      borderRight: parseFloat(style.borderRightWidth),
       offsetWidth: element.offsetWidth,
       clientWidth: element.clientWidth,
       scrollHeight: element.scrollHeight,
       clientHeight: element.clientHeight,
       colorScheme: getComputedStyle(document.documentElement).colorScheme,
       scrollbarColor: getComputedStyle(element).scrollbarColor,
-      scrollbarWidth: getComputedStyle(element).scrollbarWidth,
+      scrollbarWidth: style.scrollbarWidth,
     }
   })
   const { backdrop: computedBackdrop } = await shelf.evaluate(readColor, 'backgroundColor')
-  const gutter = geometry.offsetWidth - geometry.clientWidth
+  // バーの幅は、オフセット幅からクライアント幅・左右の枠線を引いた残り（スクロールバーの幅）。
+  const gutter = geometry.offsetWidth - geometry.clientWidth - geometry.clientLeft - geometry.borderRight
   log(`  shelf/${theme}: color-scheme ${geometry.colorScheme} / scrollbar-width ${geometry.scrollbarWidth} / scrollbar-color ${geometry.scrollbarColor}`)
   log(`  shelf/${theme}: offsetWidth ${geometry.offsetWidth} / clientWidth ${geometry.clientWidth}（バーの幅 ${gutter}px）/ 内容 ${geometry.scrollHeight} / 表示 ${geometry.clientHeight}`)
+  log(`  shelf/${theme}: 棚の位置 y ${geometry.rect.y}〜${geometry.rect.bottom} / 画面の高さ ${geometry.innerHeight}`)
   if (!(geometry.scrollHeight > geometry.clientHeight + 100)) {
     ng.push(`shelf/${theme}: 棚が溢れていない（内容 ${geometry.scrollHeight} / 表示 ${geometry.clientHeight}）。判定の前提が崩れている`)
   }
   await page.screenshot({ path: path.join(OUT_DIR, `shelf-page-${theme}.png`) })
   await shelf.screenshot({ path: path.join(OUT_DIR, `shelf-${theme}.png`) })
 
-  // 棚の左上の角は p-0.5 の余白で、ページ地がそのまま見えている。ここの実画素をページ地とする。
-  const groundPng = await page.screenshot({ animations: 'disabled' })
-  const [ground] = await readScreenshotPixels(page, groundPng, [[Math.ceil(geometry.rect.x), Math.ceil(geometry.rect.y)]])
-  const backdrop = computedBackdrop.slice(0, 3).map(Math.round)
-  if (differs(ground, backdrop)) {
-    ng.push(`shelf/${theme}: 棚の余白の画素 rgb(${ground.join(',')}) が計算上の地 rgb(${backdrop.join(',')}) と違う。ページ地の採取位置が崩れている`)
-  }
-
-  if (gutter <= 0) {
-    if (engine === 'chromium') {
-      ng.push(`shelf/${theme}: スクロールバーが描かれていない（幅 ${gutter}px）。--hide-scrollbars を外せていない`)
-    } else {
-      log(`  shelf/${theme}: ${engine} ではバーが重ねて描かれる（幅 0）。画素は測らない`)
-    }
+  const fits = geometry.rect.y >= 0 && geometry.rect.bottom <= geometry.innerHeight
+  if (!fits) {
+    ng.push(`shelf/${theme}: 棚が画面に収まらない（上端 ${geometry.rect.y} / 下端 ${geometry.rect.bottom}）。判定の前提が崩れている`)
   } else {
-    const band = {
-      x: Math.round(geometry.rect.right) - gutter,
-      y: Math.ceil(geometry.rect.y),
-      width: gutter,
-      // 棚の下端は画面の外に出ることがある。スクリーンショットは画面の範囲だけなので、そこで切る。
-      height: Math.min(Math.floor(geometry.rect.bottom), 900) - Math.ceil(geometry.rect.y),
-      // トラックは枠線の内側（パディングボックス）の高さに沿う。
-      trackTop: Math.round(geometry.rect.y + geometry.clientTop),
-      trackBottom: Math.round(geometry.rect.y + geometry.clientTop + geometry.clientHeight),
+    // 棚の左上の角は p-0.5 の余白で、ページ地がそのまま見えている。ここの実画素をページ地とする。
+    const groundPng = await page.screenshot({ animations: 'disabled' })
+    const [ground] = await readScreenshotPixels(page, groundPng, [[Math.ceil(geometry.rect.x), Math.ceil(geometry.rect.y)]])
+    const backdrop = computedBackdrop.slice(0, 3).map(Math.round)
+    if (differs(ground, backdrop)) {
+      ng.push(`shelf/${theme}: 棚の余白の画素 rgb(${ground.join(',')}) が計算上の地 rgb(${backdrop.join(',')}) と違う。ページ地の採取位置が崩れている`)
     }
-    // つまみの長さは、トラック（表示の高さ）× 表示の割合。丸めや最小の長さのぶんの余裕を足す。
-    const maxThumb = geometry.clientHeight * (geometry.clientHeight / geometry.scrollHeight) * 1.5 + 16
-    report(`shelf/${theme}`, await measureBar(page, band, ground), ground, maxThumb)
+
+    if (gutter <= 0) {
+      if (engine === 'chromium') {
+        ng.push(`shelf/${theme}: スクロールバーが描かれていない（幅 ${gutter}px）。--hide-scrollbars を外せていない`)
+      } else {
+        log(`  shelf/${theme}: ${engine} ではバーが重ねて描かれる（幅 0）。画素は測らない`)
+      }
+    } else {
+      const band = {
+        x: Math.round(geometry.rect.x + geometry.clientLeft + geometry.clientWidth),
+        y: Math.ceil(geometry.rect.y),
+        width: gutter,
+        height: Math.floor(geometry.rect.bottom) - Math.ceil(geometry.rect.y),
+        // トラックは枠線の内側（パディングボックス）の高さに沿う。
+        trackTop: Math.round(geometry.rect.y + geometry.clientTop),
+        trackBottom: Math.round(geometry.rect.y + geometry.clientTop + geometry.clientHeight),
+      }
+      // つまみの長さは、トラック（表示の高さ）× 表示の割合。丸めや最小の長さのぶんの余裕を足す。
+      const maxThumb = geometry.clientHeight * (geometry.clientHeight / geometry.scrollHeight) * 1.5 + 16
+      report(`shelf/${theme}`, await measureBar(page, band, ground), ground, maxThumb)
+    }
   }
 
   // ページ全体のスクロールバー。棚の高さは画面に収まる予算で決まり、ページはほとんど溢れないので、
