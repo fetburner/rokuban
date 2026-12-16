@@ -296,7 +296,7 @@ jobs:
             (cd "$tree/web" && corepack pnpm install --frozen-lockfile --prod=false && corepack pnpm build)
           done
           cd web
-          node e2e/performance/font-fallback.mjs --probe --dist "base=$base/web/dist" \
+          node e2e/performance/font-fallback.mjs --probe --dist "base=$base/web/dist" --dist change=dist \
             --out "$reports/probe.json" 2>&1 | tee "$reports/probe.log"
           node e2e/performance/font-fallback.mjs --dist "base=$base/web/dist" --dist change=dist --samples 5 \
             --out "$reports/summary.json" 2>&1 | tee "$reports/console.log"

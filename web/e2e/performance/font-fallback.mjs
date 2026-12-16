@@ -1,4 +1,4 @@
-// 和文 webfont の取得が遅れたときの CLS を、モバイルの録画一覧（/recordings）で測る。
+// webfont（Geist と Noto Sans JP）の取得が遅れたときの CLS を、モバイルの録画一覧（/recordings）で測る。
 // フォールバックの計量合わせ（docs/frontend/stack.md「サイズへの影響（実測）」）の採否を決めるための計測で、
 // 合否は付けない。woff2 の応答を判定側で遅らせ、layout-shift の sources とフォントの到着時刻を記録する。
 // フォールバックの和文書体は OS ごとに違うので、計量合わせを測るにはその書体がある OS（macOS のヒラギノ）で回す。
@@ -7,7 +7,7 @@
 //   node e2e/performance/font-fallback.mjs --probe
 //   node e2e/performance/font-fallback.mjs --dist base=/tmp/dist-base --dist change=dist --out /tmp/font.json
 //
-// --probe はこのホストにある和文書体の有無と計量（canvas の測定値）を出すだけで、ページの計測はしない。
+// --probe は --dist の版ごとに、このホストにある書体の有無と計量を出すだけで、ページの計測はしない。
 // API は web/e2e/design-fixtures.mjs の応答。ほかの性能測定と同時に回さないよう run.mjs と同じロックを取る。
 import assert from 'node:assert/strict'
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
@@ -38,7 +38,7 @@ const DELAYS = {
 const FONT_SHIFT_WINDOW_MS = 300
 const CANDIDATES = [
   'Noto Sans JP Variable', 'Geist Variable', 'Hiragino Kaku Gothic ProN', 'Hiragino Sans',
-  'Yu Gothic Medium', 'Yu Gothic', 'Meiryo',
+  'Yu Gothic Medium', 'Yu Gothic', 'Meiryo', 'Helvetica Neue', 'Helvetica', 'Arial', 'Geist Fallback',
 ]
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -69,7 +69,7 @@ async function startStatic(dist) {
 // page.clock は performance.now と performance.getEntries* も差し替えるので、時刻は
 // PerformanceObserver の項目とイベントの timeStamp（どちらもブラウザ側の時計）だけで取る。
 function instrument() {
-  const state = (window.__font = { shifts: [], fontsDone: [], fcp: undefined })
+  const state = (window.__font = { shifts: [], fontsDone: [], fontArrivals: [], fcp: undefined })
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) if (entry.name === 'first-contentful-paint') state.fcp = entry.startTime
   }).observe({ type: 'paint', buffered: true })
@@ -90,6 +90,11 @@ function instrument() {
       })) })
     }
   }).observe({ type: 'layout-shift', buffered: true })
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      if (entry.name.endsWith('.woff2')) state.fontArrivals.push({ t: entry.responseEnd, file: entry.name.split('/').pop() })
+    }
+  }).observe({ type: 'resource', buffered: true })
   document.fonts.addEventListener('loadingdone', (event) => {
     state.fontsDone.push({ t: event.timeStamp, families: [...new Set(event.fontfaces.map((f) => f.family))] })
   })
@@ -157,7 +162,7 @@ async function measure(browser, origin, throttleName, delayName) {
     }))
     assert.deepEqual(errors, [], 'page errors')
     assert.ok(data.rows > 0, 'no recording rows')
-    const fontShift = (shift) => data.fontsDone.some((f) => shift.t >= f.t - 50 && shift.t - f.t <= FONT_SHIFT_WINDOW_MS)
+    const fontShift = (shift) => data.fontArrivals.some((f) => shift.t >= f.t && shift.t - f.t <= FONT_SHIFT_WINDOW_MS)
     return {
       cls: sessionCLS(data.shifts),
       fontShiftSum: data.shifts.filter(fontShift).reduce((n, s) => n + s.value, 0),
@@ -166,13 +171,14 @@ async function measure(browser, origin, throttleName, delayName) {
       fontRequests,
       shifts: data.shifts.map((s) => ({ ...s, font: fontShift(s) })),
       fontsDone: data.fontsDone,
+      fontArrivals: data.fontArrivals,
     }
   } finally {
     await context.close()
   }
 }
 
-/** probe はこのホストの和文書体の有無と、canvas で測った計量を返す。 */
+/** probe はこのホストの書体の有無と計量（縦は canvas、幅は DOM の実測）を返す。 */
 async function probe(browser, origin) {
   const context = await browser.newContext({ locale: 'ja-JP' })
   try {
@@ -184,29 +190,49 @@ async function probe(browser, origin) {
       const samples = {
         cjk: 'あいうえお漢字仮名録画一覧番組放送局',
         latin: 'The quick brown fox jumps over 0123456789',
+        digits: '2026/12/16 21:00〜21:30 1:23:45 3.2 GB',
         punct: '「」（）・、。〜：！？',
         mixed: '第1話 「海辺の便り」 NHK総合 21:00〜21:30',
       }
-      await Promise.all([
-        document.fonts.load('100px "Noto Sans JP Variable"', Object.values(samples).join('')),
-        document.fonts.load('100px "Geist Variable"', samples.latin),
-      ])
+      await Promise.all([400, 700].flatMap((weight) => [
+        document.fonts.load(`${weight} 100px "Noto Sans JP Variable"`, Object.values(samples).join('')),
+        document.fonts.load(`${weight} 100px "Geist Variable"`, samples.latin + samples.digits),
+      ]))
+      // 幅は DOM で測る。html の tabular-nums を継いだ、画面と同じ数字の幅になる。
+      const span = document.createElement('span')
+      span.style.cssText = 'position:absolute;top:0;left:0;white-space:pre;font-size:100px;line-height:normal'
+      document.body.append(span)
+      const width = (family, text, weight = 400) => {
+        span.style.fontFamily = family
+        span.style.fontWeight = String(weight)
+        span.textContent = text
+        return Math.round(span.getBoundingClientRect().width)
+      }
       const ctx = document.createElement('canvas').getContext('2d')
-      const width = (font, text) => { ctx.font = font; return ctx.measureText(text).width }
+      const vertical = (family, text) => {
+        ctx.font = `100px ${family}`
+        const m = ctx.measureText(text)
+        return { ascent: m.fontBoundingBoxAscent, descent: m.fontBoundingBoxDescent }
+      }
       const result = {}
       for (const family of candidates) {
+        const quoted = `"${family}"`
         const text = Object.values(samples).join('')
         const available = ['monospace', 'serif'].some((generic) =>
-          width(`100px "${family}", ${generic}`, text) !== width(`100px ${generic}`, text))
-        ctx.font = `100px "${family}"`
-        const m = ctx.measureText('漢')
+          width(`${quoted}, ${generic}`, text) !== width(generic, text))
         result[family] = {
           available,
-          ascent: m.fontBoundingBoxAscent,
-          descent: m.fontBoundingBoxDescent,
-          widths: Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, width(`100px "${family}"`, v)])),
+          cjkBox: vertical(quoted, '漢'),
+          latinBox: vertical(quoted, 'H'),
+          widths: Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, width(quoted, v)])),
+          bold: { latin: width(quoted, samples.latin, 700), digits: width(quoted, samples.digits, 700) },
+          lineHeight: (() => { span.style.fontFamily = quoted; span.textContent = 'Hg'; return span.getBoundingClientRect().height })(),
         }
       }
+      // 画面の font-family（--font-sans）で混ぜ書きを測る。版ごとの差し替え前の見た目の比較に使う。
+      const stack = getComputedStyle(document.documentElement).getPropertyValue('--font-sans')
+      result['--font-sans'] = { stack, widths: Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, width(stack, v)])) }
+      span.remove()
       return result
     }, CANDIDATES)
   } finally {
@@ -263,7 +289,8 @@ async function main() {
       throttles: THROTTLES, viewport: MOBILE,
     }
     if (values.probe) {
-      const metrics = await probe(browser, variants[0].server.origin)
+      const metrics = {}
+      for (const variant of variants) metrics[variant.name] = await probe(browser, variant.server.origin)
       console.log(JSON.stringify({ meta, metrics }, null, 1))
       if (values.out) await writeFile(resolve(values.out), JSON.stringify({ meta, metrics }, null, 1) + '\n')
       return
@@ -293,6 +320,7 @@ async function main() {
     for (const r of results.filter((x) => x.iteration === 1)) {
       const key = `${r.throttle}/${r.delay}/${r.variant}`
       console.log(`fonts-done ${key}\t${JSON.stringify(r.metrics.fontsDone.map((f) => [Math.round(f.t), f.families]))}`)
+      console.log(`font-arrivals ${key}\t${JSON.stringify(r.metrics.fontArrivals.map((f) => [Math.round(f.t), f.file]))}`)
       const top = [...r.metrics.shifts].sort((a, b) => b.value - a.value).slice(0, 3)
       for (const s of top) console.log(`shift ${key}\t${Math.round(s.t)}\t${s.value.toFixed(4)}\t${s.font ? 'font' : 'other'}\t${JSON.stringify(s.sources)}`)
     }
