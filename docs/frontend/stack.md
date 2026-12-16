@@ -154,9 +154,9 @@ tabular-nums（[design.md](design.md)「数字は tabular-nums」）が実際に
 
 #### サイズへの影響（実測）
 
-和文フォントの配信は現行の構成（メイン CSS に同居、表示は swap）を変えない。Geist と Noto Sans JP の 2 書体、文字単位のフォールバック、tabular-nums も変えない。比べた代替案は、どれも得られる改善より代償（CLS の増加、FCP の遅れ、新しいビルド依存、欠字）の方が大きかった。
+和文フォントの表示は swap のままにし、2 書体、文字単位のフォールバック、tabular-nums も変えない。変えたのは配信だけで、Noto の @font-face をメイン CSS から分け、最初のデータの描画の後に読む。ほかに比べた代替案は、どれも得られる改善より代償（CLS の増加、FCP の遅れ、新しいビルド依存、欠字）の方が大きかった。
 
-測定は 2026-12-03 の main のビルドで行った。転送量は `vite preview` が返す gzip の量で数え、ページはキャッシュなしで読み込んだ。モバイルは 390×844、1.6Mbps・RTT 150ms・CPU 4 倍。デスクトップは 1350×940、10Mbps・RTT 40ms・CPU 1 倍。データは `web/e2e/design-fixtures.mjs` の応答。計測スクリプトはリポジトリに入れていない。
+次の表は、Noto をメイン CSS から分ける前の 2026-12-03 の main のビルドで測った。転送量は `vite preview` が返す gzip の量で数え、ページはキャッシュなしで読み込んだ。モバイルは 390×844、1.6Mbps・RTT 150ms・CPU 4 倍。デスクトップは 1350×940、10Mbps・RTT 40ms・CPU 1 倍。データは `web/e2e/design-fixtures.mjs` の応答。計測スクリプトはリポジトリに入れていない。
 
 | 項目 | 値 |
 |---|---|
@@ -175,7 +175,7 @@ tabular-nums（[design.md](design.md)「数字は tabular-nums」）が実際に
 今でも浮かぶ案と、測って分かった失敗は次のとおり。以下の CLS は、スロットル有りのモバイル `/recordings`（各 5 回の中央値）の値である。
 
 - Noto の CSS を `media="print"` で先読みする。FCP は縮まない。CLS の中央値は現行と同じ（Noto 遅延で 0.1042、全遅延で 0.0909）だが、遅延時に 0.2 を超える回があった（Noto 遅延で 5 回中 1 回が 0.2160、全遅延で 5 回中 2 回が 0.2027）。
-- Noto の CSS を JS で挿入する、または動的 import で読む。FCP は約 160〜190 ms 縮むが、データのある画面で CLS が増える。JS 挿入では遅延なしでも CLS が 0.0909 から 0.1212 に上がり、動的 import では `/recordings` モバイルの CLS が 0.104 になった。
+- Noto の CSS を JS で挿入する、または動的 import で読む。録画行の高さの確保と英数字の代わりの書体を入れる前は、データのある画面で CLS が増えた。JS 挿入では遅延なしでも CLS が 0.0909 から 0.1212 に上がり、動的 import では `/recordings` モバイルの CLS が 0.104 になった。両方を入れた後に測り直し、最初のデータの描画の後に動的 import で読む形で採った。
 - 書体の wght を 400〜600 に絞る。転送は約 9% 減る（`/` 358,308 B、`/recordings` 451,460 B）が、ビルドに fontTools が要る。
 - 400・500・600 の静的インスタンス。転送量は画面で逆に振れる（`/` は +9%、`/recordings` は −21%、`/search` はほぼ同じ）。メイン CSS の @font-face が 372 個増え、モバイルの FCP が約 290 ms 遅れる。
 - 字の範囲に絞ったサブセット。任意の番組名の字が欠ける。
@@ -233,5 +233,40 @@ Safari（iOS の全ブラウザを含む WebKit）での CLS は未測定であ�
 - 確保しないときの行の高さ: 412px の実ブラウザで 69px から 89px に変わる（同じ判定の変異で測った）
 - 空きの高さ: 確保は 44px、1 行のメタデータは 20px（412px の判定のログ）
 - Lighthouse のモバイル `/recordings`（同じ実行機で各 5 回、`web/e2e/performance/seed.sql` のデータ）: CLS の中央値は確保前 0.2241、確保後 0.0537。録画行全体が寄与 0.1 以上ずれた回は 5 回中 5 回から 0 回になった
+
+</details>
+
+#### 和文フォントは最初のデータの描画の後に読む
+
+Noto の @font-face はメイン CSS から別の CSS に分け、最初の画面のデータを描いた後に読む。データを取らない画面では 3 秒後に読む。
+
+メイン CSS に置くと、モバイル回線では Noto の字種チャンク（1 画面 0.5〜0.7 MB）が最初の通信になり、API と画像の帯域を奪う。Lighthouse は、実測の LCP より前に始まった通信を LCP までの経路に含めて推計する。そのためスマホでは、FCP・TBT・CLS がほぼ満点でも LCP だけで点を落としていた。
+
+読み始めるのは、取得中のクエリが無く、どれかのクエリが応答を持った状態が 2 フレーム続いたときである。番組リストは site の応答を描いた後に番組のクエリを始めるので、1 回目の応答の直後に読むと、行の題名より前に字種チャンクが並ぶ。読み込みに失敗しても、和文はシステムフォントで描かれる。
+
+Lighthouse の点（Ubuntu の実行機、各 5 回の中央値）は次のとおりである。
+
+| 条件 | 分ける前 | 分けた後 |
+|---|---|---|
+| モバイル `/` | 81 | 92 |
+| モバイル `/programs`（リスト） | 74 | 84 |
+| モバイル `/recordings` | 74 | 79 |
+| デスクトップ `/` | 98 | 99 |
+| デスクトップ `/programs`（リスト） | 95 | 97 |
+| デスクトップ `/recordings` | 94 | 97 |
+| デスクトップ `/programs`（グリッド） | 95 | 98 |
+
+macOS の実ブラウザで回線と CPU を絞って測ると、`/recordings` の LCP は 3,880 ms から 3,408 ms に縮んだ（各 5 回の中央値）。FCP も 3,648 ms から 3,252 ms に縮んだ。CLS は webfont を遅らせる 3 条件とも 0.0042 のままで、書体由来のシフトは 0 だった。
+
+Ubuntu では CLS が少し増える。デスクトップのグリッドは 0.011 から 0.067 に、モバイルの `/recordings` は 0.006 から 0.045 になった。動いたのは、ヘッダーの右側の操作部と、録画一覧の絞り込みのボタンである。和文がシステムフォントから Noto に替わる時点が、データを描いた後に移ったためである。ヒラギノの無い Linux だけで起き、どれも 0.1 を下回る。Windows（游ゴシックとメイリオ）は測っていない。
+
+<details><summary>根拠</summary>
+
+- 実装: `web/src/lib/japanese-font.ts`（読み始める時機）、`web/src/fonts-ja.css`（Noto の import）、`web/src/main.tsx`
+- 単体テスト: `web/src/lib/japanese-font.test.ts`。import の置き場所と呼び出しは `web/tests/font-tokens.test.ts`
+- e2e の待ち: `web/e2e/lib.mjs` の `fontsSettled`。`document.fonts.ready` だけでは Geist しか待たないので、Noto の面が入るまで待つ
+- Lighthouse: GitHub Actions の Lighthouse benchmark（`lighthouse`）。分ける前は main 相当、分けた後はこのブランチ。動いた要素と原因（Web font loaded）は標準出力の `diagnosis` の `layoutShifts`
+- macOS: 同じワークフローの `font-fallback`（main との交互の比較）
+- 分けた後の転送: メイン CSS 19.1 KB、Noto の CSS 33.6 KB（gzip、`pnpm build` の表示）
 
 </details>
