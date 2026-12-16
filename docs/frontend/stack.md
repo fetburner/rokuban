@@ -211,19 +211,18 @@ macOS で測ると、差し替えで行を動かしていたのは和文では�
 
 回線を絞ると、遅らせなくても Geist は約 4 秒後に届き、0.019 動いていた。代わりの書体の幅は、太さ 400 と 700 では英字と数字とも Geist との差が 0.1% 以内である。Arial に中間の太さが無いので、500 は 2.1% 狭く、600 は 2.1% 広い。数字は Arial の 1.09〜1.15 倍に拡大するので、Geist が届くまでは英字より少し大きく見える。
 
-代わりの書体が受け持つ字は、@fontsource-variable/geist の latin の unicode-range のうち、Geist が字を持つ符号位置だけにする。Geist に字が無い ―（U+2015）や ‼（U+203C）などを範囲に入れると、Geist が届いた後も次の候補の Arial が先に描き、欧文の字形になる。範囲から外した字は次の候補の Noto Sans JP／ヒラギノの全角の字形で描かれる。
+代わりの書体が受け持つ字は、@fontsource-variable/geist の latin の unicode-range のうち、Geist が字を持つ符号位置だけにする。Geist に字が無い ―（U+2015）や ‼（U+203C）などを範囲に入れると、Geist が届いた後も次の候補の Arial が先に描き、欧文の字形になる。範囲から外した字は次の候補の Noto Sans JP／ヒラギノの字形で描かれる。
 
 測ったのは macOS（ヒラギノ）だけで、Windows（游ゴシックとメイリオ）は測っていない。英数字の代わりの書体は Arial なので Windows でも同じ計量になるが、和文の差し替えで動く量は未測定である。Arial の無い端末（Android など）では代わりの書体が外れ、今までどおりの見た目になる。
 
 Safari（iOS の全ブラウザを含む WebKit）での CLS は未測定である。`size-adjust` には対応するが、縦の上書き（`ascent-override`・`descent-override`・`line-gap-override`）には対応しない。そのため縦の計量は Arial 本来の値に `size-adjust` を掛けたものになり、Geist とは合わない。
 
-
 <details><summary>根拠</summary>
 
 - 確保の実装: `web/src/components/recording-row.tsx` の `recording-row-metadata`
 - 判定: `web/e2e/recording-row-font-stability.mjs`
-- 英数字の代わりの書体: `web/src/index.css` の `Geist Fallback`。並び・受け持つ字の範囲・縦の計量は `web/tests/font-tokens.test.ts` が見る。範囲については、Geist の latin の内側にあること、期待の一覧と一致すること、Geist に無い ―（U+2015）などを含まないことを確かめる
-- 表の CLS は範囲を絞る前の版で測った値で、測り直していない。計測した `/recordings` では外した字が描かれないので、値は変わらないと見ている。`web/src` と `web/e2e/design-fixtures.mjs` を符号位置で走査し、外した字が無いことを確かめた。例外は `web/src/index.css` のコメントと、Geist が描く † を含む `toaster.test.tsx` だけである
+- 英数字の代わりの書体: `web/src/index.css` の `Geist Fallback`。並び・受け持つ字の範囲・縦の計量は `web/tests/font-tokens.test.ts` が見る。範囲については Geist の latin の内側にあること、期待の一覧と一致すること、Geist に無い ―（U+2015）などを含まないことを確かめる
+- 表の CLS は範囲を絞る前の CSS で測った値で、測り直していない。計測した `/recordings` では外した字が描かれないので、値は変わらないと見ている。`web/src` と `web/e2e/design-fixtures.mjs` を符号位置で走査し、外した字が無いことを確かめた。例外は `web/src/index.css` のコメントと、Geist が描く † を含む `toaster.test.tsx` だけである
 - Safari が縦の上書きに未対応なこと: [WebKit Bug 219735](https://bugs.webkit.org/show_bug.cgi?id=219735)（未解決）
 - CLS の計測: `web/e2e/performance/font-fallback.mjs`。GitHub Actions の Lighthouse benchmark で `font-fallback` を選ぶ
 - 計測の手順: [lighthouse.md](../runbook/lighthouse.md)「webfont の遅延時の CLS を macOS で測る」
