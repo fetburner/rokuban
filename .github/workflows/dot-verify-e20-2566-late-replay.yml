@@ -40,6 +40,8 @@ jobs:
       ROKUBAN_REQUIRE_MYSQL: "1"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -52,7 +54,7 @@ jobs:
           test -z "$(gofmt -l internal/store/contracttest/recordobservation_late_replay_model.go internal/store/contracttest/recordobservation.go)"
           f=internal/store/contracttest/recordobservation.go
           trap 'git restore "$f"' EXIT
-          git show HEAD^:"$f" >"$f"
+          git show f65c0b3536480ccde38ce6523e922ea3a1e09953:"$f" >"$f"
           go test -race -p=1 -json -count=1 -run '^TestRecordObservationsContract$' ./internal/store/{pgstore,mysqlstore} | tee "$RUNNER_TEMP/e20-2566/stock.jsonl"
           git restore "$f"
           go test -race -p=1 -json -count=1 -run '^TestRecordObservationsContract$' ./internal/store/{pgstore,mysqlstore} | tee "$RUNNER_TEMP/e20-2566/candidate.jsonl"
