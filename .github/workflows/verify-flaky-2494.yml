@@ -1,0 +1,80 @@
+name: Displayed-frame seek-order proof (2494)
+
+on:
+  push:
+    branches: [dot/verify-flaky-2494-20261216]
+
+permissions:
+  contents: read
+
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: ./.github/actions/setup-web
+      - uses: ./.github/actions/install-apt-cached
+        with:
+          playwright-browser: chrome
+      - name: Unit regression and Chrome integration
+        working-directory: web
+        shell: bash
+        env:
+          E2E_URL: http://localhost:40773
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/proof-2494"
+          mkdir -p "$evidence"
+          src=src/lib/use-displayed-frame.ts
+          test "$(git rev-parse HEAD^)" = cdaca5b8c93673ed1aaceb0bc4491559e82e527c
+          test "$(git hash-object "$src")" = 85656295cc95d8e8511cefe64b4f899f5961c1b1
+          test "$(git hash-object src/lib/use-displayed-frame.test.tsx)" = 217514a7c8eddaf1e81bb9593eb6533641432375
+          cp "$src" "$evidence/candidate.ts"
+          google-chrome --version
+          git show HEAD^:web/"$src" > "$src"
+          set +e
+          pnpm exec vitest run src/lib/use-displayed-frame.test.tsx -t 'フレーム通知が seeking イベントより先' 2>&1 | tee "$evidence/legacy-hook.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -eq 1
+          grep -Fq 'expected null to be 3.67' "$evidence/legacy-hook.log"
+          cp "$evidence/candidate.ts" "$src"
+          pnpm exec vitest run src/lib/use-displayed-frame.test.tsx 2>&1 | tee "$evidence/candidate-hook.log"
+          pnpm build
+          run_suite() {
+            node e2e/run.mjs --scripts recording-playback-timeline --shard 1/1 --preview
+          }
+          run_suite 2>&1 | tee "$evidence/candidate-browser.log"
+          grep -Fq '| recording-playback-timeline.mjs | PASS |' "$evidence/candidate-browser.log"
+          python3 - "$src" <<'PY'
+          from pathlib import Path
+          import sys
+          f=Path(sys.argv[1]); s=f.read_text()
+          before='return Math.abs(video.currentTime - frame.mediaTime) > DISPLAYED_FRAME_MAX_SKEW_SECONDS ? null : frame.mediaTime'
+          assert s.count(before)==1
+          f.write_text(s.replace(before,'return null'))
+          PY
+          pnpm build
+          set +e
+          run_suite 2>&1 | tee "$evidence/floor-only-browser.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -eq 1
+          grep -Fq '取り込み済み: 止めたまま I で保存した CM が表示中のフレームで終わらない' "$evidence/floor-only-browser.log"
+          grep -Fq '取り込み中: 止めたまま I で保存した CM が表示中のフレームで終わらない' "$evidence/floor-only-browser.log"
+          test "$(grep -F '止めたまま I で保存した CM が表示中のフレームで終わらない' "$evidence/floor-only-browser.log" | grep -Fc '期待 0〜3670ms / PUT=[{"startMs":0,"endMs":3637,"cut":true}]')" -eq 2
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: displayed-frame-2494-proof
+          path: ${{ runner.temp }}/proof-2494/*.log
+          if-no-files-found: warn
+          retention-days: 7
