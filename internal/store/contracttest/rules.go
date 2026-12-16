@@ -61,6 +61,7 @@ func RunRules(t *testing.T, newFixture NewRulesFixture) {
 	t.Run("delete bumps sites after a waiting scope update", func(t *testing.T) { runRuleDeleteAfterScopeUpdate(t, newFixture) })
 	t.Run("writes advance ruler input revisions", func(t *testing.T) { runRuleRevisions(t, newFixture) })
 	t.Run("EPGStation import uses stable identity atomically", func(t *testing.T) { runRuleImport(t, newFixture) })
+	t.Run("EPGStation import preserves concurrent manual edits", func(t *testing.T) { runRuleImportRetainsConcurrentEdits(t, newFixture) })
 }
 
 func runRuleCRUD(t *testing.T, newFixture NewRulesFixture) {
@@ -121,14 +122,20 @@ func runRuleInputNormalization(t *testing.T, newFixture NewRulesFixture) {
 		t.Fatalf("Create(defaults) error = %v", err)
 	}
 	if defaults.Description != "" || !defaults.Enabled || defaults.Priority != 10 || defaults.DedupeEnabled ||
-		defaults.KeepOriginal != "always" || len(defaults.EncodeProfiles) != 0 || defaults.FilenameTemplate != "" {
+		defaults.KeepOriginal != "always" || defaults.EncodeProfiles != nil || defaults.FilenameTemplate != "" {
 		t.Fatalf("Create(defaults) = %+v, want shared rule defaults", defaults)
 	}
 
 	emptyProfiles := []string{}
 	emptyProfileRule, err := f.Store.Create(ctx, store.RuleInput{Name: "empty profiles", EncodeProfiles: &emptyProfiles})
-	if err != nil || len(emptyProfileRule.EncodeProfiles) != 0 {
+	if err != nil || emptyProfileRule.EncodeProfiles != nil {
 		t.Fatalf("Create(empty profiles) = %+v, %v, want no profiles", emptyProfileRule, err)
+	}
+
+	var nilProfiles []string
+	nilProfileRule, err := f.Store.Create(ctx, store.RuleInput{Name: "nil profiles", EncodeProfiles: &nilProfiles})
+	if err != nil || nilProfileRule.EncodeProfiles != nil {
+		t.Fatalf("Create(nil profiles) = %+v, %v, want no profiles", nilProfileRule, err)
 	}
 
 	var nilMetadata map[string]any
@@ -169,7 +176,7 @@ func runRuleInputNormalization(t *testing.T, newFixture NewRulesFixture) {
 	disabled := false
 	zeroPriority := int32(0)
 	profiles := []string{"h264", "", "aac", "h264"}
-	keepOriginal := "never"
+	keepOriginal := "until_encoded"
 	filenameTemplate := "manual-template"
 	dedupeDisabled := false
 	metadata := map[string]any{"nullable": nil}
@@ -397,23 +404,7 @@ func runRuleImport(t *testing.T, newFixture NewRulesFixture) {
 		t.Fatalf("Store.Update(manual fields) error = %v", err)
 	}
 	in.Name = "epg after manual edit"
-	// 取り込み payload に違う Metadata があっても、既存の手動編集値を残す。
-	conflictingMetadata := map[string]any{"source": "epg"}
-	conflictingDescription := "epg description"
-	conflictingPriority := int32(2)
-	conflictingDedupe := false
-	conflictingThreshold := float32(0.2)
-	conflictingWindow := int64(60)
-	conflictingKeepOriginal := "never"
-	conflictingProfiles := []string{"av1"}
-	in.Metadata = &conflictingMetadata
-	in.Description = &conflictingDescription
-	in.Priority = &conflictingPriority
-	in.DedupeEnabled = &conflictingDedupe
-	in.DedupeThreshold = &conflictingThreshold
-	in.DedupeWindowSeconds = &conflictingWindow
-	in.KeepOriginal = &conflictingKeepOriginal
-	in.EncodeProfiles = &conflictingProfiles
+
 	if _, err := f.Import.ImportEPGStationRule(ctx, 4321, in); err != nil {
 		t.Fatalf("ImportEPGStationRule(after manual edit) error = %v", err)
 	}
@@ -468,6 +459,83 @@ func runRuleImport(t *testing.T, newFixture NewRulesFixture) {
 
 // runRuleImportRace は、新しい ID への同時取り込みが 1 本だけ作成することを確かめる。
 // 負けた取り込みは既存への更新になるか、一意違反として ErrConflict を返す。
+// runRuleImportRetainsConcurrentEdits commits a manual edit after the import-key SELECT
+// returns but before Import locks the row, then verifies every user-owned field survives.
+func runRuleImportRetainsConcurrentEdits(t *testing.T, newFixture NewRulesFixture) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const epgID = int64(5432)
+	if created, err := f.Import.ImportEPGStationRule(ctx, epgID, store.RuleInput{Name: "EPG initial", Sites: []string{"concurrent-site"}}); err != nil || !created {
+		t.Fatalf("ImportEPGStationRule(seed) = %t, %v, want true, nil", created, err)
+	}
+	rows, err := f.Store.List(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("List(seed) = %d, %v, want one rule", len(rows), err)
+	}
+	rule := rows[0]
+
+	description := "concurrent manual description"
+	priority := int32(37)
+	dedupeEnabled := true
+	threshold := float32(0.73)
+	window := int64(86400)
+	keepOriginal := "until_encoded"
+	profiles := []string{"h264"}
+	metadata := map[string]any{"manual": "concurrent"}
+	callbackRan := false
+	observed, _ := f.ObserveRuleReads(t, func() {
+		callbackRan = true
+		if _, err := f.Store.Update(ctx, rule.ID, store.RuleInput{
+			Name: rule.Name, Description: &description, Priority: &priority,
+			DedupeEnabled: &dedupeEnabled, DedupeThreshold: &threshold, DedupeWindowSeconds: &window,
+			KeepOriginal: &keepOriginal, EncodeProfiles: &profiles, Metadata: &metadata,
+			TextMatches: rule.TextMatches, Services: rule.Services, ChannelTypes: rule.ChannelTypes,
+			Genres: rule.Genres, Times: rule.Times, Sites: rule.Sites,
+		}); err != nil {
+			t.Fatalf("Store.Update(concurrent manual edit) error = %v", err)
+		}
+	})
+	importer, ok := observed.(store.RuleImport)
+	if !ok {
+		t.Fatalf("observed Rules %T does not implement RuleImport", observed)
+	}
+	conflictingDescription := "EPG description"
+	conflictingPriority := int32(2)
+	conflictingDedupe := false
+	conflictingThreshold := float32(0.2)
+	conflictingWindow := int64(60)
+	conflictingKeepOriginal := "always"
+	conflictingProfiles := []string{"av1"}
+	conflictingMetadata := map[string]any{"source": "epg"}
+	if created, err := importer.ImportEPGStationRule(ctx, epgID, store.RuleInput{
+		Name: "EPG update", Enabled: boolValue(true), Description: &conflictingDescription,
+		Priority: &conflictingPriority, DedupeEnabled: &conflictingDedupe, DedupeThreshold: &conflictingThreshold,
+		DedupeWindowSeconds: &conflictingWindow, KeepOriginal: &conflictingKeepOriginal,
+		EncodeProfiles: &conflictingProfiles, Metadata: &conflictingMetadata, Sites: rule.Sites,
+		TextMatches: []store.RuleTextMatch{{Target: "name", Mode: "keyword", Value: "imported"}},
+	}); err != nil || created {
+		t.Fatalf("ImportEPGStationRule(after concurrent edit) = %t, %v, want false, nil", created, err)
+	}
+	if !callbackRan {
+		t.Fatal("concurrent manual edit callback did not run")
+	}
+	rows, err = f.Store.List(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("List(after concurrent import) = %d, %v, want one rule", len(rows), err)
+	}
+	got := rows[0]
+	if got.Name != "EPG update" || len(got.TextMatches) != 1 || got.TextMatches[0].Value != "imported" {
+		t.Fatalf("import-owned fields after concurrent import = %+v, want name and child update", got)
+	}
+	if got.Description != description || got.Priority != priority || !got.DedupeEnabled ||
+		got.DedupeThreshold == nil || *got.DedupeThreshold != threshold ||
+		got.DedupeWindowSeconds == nil || *got.DedupeWindowSeconds != window ||
+		got.KeepOriginal != keepOriginal || !slices.Equal(got.EncodeProfiles, profiles) ||
+		got.Metadata["manual"] != "concurrent" {
+		t.Fatalf("manual fields after concurrent import = %+v, want concurrent edit retained", got)
+	}
+}
+
 func runRuleImportRace(t *testing.T, f RulesFixture) {
 	ctx := context.Background()
 	const racers = 8

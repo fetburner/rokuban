@@ -484,14 +484,22 @@ func newRuleValues(in store.RuleInput) (ruleValues, error) {
 		return ruleValues{}, fmt.Errorf("encoding encode profiles: %w", err)
 	}
 	v := ruleValues{
-		name: in.Name, description: inputValues.Description, enabled: inputValues.Enabled,
-		priority: inputValues.Priority, isFree: in.IsFree,
-		durationMinMs: in.DurationMinMs, durationMaxMs: in.DurationMaxMs,
-		periodStartAt: in.PeriodStartAt, periodEndAt: in.PeriodEndAt,
-		dedupeEnabled: inputValues.DedupeEnabled, dedupeThreshold: in.DedupeThreshold,
+		name:                in.Name,
+		description:         inputValues.Description,
+		enabled:             inputValues.Enabled,
+		priority:            inputValues.Priority,
+		isFree:              in.IsFree,
+		durationMinMs:       in.DurationMinMs,
+		durationMaxMs:       in.DurationMaxMs,
+		periodStartAt:       in.PeriodStartAt,
+		periodEndAt:         in.PeriodEndAt,
+		dedupeEnabled:       inputValues.DedupeEnabled,
+		dedupeThreshold:     in.DedupeThreshold,
 		dedupeWindowSeconds: in.DedupeWindowSeconds,
-		keepOriginal: inputValues.KeepOriginal, encodeProfiles: string(profiles),
-		filenameTemplate: inputValues.FilenameTemplate, metadata: "{}",
+		keepOriginal:        inputValues.KeepOriginal,
+		encodeProfiles:      string(profiles),
+		filenameTemplate:    inputValues.FilenameTemplate,
+		metadata:            "{}",
 	}
 	if in.Metadata != nil {
 		metadata := *in.Metadata
