@@ -1,0 +1,42 @@
+name: E20-1 MySQL contract
+on:
+  push:
+    branches: [dot/verify-e20-2560-mysql]
+permissions:
+  contents: read
+jobs:
+  mysql-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        command: --skip-log-bin --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ROKUBAN_TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:3306)/
+      ROKUBAN_REQUIRE_MYSQL: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify exact candidate blobs
+        run: |
+          test "$(git hash-object internal/store/pgstore/rules.go)" = e42db866ed3ae0de8f8e6daaa2f06d7115adc13d
+          test "$(git hash-object internal/store/contracttest/rules.go)" = f175d5b720e920890f8ae6df84c405570f668272
+          test "$(git hash-object internal/store/pgstore/rules_result_transaction_test.go)" = 21bcc67220e1fb5a90120d0f967b079bc3866059
+      - name: MySQL version
+        run: docker exec ${{ job.services.mysql.id }} mysql -uroot -proot -NBe 'SELECT VERSION()'
+      - name: Run recording-rule contract through real MySQL
+        run: go test -race -count=1 -v ./internal/store/mysqlstore -run '^TestRulesContract$'
