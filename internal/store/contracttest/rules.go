@@ -404,7 +404,6 @@ func runRuleImport(t *testing.T, newFixture NewRulesFixture) {
 		t.Fatalf("Store.Update(manual fields) error = %v", err)
 	}
 	in.Name = "epg after manual edit"
-
 	if _, err := f.Import.ImportEPGStationRule(ctx, 4321, in); err != nil {
 		t.Fatalf("ImportEPGStationRule(after manual edit) error = %v", err)
 	}
