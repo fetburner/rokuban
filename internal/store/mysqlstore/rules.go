@@ -44,14 +44,33 @@ const ruleInsertSQL = `
    keep_original, encode_profiles, filename_template, metadata)
  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-// List は子条件を含むルールを優先度降順、ID 昇順で返す。
+// List は子条件を含むルールを同じスナップショットから、優先度降順、ID 昇順で返す。
 func (s *Rules) List(ctx context.Context) ([]store.Rule, error) {
-	return listRules(ctx, s.db, "")
+	var rules []store.Rule
+	if err := runSnapshotTx(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		rules, err = readRuleRows(ctx, tx, "")
+		if err != nil || len(rules) == 0 {
+			return err
+		}
+		return loadAllRuleChildren(ctx, tx, rules)
+	}); err != nil {
+		return nil, err
+	}
+	return rules, nil
 }
 
-// Get は子条件を含むルールを返す。存在しないときは ErrNotFound を返す。
+// Get は同じスナップショットから子条件を含むルールを返す。存在しないときは ErrNotFound を返す。
 func (s *Rules) Get(ctx context.Context, id int64) (store.Rule, error) {
-	return getRule(ctx, s.db, id)
+	var rule store.Rule
+	if err := runSnapshotTx(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		rule, err = getRule(ctx, tx, id)
+		return err
+	}); err != nil {
+		return store.Rule{}, err
+	}
+	return rule, nil
 }
 
 // Sites は保存済みの対象 site を返す。ルールが無い場合は空の一覧を返す。
@@ -293,8 +312,7 @@ func getRule(ctx context.Context, db rowQuerier, id int64) (store.Rule, error) {
 
 // listRules は where（省略可）で絞ったルールを子条件つきで、優先度降順・ID 昇順に返す。
 func listRules(ctx context.Context, db rowQuerier, where string, args ...any) ([]store.Rule, error) {
-	rules, err := queryRows(ctx, db, "rules", "SELECT "+ruleColumns+" FROM rules "+where+" ORDER BY priority DESC, id ASC",
-		scanRule, args...)
+	rules, err := readRuleRows(ctx, db, where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -304,6 +322,11 @@ func listRules(ctx context.Context, db rowQuerier, where string, args ...any) ([
 		}
 	}
 	return rules, nil
+}
+
+func readRuleRows(ctx context.Context, db rowQuerier, where string, args ...any) ([]store.Rule, error) {
+	return queryRows(ctx, db, "rules", "SELECT "+ruleColumns+" FROM rules "+where+" ORDER BY priority DESC, id ASC",
+		scanRule, args...)
 }
 
 func scanRule(rows *sql.Rows) (store.Rule, error) {

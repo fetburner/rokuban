@@ -1,0 +1,97 @@
+name: E20-2 rule reads verification
+on:
+  push:
+    branches: [dot/verify-e20-2561]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      mysql:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        command: --skip-log-bin --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ROKUBAN_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      ROKUBAN_TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:3306)/
+      ROKUBAN_REQUIRE_MYSQL: "1"
+      GOMAXPROCS: "2"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify compared source and database versions
+        run: |
+          test "$(git rev-parse HEAD^)" = a57a859fd3c57e988ff3ff87c99794b075a003f0
+          test "$(git hash-object internal/db/queries/rules.sql)" = 222aeec385b18d86d87882777f75e26ff9cd0355
+          test "$(git hash-object internal/db/sqlcgen/rules.sql.go)" = 9c469e685598a26a0d9a2d6b4afb2018aeef1460
+          test "$(git hash-object internal/mysqltest/hooked.go)" = 6e1d02373db4f6c62ae6ec955f3a2bb9d6d3e5c7
+          test "$(git hash-object internal/store/contracttest/rules.go)" = 7d19854a66c4753255cc8bf5f84570f475653f95
+          test "$(git hash-object internal/store/contracttest/rule_list.go)" = 4ff586f5cbcafdf8a803f5e0500dfe7ea98aa51d
+          test "$(git hash-object internal/store/mysqlstore/rules.go)" = 5c70ae4ee3c73410568d09f1dec2e85aef62d2ad
+          test "$(git hash-object internal/store/mysqlstore/rules_contract_test.go)" = 07afe895bd1547cef90f976c097da2a1d75be724
+          test "$(git hash-object internal/store/mysqlstore/rule_list.go)" = 2fbdea9eb45a126445eb591325cf573079ea6b03
+          test "$(git hash-object internal/store/pgstore/first_select_hook_test.go)" = c2b77ebf5b10b4367b4eb566275f0f2a18bf4497
+          test "$(git hash-object internal/store/pgstore/rules.go)" = 2fe25fa32079b3d6bad4a61eaacc1dbe69909d5a
+          test "$(git hash-object internal/store/pgstore/rules_contract_test.go)" = 1b707a9172cd7104ca83ca347dba72fc7ec5554b
+          test "$(git hash-object internal/store/pgstore/rule_list.go)" = ce7b0c17020d0e7d266484a0fb6eca34fd03a607
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -Atc 'SELECT version()'
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -proot -NBe 'SELECT VERSION()'
+          lscpu | grep 'Model name'
+      - name: Run the exact proposed contract with race detector
+        run: |
+          go test -race -count=1 -p 1 -v ./internal/store/pgstore ./internal/store/mysqlstore -run '^TestRulesContract$'
+      - name: Measure candidate A and old B on the same runner
+        run: |
+          export ROKUBAN_BENCH_RULE_LIST=1
+          pkgs=(./internal/store/pgstore ./internal/store/mysqlstore)
+          for pkg in "${pkgs[@]}"; do
+            echo "=== A $pkg ==="
+            go test -count=2 -benchtime=220ms -v "$pkg" -run '^TestRulesContract$/^list_statement_count$'
+          done
+          paths=(internal/store/pgstore/rules.go internal/store/mysqlstore/rules.go)
+          git restore --source=HEAD^ -- "${paths[@]}"
+          for pkg in "${pkgs[@]}"; do
+            echo "=== B $pkg ==="
+            set +e
+            go test -count=2 -benchtime=220ms -v "$pkg" -run '^TestRulesContract$/^(list_statement_count|list_reads_one_snapshot|get_reads_one_snapshot)$' > /tmp/rule-list-baseline.log 2>&1
+            rc=$?
+            set -e
+            cat /tmp/rule-list-baseline.log
+            test "$rc" = 1
+            test "$(grep -c 'n=500 selects=3001' /tmp/rule-list-baseline.log)" = 2
+            test "$(grep -c 'FAIL: TestRulesContract/list_reads_one_snapshot' /tmp/rule-list-baseline.log)" = 2
+            test "$(grep -c 'FAIL: TestRulesContract/get_reads_one_snapshot' /tmp/rule-list-baseline.log)" = 2
+          done
+          git restore --source=HEAD -- "${paths[@]}"
+          for pkg in "${pkgs[@]}"; do
+            echo "=== A again $pkg ==="
+            go test -count=1 -benchtime=220ms -v "$pkg" -run '^TestRulesContract$/^list_statement_count$'
+          done
