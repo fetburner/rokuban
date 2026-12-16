@@ -11,6 +11,8 @@ function fakeVideo(withApi = true) {
   // jsdom の currentTime は代入が効かないので、テストが動かせる値にする。
   let currentTime = 2.5
   Object.defineProperty(video, 'currentTime', { get: () => currentTime, set: (v: number) => { currentTime = v }, configurable: true })
+  let seeking = false
+  Object.defineProperty(video, 'seeking', { get: () => seeking })
   let cb: Cb | null = null
   if (withApi) {
     Object.assign(video, {
@@ -25,6 +27,9 @@ function fakeVideo(withApi = true) {
   }
   return {
     video,
+    setSeeking: (value: boolean) => { seeking = value },
+    emit: (name: string) => { act(() => { video.dispatchEvent(new Event(name)) }) },
+    pendingCallback: () => cb,
     fire: (mediaTime: number) => {
       const c = cb
       cb = null
@@ -60,9 +65,67 @@ describe('useDisplayedFrameSeconds', () => {
     const f = fakeVideo()
     const h = setup(f.video)
     f.fire(2.5)
-    act(() => {
-      f.video.dispatchEvent(new Event('seeking'))
-    })
+    f.setSeeking(true)
+    expect(h.get()).toBeNull()
+    f.emit('seeking')
+    f.setSeeking(false)
+    f.emit('seeked')
+    expect(h.get()).toBeNull()
+  })
+
+  it('フレーム通知が seeking イベントより先でも、同じシークの表示フレームを残す', () => {
+    const f = fakeVideo()
+    const h = setup(f.video)
+    f.video.currentTime = 3.687
+    f.setSeeking(true)
+    f.fire(3.670)
+    f.emit('seeking')
+    f.setSeeking(false)
+    f.emit('seeked')
+    expect(h.get()).toBe(3.670)
+  })
+
+  it('前のシークのフレームは次の近いシーク先に引き継がない', () => {
+    const f = fakeVideo()
+    const h = setup(f.video)
+    f.video.currentTime = 3.687
+    f.setSeeking(true)
+    f.fire(3.670)
+    f.video.currentTime = 3.72
+    f.emit('seeking')
+    f.setSeeking(false)
+    f.emit('seeked')
+    expect(h.get()).toBeNull()
+    f.fire(3.703)
+    expect(h.get()).toBe(3.703)
+  })
+
+  it('連続シークの途中で届いた前のシークのフレームは、次のシークの seeking が来ても残さない', () => {
+    const f = fakeVideo()
+    const h = setup(f.video)
+    f.video.currentTime = 3.687
+    f.setSeeking(true)
+    f.emit('seeking')
+    f.video.currentTime = 3.72
+    f.fire(3.670)
+    f.emit('seeking')
+    f.setSeeking(false)
+    f.emit('seeked')
+    expect(h.get()).toBeNull()
+    f.fire(3.703)
+    expect(h.get()).toBe(3.703)
+  })
+
+  it('同じ位置に再度シークしても、先行するシークの通知は引き継がない', () => {
+    const f = fakeVideo()
+    const h = setup(f.video)
+    f.video.currentTime = 3.687
+    f.setSeeking(true)
+    f.emit('seeking')
+    f.fire(3.670)
+    f.emit('seeking')
+    f.setSeeking(false)
+    f.emit('seeked')
     expect(h.get()).toBeNull()
   })
 
@@ -84,12 +147,14 @@ describe('useDisplayedFrameSeconds', () => {
     const b = fakeVideo()
     const h = setup(a.video)
     a.fire(2.5)
+    const stale = a.pendingCallback()
+    expect(stale).not.toBeNull()
     h.rerender(b.video, true, 'b')
     expect(h.get()).toBeNull()
     b.video.currentTime = 7
     b.fire(7)
     expect(h.get()).toBe(7)
-    a.fire(9)
+    act(() => stale?.(0, { mediaTime: 7.1 }))
     expect(h.get()).toBe(7)
   })
 
