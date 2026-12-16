@@ -278,8 +278,8 @@ for (const theme of ['light', 'dark']) {
     continue
   }
   await page.evaluate(() => document.fonts.ready)
-  // 位置の決定（useLayoutEffect）と番兵の観測を済ませてから、つまみが上端に来るよう先頭へ戻す。
-  // 先頭で「新しい回」の自動読み込みが走っても、つまみの位置が変わるだけで判定は変わらない。
+  // 位置の決定（useLayoutEffect）と番兵の観測が済むまで待つ。棚は開いた回の位置にあり、つまみは途中にある。
+  // 待っている間に「新しい回」の自動読み込みが走っても、つまみの位置が変わるだけで判定は変わらない。
   await page.waitForTimeout(500)
   const shelf = page.getByTestId('series-shelf-scroll')
   // 棚は画面の下へはみ出すことがある。ジオメトリを取る前にページを下端まで送り、棚を画面に収める。
