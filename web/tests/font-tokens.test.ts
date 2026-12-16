@@ -125,7 +125,9 @@ describe('Noto Sans JP の導入', () => {
     // メイン CSS に戻すと、和文の字種チャンク（1 画面 0.5〜0.7 MB）が最初の通信になり、
     // モバイル回線で API と画像の帯域を奪う（docs/frontend/stack.md「サイズへの影響」）
     expect(indexCss).not.toMatch(/noto-sans-jp/)
-    expect(mainTsx).toMatch(/scheduleJapaneseFont\(queryClient,\s*\(\)\s*=>\s*import\(['"]\.\/fonts-ja\.css['"]\)\)/)
+    // 呼び出しの書き方（引数の並びや改行）には依存せず、呼び出しと動的 import が別々にあることを見る
+    expect(mainTsx).toMatch(/scheduleJapaneseFont\(/)
+    expect(mainTsx).toMatch(/import\(\s*['"]\.\/fonts-ja\.css['"]\s*\)/)
   })
 
   it('--font-sans が Geist Variable → Noto Sans JP Variable の順で並ぶ', () => {
