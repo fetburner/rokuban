@@ -1,0 +1,75 @@
+name: E20-9 reservation sync outcome verification
+on:
+  push:
+    branches: [dot/verify-e20-2568-sync-outcomes]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: disposable-sync-test
+          POSTGRES_DB: sync_outcomes_test
+          POSTGRES_INITDB_ARGS: "--locale=C.UTF-8 --encoding=UTF8"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sync_outcomes_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 5432:5432
+    env:
+      ROKUBAN_TEST_DATABASE_URL: postgres://postgres:disposable-sync-test@127.0.0.1:5432/sync_outcomes_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test evaluator and both real consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/e20-2568"
+          git grep -n EvaluateSyncCandidates -- '*.go' | tee "$RUNNER_TEMP/e20-2568/callers.log"
+          test -z "$(gofmt -l internal/reservation/sync{,_test}.go internal/reconciler/reconciler{,_test}.go internal/metrics/dbcollector/{presync,collectors_test}.go)"
+          go test -race -count=1 ./internal/reservation ./internal/reconciler ./internal/metrics/dbcollector | tee "$RUNNER_TEMP/e20-2568/candidate.log"
+      - name: Detect promotion of invalid JSON to a normal resolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          p=internal/reservation/sync.go
+          trap 'git restore "$p"' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path("internal/reservation/sync.go")
+          text=p.read_text()
+          pattern=r'err:\s*fmt\.Errorf\("resolving effective options for program %d: %w",\s*row\.Reservation\.ProgramID, err\),'
+          text,count=re.subn(pattern,'success: &SyncCandidateSuccess{},',text)
+          assert count==1, count
+          p.write_text(text)
+          PY
+          set +e
+          go test -count=1 -v -run '^(TestEvaluateSyncCandidates_BrokenJSONReturnsErr|TestReconciler_DefersScheduleForReservationWithInvalidOptions|TestPresyncCollector_InvalidOptionsWithObservedScheduleAreNotMissing)$' ./internal/reservation ./internal/reconciler ./internal/metrics/dbcollector | tee "$RUNNER_TEMP/e20-2568/mutation.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          test "$status" = 1
+          grep -F -- '--- FAIL: TestEvaluateSyncCandidates_BrokenJSONReturnsErr' "$RUNNER_TEMP/e20-2568/mutation.log"
+          grep -F -- '--- FAIL: TestReconciler_DefersScheduleForReservationWithInvalidOptions' "$RUNNER_TEMP/e20-2568/mutation.log"
+          grep -F -- '--- FAIL: TestPresyncCollector_InvalidOptionsWithObservedScheduleAreNotMissing' "$RUNNER_TEMP/e20-2568/mutation.log"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version-file: .tool-versions
+          args: ./internal/reservation/... ./internal/reconciler/... ./internal/metrics/dbcollector/...
+      - name: Save verification logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e20-2568-sync-outcomes
+          path: ${{ runner.temp }}/e20-2568/
+          retention-days: 14
