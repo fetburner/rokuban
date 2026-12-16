@@ -12,9 +12,7 @@ function fakeVideo(withApi = true) {
   let currentTime = 2.5
   Object.defineProperty(video, 'currentTime', { get: () => currentTime, set: (v: number) => { currentTime = v }, configurable: true })
   let seeking = false
-  let readyState: number = video.HAVE_ENOUGH_DATA
   Object.defineProperty(video, 'seeking', { get: () => seeking })
-  Object.defineProperty(video, 'readyState', { get: () => readyState })
   let cb: Cb | null = null
   if (withApi) {
     Object.assign(video, {
@@ -30,7 +28,6 @@ function fakeVideo(withApi = true) {
   return {
     video,
     setSeeking: (value: boolean) => { seeking = value },
-    setReadyState: (value: number) => { readyState = value },
     emit: (name: string) => { act(() => { video.dispatchEvent(new Event(name)) }) },
     pendingCallback: () => cb,
     fire: (mediaTime: number) => {
@@ -81,11 +78,9 @@ describe('useDisplayedFrameSeconds', () => {
     const h = setup(f.video)
     f.video.currentTime = 3.687
     f.setSeeking(true)
-    f.setReadyState(f.video.HAVE_METADATA)
     f.fire(3.670)
     f.emit('seeking')
     f.setSeeking(false)
-    f.setReadyState(f.video.HAVE_ENOUGH_DATA)
     f.emit('seeked')
     expect(h.get()).toBe(3.670)
   })
@@ -97,6 +92,22 @@ describe('useDisplayedFrameSeconds', () => {
     f.setSeeking(true)
     f.fire(3.670)
     f.video.currentTime = 3.72
+    f.emit('seeking')
+    f.setSeeking(false)
+    f.emit('seeked')
+    expect(h.get()).toBeNull()
+    f.fire(3.703)
+    expect(h.get()).toBe(3.703)
+  })
+
+  it('連続シークの途中で届いた前のシークのフレームは、次のシークの seeking が来ても残さない', () => {
+    const f = fakeVideo()
+    const h = setup(f.video)
+    f.video.currentTime = 3.687
+    f.setSeeking(true)
+    f.emit('seeking')
+    f.video.currentTime = 3.72
+    f.fire(3.670)
     f.emit('seeking')
     f.setSeeking(false)
     f.emit('seeked')
