@@ -232,22 +232,29 @@ func runRuleUpdateSerialization(t *testing.T, newFixture NewRulesFixture) {
 		t.Fatalf("Create(rule) error = %v", err)
 	}
 	release := f.HoldRule(t, rule.ID)
-	type result struct{ err error }
+	type result struct {
+		name string
+		rule store.Rule
+		err  error
+	}
 	results := make(chan result, 2)
 	for _, name := range []string{"first", "second"} {
-		name := name
 		go func() {
-			_, err := f.Store.Update(ctx, rule.ID, store.RuleInput{
+			got, err := f.Store.Update(ctx, rule.ID, store.RuleInput{
 				Name: name, TextMatches: []store.RuleTextMatch{{Target: "name", Mode: "keyword", Value: name}},
 			})
-			results <- result{err: err}
+			results <- result{name: name, rule: got, err: err}
 		}()
 	}
 	f.WaitForRuleWriters(t, 2)
 	release()
 	for range 2 {
-		if got := <-results; got.err != nil {
-			t.Fatalf("Update(concurrent) error = %v", got.err)
+		got := <-results
+		if got.err != nil {
+			t.Fatalf("Update(%q) error = %v", got.name, got.err)
+		}
+		if got.rule.ID != rule.ID || got.rule.Name != got.name || len(got.rule.TextMatches) != 1 || got.rule.TextMatches[0].Value != got.name {
+			t.Fatalf("Update(%q) = %+v, want rule %d with that writer's name and text match", got.name, got.rule, rule.ID)
 		}
 	}
 	got, err := f.Store.Get(ctx, rule.ID)
