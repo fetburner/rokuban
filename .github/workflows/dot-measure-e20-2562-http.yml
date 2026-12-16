@@ -1,0 +1,58 @@
+name: E20-3 PostgreSQL candidate HTTP
+on:
+  push:
+    branches: [dot/measure-e20-2562-http]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ROKUBAN_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile benchmark harness
+        run: go test -c -o /tmp/e20-2562-api.test ./internal/api
+      - name: Run production compact endpoint with candidate readers on one CPU
+        working-directory: internal/api
+        env:
+          GOMAXPROCS: "1"
+          PG_SERVICE_ID: ${{ job.services.postgres.id }}
+          ROKUBAN_RESERVATION_COMPACT_ONLY: compact_time,compact_series
+        run: |
+          set +e
+          mkdir -p "${RUNNER_TEMP}/e20-2562/http" "${RUNNER_TEMP}/e20-2562/sql"
+          export ROKUBAN_RESERVATION_COMPACT_OUT_DIR="${RUNNER_TEMP}/e20-2562/http"
+          export ROKUBAN_E20_2562_OUTPUT="${RUNNER_TEMP}/e20-2562/sql"
+          cpu=$(awk '/Cpus_allowed_list:/{print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          docker update --cpuset-cpus "$cpu" "$PG_SERVICE_ID" || exit 1
+          echo "Shared CPU $cpu"
+          p=0
+          taskset -c "$cpu" /tmp/e20-2562-api.test -test.v -test.timeout 7m -test.run '^TestReservationPrecomputeProbe$' | tee "${RUNNER_TEMP}/e20-2562/sql/console.log"
+          s=${PIPESTATUS[0]}
+          test "$p" = 0 && test "$s" = 0
+      - name: Save raw samples and plans
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e20-2562-postgres-http-samples
+          path: ${{ runner.temp }}/e20-2562/
+          retention-days: 14
