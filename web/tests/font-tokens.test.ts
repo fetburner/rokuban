@@ -161,6 +161,11 @@ function codePoints(range: string): Set<number> {
   return points
 }
 
+/** range は from 以上 to 以下の符号位置を並べる。 */
+function range(from: number, to: number): number[] {
+  return Array.from({ length: to - from + 1 }, (_, index) => from + index)
+}
+
 const percent = (value: string | undefined) => Number.parseFloat(requireValue(value))
 
 describe('Geist の到着前の代わりの書体（Geist Fallback）', () => {
@@ -179,9 +184,17 @@ describe('Geist の到着前の代わりの書体（Geist Fallback）', () => {
     for (const face of fallbackFaces) expect(face.src).toMatch(/^local\([^)]*\)(, local\([^)]*\))*$/)
   })
 
-  it('太さの区分ごとに、受け持つ字が Geist の latin と同じ範囲になる', () => {
-    // 広げると、Geist に無い字（和文の記号など）が Noto Sans JP ではなく Arial で描かれる
-    const expected = [...codePoints(requireValue(geistLatin?.['unicode-range']))].sort((a, b) => a - b)
+  it('太さの区分ごとに、面どうしの範囲が重ならず、合わせた範囲が Geist が字を持つ符号位置になる', () => {
+    // 期待の集合はリテラル。Geist の latin（5.3.1）のうち、Geist が字を持つものだけ。
+    // 範囲を広げると Geist に無い字（― ‼ など）が Noto Sans JP ではなく Arial で描かれる
+    const expected = [
+      ...range(0x0000, 0x002f), ...range(0x003a, 0x00ac), ...range(0x00ae, 0x00ff),
+      0x0131, ...range(0x0152, 0x0153), 0x02bc, 0x02c6, 0x02da, 0x02dc, 0x0304, 0x0308,
+      ...range(0x2013, 0x2014), ...range(0x2018, 0x201a), ...range(0x201c, 0x201e), 0x2022, 0x2026,
+      ...range(0x2032, 0x2033), ...range(0x2039, 0x203a), 0x2044,
+      0x20ac, 0x2122, 0x2191, 0x2193, 0x2212,
+      ...range(0x0030, 0x0039),
+    ].sort((a, b) => a - b)
     const byWeight = new Map<string, Array<Record<string, string>>>()
     for (const face of fallbackFaces) {
       const weight = requireValue(face['font-weight'])
@@ -197,6 +210,23 @@ describe('Geist の到着前の代わりの書体（Geist Fallback）', () => {
         }
       }
       expect([...union].sort((a, b) => a - b)).toEqual(expected)
+    }
+  })
+
+  it('各面の範囲が Geist の latin の unicode-range の内側にある', () => {
+    const latin = codePoints(requireValue(geistLatin?.['unicode-range']))
+    for (const face of fallbackFaces) {
+      for (const point of codePoints(requireValue(face['unicode-range']))) expect(latin.has(point)).toBe(true)
+    }
+  })
+
+  it('Geist に字が無く Arial にある字（― ‼ ‰ など）は、どの面の範囲にも入らない', () => {
+    // これらは Noto Sans JP／ヒラギノの全角の字形で描かれる。Arial が先に描くと欧文の字形になる
+    // U+2010 ‐ / U+2015 ― / U+2017 ‗ / U+2025 ‥ / U+2030 ‰ / U+203C ‼ / U+203E ‾
+    const notInGeist = [0x2010, 0x2015, 0x2017, 0x2025, 0x2030, 0x203c, 0x203e]
+    for (const face of fallbackFaces) {
+      const points = codePoints(requireValue(face['unicode-range']))
+      for (const point of notInGeist) expect(points.has(point)).toBe(false)
     }
   })
 
