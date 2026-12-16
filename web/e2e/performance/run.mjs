@@ -202,7 +202,13 @@ async function run(config) {
           const condition = cases[(index + iteration - 1) % cases.length]
           const result = await measureSample({ env, chrome, headless: Boolean(config.headless), work, out, condition, iteration })
           requested.push(result)
-          console.log(`${condition.device}/${condition.surface} ${iteration}/${config.sampleCount}: ${result.sample?.score ?? 'INVALID'}`)
+          console.log(`${condition.device}/${condition.surface} ${iteration}/${config.sampleCount}: ${result.sample?.score ?? 'INVALID'}` +
+            (result.diagnosis ? ' ' + Object.entries(result.diagnosis.metricScores).map(([key, { ms, score }]) => `${key}=${ms}(${score})`).join(' ') : ''))
+          // 成果物は手元に落とせないことがあるので、各条件の 1 回目は原因の手がかりもログに出す。
+          if (iteration === 1 && result.diagnosis) {
+            const causes = Object.fromEntries(Object.entries(result.diagnosis).filter(([key]) => key !== 'metricScores'))
+            console.log(`diagnosis ${condition.device}/${condition.surface} ${JSON.stringify(causes)}`)
+          }
           if (result.error) console.error(result.error)
           await report()
         }

@@ -117,6 +117,72 @@ export function readSample(lhr, condition, { url, scriptURL, chromeVersion }) {
   return { score: Math.round(rawScore * 100), ...metrics, runWarnings: lhr.runWarnings ?? [] }
 }
 
+const scoredMetrics = {
+  fcp: 'first-contentful-paint',
+  si: 'speed-index',
+  lcp: 'largest-contentful-paint',
+  tbt: 'total-blocking-time',
+  cls: 'cumulative-layout-shift',
+}
+
+/** snippetOf は Lighthouse の details の中から、最初に見つかった要素の snippet を返す。 */
+function snippetOf(value, depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 6) return undefined
+  if (value.type === 'node' && typeof value.snippet === 'string') return value.snippet
+  for (const child of Array.isArray(value) ? value : Object.values(value)) {
+    const found = snippetOf(child, depth + 1)
+    if (found) return found
+  }
+  return undefined
+}
+
+const fileName = (url) => {
+  try { return new URL(url).pathname.split('/').pop() || url } catch { return String(url) }
+}
+
+/**
+ * diagnose は点数の内訳と、点を落としている原因の手がかりを短く返す。合否には使わない。
+ * Lighthouse の版で監査の形が変わっても計測を止めないよう、見つからない項目は省く。
+ */
+export function diagnose(lhr) {
+  const audits = lhr?.audits ?? {}
+  const metricScores = Object.fromEntries(Object.entries(scoredMetrics).flatMap(([key, id]) => {
+    const audit = audits[id]
+    return audit ? [[key, { ms: Math.round(audit.numericValue * (key === 'cls' ? 1000 : 1)) / (key === 'cls' ? 1000 : 1), score: audit.score }]] : []
+  }))
+  const lcpAudit = Object.values(audits).find((audit) => /^(largest-contentful-paint-element|lcp-breakdown-insight)$/.test(audit?.id ?? ''))
+  const lcpPhases = (lcpAudit?.details?.items ?? []).flatMap((item) => item?.items ?? [item])
+    .filter((item) => (item?.subpart || item?.phase || item?.label) && Number.isFinite(item?.duration ?? item?.timing))
+    .map((item) => [item.subpart ?? item.phase ?? item.label, Math.round(item.duration ?? item.timing)])
+  const savings = (audit) => Math.max(0, ...Object.values(audit.metricSavings ?? {}).filter(Number.isFinite))
+  const opportunities = Object.values(audits)
+    .filter((audit) => audit?.id && audit.score !== null && audit.score < 0.9 && savings(audit) > 0)
+    .sort((a, b) => savings(b) - savings(a))
+    .slice(0, 8)
+    .map((audit) => ({ id: audit.id, display: audit.displayValue, savings: audit.metricSavings }))
+  const mainThread = (audits['mainthread-work-breakdown']?.details?.items ?? []).slice(0, 4)
+    .map((item) => [item.groupLabel ?? item.group, Math.round(item.duration)])
+  const bootup = (audits['bootup-time']?.details?.items ?? []).slice(0, 3)
+    .map((item) => [fileName(item.url), Math.round(item.total ?? item.scripting ?? 0)])
+  const longTasks = (audits['long-tasks']?.details?.items ?? []).slice(0, 5)
+    .map((item) => [fileName(item.url), Math.round(item.startTime ?? 0), Math.round(item.duration ?? 0)])
+  // Lantern の推計は、実測の LCP より前に始まった通信を経路に含める。何がそこに入るかを大きい順に出す。
+  const observedLcp = audits.metrics?.details?.items?.[0]?.observedLargestContentfulPaint
+  const requests = audits['network-requests']?.details?.items ?? []
+  const beforeLcp = Number.isFinite(observedLcp) ? requests.filter((item) => item.networkRequestTime < observedLcp) : []
+  const kib = (bytes) => Math.round((bytes ?? 0) / 102.4) / 10
+  const network = {
+    observedLcpMs: Number.isFinite(observedLcp) ? Math.round(observedLcp) : undefined,
+    totalKiB: kib(requests.reduce((sum, item) => sum + (item.transferSize ?? 0), 0)),
+    beforeLcp: { count: beforeLcp.length, KiB: kib(beforeLcp.reduce((sum, item) => sum + (item.transferSize ?? 0), 0)) },
+    byType: Object.entries(Object.groupBy(beforeLcp, (item) => item.resourceType ?? 'Other'))
+      .map(([type, items]) => [type, items.length, kib(items.reduce((sum, item) => sum + (item.transferSize ?? 0), 0))]),
+    largest: [...beforeLcp].sort((a, b) => (b.transferSize ?? 0) - (a.transferSize ?? 0)).slice(0, 10)
+      .map((item) => [fileName(item.url), item.resourceType, kib(item.transferSize), Math.round(item.networkRequestTime), item.priority]),
+  }
+  return { metricScores, lcpElement: snippetOf(lcpAudit?.details), lcpPhases, opportunities, mainThread, bootup, longTasks, network }
+}
+
 function statistics(values) {
   const sorted = [...values].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)
