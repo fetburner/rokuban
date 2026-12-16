@@ -457,7 +457,7 @@ func replaceRuleChildren(ctx context.Context, tx *sql.Tx, id int64, in store.Rul
 	return nil
 }
 
-// ruleValues は rules 表へ書く値である。業務上の既定値は store.NormalizeRuleInput で解決する。
+// ruleValues は rules 表へ書く値である。業務上の既定値は store.NormalizeRuleInput が決める。
 type ruleValues struct {
 	name                string
 	description         string

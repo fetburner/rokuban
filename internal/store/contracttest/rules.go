@@ -456,8 +456,8 @@ func runRuleImport(t *testing.T, newFixture NewRulesFixture) {
 	runRuleImportRace(t, f)
 }
 
-// runRuleImportRetainsConcurrentEdits は、取り込みキーの読み取り後、行ロック前に手動更新を確定し、
-// 既存ルールの手動編集値がすべて残ることを確かめる。
+// runRuleImportRetainsConcurrentEdits は、取り込みが取り込みキーを読んだあと、ルールの行をロックする前に
+// 手動の更新を確定させ、既存ルールの手動編集値がすべて残ることを確かめる。
 func runRuleImportRetainsConcurrentEdits(t *testing.T, newFixture NewRulesFixture) {
 	f := newFixture(t)
 	ctx := context.Background()
