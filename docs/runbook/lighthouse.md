@@ -103,6 +103,22 @@ node e2e/performance/home-timeline.mjs --chrome "$CHROME_BINARY" \
 
 API とメディアは固定応答なので、実 DB の処理時間は含まない。値は Lighthouse の推計ではなく、回線と CPU を CDP で絞った実時間である。
 
+### webfont の遅延時の CLS を macOS で測る
+
+Geist と Noto Sans JP の到着を遅らせ、差し替えで録画一覧が動く量を main との分岐点とこの枝で比べる。
+
+GitHub Actions の入力で `font-fallback` を選ぶ。和文の代わりの書体は OS ごとに違うので、ヒラギノのある macOS の実行機で回す。分岐点とこの枝を両方ビルドし、まず書体ごとの幅と縦の計量を出し、次にモバイルの `/recordings` を 5 回ずつ交互に測る。条件は、回線と CPU を絞らない `none` と絞る `mobile`、遅らせる woff2 が無い `none`、Noto だけの `noto`、全部の `all` の組み合わせである。遅らせる量は 3 秒である。
+
+シフトは、woff2 の応答が届いてから 300 ms 以内なら書体由来、それ以外はデータ由来として分けて出す。各条件の 1 回目は、大きい順に 3 件のシフトの時刻と動いた要素も出す。合否は付けない。ローカルでは、分岐点を `/tmp/font-base` に取り出して両方をビルドしてから、次のコマンドで測る。
+
+```sh
+cd web
+node e2e/performance/font-fallback.mjs --probe --dist base=/tmp/font-base/web/dist --dist change=dist
+node e2e/performance/font-fallback.mjs --dist base=/tmp/font-base/web/dist --dist change=dist --samples 5
+```
+
+測り終えたら `git worktree remove /tmp/font-base` で作業ツリーを消す。
+
 ### 失敗した場合
 
 通常版 Chrome を起動できない環境では、別のホストを使う。

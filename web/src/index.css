@@ -14,6 +14,72 @@
 @import "@fontsource-variable/noto-sans-jp";
 
 /*
+ * Geist の到着前に英数字を描く代わりの書体。Arial の幅と縦の計量を Geist に合わせ、差し替えで
+ * 行の幅と高さが変わらないようにする（docs/frontend/stack.md「差し替えで録画行を動かさない」）。
+ * Geist の数字は tabular-nums で Arial より広いので、数字だけ別の面にして倍率を変える。太字は
+ * Arial Bold の面で合わせる。size-adjust は macOS の Chrome で測った幅の比、ascent/descent は
+ * Geist の 100.5% / 29.5% を size-adjust で割った値。Safari（iOS の全ブラウザを含む WebKit）は
+ * ascent/descent/line-gap-override に未対応（WebKit Bug 219735）なので、縦の上書きは効かない。
+ * unicode-range は @fontsource-variable/geist 5.3.1 の latin のうち、Geist が字を持つ符号位置に
+ * 絞る。latin の範囲には Geist に字の無い U+00AD・U+02BB・U+0329・U+2215・U+FEFF・U+FFFD と、
+ * U+2000-206F の大半（― ‼ ‰ など）が入っている。これらを範囲に残すと、Geist が届いた後も次の候補の
+ * Arial が先に描き、Noto Sans JP／ヒラギノの全角の字形で描かれていた字が欧文の字形に変わる。
+ * 制御文字（U+0000-001F・U+007F-009F）は Geist の cmap に無いが、描く字形が無いので範囲に残す。
+ * Arial の無い端末では local() が外れて次の書体に進むだけで、見た目は今までと同じ。
+ */
+@font-face {
+    font-family: 'Geist Fallback';
+    font-style: normal;
+    font-weight: 100 549;
+    src: local('Arial'), local('ArialMT');
+    size-adjust: 102%;
+    ascent-override: 98.5%;
+    descent-override: 28.9%;
+    line-gap-override: 0%;
+    unicode-range: U+0000-002F, U+003A-00AC, U+00AE-00FF, U+0131, U+0152-0153, U+02BC, U+02C6, U+02DA, U+02DC,
+        U+0304, U+0308, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044,
+        U+20AC, U+2122, U+2191, U+2193, U+2212;
+}
+
+@font-face {
+    font-family: 'Geist Fallback';
+    font-style: normal;
+    font-weight: 100 549;
+    src: local('Arial'), local('ArialMT');
+    size-adjust: 109%;
+    ascent-override: 92.2%;
+    descent-override: 27.1%;
+    line-gap-override: 0%;
+    unicode-range: U+0030-0039;
+}
+
+@font-face {
+    font-family: 'Geist Fallback';
+    font-style: normal;
+    font-weight: 550 900;
+    src: local('Arial Bold'), local('Arial-BoldMT');
+    size-adjust: 100.5%;
+    ascent-override: 100%;
+    descent-override: 29.4%;
+    line-gap-override: 0%;
+    unicode-range: U+0000-002F, U+003A-00AC, U+00AE-00FF, U+0131, U+0152-0153, U+02BC, U+02C6, U+02DA, U+02DC,
+        U+0304, U+0308, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2032-2033, U+2039-203A, U+2044,
+        U+20AC, U+2122, U+2191, U+2193, U+2212;
+}
+
+@font-face {
+    font-family: 'Geist Fallback';
+    font-style: normal;
+    font-weight: 550 900;
+    src: local('Arial Bold'), local('Arial-BoldMT');
+    size-adjust: 115%;
+    ascent-override: 87.4%;
+    descent-override: 25.7%;
+    line-gap-override: 0%;
+    unicode-range: U+0030-0039;
+}
+
+/*
  * 全画面の要素は再生グループ（枠の下の兄弟も含む）。枠は 16:9 で幅いっぱいに取るので、兄弟が
  * あると縦が溢れる。溢れたら枠を先頭に置いたまま縦にスクロールさせ（safe center）、
  * 枠と下端の操作バーを画面の外へ追い出さない。溢れないときだけ縦中央に置く。
@@ -56,10 +122,11 @@
      * が実際に等幅化するのは Geist の OpenType tnum を実測して確認した
      * （Noto Sans JP の半角数字は既定でほぼ等幅なので tabular-nums を当てても
      * 当てなくても見た目は変わらない。実測は web/tests/font-tokens.test.ts と
-     * PR 本文に残す）。ヒラギノ/游ゴシック/メイリオは Noto Sans JP のダウンロード
+     * PR 本文に残す）。Geist Fallback は Geist の到着前の英数字を描く（上の @font-face）。
+     * ヒラギノ/游ゴシック/メイリオは Noto Sans JP のダウンロード
      * 前後（font-display: swap）とダウンロード失敗時のフォールバック
      */
-    --font-sans: 'Geist Variable', 'Noto Sans JP Variable', 'Hiragino Kaku Gothic ProN',
+    --font-sans: 'Geist Variable', 'Geist Fallback', 'Noto Sans JP Variable', 'Hiragino Kaku Gothic ProN',
       'Hiragino Sans', 'Yu Gothic Medium', 'Yu Gothic', 'Meiryo', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
