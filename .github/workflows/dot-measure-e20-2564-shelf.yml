@@ -1,0 +1,51 @@
+name: E20-5 shelf asset scope comparison
+on:
+  push:
+    branches: [dot/measure-e20-2564-shelf]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: disposable-shelf-test
+          POSTGRES_DB: rokuban_e20_2564_bench
+          POSTGRES_INITDB_ARGS: "--locale=C.UTF-8 --encoding=UTF8"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rokuban_e20_2564_bench"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compare production and filtered-scope asset queries
+        shell: bash
+        env:
+          PG_SERVICE_ID: ${{ job.services.postgres.id }}
+          ROKUBAN_BENCH_DATABASE_URL: postgres://postgres:disposable-shelf-test@127.0.0.1:5432/rokuban_e20_2564_bench?sslmode=disable
+          ROKUBAN_E20_2564_OUT_DIR: ${{ runner.temp }}/e20-2564
+        run: |
+          set -euo pipefail
+          mkdir -p "$ROKUBAN_E20_2564_OUT_DIR"
+          gofmt -w internal/api/shelves_assets_probe_test.go
+          cpu=$(awk '/Cpus_allowed_list:/{print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          docker update --cpuset-cpus "$cpu" "$PG_SERVICE_ID"
+          echo "Database and test process share CPU $cpu"
+          taskset -c "$cpu" go test ./internal/api -count=1 -timeout=18m -run '^TestShelfAssetsScopedProbe$' -v | tee "$ROKUBAN_E20_2564_OUT_DIR/console.log"
+      - name: Upload raw samples and plans
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e20-2564-shelf-assets
+          path: ${{ runner.temp }}/e20-2564/
+          retention-days: 14
