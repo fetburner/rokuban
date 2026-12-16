@@ -95,12 +95,13 @@ func (s *Rules) Create(ctx context.Context, in store.RuleInput) (store.Rule, err
 	if err := replaceRuleChildren(ctx, q, row.ID, in); err != nil {
 		return store.Rule{}, fmt.Errorf("replacing rule %d children: %w", row.ID, mapDatabaseError(err))
 	}
-	if err := s.bumpRulerInputRevisions(ctx, q, in.Sites, len(in.Sites) == 0); err != nil {
-		return store.Rule{}, fmt.Errorf("bumping ruler input revisions after rule creation: %w", err)
-	}
+	// 戻り値の子条件はコミット前に同じトランザクションで読む。コミット後に読むと、別の更新の子条件が混ざる（TestRuleWriteReturnsOwnChildren）。
 	rule, err := loadRule(ctx, q, row)
 	if err != nil {
 		return store.Rule{}, fmt.Errorf("loading created rule %d: %w", row.ID, err)
+	}
+	if err := s.bumpRulerInputRevisions(ctx, q, in.Sites, len(in.Sites) == 0); err != nil {
+		return store.Rule{}, fmt.Errorf("bumping ruler input revisions after rule creation: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return store.Rule{}, fmt.Errorf("committing rule creation: %w", mapDatabaseError(err))
@@ -135,14 +136,15 @@ func (s *Rules) Update(ctx context.Context, id int64, in store.RuleInput) (store
 	if err := replaceRuleChildren(ctx, q, row.ID, in); err != nil {
 		return store.Rule{}, fmt.Errorf("replacing rule %d children: %w", id, mapDatabaseError(err))
 	}
+	// 戻り値の子条件はコミット前に同じトランザクションで読む。コミット後に読むと、別の更新の子条件が混ざる（TestRuleWriteReturnsOwnChildren）。
+	rule, err := loadRule(ctx, q, row)
+	if err != nil {
+		return store.Rule{}, fmt.Errorf("loading updated rule %d: %w", id, err)
+	}
 	sites := append(append([]string(nil), oldSites...), in.Sites...)
 	global := len(oldSites) == 0 || len(in.Sites) == 0
 	if err := s.bumpRulerInputRevisions(ctx, q, sites, global); err != nil {
 		return store.Rule{}, fmt.Errorf("bumping ruler input revisions after rule update %d: %w", id, err)
-	}
-	rule, err := loadRule(ctx, q, row)
-	if err != nil {
-		return store.Rule{}, fmt.Errorf("loading updated rule %d: %w", id, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return store.Rule{}, fmt.Errorf("committing rule update %d: %w", id, mapDatabaseError(err))

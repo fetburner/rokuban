@@ -3,6 +3,7 @@ package pgstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -35,16 +36,19 @@ func TestRuleWriteReturnsOwnChildren(t *testing.T) {
 				}
 				id = before.ID
 			}
-			tracer := &ruleResultTracer{afterCommit: func() {
+			var competingErr error
+			tracer := &ruleAfterCommitTracer{afterCommit: func() {
 				// COMMIT の応答を受け取った直後、まだ書き込みの呼び出し元に戻る前に
 				// 別接続から同じルールを更新する。元の実装はこの更新の子を返してしまう。
+				// コールバックは pgx の Commit の中で動くので、失敗は記録し、書き込みが戻ってから判定する。
 				if !updating {
 					if err := pool.QueryRow(ctx, "SELECT id FROM rules WHERE name = $1", "own").Scan(&id); err != nil {
-						t.Fatalf("reading newly committed rule ID: %v", err)
+						competingErr = fmt.Errorf("reading newly committed rule ID: %w", err)
+						return
 					}
 				}
 				if _, err := base.Update(ctx, id, ruleResultInput("other", sites[1])); err != nil {
-					t.Fatalf("committing competing update: %v", err)
+					competingErr = fmt.Errorf("committing competing update: %w", err)
 				}
 			}}
 			rules := NewRules(ruleResultTracingPool(t, pool, tracer), sites)
@@ -55,6 +59,9 @@ func TestRuleWriteReturnsOwnChildren(t *testing.T) {
 				got, err = rules.Update(ctx, id, input)
 			} else {
 				got, err = rules.Create(ctx, input)
+			}
+			if competingErr != nil {
+				t.Fatalf("competing write after commit: %v", competingErr)
 			}
 			if err != nil || !tracer.committed {
 				t.Fatalf("writing rule: %v (commit hook ran: %t)", err, tracer.committed)
@@ -105,7 +112,7 @@ func TestRuleWriteRollsBackAfterChildReadFailure(t *testing.T) {
 				return result
 			}
 			before := revisions()
-			tracer := &ruleResultTracer{failChildRead: true}
+			tracer := &ruleChildReadFailureTracer{}
 			rules := NewRules(ruleResultTracingPool(t, pool, tracer), sites)
 			input := ruleResultInput("failed write", sites[1])
 			var got store.Rule
@@ -149,15 +156,33 @@ func ruleResultMatches(got store.Rule, want store.RuleInput) bool {
 
 type ruleCommitQueryKey struct{}
 
-type ruleResultTracer struct {
-	afterCommit     func()
-	committed       bool
-	failChildRead   bool
+// ruleAfterCommitTracer は COMMIT の成功を見たら afterCommit を呼ぶ。
+type ruleAfterCommitTracer struct {
+	afterCommit func()
+	committed   bool
+}
+
+func (tr *ruleAfterCommitTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.EqualFold(strings.TrimSpace(data.SQL), "commit") {
+		return context.WithValue(ctx, ruleCommitQueryKey{}, true)
+	}
+	return ctx
+}
+
+func (tr *ruleAfterCommitTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if ctx.Value(ruleCommitQueryKey{}) == true && data.Err == nil && data.CommandTag.String() == "COMMIT" {
+		tr.committed = true
+		tr.afterCommit()
+	}
+}
+
+// ruleChildReadFailureTracer は rule_text_matches への最初の SELECT だけをキャンセルして失敗させる。
+type ruleChildReadFailureTracer struct {
 	failedChildRead bool
 }
 
-func (tr *ruleResultTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if tr.failChildRead && !tr.failedChildRead && isFirstSelectSQL(data.SQL) &&
+func (tr *ruleChildReadFailureTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !tr.failedChildRead && isFirstSelectSQL(data.SQL) &&
 		strings.Contains(strings.ToLower(data.SQL), "from rule_text_matches") {
 		tr.failedChildRead = true
 		// クエリだけをキャンセルする。後続のロールバックと状態確認には影響させない。
@@ -165,19 +190,13 @@ func (tr *ruleResultTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, da
 		cancel()
 		return queryCtx
 	}
-	if tr.afterCommit != nil && strings.EqualFold(strings.TrimSpace(data.SQL), "commit") {
-		return context.WithValue(ctx, ruleCommitQueryKey{}, true)
-	}
 	return ctx
 }
 
-func (tr *ruleResultTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if ctx.Value(ruleCommitQueryKey{}) == true && data.Err == nil && data.CommandTag.String() == "COMMIT" {
-		tr.committed = true
-		tr.afterCommit()
-	}
+func (tr *ruleChildReadFailureTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
 }
 
+// ruleResultTracingPool は pool と同じ DB に、tracer を付けたプールを開く。プールはテスト終了時に閉じる。
 func ruleResultTracingPool(t *testing.T, pool *pgxpool.Pool, tracer pgx.QueryTracer) *pgxpool.Pool {
 	t.Helper()
 	config := pool.Config()
