@@ -22,8 +22,9 @@ export const DISPLAYED_FRAME_MAX_SKEW_SECONDS = 0.5
 /**
  * useDisplayedFrameSeconds は最後に表示されたフレームの `mediaTime`（秒）を返す関数を返す。
  *
- * `requestVideoFrameCallback` が使えるときだけ、`enabled` の間だけ追う。`seeking` で捨てる
- * （シーク直後の表示フレームは通知が来るまで分からない）。使えない環境では常に null。
+ * `requestVideoFrameCallback` が使えるときだけ、`enabled` の間だけ追う。シーク中や、
+ * 次のフレームの通知がまだない間は null。通知が同じシークの `seeking` イベントより先なら、そのフレームは残す。
+ * 使えない環境では常に null。
  * `currentTime` から `DISPLAYED_FRAME_MAX_SKEW_SECONDS` を超えて離れた値も null（映像が止まった・古い値）。
  * `videoKey` は `<video>` 要素が作り直される単位（画質切替など）。変わったら新しい要素へ張り直す。
  * 録画の `mediaTime` は `currentTime` と同じ録画先頭からの秒なので、そのまま使える。
@@ -33,30 +34,47 @@ export function useDisplayedFrameSeconds(
   enabled: boolean,
   videoKey: unknown,
 ): () => number | null {
-  const mediaTimeRef = useRef<number | null>(null)
+  const frameRef = useRef<{ video: HTMLVideoElement; mediaTime: number } | null>(null)
   useEffect(() => {
     const video = videoRef.current
     if (!enabled || !video || typeof video.requestVideoFrameCallback !== 'function') return
+    let active = true
     let handle = 0
+    let earlySeekTarget: number | null = null
+    let notifiedSeekTarget: number | null = null
     const onFrame: VideoFrameRequestCallback = (_now, metadata) => {
-      mediaTimeRef.current = metadata.mediaTime
+      if (!active) return
+      frameRef.current = { video, mediaTime: metadata.mediaTime }
+      const seekTarget = video.seeking ? video.currentTime : null
+      earlySeekTarget = seekTarget !== notifiedSeekTarget ? seekTarget : null
       handle = video.requestVideoFrameCallback(onFrame)
     }
     const onSeeking = () => {
-      mediaTimeRef.current = null
+      // Chrome では seeking が true になった後、フレームの通知がイベントより先に届くことがある。
+      const target = video.currentTime
+      if (earlySeekTarget !== target) frameRef.current = null
+      earlySeekTarget = null
+      notifiedSeekTarget = target
+    }
+    const onSeeked = () => {
+      earlySeekTarget = null
+      notifiedSeekTarget = null
     }
     handle = video.requestVideoFrameCallback(onFrame)
     video.addEventListener('seeking', onSeeking)
+    video.addEventListener('seeked', onSeeked)
     return () => {
+      active = false
       video.cancelVideoFrameCallback?.(handle)
       video.removeEventListener('seeking', onSeeking)
-      mediaTimeRef.current = null
+      video.removeEventListener('seeked', onSeeked)
+      frameRef.current = null
     }
   }, [videoRef, enabled, videoKey])
   return useCallback(() => {
-    const mediaTime = mediaTimeRef.current
+    const frame = frameRef.current
     const video = videoRef.current
-    if (mediaTime === null || !video) return null
-    return Math.abs(video.currentTime - mediaTime) > DISPLAYED_FRAME_MAX_SKEW_SECONDS ? null : mediaTime
+    if (!frame || !video || frame.video !== video || video.seeking) return null
+    return Math.abs(video.currentTime - frame.mediaTime) > DISPLAYED_FRAME_MAX_SKEW_SECONDS ? null : frame.mediaTime
   }, [videoRef])
 }
