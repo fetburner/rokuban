@@ -617,7 +617,7 @@ Tailwind のクラスは解決されないし、oklch も計算されない。�
 <details><summary>根拠</summary>
 
 - テーマに付けるプロパティ: `color-scheme`（`:root` と `.dark`）
-- 全域に当てる標準プロパティ: `scrollbar-width: thin`、`scrollbar-color`（`web/src/index.css` の `@layer base`）
+- 全域に当てる標準プロパティ: `scrollbar-width: thin`（`*`）、`scrollbar-color`（`html`。継承する）（`web/src/index.css` の `@layer base`）
 - つまみの色のトークン: `--muted-foreground`
 - 部品ごとに書かない擬似要素: `::-webkit-scrollbar`（`web/tests/design-tokens.test.ts` が `src` に無いことを見る）
 - 実画素の判定（レールが地と同じ、つまみのコントラスト）: `web/e2e/design-scrollbar.mjs`。ヘッドレス Chromium の `--hide-scrollbars` を外して撮る
