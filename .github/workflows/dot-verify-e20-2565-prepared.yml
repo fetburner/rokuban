@@ -34,10 +34,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -z "$(gofmt -l internal/store/pgstore/recordingquery_prepared_test.go)"
+          test -z "$(gofmt -l internal/store/pgstore/recordingquery_prepared_test.go internal/store/pgstore/recordingquery_prepared_probe_test.go)"
           mkdir -p "$RUNNER_TEMP/e20-2565"
           go test -count=1 -v -run '^TestRecordingSearchDoesNotPrepare$' ./internal/store/pgstore | tee "$RUNNER_TEMP/e20-2565/guard.log"
           grep -F -- '--- PASS: TestRecordingSearchDoesNotPrepare' "$RUNNER_TEMP/e20-2565/guard.log"
+      - name: Opt-in real PostgreSQL timing and plan probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROKUBAN_RECORDING_SEARCH_PLAN_PROBE=1 go test -count=1 -v -run '^TestRecordingSearchPlanProbe$' ./internal/store/pgstore | tee "$RUNNER_TEMP/e20-2565/plans.log"
+          grep -F -- '--- PASS: TestRecordingSearchPlanProbe' "$RUNNER_TEMP/e20-2565/plans.log"
       - name: Verify the controlled removal is detected
         shell: bash
         run: |

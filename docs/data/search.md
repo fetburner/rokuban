@@ -6,11 +6,11 @@
 
 ### 規模感: 世帯スケールでは検索性能は問題にならない
 
-録画ライブラリ・EPG プロジェクション・ルール評価のどれも、世帯スケールでは検索性能が問題にならない。「録画が増えると検索が遅くなる」は、実質起きない。
+検索の費用はデータ量だけでなく、絞り込み条件とプランナーが選ぶ索引にも左右される。
 
 | 対象 | 規模 | 見立て |
 |---|---|---|
-| 録画ライブラリ | 毎日 20 番組 x 10 年で約 7.3 万行 | pg_trgm GIN 付きの部分一致は、100 倍でもミリ秒台 |
+| 録画ライブラリ | 毎日 20 番組 x 10 年で約 7.3 万行 | 選択性の高い部分一致は pg_trgm GIN で絞り込める |
 | EPG プロジェクション | 8 日分 x 全サービスで数万〜20 万行 | 録画数と違って増えない（ローリングウィンドウ）ので、永久に上限がある |
 | ルール評価 | 数十〜数百ルール x EPG 差分数千番組 | バッチで秒未満 |
 
@@ -96,6 +96,19 @@ EPG は消えるが録画は残るので、EPG に JOIN すると古い録画の
 - 列名の例: `p.name` / `r.title`
 
 </details>
+
+### PostgreSQL の録画一覧で名前付き文を避ける
+
+同じ SQL を名前付き prepared statement として再利用すると、PostgreSQL が引数値を見ない generic plan を選ぶことがある。選択性の高いタイトル検索でも、pg_trgm の式 GIN ではなく、並び順用インデックスを広く走査すると遅くなる。切り替わるかどうかは統計、設定、クエリ形状などに依存する。
+
+PostgreSQL 版の `Recordings.List` は、pgx の `QueryExecModeExec` で名前付き文キャッシュを使わない。通常のテスト `TestRecordingSearchDoesNotPrepare` は、同じ DB 接続で実際の一覧を繰り返し、取得結果と名前付き文が残らないことを確認する。実行時間・プラン・切り替え回数は合否の条件にしない。
+
+プランと反復時間の診断は、`ROKUBAN_TEST_DATABASE_URL` を専用のテスト用 PostgreSQL に設定して任意で実行する。
+
+```sh
+ROKUBAN_RECORDING_SEARCH_PLAN_PROBE=1 go test -count=1 -v \
+  -run '^TestRecordingSearchPlanProbe$' ./internal/store/pgstore
+```
 
 ### 性能上の実注意点（検索ではない）
 
