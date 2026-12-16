@@ -1,0 +1,52 @@
+name: E20-4 PostgreSQL trigram GIN comparison
+on:
+  push:
+    branches: [dot/measure-e20-2563-gin]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: disposable-epg-test
+          POSTGRES_DB: rokuban_e20_2563_disposable
+          POSTGRES_INITDB_ARGS: "--locale=C.UTF-8 --encoding=UTF8"
+        command: -c autovacuum=off -c max_wal_size=4GB -c checkpoint_timeout=30min
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rokuban_e20_2563_disposable"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PG_SERVICE_ID: ${{ job.services.postgres.id }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run only on disposable PostgreSQL service
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/e20-2563"
+          cpu=$(awk '/Cpus_allowed_list:/{print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          docker update --cpuset-cpus "$cpu" "$PG_SERVICE_ID"
+          echo "PostgreSQL CPU $cpu"
+          docker exec "$PG_SERVICE_ID" mkdir -p /tmp/diag/.github/diagnostics /tmp/diag/internal/db
+          docker cp .github/diagnostics/e20-2563.sql "$PG_SERVICE_ID:/tmp/diag/.github/diagnostics/e20-2563.sql"
+          docker cp internal/db/schema.sql "$PG_SERVICE_ID:/tmp/diag/internal/db/schema.sql"
+          docker exec -w /tmp/diag "$PG_SERVICE_ID" psql -X -v ON_ERROR_STOP=1 -U postgres -d rokuban_e20_2563_disposable -f .github/diagnostics/e20-2563.sql | tee "$RUNNER_TEMP/e20-2563/console.log"
+      - name: Copy raw evidence
+        if: always()
+        shell: bash
+        run: |
+          docker cp "$PG_SERVICE_ID:/tmp/diag/e20-2563-plans.csv" "$RUNNER_TEMP/e20-2563/" || true
+          docker cp "$PG_SERVICE_ID:/tmp/diag/e20-2563-sync.csv" "$RUNNER_TEMP/e20-2563/" || true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e20-2563-gin-evidence
+          path: ${{ runner.temp }}/e20-2563/
+          retention-days: 14
