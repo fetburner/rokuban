@@ -22,6 +22,11 @@ func TestRulesContract(t *testing.T) {
 		reservations := NewReservations(db)
 		return contracttest.RulesFixture{
 			Store: rules, Import: rules, Reservations: reservations, Pass: reservations, AllSites: allSites,
+			ObserveRuleReads: func(t *testing.T, afterFirstSelect func()) (store.Rules, func() int64) {
+				t.Helper()
+				observed, count := mysqltest.OpenObservedPool(t, db, afterFirstSelect)
+				return NewRules(observed, allSites), count
+			},
 			SeedReservation: func(t *testing.T, ruleID int64, withIntent bool) (string, int64) {
 				t.Helper()
 				p := seedReservationProgram(t, db, "rules contract", contracttest.ReservationProgramOptions{

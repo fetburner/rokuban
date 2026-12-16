@@ -21,6 +21,10 @@ type RulesFixture struct {
 	// AllSites は、sites が空のルールが対象とする構成の全 site である。3 つ以上を与える。
 	AllSites []string
 
+	// ObserveRuleReads は同じ DB を読む store と SELECT 実行数を返す。最初の結果を読み終えた直後の
+	// afterFirstSelect は、別接続で書き込むための同期点である（nil なら回数だけ数える）。
+	ObserveRuleReads func(t *testing.T, afterFirstSelect func()) (store.Rules, func() int64)
+
 	// SeedReservation は指定したルールに属する予約を作る。withIntent が true なら
 	// record 意図を作り、false なら意図も override も無い予約にする。
 	SeedReservation func(t *testing.T, ruleID int64, withIntent bool) (site string, programID int64)
@@ -44,6 +48,10 @@ type NewRulesFixture func(t *testing.T) RulesFixture
 func RunRules(t *testing.T, newFixture NewRulesFixture) {
 	t.Helper()
 	t.Run("CRUD and site lookup", func(t *testing.T) { runRuleCRUD(t, newFixture) })
+	t.Run("list preserves grouping and order", func(t *testing.T) { runRuleListGrouping(t, newFixture) })
+	t.Run("list statement count", func(t *testing.T) { runRuleListCount(t, newFixture) })
+	t.Run("list reads one snapshot", func(t *testing.T) { runRuleReadSnapshot(t, newFixture, true) })
+	t.Run("get reads one snapshot", func(t *testing.T) { runRuleReadSnapshot(t, newFixture, false) })
 	t.Run("create child failure rolls back", func(t *testing.T) { runRuleCreateRollback(t, newFixture) })
 	t.Run("update replaces all children atomically", func(t *testing.T) { runRuleUpdateChildren(t, newFixture) })
 	t.Run("delete preserves reservations with intent", func(t *testing.T) { runRuleDeleteIntent(t, newFixture) })

@@ -24,6 +24,14 @@ import (
 // Stmt の両方で数える。プールはテスト終了時に閉じる。
 func OpenHookedPool(t *testing.T, db *sql.DB, afterFirstSelect func()) *sql.DB {
 	t.Helper()
+	pool, _ := OpenObservedPool(t, db, afterFirstSelect)
+	return pool
+}
+
+// OpenObservedPool は OpenHookedPool に加えて、直接・準備済みの SELECT の実行数を返す。
+// 接続設定を検証する SELECT は数えず、afterFirstSelect が nil なら回数だけ数える。
+func OpenObservedPool(t *testing.T, db *sql.DB, afterFirstSelect func()) (*sql.DB, func() int64) {
+	t.Helper()
 	ctx := context.Background()
 	var name string
 	if err := db.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&name); err != nil {
@@ -52,18 +60,19 @@ func OpenHookedPool(t *testing.T, db *sql.DB, afterFirstSelect func()) *sql.DB {
 		t.Fatalf("hooked MySQL pool does not match the production connection settings: %v", err)
 	}
 	hook.armed.Store(true)
-	return pool
+	return pool, hook.selectCount.Load
 }
 
 // selectHook は最初の SELECT の完了で fn を 1 回だけ呼ぶ。armed になる前の SELECT は数えない。
 type selectHook struct {
-	armed atomic.Bool
-	once  sync.Once
-	fn    func()
+	armed       atomic.Bool
+	selectCount atomic.Int64
+	once        sync.Once
+	fn          func()
 }
 
 func (h *selectHook) selectDone() {
-	if !h.armed.Load() {
+	if !h.armed.Load() || h.fn == nil {
 		return
 	}
 	h.once.Do(h.fn)
@@ -275,6 +284,9 @@ func (s *hookStmt) CheckNamedValue(nv *driver.NamedValue) error {
 func wrapRows(rows driver.Rows, query string, hook *selectHook) driver.Rows {
 	if !isSelect(query) {
 		return rows
+	}
+	if hook.armed.Load() {
+		hook.selectCount.Add(1)
 	}
 	if sc, ok := rows.(driver.RowsColumnScanner); ok {
 		return &hookColumnRows{hookRows: hookRows{inner: rows, hook: hook}, scanner: sc}
