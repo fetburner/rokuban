@@ -1,0 +1,107 @@
+name: E20-7 late failed recording replay contract
+on:
+  push:
+    branches: [dot/verify-e20-2566-late-replay]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: replay-contract-test
+          POSTGRES_DB: late_replay_test
+          POSTGRES_INITDB_ARGS: "--locale=C.UTF-8 --encoding=UTF8"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d late_replay_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 5432:5432
+      mysql:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: replay-contract-test
+          MYSQL_ROOT_HOST: "%"
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -preplay-contract-test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 3306:3306
+    env:
+      ROKUBAN_TEST_DATABASE_URL: postgres://postgres:replay-contract-test@127.0.0.1:5432/late_replay_test?sslmode=disable
+      ROKUBAN_TEST_MYSQL_DSN: root:replay-contract-test@tcp(127.0.0.1:3306)/
+      ROKUBAN_REQUIRE_MYSQL: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compare stock and candidate contract suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/e20-2566"
+          test -z "$(gofmt -l internal/store/contracttest/recordobservation_late_replay_model.go internal/store/contracttest/recordobservation.go)"
+          f=internal/store/contracttest/recordobservation.go
+          trap 'git restore "$f"' EXIT
+          git show HEAD^:"$f" >"$f"
+          go test -race -p=1 -json -count=1 -run '^TestRecordObservationsContract$' ./internal/store/{pgstore,mysqlstore} | tee "$RUNNER_TEMP/e20-2566/stock.jsonl"
+          git restore "$f"
+          go test -race -p=1 -json -count=1 -run '^TestRecordObservationsContract$' ./internal/store/{pgstore,mysqlstore} | tee "$RUNNER_TEMP/e20-2566/candidate.jsonl"
+          python3 - <<'PY'
+          import json,os,pathlib
+          d=pathlib.Path(os.environ["RUNNER_TEMP"])/"e20-2566"
+          for f in ("stock","candidate"):
+            rows=[json.loads(line) for line in (d/(f+".jsonl")).read_text().splitlines()]
+            for pkg in ("pgstore","mysqlstore"):
+              matched=[v for v in rows if v.get("Package","").endswith("/"+pkg) and v.get("Action")=="pass"]
+              roots=[v for v in matched if v.get("Test")=="TestRecordObservationsContract"]
+              assert len(roots)==1, (f,pkg,roots)
+              seeds=[v for v in matched if "late_failed_replay_does_not_restore_superseded_history/seed=" in v.get("Test","")]
+              assert len(seeds)==(2 if f=="candidate" else 0), (f,pkg,seeds)
+              print("e20-2566",f,pkg,"contract_elapsed",roots[0]["Elapsed"],"seeds",[(v["Test"],v["Elapsed"]) for v in seeds])
+          PY
+      - name: Detect deliberate loss of historical record association
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'git restore internal/store/{pgstore,mysqlstore}/recordobservation.go' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          pg=Path("internal/store/pgstore/recordobservation.go")
+          my=Path("internal/store/mysqlstore/recordobservation.go")
+          queries=(
+            (pg,"\t// record_sync の (site, record_id) 行を先に確保して行ロックを取る。",
+             '\tif _, mutationErr := tx.Exec(ctx, `UPDATE record_sync SET recording_id=NULL WHERE site=$1 AND record_id=$2 AND recording_id IN (SELECT id FROM recordings WHERE superseded_at IS NOT NULL)`, observation.Site, observation.RecordID); mutationErr != nil { return store.ProcessResult{}, mutationErr }\n\n'),
+            (my,"\t\t// record 同期行を先に確保する。",
+             '\t\tif _, mutationErr := tx.ExecContext(ctx, `UPDATE record_sync SET recording_id=NULL WHERE site=? AND record_id=? AND recording_id IN (SELECT id FROM recordings WHERE superseded_at IS NOT NULL)`, observation.Site, observation.RecordID); mutationErr != nil { return mutationErr }\n\n'),
+          )
+          for path, ptr, mutant in queries:
+            text=path.read_text()
+            assert text.count(ptr)==1, path
+            path.write_text(text.replace(ptr,mutant+ptr,1))
+          PY
+          for pkg in pgstore mysqlstore; do
+            set +e
+            go test -count=1 -v -run '^TestRecordObservationsContract$/^late_failed_replay_does_not_restore_superseded_history$' "./internal/store/$pkg" | tee "$RUNNER_TEMP/e20-2566/$pkg-mutant.log"
+            result=${PIPESTATUS[0]}
+            set -e
+            test "$result" = 1
+            grep -F 'step=3/' "$RUNNER_TEMP/e20-2566/$pkg-mutant.log" | grep -F 'returned recordingID='
+            grep -F -- '--- FAIL: TestRecordObservationsContract/late_failed_replay_does_not_restore_superseded_history' "$RUNNER_TEMP/e20-2566/$pkg-mutant.log"
+          done
+      - name: Save raw evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e20-2566-late-replay
+          path: ${{ runner.temp }}/e20-2566/
+          retention-days: 14
