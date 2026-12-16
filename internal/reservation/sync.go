@@ -34,7 +34,7 @@ type SyncEvaluationRow struct {
 }
 
 // SyncCandidate は同期評価クエリの 1 行と、実効オプションの解決結果を組み合わせたもの。
-// 成功値とエラーは非公開フィールドに分け、呼び出し側は Success で成功状態を明示的に得る。
+// 成功値とエラーは非公開フィールドに分け、呼び出し側は Success で成功値を明示的に取り出す。
 //
 // クエリは同期判定前の候補を返す。effective.skip を含む実効オプションの判定を
 // 呼び出し側が個別に書くと適用漏れが起きるため、この型と EvaluateSyncCandidates に
@@ -56,7 +56,7 @@ type SyncCandidateSuccess struct {
 }
 
 // Success は解決済みの値を返す。失敗候補では nil とエラーを返すため、エラーを
-// 見落として成功情報のゼロ値を使うことはできない。
+// 見落としてゼロ値の Options や Skipped を使うことはできない。
 func (c SyncCandidate) Success() (*SyncCandidateSuccess, error) {
 	if c.err != nil {
 		return nil, c.err

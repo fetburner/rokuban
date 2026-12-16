@@ -299,8 +299,8 @@ func TestPresyncCollector_InvalidOptionsWithObservedScheduleAreNotMissing(t *tes
 	const programID int64 = 6800125
 	seedPresyncReservation(t, pool, programID, time.Now().Add(time.Hour))
 	seedInvalidPresyncOptions(t, pool, programID)
-	// 壊れた options を既定値の成功に置き換えると、既定 priority との差分が出なくなって検出できない。
-	// 既定値と異なる priority にして、その置き換えを差分として検出する。
+	// 壊れた options をゼロ値の成功に置き換えると、比較には既定 priority が使われる。
+	// observed の priority が既定値と同じだとその置き換えを差分として検出できないため、既定値と異なる値にする。
 	seedObservedSchedule(t, pool, programID, mirakc.Options{Priority: schedulesync.DefaultPriority + 7}, []string{mirakc.ProgramTag(programID)})
 	markScheduleSnapshot(t, pool)
 
