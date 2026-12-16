@@ -108,7 +108,10 @@ async function sendRange(res, from, to) {
 const relayServer = createServer(async (req, res) => {
   const request = { path: req.url.split('?')[0], closed: false }
   relay.requests.push(request)
-  res.on('close', () => { request.closed = true })
+  res.on('close', () => {
+    request.closed = true
+    request.flushed = res.writableFinished
+  })
   if (relay.mode === 'status503') {
     res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' })
     res.end('チューナーが空いていません')
@@ -924,11 +927,46 @@ async function runChromiumChecks(browser) {
   // --- B1 正常な終わり（completed）は失敗 ---
   log('\n=== B1 中継の応答が正常に終わる（completed） ===')
   relay.mode = 'end'
+  const b1RequestStart = relay.requests.length
   await openLive(page, SERVICE_ID_A)
   // 中継は全体を一度に配る。失敗表示は再生が合成 TS の末尾（約 60 秒）まで進んでから出るので待ち時間を長くとる
-  const endedWithError = await page.getByText(TITLE_OTHER).waitFor({ timeout: 90_000 }).then(() => true, () => false)
-  if (!endedWithError) ng.push('B1 中継の応答が終わっても（completed）エラー表示が出ない')
-  if (endedWithError && !(await page.getByRole('button', { name: '再読み込み' }).isVisible())) {
+  const waitStarted = performance.now()
+  const waitError = await page.getByText(TITLE_OTHER).waitFor({ timeout: 90_000 }).then(() => null, (err) => err)
+  if (waitError !== null) {
+    ng.push('B1 中継の応答が終わっても（completed）エラー表示が出ない')
+    const waitedMs = Math.round(performance.now() - waitStarted)
+    const requests = relay.requests.slice(b1RequestStart).filter((r) => r.path === streamPathOf(SERVICE_A))
+    const relayAtFailure = {
+      started: requests.length,
+      closed: requests.filter((r) => r.closed).length,
+      flushed: requests.filter((r) => r.flushed).length,
+    }
+    // 判定は変更しない。画面の取得も応答しない場合に備え、診断の待ちを別に制限する。
+    const videoAtFailure = await Promise.race([
+      page.evaluate(() => {
+        const video = document.querySelector('video')
+        if (!video) return { state: 'missing' }
+        return {
+          state: 'present',
+          currentTime: video.currentTime,
+          duration: Number.isFinite(video.duration) ? video.duration : String(video.duration),
+          paused: video.paused,
+          readyState: video.readyState,
+          ended: video.ended,
+          networkState: video.networkState,
+          errorCode: video.error?.code ?? null,
+        }
+      }).catch((err) => ({ state: 'unavailable', reason: err.name })),
+      sleep(1_000).then(() => ({ state: 'unavailable', reason: 'snapshot-timeout' })),
+    ])
+    log(`  B1 診断: ${JSON.stringify({
+      waitError: waitError.name,
+      waitedMs,
+      snapshotByMs: Math.round(performance.now() - waitStarted),
+      relay: relayAtFailure,
+      video: videoAtFailure,
+    })}`)
+  } else if (!(await page.getByRole('button', { name: '再読み込み' }).isVisible())) {
     ng.push('B1 エラー表示に「再読み込み」が無い')
   }
 
