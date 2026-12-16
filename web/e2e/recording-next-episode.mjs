@@ -283,6 +283,10 @@ async function openRecording(page, id) {
 
 /** 終端の 1.5 秒手前から再生して、終端カードが出るのを待つ。 */
 async function playToEnd(page) {
+  await page.waitForFunction(() => {
+    const v = document.querySelector('video')
+    return v && Number.isFinite(v.duration) && v.duration > 0
+  }, undefined, { timeout: 15000 })
   await page.locator('video').evaluate((v) => {
     v.muted = true
     v.currentTime = v.duration - 1.5
