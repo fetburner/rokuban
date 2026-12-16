@@ -10,7 +10,7 @@ func TestNormalizeRuleInput(t *testing.T) {
 	emptyMap := map[string]any{}
 	filled := map[string]any{"key": "value"}
 	description, enabled, priority := "desc", false, int32(3)
-	dedupe, keep, template := true, "never", "{{.Title}}"
+	dedupe, keep, template := true, "until_encoded", "{{.Title}}"
 	profiles := []string{"b", "", "a", "b"}
 
 	tests := []struct {
@@ -33,7 +33,7 @@ func TestNormalizeRuleInput(t *testing.T) {
 				DedupeEnabled: &dedupe, KeepOriginal: &keep, FilenameTemplate: &template,
 			},
 			want: RuleInputValues{
-				Description: "desc", Priority: 3, DedupeEnabled: true, KeepOriginal: "never",
+				Description: "desc", Priority: 3, DedupeEnabled: true, KeepOriginal: "until_encoded",
 				EncodeProfiles: []string{}, FilenameTemplate: "{{.Title}}", Metadata: map[string]any{},
 			},
 		},
