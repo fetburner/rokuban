@@ -95,7 +95,7 @@ func runShelfAssetsHTTPProbe(t *testing.T, ctx context.Context, pool *pgxpool.Po
 		}
 		var times [2][]time.Duration
 		urls := [2]string{b0, b1}
-		variants := [2]string{"current", "scoped-lateral"}
+		variants := [2]string{"current", "set-wise-eligible"}
 		const warm, measured = 2, 20
 		for round := 0; round < warm+measured; round++ {
 			for step := 0; step < 2; step++ {

@@ -422,6 +422,11 @@ var recordingGroupColumns = map[store.RecordingGroups]func(d *recordingDialect) 
 // 実データでの絶対値は未測定である。本番の playable_count は旧形の recording_count と
 // 全棚で一致し、絞り込みありの形は Go で別に集計した期待値と一致する（ハーネスが検査する）。
 func buildRecordingShelvesQuery(f store.RecordingFilter, storeName string) (string, []any) {
+	return buildRecordingShelvesQueryForAssetProbe(f, storeName, false)
+}
+
+// buildRecordingShelvesQueryForAssetProbe is diagnostic-only; no runtime toggle.
+func buildRecordingShelvesQueryForAssetProbe(f store.RecordingFilter, storeName string, setWise bool) (string, []any) {
 	// 置き場名は常に $1 に置く（下の文が $1 で参照する）。
 	d := &recordingDialect{storeName: storeName}
 	d.store()
@@ -431,10 +436,23 @@ func buildRecordingShelvesQuery(f store.RecordingFilter, storeName string) (stri
 		where.WriteString(clause)
 	}
 
-	return `
-WITH playable_assets AS (
+	with := "\nWITH "
+	var eligibleJoin string
+	if setWise {
+		// The probe changes only the asset input. Both recording scans retain
+		// their own alias r; append the exact same predicates and reuse binds.
+		with += `eligible_asset_recordings AS NOT MATERIALIZED (
+    SELECT r.id
+    FROM recordings r
+    WHERE r.deleted_at IS NULL
+      AND r.superseded_at IS NULL` + where.String() + `
+),
+`
+		eligibleJoin = "\n    JOIN eligible_asset_recordings er ON er.id = ma.recording_id"
+	}
+	return with + `playable_assets AS (
     SELECT DISTINCT ma.recording_id
-    FROM media_assets ma
+    FROM media_assets ma` + eligibleJoin + `
     JOIN LATERAL active_media_asset_copies(ma.id, $1::text) c ON true
     WHERE ma.kind IN ('original', 'encoded')
 ),

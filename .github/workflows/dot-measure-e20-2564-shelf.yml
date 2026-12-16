@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$ROKUBAN_E20_2564_OUT_DIR"
-          gofmt -w internal/api/shelves_assets_probe_test.go
+          gofmt -w internal/api/shelves_assets_probe_test.go internal/api/shelves_assets_http_probe_test.go internal/store/pgstore/probe_e20_2564.go internal/store/pgstore/recordingquery.go
           cpu=$(awk '/Cpus_allowed_list:/{print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
           docker update --cpuset-cpus "$cpu" "$PG_SERVICE_ID"
           echo "Database and test process share CPU $cpu"

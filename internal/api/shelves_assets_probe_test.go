@@ -93,7 +93,7 @@ func TestShelfAssetsScopedProbe(t *testing.T) {
         if t.Failed() {t.FailNow()}
         t.Logf("probe parity case=%s shelves=%d",tc.name,len(production))
 
-		for _, variant := range []struct{name,sql string}{{"current-bound",currentSQL},{"scoped-lateral",candidateSQL}} {
+		for _, variant := range []struct{name,sql string}{{"current-bound",currentSQL},{"set-wise-eligible",candidateSQL}} {
 			var raw []byte
 			err := pool.QueryRow(ctx,"EXPLAIN (ANALYZE, BUFFERS, TIMING ON, FORMAT JSON) "+variant.sql,append([]any{pgx.QueryExecModeExec},args...)...).Scan(&raw)
 			if err != nil { t.Fatalf("%s %s explain: %v",tc.name,variant.name,err) }
