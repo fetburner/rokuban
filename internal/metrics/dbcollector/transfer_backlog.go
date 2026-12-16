@@ -94,7 +94,7 @@ func (c *TransferBacklogCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 		count := snap.Assets
 		stopped := 0.0
-		if count >= int64(c.limits[name]) {
+		if store.TransferBacklogReachedLimit(count, c.limits[name]) {
 			stopped = 1
 		}
 		ch <- prometheus.MustNewConstMetric(c.countedAt, prometheus.GaugeValue, float64(snap.CountedAt.UnixNano())/float64(time.Second), name)

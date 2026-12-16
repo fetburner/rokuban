@@ -119,6 +119,11 @@ type TransferBacklogSnapshot struct {
 	CountedAt time.Time
 }
 
+// TransferBacklogReachedLimit は、転送待ち件数が上限以上かを返す。上限が 0 以下なら false を返す。0 は未設定で無制限を表す。
+func TransferBacklogReachedLimit(assets int64, limit int) bool {
+	return limit > 0 && assets >= int64(limit)
+}
+
 // TransferBacklogWrite は、RecordTransferBacklog の結果を置き場ごとに表す。
 type TransferBacklogWrite struct {
 	// Current は書き込み後に DB に残っている件数。自分の件数か、保存済みのより新しい件数のどちらか。
