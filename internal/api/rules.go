@@ -9,6 +9,7 @@ import (
 
 	"github.com/fetburner/rokuban/internal/contentpath"
 	"github.com/fetburner/rokuban/internal/ptr"
+	"github.com/fetburner/rokuban/internal/rulequery"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -56,13 +57,18 @@ func (h *Server) CreateRule(ctx context.Context, req CreateRuleRequestObject) (C
 	if err := h.validateRuleInput(*req.Body, nil); err != nil {
 		return CreateRule400JSONResponse{Error: err.Error()}, nil
 	}
-	if msg, err := h.ruleRegexError(ctx, *req.Body); err != nil {
+	in := ruleInputFromAPI(*req.Body)
+	//nolint:nilerr // 検証エラーは HTTP 400 のレスポンスとして返す。
+	if err := rulequery.ValidateTextMatches(in.TextMatches); err != nil {
+		return CreateRule400JSONResponse{Error: err.Error()}, nil
+	}
+	if msg, err := h.ruleRegexError(ctx, in.TextMatches); err != nil {
 		return nil, err
 	} else if msg != "" {
 		return CreateRule400JSONResponse{Error: msg}, nil
 	}
 
-	row, err := h.ruleStore.Create(ctx, ruleInputFromAPI(*req.Body))
+	row, err := h.ruleStore.Create(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -100,13 +106,18 @@ func (h *Server) UpdateRule(ctx context.Context, req UpdateRuleRequestObject) (U
 	if err := h.validateRuleInput(*req.Body, savedSites); err != nil {
 		return UpdateRule400JSONResponse{Error: err.Error()}, nil
 	}
-	if msg, err := h.ruleRegexError(ctx, *req.Body); err != nil {
+	in := ruleInputFromAPI(*req.Body)
+	//nolint:nilerr // 検証エラーは HTTP 400 のレスポンスとして返す。
+	if err := rulequery.ValidateTextMatches(in.TextMatches); err != nil {
+		return UpdateRule400JSONResponse{Error: err.Error()}, nil
+	}
+	if msg, err := h.ruleRegexError(ctx, in.TextMatches); err != nil {
 		return nil, err
 	} else if msg != "" {
 		return UpdateRule400JSONResponse{Error: msg}, nil
 	}
 
-	row, err := h.ruleStore.Update(ctx, req.Id, ruleInputFromAPI(*req.Body))
+	row, err := h.ruleStore.Update(ctx, req.Id, in)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return UpdateRule404JSONResponse{Error: "rule not found"}, nil
@@ -262,12 +273,9 @@ func (h *Server) validateRuleInput(in RuleInput, savedSites map[string]struct{})
 
 // ruleRegexError は入力の正規表現を検査し、不正なら 400 の本文を返す。
 // 検査自体の失敗は err で返す（500）。
-func (h *Server) ruleRegexError(ctx context.Context, in RuleInput) (string, error) {
-	if in.TextMatches == nil {
-		return "", nil
-	}
-	for _, m := range *in.TextMatches {
-		if m.Mode != Regex {
+func (h *Server) ruleRegexError(ctx context.Context, matches []store.RuleTextMatch) (string, error) {
+	for _, m := range matches {
+		if m.Mode != rulequery.MatchModeRegex {
 			continue
 		}
 		if msg, err := regexPatternError(ctx, h, m.Value); msg != "" || err != nil {
@@ -275,6 +283,13 @@ func (h *Server) ruleRegexError(ctx context.Context, in RuleInput) (string, erro
 		}
 	}
 	return "", nil
+}
+
+func textMatchFromAPI(m RuleTextMatch) rulequery.TextMatch {
+	return rulequery.TextMatch{
+		Target: rulequery.MatchTarget(m.Target), Mode: rulequery.MatchMode(m.Mode), Value: m.Value,
+		CaseSensitive: ptr.Deref(m.CaseSensitive), Negate: ptr.Deref(m.Negate),
+	}
 }
 
 func ruleInputFromAPI(in RuleInput) store.RuleInput {
@@ -301,10 +316,7 @@ func ruleInputFromAPI(in RuleInput) store.RuleInput {
 	if in.TextMatches != nil {
 		out.TextMatches = make([]store.RuleTextMatch, 0, len(*in.TextMatches))
 		for _, match := range *in.TextMatches {
-			out.TextMatches = append(out.TextMatches, store.RuleTextMatch{
-				Target: string(match.Target), Mode: string(match.Mode), Value: match.Value,
-				CaseSensitive: ptr.Deref(match.CaseSensitive), Negate: ptr.Deref(match.Negate),
-			})
+			out.TextMatches = append(out.TextMatches, textMatchFromAPI(match))
 		}
 	}
 	if in.Services != nil {

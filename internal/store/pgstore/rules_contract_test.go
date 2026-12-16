@@ -28,6 +28,13 @@ func TestRulesContract(t *testing.T) {
 				observed, count := newObservedSelectPool(t, pool, afterFirstSelect)
 				return NewRules(observed, allSites), count
 			},
+			SeedTextMatch: func(t *testing.T, ruleID int64, seq int, target, mode string) {
+				t.Helper()
+				if _, err := pool.Exec(context.Background(), `INSERT INTO rule_text_matches (rule_id, seq, target, mode, value, case_sensitive, negate) VALUES ($1, $2, $3, $4, 'stored', false, false)`,
+					ruleID, seq, target, mode); err != nil {
+					t.Fatalf("inserting stored text match: %v", err)
+				}
+			},
 			SeedReservation: func(t *testing.T, ruleID int64, withIntent bool) (string, int64) {
 				t.Helper()
 				site, programID := seedReservationProgram(t, pool, contracttest.ReservationProgramOptions{

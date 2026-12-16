@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/fetburner/rokuban/internal/db/sqlcgen"
+	"github.com/fetburner/rokuban/internal/rulequery"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -17,7 +18,7 @@ func loadAllRuleChildren(ctx context.Context, q *sqlcgen.Queries, byID map[int64
 	}
 	for _, x := range rows0 {
 		r := byID[x.RuleID]
-		r.TextMatches = append(r.TextMatches, store.RuleTextMatch{Target: x.Target, Mode: x.Mode, Value: x.Value, CaseSensitive: x.CaseSensitive, Negate: x.Negate})
+		r.TextMatches = append(r.TextMatches, store.RuleTextMatch{Target: rulequery.MatchTarget(x.Target), Mode: rulequery.MatchMode(x.Mode), Value: x.Value, CaseSensitive: x.CaseSensitive, Negate: x.Negate})
 	}
 	rows1, err := q.ListAllRuleServices(ctx)
 	if err != nil {

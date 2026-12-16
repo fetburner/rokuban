@@ -92,16 +92,16 @@ var epgLikeEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 func compileEPGTextMatch(match rulequery.TextMatch) (string, []any) {
 	var column, normalizedColumn string
 	switch match.Target {
-	case "name":
+	case rulequery.MatchTargetName:
 		column, normalizedColumn = "p.name", "p.search_name"
-	case "description":
+	case rulequery.MatchTargetDescription:
 		column, normalizedColumn = "p.description", "p.search_description"
-	case "extended":
+	case rulequery.MatchTargetExtended:
 		column, normalizedColumn = "COALESCE(CAST(p.extended AS CHAR CHARACTER SET utf8mb4), '')", "p.search_extended"
 	}
 	var clause string
 	var args []any
-	if match.Mode == "regex" {
+	if match.Mode == rulequery.MatchModeRegex {
 		flag := "'i'"
 		if match.CaseSensitive {
 			flag = "'c'"

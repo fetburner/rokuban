@@ -8,6 +8,7 @@ import (
 	"github.com/fetburner/rokuban/internal/contentpath"
 	"github.com/fetburner/rokuban/internal/epgstation"
 	"github.com/fetburner/rokuban/internal/programid"
+	"github.com/fetburner/rokuban/internal/rulequery"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -111,7 +112,7 @@ func importOneRule(ctx context.Context, ruleStore store.RuleImport, programSearc
 	//
 	kept := fields.textMatches[:0]
 	for _, m := range fields.textMatches {
-		if m.Mode != "regex" {
+		if m.Mode != rulequery.MatchModeRegex {
 			kept = append(kept, m)
 			continue
 		}
@@ -316,7 +317,7 @@ func buildTextMatches(opt epgstation.RuleSearchOption, warnings *[]string) []sto
 	if opt.Keyword != "" {
 		targets := selectedTargets(opt.Name, opt.Description, opt.Extended)
 		if len(targets) == 0 {
-			targets = []string{"name"}
+			targets = []rulequery.MatchTarget{rulequery.MatchTargetName}
 		}
 		if len(targets) > 1 {
 			*warnings = append(*warnings, fmt.Sprintf(
@@ -324,9 +325,9 @@ func buildTextMatches(opt epgstation.RuleSearchOption, warnings *[]string) []sto
 				opt.Keyword, targets, targets[0]))
 			targets = targets[:1]
 		}
-		mode := "keyword"
+		mode := rulequery.MatchModeKeyword
 		if opt.KeyRegExp {
-			mode = "regex"
+			mode = rulequery.MatchModeRegex
 		}
 		out = append(out, store.RuleTextMatch{
 			Target: targets[0], Mode: mode, Value: opt.Keyword, CaseSensitive: opt.KeyCS,
@@ -336,11 +337,11 @@ func buildTextMatches(opt epgstation.RuleSearchOption, warnings *[]string) []sto
 	if opt.IgnoreKeyword != "" {
 		targets := selectedTargets(opt.IgnoreName, opt.IgnoreDescription, opt.IgnoreExtended)
 		if len(targets) == 0 {
-			targets = []string{"name"}
+			targets = []rulequery.MatchTarget{rulequery.MatchTargetName}
 		}
-		mode := "keyword"
+		mode := rulequery.MatchModeKeyword
 		if opt.IgnoreKeyRegExp {
-			mode = "regex"
+			mode = rulequery.MatchModeRegex
 		}
 		for _, target := range targets {
 			out = append(out, store.RuleTextMatch{
@@ -352,16 +353,16 @@ func buildTextMatches(opt epgstation.RuleSearchOption, warnings *[]string) []sto
 	return out
 }
 
-func selectedTargets(name, description, extended bool) []string {
-	var out []string
+func selectedTargets(name, description, extended bool) []rulequery.MatchTarget {
+	var out []rulequery.MatchTarget
 	if name {
-		out = append(out, "name")
+		out = append(out, rulequery.MatchTargetName)
 	}
 	if description {
-		out = append(out, "description")
+		out = append(out, rulequery.MatchTargetDescription)
 	}
 	if extended {
-		out = append(out, "extended")
+		out = append(out, rulequery.MatchTargetExtended)
 	}
 	return out
 }
