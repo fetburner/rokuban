@@ -189,7 +189,7 @@ func runRuleInputNormalization(t *testing.T, newFixture NewRulesFixture) {
 		t.Fatalf("Update(explicit values) error = %v", err)
 	}
 	if updated.Description != "" || updated.Enabled || updated.Priority != 0 || updated.DedupeEnabled ||
-		updated.KeepOriginal != "never" || updated.FilenameTemplate != filenameTemplate ||
+		updated.KeepOriginal != keepOriginal || updated.FilenameTemplate != filenameTemplate ||
 		!slices.Equal(updated.EncodeProfiles, []string{"aac", "h264"}) {
 		t.Fatalf("Update(explicit values) = %+v, want explicit false/zero values and canonical profiles", updated)
 	}
@@ -457,10 +457,8 @@ func runRuleImport(t *testing.T, newFixture NewRulesFixture) {
 	runRuleImportRace(t, f)
 }
 
-// runRuleImportRace は、新しい ID への同時取り込みが 1 本だけ作成することを確かめる。
-// 負けた取り込みは既存への更新になるか、一意違反として ErrConflict を返す。
-// runRuleImportRetainsConcurrentEdits commits a manual edit after the import-key SELECT
-// returns but before Import locks the row, then verifies every user-owned field survives.
+// runRuleImportRetainsConcurrentEdits は、取り込みキーの読み取り後、行ロック前に手動更新を確定し、
+// 既存ルールの手動編集値がすべて残ることを確かめる。
 func runRuleImportRetainsConcurrentEdits(t *testing.T, newFixture NewRulesFixture) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -536,6 +534,8 @@ func runRuleImportRetainsConcurrentEdits(t *testing.T, newFixture NewRulesFixtur
 	}
 }
 
+// runRuleImportRace は、新しい ID への同時取り込みが 1 本だけ作成することを確かめる。
+// 負けた取り込みは既存への更新になるか、一意違反として ErrConflict を返す。
 func runRuleImportRace(t *testing.T, f RulesFixture) {
 	ctx := context.Background()
 	const racers = 8
