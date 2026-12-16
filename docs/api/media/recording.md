@@ -30,8 +30,9 @@ GET  /api/media/recordings/{id}/file?profile=h264 →  video/mp4 等（encoded�
 GET  /api/media/recordings/{id}/file?profile=h264&track=subtitles → text/vtt（字幕サイドカー）
 HEAD /api/media/recordings/{id}/file?profile=h264 →  ヘッダーのみ
 GET  /api/media/recordings/{id}/thumbnail         →  image/jpeg
-GET  /api/media/recordings/{id}/thumbnail?size=small  →  image/jpeg（一覧・カード用の小さい版）
-HEAD /api/media/recordings/{id}/thumbnail         →  ヘッダーのみ（size=small も同じ）
+GET  /api/media/recordings/{id}/thumbnail?size=small  →  image/jpeg（カード用の小さい版）
+GET  /api/media/recordings/{id}/thumbnail?size=xsmall →  image/jpeg（一覧の行用の最小の版）
+HEAD /api/media/recordings/{id}/thumbnail         →  ヘッダーのみ（size=small と size=xsmall も同じ）
 GET  /api/media/recordings/{id}/seek-tiles        →  image/jpeg（シークプレビュー用の格子画像）
 HEAD /api/media/recordings/{id}/seek-tiles        →  ヘッダーのみ
 ```
@@ -134,12 +135,13 @@ commit をまたぐ要求も 404 にしない。ingest は temp を原本の can
 
 `/file` は `profile` クエリが無いときは原本、あるときはそのプロファイル名の encoded を返す。`/thumbnail` はサムネイルを返す。アセットの解決は種別ごとに独立しているので、原本が `until_encoded` で消えた後も派生物だけで再生できる。
 
-`?size=small` は一覧・カード用の小さい版（`thumb_sm`）を返す。選び方は次のとおり。
+`?size=small` はカード用の小さい版（`thumb_sm`）を、`?size=xsmall` は一覧の行用の最小の版（`thumb_xs`）を返す。選び方は次のとおり。
 - 小さい版の行があり、本体の現行の世代から作られ、読めるコピーがあれば小さい版を返す。どれかが欠ければ本体を返す（既存の録画の表示を壊さないため）。この判定は DB だけで決め、ファイルの有無は見ない。
+- `?size=xsmall` は `thumb_xs`、`thumb_sm`、本体の順に、最初に配信できるものを返す。`thumb_xs` を足す前に作った録画も、次の定期パスで埋まるまで `thumb_sm` を返す。
 - 配信の対象なのにファイルが無いときは 404 にし、本体へは落とさない。
 - ごみ箱・削除済みは 404（本体と同じ）。
 - `size` の未知の値は 400。`size` を省略すると本体を返す。
-URL は API が返す `thumbnailSmallUrl` をそのまま使い、クライアントは組み立てない。
+URL は API が返す `thumbnailSmallUrl` と `thumbnailXsmallUrl` をそのまま使い、クライアントは組み立てない。
 
 streamer は、読める置き場にある active コピーから派生物を 1 つ選ぶ。`storage.derived` の置き場にコピーがあればそれを優先し、無ければ読める置き場のうち名前の昇順で先頭のコピーを選ぶ。派生物の置き場を切り替えた後は、転送が終わって新しい置き場のコピーが active になるまで古い置き場のコピーを選ぶ。読めるコピーが 1 つも無ければ 404 にする。置き場をマウントしていない streamer が原本に 404 を返すのとそろえる。
 
