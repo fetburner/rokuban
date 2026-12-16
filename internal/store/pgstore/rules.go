@@ -98,12 +98,12 @@ func (s *Rules) Create(ctx context.Context, in store.RuleInput) (store.Rule, err
 	if err := s.bumpRulerInputRevisions(ctx, q, in.Sites, len(in.Sites) == 0); err != nil {
 		return store.Rule{}, fmt.Errorf("bumping ruler input revisions after rule creation: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return store.Rule{}, fmt.Errorf("committing rule creation: %w", mapDatabaseError(err))
-	}
-	rule, err := loadRule(ctx, sqlcgen.New(s.pool), row)
+	rule, err := loadRule(ctx, q, row)
 	if err != nil {
 		return store.Rule{}, fmt.Errorf("loading created rule %d: %w", row.ID, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return store.Rule{}, fmt.Errorf("committing rule creation: %w", mapDatabaseError(err))
 	}
 	return rule, nil
 }
@@ -140,12 +140,12 @@ func (s *Rules) Update(ctx context.Context, id int64, in store.RuleInput) (store
 	if err := s.bumpRulerInputRevisions(ctx, q, sites, global); err != nil {
 		return store.Rule{}, fmt.Errorf("bumping ruler input revisions after rule update %d: %w", id, err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return store.Rule{}, fmt.Errorf("committing rule update %d: %w", id, mapDatabaseError(err))
-	}
-	rule, err := loadRule(ctx, sqlcgen.New(s.pool), row)
+	rule, err := loadRule(ctx, q, row)
 	if err != nil {
 		return store.Rule{}, fmt.Errorf("loading updated rule %d: %w", id, err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return store.Rule{}, fmt.Errorf("committing rule update %d: %w", id, mapDatabaseError(err))
 	}
 	return rule, nil
 }
