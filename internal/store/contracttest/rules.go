@@ -48,6 +48,7 @@ type NewRulesFixture func(t *testing.T) RulesFixture
 func RunRules(t *testing.T, newFixture NewRulesFixture) {
 	t.Helper()
 	t.Run("CRUD and site lookup", func(t *testing.T) { runRuleCRUD(t, newFixture) })
+	t.Run("rule input defaults and normalization", func(t *testing.T) { runRuleInputNormalization(t, newFixture) })
 	t.Run("list preserves grouping and order", func(t *testing.T) { runRuleListGrouping(t, newFixture) })
 	t.Run("list statement count", func(t *testing.T) { runRuleListCount(t, newFixture) })
 	t.Run("list reads one snapshot", func(t *testing.T) { runRuleReadSnapshot(t, newFixture, true) })
@@ -108,6 +109,85 @@ func runRuleCRUD(t *testing.T, newFixture NewRulesFixture) {
 	}
 	if want := []string{"aac", "h264"}; !slices.Equal(withProfiles.EncodeProfiles, want) {
 		t.Fatalf("EncodeProfiles = %v, want %v", withProfiles.EncodeProfiles, want)
+	}
+}
+
+func runRuleInputNormalization(t *testing.T, newFixture NewRulesFixture) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	defaults, err := f.Store.Create(ctx, store.RuleInput{Name: "defaults"})
+	if err != nil {
+		t.Fatalf("Create(defaults) error = %v", err)
+	}
+	if defaults.Description != "" || !defaults.Enabled || defaults.Priority != 10 || defaults.DedupeEnabled ||
+		defaults.KeepOriginal != "always" || len(defaults.EncodeProfiles) != 0 || defaults.FilenameTemplate != "" {
+		t.Fatalf("Create(defaults) = %+v, want shared rule defaults", defaults)
+	}
+
+	emptyProfiles := []string{}
+	emptyProfileRule, err := f.Store.Create(ctx, store.RuleInput{Name: "empty profiles", EncodeProfiles: &emptyProfiles})
+	if err != nil || len(emptyProfileRule.EncodeProfiles) != 0 {
+		t.Fatalf("Create(empty profiles) = %+v, %v, want no profiles", emptyProfileRule, err)
+	}
+
+	var nilMetadata map[string]any
+	emptyMetadata := map[string]any{}
+	populatedMetadata := map[string]any{"nullable": nil, "manual": "kept"}
+	metadataCases := []struct {
+		name     string
+		metadata *map[string]any
+		wantNil  bool
+	}{
+		{name: "omitted", wantNil: true},
+		{name: "pointer to nil map", metadata: &nilMetadata, wantNil: true},
+		{name: "empty map", metadata: &emptyMetadata, wantNil: true},
+		{name: "null-valued field", metadata: &populatedMetadata},
+	}
+	for _, tc := range metadataCases {
+		t.Run("metadata/"+tc.name, func(t *testing.T) {
+			got, err := f.Store.Create(ctx, store.RuleInput{Name: "metadata " + tc.name, Metadata: tc.metadata})
+			if err != nil {
+				t.Fatalf("Create() error = %v", err)
+			}
+			if tc.wantNil {
+				if got.Metadata != nil {
+					t.Fatalf("Metadata = %#v, want nil", got.Metadata)
+				}
+				return
+			}
+			if got.Metadata["manual"] != "kept" {
+				t.Fatalf("Metadata = %#v, want manual value", got.Metadata)
+			}
+			if value, ok := got.Metadata["nullable"]; !ok || value != nil {
+				t.Fatalf("Metadata[nullable] = %#v, present %t, want present null", value, ok)
+			}
+		})
+	}
+
+	emptyDescription := ""
+	disabled := false
+	zeroPriority := int32(0)
+	profiles := []string{"h264", "", "aac", "h264"}
+	keepOriginal := "never"
+	filenameTemplate := "manual-template"
+	dedupeDisabled := false
+	metadata := map[string]any{"nullable": nil}
+	updated, err := f.Store.Update(ctx, defaults.ID, store.RuleInput{
+		Name: "explicit values", Description: &emptyDescription, Enabled: &disabled, Priority: &zeroPriority,
+		DedupeEnabled: &dedupeDisabled, KeepOriginal: &keepOriginal, EncodeProfiles: &profiles,
+		FilenameTemplate: &filenameTemplate, Metadata: &metadata,
+	})
+	if err != nil {
+		t.Fatalf("Update(explicit values) error = %v", err)
+	}
+	if updated.Description != "" || updated.Enabled || updated.Priority != 0 || updated.DedupeEnabled ||
+		updated.KeepOriginal != "never" || updated.FilenameTemplate != filenameTemplate ||
+		!slices.Equal(updated.EncodeProfiles, []string{"aac", "h264"}) {
+		t.Fatalf("Update(explicit values) = %+v, want explicit false/zero values and canonical profiles", updated)
+	}
+	if value, ok := updated.Metadata["nullable"]; !ok || value != nil {
+		t.Fatalf("updated Metadata[nullable] = %#v, present %t, want present null", value, ok)
 	}
 }
 
@@ -317,6 +397,23 @@ func runRuleImport(t *testing.T, newFixture NewRulesFixture) {
 		t.Fatalf("Store.Update(manual fields) error = %v", err)
 	}
 	in.Name = "epg after manual edit"
+	// 取り込み payload に違う Metadata があっても、既存の手動編集値を残す。
+	conflictingMetadata := map[string]any{"source": "epg"}
+	conflictingDescription := "epg description"
+	conflictingPriority := int32(2)
+	conflictingDedupe := false
+	conflictingThreshold := float32(0.2)
+	conflictingWindow := int64(60)
+	conflictingKeepOriginal := "never"
+	conflictingProfiles := []string{"av1"}
+	in.Metadata = &conflictingMetadata
+	in.Description = &conflictingDescription
+	in.Priority = &conflictingPriority
+	in.DedupeEnabled = &conflictingDedupe
+	in.DedupeThreshold = &conflictingThreshold
+	in.DedupeWindowSeconds = &conflictingWindow
+	in.KeepOriginal = &conflictingKeepOriginal
+	in.EncodeProfiles = &conflictingProfiles
 	if _, err := f.Import.ImportEPGStationRule(ctx, 4321, in); err != nil {
 		t.Fatalf("ImportEPGStationRule(after manual edit) error = %v", err)
 	}

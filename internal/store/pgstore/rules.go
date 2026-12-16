@@ -353,19 +353,11 @@ func ruleSites(ctx context.Context, q *sqlcgen.Queries, ruleID int64) ([]string,
 }
 
 func ruleCreateParams(in store.RuleInput) (sqlcgen.CreateRuleParams, error) {
+	values := store.NormalizeRuleInput(in)
 	params := sqlcgen.CreateRuleParams{
-		Name: in.Name, Description: "", Enabled: true, Priority: 10,
-		KeepOriginal: "always", EncodeProfiles: []string{}, FilenameTemplate: "",
-		Metadata: json.RawMessage("{}"),
-	}
-	if in.Description != nil {
-		params.Description = *in.Description
-	}
-	if in.Enabled != nil {
-		params.Enabled = *in.Enabled
-	}
-	if in.Priority != nil {
-		params.Priority = *in.Priority
+		Name: in.Name, Description: values.Description, Enabled: values.Enabled, Priority: values.Priority,
+		KeepOriginal: values.KeepOriginal, EncodeProfiles: values.EncodeProfiles,
+		FilenameTemplate: values.FilenameTemplate, Metadata: json.RawMessage("{}"),
 	}
 	if in.IsFree != nil {
 		params.IsFree = pgtype.Bool{Bool: *in.IsFree, Valid: true}
@@ -374,23 +366,12 @@ func ruleCreateParams(in store.RuleInput) (sqlcgen.CreateRuleParams, error) {
 	params.DurationMaxMs = in.DurationMaxMs
 	params.PeriodStartAt = in.PeriodStartAt
 	params.PeriodEndAt = in.PeriodEndAt
-	if in.DedupeEnabled != nil {
-		params.DedupeEnabled = *in.DedupeEnabled
-	}
+	params.DedupeEnabled = values.DedupeEnabled
 	if in.DedupeThreshold != nil {
 		params.DedupeThreshold = pgtype.Float4{Float32: *in.DedupeThreshold, Valid: true}
 	}
 	if in.DedupeWindowSeconds != nil {
 		params.DedupeWindow = secondsToInterval(*in.DedupeWindowSeconds)
-	}
-	if in.KeepOriginal != nil {
-		params.KeepOriginal = *in.KeepOriginal
-	}
-	if in.EncodeProfiles != nil {
-		params.EncodeProfiles = store.CanonicalizeStrings(*in.EncodeProfiles)
-	}
-	if in.FilenameTemplate != nil {
-		params.FilenameTemplate = *in.FilenameTemplate
 	}
 	if in.Metadata != nil {
 		metadata, err := json.Marshal(*in.Metadata)
