@@ -12,6 +12,7 @@ on:
           - tls-transport
           - epg-window
           - home-timeline
+          - font-fallback
 
 permissions:
   contents: read
@@ -22,6 +23,7 @@ concurrency:
 
 jobs:
   lighthouse:
+    if: ${{ inputs.profile != 'font-fallback' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -253,5 +255,57 @@ jobs:
           path: |
             ${{ runner.temp }}/epg-window-reports/
             ${{ runner.temp }}/lighthouse-runner.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+  # The fallback Japanese fonts in --font-sans (Hiragino) exist only on macOS, so this profile runs there.
+  # It builds the merge base with main and this ref, then alternates them with delayed webfonts.
+  font-fallback:
+    if: ${{ inputs.profile == 'font-fallback' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Compare delayed-webfont layout shift between main and this ref
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reports="$RUNNER_TEMP/font-fallback-reports"
+          base="$RUNNER_TEMP/font-fallback-base"
+          mkdir -p "$reports"
+          {
+            printf 'GitHub runner image: %s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            sw_vers
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
+          } | tee "$reports/runner.txt"
+          base_commit=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$(git rev-parse HEAD)" --jq .merge_base_commit.sha)
+          git fetch --no-tags --depth=1 origin "$base_commit"
+          git worktree add --detach "$base" "$base_commit"
+          git -C "$base" rev-parse HEAD | tee "$reports/base-commit.txt"
+          git rev-parse HEAD | tee "$reports/change-commit.txt"
+          for tree in "$base" "$GITHUB_WORKSPACE"; do
+            (cd "$tree/web" && corepack pnpm install --frozen-lockfile --prod=false && corepack pnpm build)
+          done
+          cd web
+          node e2e/performance/font-fallback.mjs --probe --dist "base=$base/web/dist" \
+            --out "$reports/probe.json" 2>&1 | tee "$reports/probe.log"
+          node e2e/performance/font-fallback.mjs --dist "base=$base/web/dist" --dist change=dist --samples 5 \
+            --out "$reports/summary.json" 2>&1 | tee "$reports/console.log"
+
+      - name: Upload font fallback evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: font-fallback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/font-fallback-reports/
           if-no-files-found: warn
           retention-days: 30
