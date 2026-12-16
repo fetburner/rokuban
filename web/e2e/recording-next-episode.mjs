@@ -705,6 +705,15 @@ async function transitionsAlong(png) {
   detecting = false
   const { context, page } = await newPage(1280, 800)
   await openRecording(page, 2)
+  let originalTsRangeResponses = 0
+  // ⑪ の遷移先で偽 API が応答した Range だけを数える。遷移前の先読みは含めない。
+  await page.route((url) => url.pathname === recordingTsUrl(3), async (route) => {
+    const request = route.request()
+    const afterHandoff = new URL(page.url()).pathname === '/recordings/3'
+    const isRange = request.method() === 'GET' && request.headers().range !== undefined
+    await fulfillRange(route, recordingTsBytes, 'video/MP2T')
+    if (afterHandoff && isRange) originalTsRangeResponses++
+  })
   await page.getByRole('button', { name: '全画面表示' }).click()
   const entered = await page
     .waitForFunction(() => document.fullscreenElement?.getAttribute('data-testid') === 'recording-playback-group', undefined, { timeout: 5000 })
@@ -725,7 +734,25 @@ async function transitionsAlong(png) {
         return v && !v.paused && v.currentTime > 0.5
       }, undefined, { timeout: 15000 })
       .then(() => true).catch(() => false)
-    if (!playing) ng.push('⑪ 原本のみの回で再生位置が進まない')
+    if (!playing) {
+      const rangeResponses = originalTsRangeResponses
+      const snapshot = await page.evaluate(() => {
+        const v = document.querySelector('video')
+        return {
+          path: location.pathname,
+          fullscreen: document.fullscreenElement !== null,
+          video: v ? {
+            paused: v.paused,
+            currentTime: v.currentTime,
+            readyState: v.readyState,
+            networkState: v.networkState,
+            errorCode: v.error?.code ?? null,
+            buffered: Array.from({ length: v.buffered.length }, (_, i) => [v.buffered.start(i), v.buffered.end(i)]),
+          } : null,
+        }
+      }).catch((error) => ({ snapshotError: error.message }))
+      ng.push(`⑪ 原本のみの回で再生位置が進まない (${JSON.stringify({ ...snapshot, originalTsRangeResponses: rangeResponses })})`)
+    }
     await page.evaluate(() => document.fullscreenElement && document.exitFullscreen()).catch(() => {})
   }
   await context.close()
