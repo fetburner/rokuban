@@ -160,6 +160,21 @@ describe('RecordingRow', () => {
     expect(lazy.container.querySelector('img')).toHaveAttribute('loading', 'lazy')
   })
 
+  it('一覧の画像は優先度を low にし、カードの画像には付けない', async () => {
+    const list = renderInRouter(<RecordingRow recording={recording} {...base} eagerThumbnail />, {
+      path: '/recordings',
+    })
+    await screen.findByText('共有する録画')
+    expect(list.container.querySelector('img')).toHaveAttribute('fetchpriority', 'low')
+    list.unmount()
+
+    const card = renderInRouter(<RecordingRow recording={recording} {...base} view="card" eagerThumbnail />, {
+      path: '/recordings',
+    })
+    await screen.findByText('共有する録画')
+    expect(card.container.querySelector('img')).not.toHaveAttribute('fetchpriority')
+  })
+
   it('ごみ箱ではサムネイルを要求せずプレースホルダ固定', async () => {
     const { container } = renderInRouter(<RecordingRow recording={recording} {...base} trash />, {
       path: '/recordings',

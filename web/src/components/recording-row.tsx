@@ -169,6 +169,9 @@ export function RecordingRow({
             alt=""
             className="size-full object-cover"
             loading={eagerThumbnail ? 'eager' : 'lazy'}
+            // 一覧の LCP は行の題名で、48px の画像ではない。画面内の画像が high に上がると、
+            // モバイル回線で題名の描画を待たせる。カードは画像が大きく、LCP になりうるので付けない。
+            fetchPriority={card ? undefined : 'low'}
             onError={() => setThumbFailed(true)}
           />
         ) : (
