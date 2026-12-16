@@ -23,7 +23,8 @@ export const DISPLAYED_FRAME_MAX_SKEW_SECONDS = 0.5
  * useDisplayedFrameSeconds は最後に表示されたフレームの `mediaTime`（秒）を返す関数を返す。
  *
  * `requestVideoFrameCallback` が使えるときだけ、`enabled` の間だけ追う。シーク中や、
- * 次のフレームの通知がまだない間は null。進行中のシークの `seeking` イベントより先に届いた通知は、同じシークのものなら残す（連続シークの途中で届いたものは残さない）。
+ * 次のフレームの通知がまだない間は null。シーク中のフレーム通知がそのシークの `seeking` イベントより
+ * 先に来たら、そのフレームは残す。前のシークの `seeking` から `seeked` までの間に来た通知は、次のシークに引き継がない。
  * 使えない環境では常に null。
  * `currentTime` から `DISPLAYED_FRAME_MAX_SKEW_SECONDS` を超えて離れた値も null（映像が止まった・古い値）。
  * `videoKey` は `<video>` 要素が作り直される単位（画質切替など）。変わったら新しい要素へ張り直す。
@@ -46,7 +47,8 @@ export function useDisplayedFrameSeconds(
       if (!active) return
       frameRef.current = { video, mediaTime: metadata.mediaTime }
       const seekTarget = video.seeking ? video.currentTime : null
-      // 進行中のシークの seeking を受けた後（notifiedSeekTarget が非 null）に届いた通知は、前のシークのものかもしれないので残さない。
+      // 前のシークの seeking を受けた後（notifiedSeekTarget が非 null）に届いた通知は、
+      // 前のシークのものかもしれないので残さない。
       earlySeekTarget = notifiedSeekTarget === null ? seekTarget : null
       handle = video.requestVideoFrameCallback(onFrame)
     }
