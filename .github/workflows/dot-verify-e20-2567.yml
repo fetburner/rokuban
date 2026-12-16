@@ -1,0 +1,119 @@
+name: Dot verify E20-8 rules defaults
+on:
+  push:
+    branches: [dot/verify-e20-2567-v2]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: rokuban
+          POSTGRES_PASSWORD: rokuban
+          POSTGRES_DB: rokuban_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rokuban -d rokuban_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+      mysql:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      ROKUBAN_TEST_DATABASE_URL: postgres://rokuban:rokuban@127.0.0.1:5432/rokuban_test?sslmode=disable
+      ROKUBAN_TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:3306)/
+      ROKUBAN_REQUIRE_MYSQL: "1"
+      GOMAXPROCS: "4"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify candidate, toolchain, and service versions
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = 5066d26189544a103e6faeeba5fea2329ac2a329
+          git diff --exit-code HEAD^ -- . ':!.github/workflows/dot-verify-e20-2567.yml' ':!.github/workflows/publish-sha.yml'
+          git diff-tree --no-commit-id --name-only -r HEAD^ HEAD
+          test "$(git hash-object internal/store/rules.go)" = ab3a793ebce3e1a955e0dfcb2d47240fae6ac9a3
+          test "$(git hash-object internal/store/pgstore/rules.go)" = d31956bb31b207404eb8f334fa9c167e3cabd4f6
+          test "$(git hash-object internal/store/mysqlstore/rules.go)" = 2c7c418a08610af3e92ce69e74b2748a22d4e32d
+          test "$(git hash-object internal/store/contracttest/rules.go)" = 67724fad49bd93f469f9998434a9974f68fcfb15
+          go version
+          docker exec "$PG_CONTAINER" psql -U rokuban -d rokuban_test -Atc 'select version()'
+          docker exec "$MYSQL_CONTAINER" mysql -uroot -proot -Nse 'select version()'
+      - name: Exact candidate store contracts and formatting
+        run: |
+          set -euxo pipefail
+          test -z "$(gofmt -l internal/store/rules.go internal/store/pgstore/rules.go internal/store/mysqlstore/rules.go internal/store/contracttest/rules.go)"
+          go test -race -count=1 -v ./internal/store/pgstore ./internal/store/mysqlstore -run '^TestRulesContract$|^TestRuleImportPreservesConcurrentMetadata$'
+          go test -race -count=1 ./internal/store
+      - name: Candidate, intentional dialect mutations, and restored controls
+        shell: bash
+        run: |
+          set -euxo pipefail
+          for dialect in pgstore mysqlstore; do
+            pkg="./internal/store/$dialect"
+            path="internal/store/$dialect/rules.go"
+            DIALECT="$dialect" PATH_TO_MUTATE="$path" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path(os.environ["PATH_TO_MUTATE"])
+          s = p.read_text()
+          d = os.environ["DIALECT"]
+          var, field = ("values", "EncodeProfiles") if d == "pgstore" else ("inputValues", "EncodeProfiles")
+          old = f"{var} := store.NormalizeRuleInput(in)\n"
+          new = old + f"\tif len({var}.{field}) > 1 {{\n\t\t{var}.{field} = {var}.{field}[1:]\n\t}}\n"
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new, 1))
+          PY
+            git diff -- "$path"
+            log="$RUNNER_TEMP/$dialect-profile-mutation.log"
+            if go test -race -count=1 -v "$pkg" -run '^TestRulesContract$/^rule_input_defaults_and_normalization$' >"$log" 2>&1; then
+              cat "$log"
+              echo "mutation unexpectedly accepted in $dialect"
+              exit 1
+            fi
+            cat "$log"
+            grep -F -- 'FAIL: TestRulesContract/rule_input_defaults_and_normalization' "$log"
+            grep -F -- 'want explicit false/zero values and canonical profiles' "$log"
+            grep -F -- 'EncodeProfiles:[h264]' "$log"
+            git restore -- "$path"
+            git diff --exit-code
+            go test -race -count=1 -v "$pkg" -run '^TestRulesContract$/^rule_input_defaults_and_normalization$'
+          done
+      - name: Legacy adapter control with new contract
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^^^)" = 8a9c2e95287f5abde18b7ee7b8a9a363805d0abd
+          git restore --source=HEAD^^^ -- internal/store/pgstore/rules.go internal/store/mysqlstore/rules.go
+          go test -race -count=1 -v ./internal/store/pgstore ./internal/store/mysqlstore -run '^TestRulesContract$/^(rule_input_defaults_and_normalization|EPGStation_import_preserves_concurrent_manual_edits)$'
+          git restore -- internal/store/pgstore/rules.go internal/store/mysqlstore/rules.go
+          git diff --exit-code
+      - name: Scoped lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version-file: .tool-versions
+          args: ./internal/store ./internal/store/pgstore ./internal/store/mysqlstore ./internal/store/contracttest
