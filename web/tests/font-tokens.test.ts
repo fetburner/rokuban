@@ -184,8 +184,9 @@ describe('Geist の到着前の代わりの書体（Geist Fallback）', () => {
     for (const face of fallbackFaces) expect(face.src).toMatch(/^local\([^)]*\)(, local\([^)]*\))*$/)
   })
 
-  it('太さの区分ごとに、面どうしの範囲が重ならず、合わせた範囲が Geist が字を持つ符号位置になる', () => {
-    // 期待の集合はリテラル。Geist の latin（5.3.1）のうち、Geist が字を持つものだけ。
+  it('太さの区分ごとに、面どうしの範囲が重ならず、合わせた範囲が Geist が字を持つ符号位置（制御文字と数字を含む）になる', () => {
+    // 期待の集合はリテラル。Geist の latin（5.3.1）のうち Geist が字を持つ符号位置に、Geist の cmap に無い
+    // 制御文字（U+0000-001F・U+007F-009F）と、別の面が受け持つ数字（U+0030-0039）を足したもの。
     // 範囲を広げると Geist に無い字（― ‼ など）が Noto Sans JP ではなく Arial で描かれる
     const expected = [
       ...range(0x0000, 0x002f), ...range(0x003a, 0x00ac), ...range(0x00ae, 0x00ff),
