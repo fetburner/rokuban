@@ -194,7 +194,7 @@ async function probe(browser, origin) {
         punct: '「」（）・、。〜：！？',
         mixed: '第1話 「海辺の便り」 NHK総合 21:00〜21:30',
       }
-      await Promise.all([400, 700].flatMap((weight) => [
+      await Promise.all([400, 500, 600, 700].flatMap((weight) => [
         document.fonts.load(`${weight} 100px "Noto Sans JP Variable"`, Object.values(samples).join('')),
         document.fonts.load(`${weight} 100px "Geist Variable"`, samples.latin + samples.digits),
       ]))
@@ -225,7 +225,8 @@ async function probe(browser, origin) {
           cjkBox: vertical(quoted, '漢'),
           latinBox: vertical(quoted, 'H'),
           widths: Object.fromEntries(Object.entries(samples).map(([k, v]) => [k, width(quoted, v)])),
-          bold: { latin: width(quoted, samples.latin, 700), digits: width(quoted, samples.digits, 700) },
+          weights: Object.fromEntries([500, 600, 700].map((weight) =>
+            [weight, { latin: width(quoted, samples.latin, weight), digits: width(quoted, samples.digits, weight) }])),
           lineHeight: (() => { span.style.fontFamily = quoted; span.textContent = 'Hg'; return span.getBoundingClientRect().height })(),
         }
       }
