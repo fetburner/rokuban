@@ -136,4 +136,26 @@ func TestShelfAssetsScopedProbe(t *testing.T) {
 		writeCSV("e20-2564-samples.csv",append([][]string{{"case","variant","round","elapsed"}},samples...))
 		writeCSV("e20-2564-plans.csv",append([][]string{{"case","variant","explain_json"}},plans...))
 	}
+    if t.Failed() {t.FailNow()}
+    recs:=pgstore.NewRecordings(pool,"")
+    runCandidate:=func(c context.Context,f store.RecordingFilter)([]store.RecordingShelf,error) {
+        return recs.ProbeE202564Shelves(c,f,true)
+    }
+    runShelfAssetsHTTPProbe(t,ctx,pool,outDir,runCandidate)
+    t.Run("copy-visibility",func(t *testing.T){
+        shape:=func(name string,f store.RecordingFilter,scoped bool)shelfShape{
+            return shelfShape{name:name,run:func()(map[string]shelfResult,error){
+                if !scoped {return queryProductionShelves(ctx,pool,f)}
+                rows,err:=runCandidate(ctx,f)
+                if err!=nil{return nil,err}
+                return shelfResultsFromStore(rows),nil
+            }}
+        }
+        // The existing fixture helper expects entries 6/7 and 8/9 to be the filtered pairs.
+        empty:=store.RecordingFilter{}
+        a,b:=shape("stock",empty,false),shape("scoped",empty,true)
+        checkShelfCopyVisibility(t,ctx,pool,[]shelfShape{a,b,a,b,a,b,
+            shape("stock genre",benchGenrePeriodFilter,false),shape("scoped genre",benchGenrePeriodFilter,true),
+            shape("stock keyword",benchKeywordFilter,false),shape("scoped keyword",benchKeywordFilter,true)})
+    })
 }
