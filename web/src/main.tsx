@@ -24,7 +24,12 @@ const queryClient = new QueryClient({
 
 scheduleJapaneseFont(queryClient, () => import('./fonts-ja.css'))
 
-const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent' })
+const router = createRouter({
+  routeTree,
+  context: { queryClient },
+  defaultErrorComponent: RouteError,
+  defaultPreload: 'intent',
+})
 
 declare module '@tanstack/react-router' {
   interface Register {

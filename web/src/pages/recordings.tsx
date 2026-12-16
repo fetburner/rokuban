@@ -12,9 +12,7 @@ import {
 import { flushSync } from 'react-dom'
 import {
   deleteRecording as deleteRecordingRequest,
-  getListRecordingsQueryKey,
   ListRecordingsEncodeState,
-  listRecordings,
   purgeRecording as purgeRecordingRequest,
   restoreRecording as restoreRecordingRequest,
   useGetEncodeQueue,
@@ -46,24 +44,19 @@ import { isFirstRequestPending } from '@/lib/first-request'
 import { hasLiveIngestProgress, ingestRefetchIntervalMs } from '@/lib/ingest'
 import { domLayoutMeasurable } from '@/lib/list-virtualization'
 import {
-  buildListRecordingsParams,
   clearRecordingsFilters,
   hasAnyRecordingsCondition,
   shouldShowRecordingSite,
   type RecordingsPageSearch,
 } from '@/lib/recording-search'
 import { loadRecordingView, saveRecordingView } from '@/lib/recording-view'
+import { recordingsListQueryOptions } from '@/lib/route-prefetch'
 import { cn } from '@/lib/utils'
 import { useSearchShortcut } from '@/lib/use-search-shortcut'
-
-/** pageSize は 1 回のフェッチで取る件数（API の既定と同じ）。 */
-const pageSize = 50
 
 // 初回要求中に帯を空にしない目印。empty:hidden で帯を消させず、帯の min-h を効かせる。
 // 操作や読み上げの対象を作らず、横幅も取らない。
 const managementPending = <span hidden data-recordings-management-pending />
-
-type RecordingsPageParam = { before?: string; beforeId?: number }
 
 type BulkFailure = { id: number; error: unknown }
 
@@ -124,23 +117,12 @@ export function RecordingsPage() {
     })
   }
 
-  const listParams = useMemo(
-    () => ({ ...buildListRecordingsParams(search, trash), limit: pageSize }),
-    [search, trash],
-  )
+  const listOptions = useMemo(() => recordingsListQueryOptions(search, trash), [search, trash])
   const hasConditions = hasAnyRecordingsCondition(search)
 
   const query = useInfiniteQuery({
-    // getListRecordingsQueryKey は先頭要素が recordingsQueryKeyPrefix になる
-    // キーを返すので、RecordingActions の invalidateQueries({ queryKey:
-    // [recordingsQueryKeyPrefix] })（前方一致）がここにも効く。カーソル
-    // （before/beforeId）はキーに含めない ---
-    // 同じ絞り込みの中でページを積んでいくのが useInfiniteQuery の前提であり、
-    // カーソルをキーに入れるとページごとに別クエリになってしまう。
-    queryKey: getListRecordingsQueryKey(listParams),
-    queryFn: ({ pageParam }: { pageParam: RecordingsPageParam }) =>
-      listRecordings({ ...listParams, ...pageParam }),
-    initialPageParam: {} as RecordingsPageParam,
+    // キーと取得関数はルートの先読み（lib/route-prefetch.ts）と共有する。
+    ...listOptions,
     // **進捗の数字が動いている録画が読み込み済みのページにある間だけ**定期
     // 再取得する（issue #212）。SSE はヒントで真実ではない（不変条件 5）ので、
     // 進捗は REST の再取得で収束させる。止まったら止める --- 一覧は無限リストで、
@@ -155,13 +137,6 @@ export function RecordingsPage() {
         (unwrap(page) ?? []).some((r) => hasLiveIngestProgress(r, now)),
       )
       return live ? ingestRefetchIntervalMs : false
-    },
-    getNextPageParam: (lastPage) => {
-      const data = unwrap(lastPage) ?? []
-      if (data.length < pageSize) return undefined
-      const last = data.at(-1)
-      if (!last) return undefined
-      return { before: last.startAt, beforeId: last.id }
     },
   })
   const recordings = useMemo(
@@ -418,7 +393,7 @@ export function RecordingsPage() {
   // 出す余地が無い（pages/programs.tsx は同じブロックが三項の外側にあるので
   // そちらには文言がある）。
   const autoLoadFailed = query.isFetchNextPageError
-  const paramsKey = JSON.stringify(listParams)
+  const paramsKey = JSON.stringify(listOptions.queryKey)
   useEffect(() => {
     // URL の検索条件変更に合わせて選択状態を無効化する外部入力同期。
     // oxlint-disable-next-line react/set-state-in-effect -- URL 条件変更で一覧選択をリセットする

@@ -1,5 +1,6 @@
+import type { QueryClient } from '@tanstack/react-query'
 import {
-  createRootRoute,
+  createRootRouteWithContext,
   createRoute,
   HeadContent,
   lazyRouteComponent,
@@ -13,6 +14,7 @@ import { pageTitle } from './lib/document-title'
 import { parseHomeMode, type HomeMode } from './lib/home-mode'
 import { type LiveAudioChoice, validLiveAudio } from './lib/live'
 import { parseCanonicalSearchConditions } from './lib/program-search'
+import { prefetchProgramsRoute, prefetchRecordingsRoute } from './lib/route-prefetch'
 import {
   parseProgramsSearch,
   serviceIdSchema,
@@ -27,7 +29,13 @@ import {
 } from './lib/recording-search'
 import { asInteger, validValue } from './lib/url-search'
 
-const rootRoute = createRootRoute({
+/**
+ * RouterContext はルートの loader に渡す値。`queryClient` があるときだけ、画面の chunk と並べて
+ * 最初の問い合わせを先に投げる（`lib/route-prefetch.ts`）。テストの多くはルーターだけを作るので省略できる。
+ */
+export type RouterContext = { queryClient?: QueryClient }
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
   // 子ルートの画面名が無い場合に使う製品名の既定値。
   head: () => ({ meta: [{ title: 'Rokuban' }] }),
   component: () => (
@@ -77,6 +85,10 @@ const programsRoute = createRoute({
   }),
   // `pages/programs.tsx` の `<PageHeader title="番組">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('番組') }] }),
+  // 待たずに返す。画面は自分のクエリで読み込み中を出すので、遷移を問い合わせで止めない。
+  loader: ({ context }) => {
+    if (context.queryClient) prefetchProgramsRoute(context.queryClient)
+  },
   component: lazyRouteComponent(() => import('./pages/programs'), 'ProgramsPage'),
 })
 
@@ -269,6 +281,11 @@ const recordingsRoute = createRoute({
     parseRecordingsSearch(search),
   // `pages/recordings.tsx` の `<PageHeader title="録画">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('録画') }] }),
+  loaderDeps: ({ search }) => search,
+  // 番組と同じく待たずに返す。先頭ページのキーは画面と共有する。
+  loader: ({ context, deps }) => {
+    if (context.queryClient) prefetchRecordingsRoute(context.queryClient, deps)
+  },
   component: lazyRouteComponent(() => import('./pages/recordings'), 'RecordingsPage'),
 })
 
