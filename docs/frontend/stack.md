@@ -213,11 +213,14 @@ macOS で測ると、差し替えで行を動かしていたのは和文では�
 
 測ったのは macOS（ヒラギノ）だけで、Windows（游ゴシックとメイリオ）は測っていない。英数字の代わりの書体は Arial なので Windows でも同じ計量になるが、和文の差し替えで動く量は未測定である。Arial の無い端末（Android など）では代わりの書体が外れ、今までどおりの見た目になる。
 
+代わりの書体が受け持つ字は、Geist が字を持つ符号位置だけに絞る。Geist に無い ― や ‼ などは、今までどおり Noto Sans JP／ヒラギノの全角の字形で描かれる（Arial が持つ字でも範囲に入れない）。Safari（iOS の全ブラウザを含む WebKit）は `size-adjust` に対応するが、縦の上書き（`ascent-override`・`descent-override`・`line-gap-override`）には対応しない。Safari では縦の計量が Arial 本来の値に `size-adjust` を掛けたものになり、Geist とは合わない。Safari での CLS は未測定である。
+
 <details><summary>根拠</summary>
 
 - 確保の実装: `web/src/components/recording-row.tsx` の `recording-row-metadata`
 - 判定: `web/e2e/recording-row-font-stability.mjs`
-- 英数字の代わりの書体: `web/src/index.css` の `Geist Fallback`。並び・受け持つ字の範囲・縦の計量は `web/tests/font-tokens.test.ts` が見る
+- 英数字の代わりの書体: `web/src/index.css` の `Geist Fallback`。並び・受け持つ字の範囲（Geist の latin の内側で、Geist が字を持つ符号位置と一致すること、Geist に無い字を含まないこと）・縦の計量は `web/tests/font-tokens.test.ts` が見る
+- Safari が縦の上書きに未対応なこと: [WebKit Bug 219735](https://bugs.webkit.org/show_bug.cgi?id=219735)（未解決）
 - CLS の計測: `web/e2e/performance/font-fallback.mjs`。GitHub Actions の Lighthouse benchmark で `font-fallback` を選ぶ
 - 計測の手順: [lighthouse.md](../runbook/lighthouse.md)「webfont の遅延時の CLS を macOS で測る」
 - 測った環境: GitHub Actions の macos-15、Chrome、390×844、遅延 3 秒。絞る条件は RTT 150 ms・下り 1.6 Mbps・CPU 4 倍
