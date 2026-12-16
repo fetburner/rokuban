@@ -196,12 +196,33 @@ tabular-nums（[design.md](design.md)「数字は tabular-nums」）が実際に
 
 代償として、1 行に収まる行ではメタデータの下に 24px の空きが残る。シリーズハブのエピソード一覧も同じ行の部品を使うので、同じように確保する。
 
-未解決: データのある `/recordings`（モバイル、スロットル無し）で全 woff2 を 3 秒遅らせると、CLS の中央値が 0.0675 から 0.1042 に上がる。この値は行の高さを確保する前の計測で、確保した後は測っていない。フォールバックの計量を合わせて抑えられるかも未測定。
+macOS で測ると、差し替えで行を動かしていたのは和文ではなく英数字だった。Noto だけを遅らせても CLS は 0 のままで、ヒラギノと Noto は和文と約物の幅が同じだった。Geist も遅らせると、英数字がヒラギノから Geist に替わり、録画管理の要約の幅と行の題名の高さが変わる。
+
+そこで英数字の代わりの書体として、Arial の幅と縦の計量を Geist に合わせた書体を Geist のすぐ後ろに置く。tabular-nums の数字は Geist の方が広いので、数字と太字は別の面で合わせる。この書体を足した前後の CLS（各 5 回の中央値）は次のとおりで、残った 0.0042 はデータの到着で見出しが動く分である。FCP は変わらなかった。
+
+| 回線と CPU | 遅らせる書体 | 足す前 | 足した後 |
+|---|---|---|---|
+| 絞らない | 無し | 0 | 0 |
+| 絞らない | Noto | 0 | 0 |
+| 絞らない | 全部 | 0.0312 | 0 |
+| 絞る | 無し | 0.0231 | 0.0042 |
+| 絞る | Noto | 0.0364 | 0.0042 |
+| 絞る | 全部 | 0.0189 | 0.0042 |
+
+回線を絞ると、遅らせなくても Geist は約 4 秒後に届き、0.019 動いていた。代わりの書体の幅は、太さ 400 と 700 では英字と数字とも Geist との差が 0.1% 以内である。Arial に中間の太さが無いので、500 は 2.1% 狭く、600 は 2.1% 広い。数字は Arial の 1.09〜1.15 倍に拡大するので、Geist が届くまでは英字より少し大きく見える。
+
+測ったのは macOS（ヒラギノ）だけで、Windows（游ゴシックとメイリオ）は測っていない。英数字の代わりの書体は Arial なので Windows でも同じ計量になるが、和文の差し替えで動く量は未測定である。Arial の無い端末（Android など）では代わりの書体が外れ、今までどおりの見た目になる。
 
 <details><summary>根拠</summary>
 
 - 確保の実装: `web/src/components/recording-row.tsx` の `recording-row-metadata`
 - 判定: `web/e2e/recording-row-font-stability.mjs`
+- 英数字の代わりの書体: `web/src/index.css` の `Geist Fallback`。並び・受け持つ字の範囲・縦の計量は `web/tests/font-tokens.test.ts` が見る
+- CLS の計測: `web/e2e/performance/font-fallback.mjs`。GitHub Actions の Lighthouse benchmark で `font-fallback` を選ぶ
+- 計測の手順: [lighthouse.md](../runbook/lighthouse.md)「webfont の遅延時の CLS を macOS で測る」
+- 測った環境: GitHub Actions の macos-15、Chrome、390×844、遅延 3 秒。絞る条件は RTT 150 ms・下り 1.6 Mbps・CPU 4 倍
+- 計量の実測（100px、tabular-nums）: 英字の見本は Geist 2,074、Arial 1,996、代わりの書体 2,075。数字の見本は Geist 1,953、Arial 1,829、代わりの書体 1,953
+- 縦の計量: Geist は ascent 100.5%、descent 29.5%、line-gap 0。代わりの書体はこれを size-adjust で割った値を持つ
 - 確保しない幅: Tailwind の `md` 以上（`md:min-h-0`）
 - 確保しないときの行の高さ: 412px の実ブラウザで 69px から 89px に変わる（同じ判定の変異で測った）
 - 空きの高さ: 確保は 44px、1 行のメタデータは 20px（412px の判定のログ）

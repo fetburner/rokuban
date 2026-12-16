@@ -115,7 +115,8 @@
      * が実際に等幅化するのは Geist の OpenType tnum を実測して確認した
      * （Noto Sans JP の半角数字は既定でほぼ等幅なので tabular-nums を当てても
      * 当てなくても見た目は変わらない。実測は web/tests/font-tokens.test.ts と
-     * PR 本文に残す）。ヒラギノ/游ゴシック/メイリオは Noto Sans JP のダウンロード
+     * PR 本文に残す）。Geist Fallback は Geist の到着前の英数字を描く（上の @font-face）。
+     * ヒラギノ/游ゴシック/メイリオは Noto Sans JP のダウンロード
      * 前後（font-display: swap）とダウンロード失敗時のフォールバック
      */
     --font-sans: 'Geist Variable', 'Geist Fallback', 'Noto Sans JP Variable', 'Hiragino Kaku Gothic ProN',

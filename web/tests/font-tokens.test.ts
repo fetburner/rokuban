@@ -24,6 +24,9 @@ import { requireValue } from '../src/test/require-value.ts'
  *   3. `tabular-nums` を `html` に一度だけ当てているか（全域適用）
  *   4. コンポーネント側に `tabular-nums` の個別指定が残っていないか
  *      （残っていると「全域適用に統合した」という決定と矛盾する）
+ *   5. Geist の到着前の代わりの書体（Geist Fallback）の並び・範囲・縦の計量
+ *      （差し替えのシフトを抑える効果そのものは e2e/performance/font-fallback.mjs で
+ *      macOS を測る。docs/frontend/stack.md「差し替えで録画行を動かさない」）
  */
 
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -134,6 +137,77 @@ describe('Noto Sans JP の導入', () => {
 
   it('--font-sans の末尾は総称フォントファミリーで終わる', () => {
     expect(fontSansValue().trim()).toMatch(/sans-serif$/)
+  })
+})
+
+/** fontFaces は CSS の @font-face ブロックを、記述子の名前と値の対応にして返す。 */
+function fontFaces(css: string): Array<Record<string, string>> {
+  return [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((match) =>
+    Object.fromEntries(requireValue(match[1]).split(';').flatMap((declaration) => {
+      const colon = declaration.indexOf(':')
+      if (colon < 0) return []
+      return [[declaration.slice(0, colon).trim(), declaration.slice(colon + 1).replace(/\s+/g, ' ').trim()]]
+    })),
+  )
+}
+
+/** codePoints は unicode-range の値を、含まれる符号位置の集合にする。 */
+function codePoints(range: string): Set<number> {
+  const points = new Set<number>()
+  for (const part of range.split(',')) {
+    const [from, to = from] = part.trim().replace(/^U\+/i, '').split('-')
+    for (let point = parseInt(requireValue(from), 16); point <= parseInt(requireValue(to), 16); point++) points.add(point)
+  }
+  return points
+}
+
+const percent = (value: string | undefined) => Number.parseFloat(requireValue(value))
+
+describe('Geist の到着前の代わりの書体（Geist Fallback）', () => {
+  const fallbackFaces = fontFaces(indexCss).filter((face) => face['font-family'] === "'Geist Fallback'")
+  const geistLatin = fontFaces(readFileSync(path.join(webDir, 'node_modules/@fontsource-variable/geist/index.css'), 'utf8'))
+    .find((face) => face['font-style'] === 'normal' && face.src?.includes('geist-latin-wght-normal'))
+
+  it('--font-sans で Geist Variable のすぐ後ろ、Noto Sans JP Variable の前に置く', () => {
+    // 前に置くと Geist が届いた後も英数字が Arial で描かれ、Noto より後ろでは英数字が Noto で描かれる
+    const families = fontSansValue().split(',').map((family) => family.trim().replace(/^'|'$/g, ''))
+    expect(families.slice(0, 3)).toEqual(['Geist Variable', 'Geist Fallback', 'Noto Sans JP Variable'])
+  })
+
+  it('端末の書体（local）だけを使い、ダウンロードしない', () => {
+    expect(fallbackFaces.length).toBeGreaterThan(0)
+    for (const face of fallbackFaces) expect(face.src).toMatch(/^local\([^)]*\)(, local\([^)]*\))*$/)
+  })
+
+  it('太さの区分ごとに、受け持つ字が Geist の latin と同じ範囲になる', () => {
+    // 広げると、Geist に無い字（和文の記号など）が Noto Sans JP ではなく Arial で描かれる
+    const expected = [...codePoints(requireValue(geistLatin?.['unicode-range']))].sort((a, b) => a - b)
+    const byWeight = new Map<string, Array<Record<string, string>>>()
+    for (const face of fallbackFaces) {
+      const weight = requireValue(face['font-weight'])
+      byWeight.set(weight, [...(byWeight.get(weight) ?? []), face])
+    }
+    expect([...byWeight.keys()].sort()).toEqual(['100 549', '550 900'])
+    for (const faces of byWeight.values()) {
+      const union = new Set<number>()
+      for (const face of faces) {
+        for (const point of codePoints(requireValue(face['unicode-range']))) {
+          expect(union.has(point)).toBe(false)
+          union.add(point)
+        }
+      }
+      expect([...union].sort((a, b) => a - b)).toEqual(expected)
+    }
+  })
+
+  it('縦の計量は size-adjust を掛けると Geist の ascent 100.5% / descent 29.5% / line-gap 0 になる', () => {
+    // 縦がずれると、line-height が normal の要素の高さが差し替えで変わる
+    for (const face of fallbackFaces) {
+      const scale = percent(face['size-adjust']) / 100
+      expect(percent(face['ascent-override']) * scale).toBeCloseTo(100.5, 0)
+      expect(percent(face['descent-override']) * scale).toBeCloseTo(29.5, 0)
+      expect(face['line-gap-override']).toBe('0%')
+    }
   })
 })
 
