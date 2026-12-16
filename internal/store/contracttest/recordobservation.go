@@ -102,6 +102,7 @@ func RunRecordObservations(t *testing.T, newStore NewRecordObservationStore) {
 	t.Run("record snapshot is persisted", func(t *testing.T) { runRecordSnapshot(t, checkedStore) })
 	t.Run("record status progresses", func(t *testing.T) { runRecordStatusProgression(t, checkedStore) })
 	t.Run("record status does not downgrade", func(t *testing.T) { runRecordStatusNoDowngrade(t, checkedStore) })
+	t.Run("late failed replay does not restore superseded history", func(t *testing.T) { runLateFailedReplaySequence(t, checkedStore) })
 	t.Run("record status values are normalized", func(t *testing.T) { runRecordStatusValues(t, checkedStore) })
 	t.Run("event ID reuse with a new start time creates a new recording", func(t *testing.T) { runEventIDReuse(t, checkedStore) })
 	t.Run("record source", func(t *testing.T) { runRecordSource(t, checkedStore) })
