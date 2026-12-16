@@ -2,7 +2,7 @@
 // スロットルや CLS 値でなく、実ブラウザの位置を応答前後で比較する。
 import { GetEncodeQueueResponse, GetStorageResponseItem, ListRecordingsResponseItem } from '../src/api/zod.ts'
 import {
-  finish, installApiStubs, launchBrowser, log, recordingMedia, sseKeepAlive,
+  finish, fontsSettled, installApiStubs, launchBrowser, log, recordingMedia, sseKeepAlive,
   validateFixturesOrExit, verifyBundleMatchesOrExit,
 } from './lib.mjs'
 
@@ -72,7 +72,7 @@ async function run({ width, coarse = width < 768, order, queueIn = true, storage
     const content = page.getByTestId('page-content')
     await content.waitFor()
     await requested
-    await page.evaluate(() => document.fonts.ready)
+    await fontsSettled(page)
     const rowLink = page.getByRole('link', { name: recording.title, exact: true })
     const queueGroup = page.getByRole('group', { name: 'エンコード待機列' })
     const summary = page.getByTestId('recordings-management-summary')
@@ -120,7 +120,7 @@ async function run({ width, coarse = width < 768, order, queueIn = true, storage
       if (part === 'rows') continue
       const final = part === order.at(-1)
       if (final && !queueMounted && !storageMounted) await summary.waitFor({ state: 'hidden' })
-      await page.evaluate(() => document.fonts.ready)
+      await fontsSettled(page)
       const after = await snap(part)
       // 先に解決した管理情報は即座に見える。両方無いと確定したときだけ帯を畳む。
       if ((!final || queueMounted || storageMounted)

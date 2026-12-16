@@ -105,7 +105,7 @@ test('content becoming ready after collection cannot pass as a real scored rende
 
 test('the diagnosis names the metric scores, the LCP element and the largest savings without failing on missing audits', () => {
   assert.deepEqual(diagnose({}), {
-    metricScores: {}, lcpElement: undefined, lcpPhases: [], opportunities: [], mainThread: [], bootup: [], longTasks: [],
+    metricScores: {}, lcpElement: undefined, lcpPhases: [], opportunities: [], mainThread: [], bootup: [], longTasks: [], layoutShifts: [],
     network: { observedLcpMs: undefined, totalKiB: 0, beforeLcp: { count: 0, KiB: 0 }, byType: [], largest: [] },
   })
   const report = diagnose({ audits: {
@@ -119,6 +119,10 @@ test('the diagnosis names the metric scores, the LCP element and the largest sav
     'unused-javascript': { id: 'unused-javascript', score: 0.5, metricSavings: { LCP: 900 } },
     'already-fine': { id: 'already-fine', score: 1, metricSavings: { LCP: 5000 } },
     'bootup-time': { details: { items: [{ url: 'http://127.0.0.1/assets/index-x.js', total: 812.6 }] } },
+    'layout-shifts': { details: { items: [
+      { node: { type: 'node', snippet: '<li class="row">' }, score: 0.04012, subItems: { items: [{ cause: 'Web font loaded' }, { extra: {} }] } },
+      { node: { type: 'node', snippet: '<img>' }, score: 0.0055 },
+    ] } },
     metrics: { details: { items: [{ observedLargestContentfulPaint: 900.4 }] } },
     'network-requests': { details: { items: [
       { url: 'http://127.0.0.1/', resourceType: 'Document', transferSize: 2048, networkRequestTime: 0, priority: 'VeryHigh' },
@@ -131,6 +135,7 @@ test('the diagnosis names the metric scores, the LCP element and the largest sav
   assert.deepEqual(report.lcpPhases, [['timeToFirstByte', 600], ['elementRenderDelay', 1800]])
   assert.deepEqual(report.opportunities.map(({ id }) => id), ['unused-javascript', 'render-blocking-insight'])
   assert.deepEqual(report.bootup, [['index-x.js', 813]])
+  assert.deepEqual(report.layoutShifts, [['<li class="row">', 0.0401, ['Web font loaded']], ['<img>', 0.0055, []]])
   assert.deepEqual(report.network, {
     observedLcpMs: 900, totalKiB: 122, beforeLcp: { count: 2, KiB: 22 },
     byType: [['Document', 1, 2], ['Font', 1, 20]],

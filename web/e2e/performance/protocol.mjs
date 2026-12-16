@@ -180,7 +180,10 @@ export function diagnose(lhr) {
     largest: [...beforeLcp].sort((a, b) => (b.transferSize ?? 0) - (a.transferSize ?? 0)).slice(0, 10)
       .map((item) => [fileName(item.url), item.resourceType, kib(item.transferSize), Math.round(item.networkRequestTime), item.priority]),
   }
-  return { metricScores, lcpElement: snippetOf(lcpAudit?.details), lcpPhases, opportunities, mainThread, bootup, longTasks, network }
+  // CLS を作ったシフトを大きい順に出す。原因（Web font loaded、Unsized image element など）が分かる。
+  const layoutShifts = (audits['layout-shifts']?.details?.items ?? []).slice(0, 5)
+    .map((item) => [snippetOf(item.node), Math.round((item.score ?? 0) * 10000) / 10000, (item.subItems?.items ?? []).map((sub) => sub.cause).filter(Boolean)])
+  return { metricScores, lcpElement: snippetOf(lcpAudit?.details), lcpPhases, opportunities, mainThread, bootup, longTasks, layoutShifts, network }
 }
 
 function statistics(values) {

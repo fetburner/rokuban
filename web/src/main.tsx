@@ -6,6 +6,7 @@ import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { RouteError } from './components/route-error'
 import { ToastProvider } from './components/toaster'
 import { useServerEvents } from './lib/events'
+import { scheduleJapaneseFont } from './lib/japanese-font'
 import { routeTree } from './routes'
 import './index.css'
 
@@ -20,6 +21,8 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+scheduleJapaneseFont(queryClient, () => import('./fonts-ja.css'))
 
 const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent' })
 

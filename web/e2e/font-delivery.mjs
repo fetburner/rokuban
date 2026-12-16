@@ -1,4 +1,4 @@
-// 和文フォントの配信の判定（Noto Sans JP の @font-face をメイン CSS に同居させる現行構成）。
+// 和文フォントの配信の判定（Noto Sans JP の @font-face は fonts-ja.css にあり、最初のデータの描画の後に読む）。
 //
 //   ① 判定する字は欠字しない。拡張漢字・丸数字・全角英数・半角カナ・記号を、フォントスタックで
 //      描いたときに「どのフォントにも無い字（tofu）」と画素が同じにならず、かつその字を含む
@@ -19,6 +19,7 @@
 // 合格なら exit 0、1 つでも NG なら exit 1。
 import {
   finish,
+  fontsSettled,
   installApiStubs,
   launchBrowser,
   log,
@@ -111,8 +112,8 @@ await installApiStubs(page, async ({ path: p, json, route }) => {
 })
 await page.goto(URL_BASE + '/search', { waitUntil: 'load' })
 await page.getByRole('button', { name: '詳細条件を表示', exact: true }).waitFor({ timeout: 15000 })
-// Noto の面は CSS が読まれた後に現れる。読み込みを待ってから判定する
-await page.waitForFunction(() => document.fonts.status === 'loaded')
+// Noto の面は最初のデータの描画の後に CSS が読まれてから現れる。読み込みを待ってから判定する
+await fontsSettled(page)
 
 log('\n=== ① 任意字種の欠字 ===')
 const probe = await probeFonts(page, [...ARBITRARY_CHARS, ...LOG_ONLY_CHARS])

@@ -69,10 +69,13 @@ async function startStatic(dist) {
 // page.clock は performance.now と performance.getEntries* も差し替えるので、時刻は
 // PerformanceObserver の項目とイベントの timeStamp（どちらもブラウザ側の時計）だけで取る。
 function instrument() {
-  const state = (window.__font = { shifts: [], fontsDone: [], fontArrivals: [], fcp: undefined })
+  const state = (window.__font = { shifts: [], fontsDone: [], fontArrivals: [], fcp: undefined, lcp: undefined })
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) if (entry.name === 'first-contentful-paint') state.fcp = entry.startTime
   }).observe({ type: 'paint', buffered: true })
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) state.lcp = entry.startTime
+  }).observe({ type: 'largest-contentful-paint', buffered: true })
   const describe = (node) => {
     const element = node?.nodeType === 1 ? node : node?.parentElement
     if (!element) return null
@@ -168,6 +171,7 @@ async function measure(browser, origin, throttleName, delayName) {
       fontShiftSum: data.shifts.filter(fontShift).reduce((n, s) => n + s.value, 0),
       otherShiftSum: data.shifts.filter((s) => !fontShift(s)).reduce((n, s) => n + s.value, 0),
       fcp: data.fcp,
+      lcp: data.lcp,
       fontRequests,
       shifts: data.shifts.map((s) => ({ ...s, font: fontShift(s) })),
       fontsDone: data.fontsDone,
@@ -311,11 +315,11 @@ async function main() {
       }
     }
     const groups = Map.groupBy(results, (r) => `${r.throttle}/${r.delay}/${r.variant}`)
-    console.log(['condition', 'n', 'cls', 'clsAll', 'fontShift', 'otherShift', 'fcp'].join('\t'))
+    console.log(['condition', 'n', 'cls', 'clsAll', 'fontShift', 'otherShift', 'fcp', 'lcp'].join('\t'))
     for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
       const m = (k) => median(group.map((r) => r.metrics[k]))
       console.log([key, group.length, m('cls').toFixed(4), group.map((r) => r.metrics.cls.toFixed(4)).join(','),
-        m('fontShiftSum').toFixed(4), m('otherShiftSum').toFixed(4), Math.round(m('fcp'))].join('\t'))
+        m('fontShiftSum').toFixed(4), m('otherShiftSum').toFixed(4), Math.round(m('fcp')), Math.round(m('lcp'))].join('\t'))
     }
     // 最初の周回の各条件について、フォントの読み込み完了と、大きい順に 3 件のシフトの時刻と出どころを出す。
     for (const r of results.filter((x) => x.iteration === 1)) {
