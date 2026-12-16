@@ -66,8 +66,13 @@ async function startStatic(dist) {
 }
 
 // このコールバックはブラウザに直列化して渡す。モジュールの束縛を参照しない。
+// page.clock は performance.now と performance.getEntries* も差し替えるので、時刻は
+// PerformanceObserver の項目とイベントの timeStamp（どちらもブラウザ側の時計）だけで取る。
 function instrument() {
   const state = (window.__font = { shifts: [], fontsDone: [], fcp: undefined })
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) if (entry.name === 'first-contentful-paint') state.fcp = entry.startTime
+  }).observe({ type: 'paint', buffered: true })
   const describe = (node) => {
     const element = node?.nodeType === 1 ? node : node?.parentElement
     if (!element) return null
@@ -86,7 +91,7 @@ function instrument() {
     }
   }).observe({ type: 'layout-shift', buffered: true })
   document.fonts.addEventListener('loadingdone', (event) => {
-    state.fontsDone.push({ t: performance.now(), families: [...new Set(event.fontfaces.map((f) => f.family))] })
+    state.fontsDone.push({ t: event.timeStamp, families: [...new Set(event.fontfaces.map((f) => f.family))] })
   })
 }
 
@@ -148,7 +153,6 @@ async function measure(browser, origin, throttleName, delayName) {
     await wait(1500)
     const data = await page.evaluate(() => ({
       ...window.__font,
-      fcp: performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
       rows: document.querySelectorAll('[data-testid="recording-row-metadata"]').length,
     }))
     assert.deepEqual(errors, [], 'page errors')
@@ -285,10 +289,12 @@ async function main() {
       console.log([key, group.length, m('cls').toFixed(4), group.map((r) => r.metrics.cls.toFixed(4)).join(','),
         m('fontShiftSum').toFixed(4), m('otherShiftSum').toFixed(4), Math.round(m('fcp'))].join('\t'))
     }
-    // フォント由来のシフトの出どころを、最初の周回の各条件から 1 件ずつ出す。
+    // 最初の周回の各条件について、フォントの読み込み完了と、大きい順に 3 件のシフトの時刻と出どころを出す。
     for (const r of results.filter((x) => x.iteration === 1)) {
-      const top = r.metrics.shifts.filter((s) => s.font).sort((a, b) => b.value - a.value).slice(0, 3)
-      for (const s of top) console.log(`font-shift ${r.throttle}/${r.delay}/${r.variant}\t${s.value.toFixed(4)}\t${JSON.stringify(s.sources)}`)
+      const key = `${r.throttle}/${r.delay}/${r.variant}`
+      console.log(`fonts-done ${key}\t${JSON.stringify(r.metrics.fontsDone.map((f) => [Math.round(f.t), f.families]))}`)
+      const top = [...r.metrics.shifts].sort((a, b) => b.value - a.value).slice(0, 3)
+      for (const s of top) console.log(`shift ${key}\t${Math.round(s.t)}\t${s.value.toFixed(4)}\t${s.font ? 'font' : 'other'}\t${JSON.stringify(s.sources)}`)
     }
     if (values.out) await writeFile(resolve(values.out), JSON.stringify({ meta, results }, null, 1) + '\n')
   } finally {
