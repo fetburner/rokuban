@@ -101,7 +101,7 @@ EPG は消えるが録画は残るので、EPG に JOIN すると古い録画の
 
 同じ SQL を名前付き prepared statement として再利用すると、PostgreSQL が引数値を見ない generic plan を選ぶことがある。選択性の高いタイトル検索でも、pg_trgm の式 GIN ではなく、並び順用インデックスを広く走査すると遅くなる。切り替わるかどうかは統計、設定、クエリ形状などに依存する。
 
-PostgreSQL 版の `Recordings.List` は、pgx の `QueryExecModeExec` で名前付き文キャッシュを使わない。通常のテスト `TestRecordingSearchDoesNotPrepare` は、同じ DB 接続で実際の一覧を繰り返し、取得結果と名前付き文が残らないことを確認する。実行時間・プラン・切り替え回数は合否の条件にしない。
+PostgreSQL 版の `Recordings.List` は、pgx の `QueryExecModeExec` で名前付き文キャッシュを使わない。通常の回帰テストは、同じ DB 接続で実際の一覧を繰り返し、取得結果と名前付き文が残らないことを確認する。実行時間・プラン・切り替え回数は合否の条件にしない。
 
 プランと反復時間の診断は、`ROKUBAN_TEST_DATABASE_URL` を専用のテスト用 PostgreSQL に設定して任意で実行する。自動選択時の反復はカウンターと所要時間を記録し、比較用に強制した custom/generic plan の `EXPLAIN` とは分けて見る。
 
