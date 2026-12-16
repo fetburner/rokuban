@@ -2,6 +2,7 @@ package reservation
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -61,7 +62,7 @@ func (c SyncCandidate) Success() (*SyncCandidateSuccess, error) {
 		return nil, c.err
 	}
 	if c.success == nil {
-		return nil, fmt.Errorf("sync candidate has no outcome")
+		return nil, errors.New("sync candidate has no outcome")
 	}
 	return c.success, nil
 }

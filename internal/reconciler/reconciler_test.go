@@ -585,7 +585,7 @@ func TestReconciler_DefersScheduleForReservationWithInvalidOptions(t *testing.T)
 	}
 	for _, programID := range []int64{desiredProgramID, invalidProgramID, missingProgramID} {
 		if _, exists := mock.Schedules()[programID]; !exists {
-			t.Errorf("schedule %d should remain present", programID)
+			t.Errorf("schedule %d should be present", programID)
 		}
 	}
 }

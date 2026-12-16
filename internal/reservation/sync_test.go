@@ -43,19 +43,14 @@ func TestEvaluateSyncCandidates_FiltersBaseSkip(t *testing.T) {
 	}
 
 	// 絞り込み済みリスト: reconciler.listDesired と同じ絞り込み（Skipped を除く）。
-	var filtered []SyncCandidate
+	var filtered []int64
 	for _, c := range candidates {
-		success, err := c.Success()
-		if err != nil {
-			t.Fatalf("candidate for program %d has unexpected error: %v", c.Reservation.ProgramID, err)
+		if !byProgramID[c.Reservation.ProgramID].Skipped {
+			filtered = append(filtered, c.Reservation.ProgramID)
 		}
-		if success.Skipped {
-			continue
-		}
-		filtered = append(filtered, c)
 	}
-	if len(filtered) != 1 || filtered[0].Reservation.ProgramID != 200 {
-		t.Fatalf("filtered candidates = %+v, want only program_id=200 "+
+	if len(filtered) != 1 || filtered[0] != 200 {
+		t.Fatalf("filtered program IDs = %v, want only 200 "+
 			"(base.skip=true の予約が絞り込み済みリストに混ざってはならない)", filtered)
 	}
 }

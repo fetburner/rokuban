@@ -15,6 +15,7 @@ import (
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
 	"github.com/fetburner/rokuban/internal/mirakc"
+	"github.com/fetburner/rokuban/internal/schedulesync"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 	rokutest "github.com/fetburner/rokuban/internal/testutil"
@@ -298,7 +299,9 @@ func TestPresyncCollector_InvalidOptionsWithObservedScheduleAreNotMissing(t *tes
 	const programID int64 = 6800125
 	seedPresyncReservation(t, pool, programID, time.Now().Add(time.Hour))
 	seedInvalidPresyncOptions(t, pool, programID)
-	seedObservedSchedule(t, pool, programID, mirakc.Options{Priority: 17}, []string{mirakc.ProgramTag(programID)})
+	// 壊れた options を既定値の成功に置き換えると、既定 priority との差分が出なくなって検出できない。
+	// 既定値と異なる priority にして、その置き換えを差分として検出する。
+	seedObservedSchedule(t, pool, programID, mirakc.Options{Priority: schedulesync.DefaultPriority + 7}, []string{mirakc.ProgramTag(programID)})
 	markScheduleSnapshot(t, pool)
 
 	c := newPresyncCollector(pool)
