@@ -14,7 +14,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { cpus, platform, release, tmpdir } from 'node:os'
-import { extname, join, normalize, resolve } from 'node:path'
+import { extname, join, normalize, resolve, sep } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { gzipSync } from 'node:zlib'
@@ -50,7 +50,7 @@ async function startStatic(dist) {
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost')
     let file = normalize(join(dist, decodeURIComponent(url.pathname)))
-    if (!file.startsWith(dist) || !existsSync(file) || statSync(file).isDirectory()) file = join(dist, 'index.html')
+    if ((file !== dist && !file.startsWith(dist + sep)) || !existsSync(file) || statSync(file).isDirectory()) file = join(dist, 'index.html')
     const type = TYPES[extname(file)] ?? 'application/octet-stream'
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-store' }
     if (/^(text|application\/(json|manifest))|svg/.test(type)) {
