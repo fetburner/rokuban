@@ -5,7 +5,9 @@ SELECT current_database() = 'rokuban_e20_2563_disposable' AS disposable \gset
   \echo REFUSING: this benchmark requires its own disposable DB
   SELECT 1/0 AS refuse_non_disposable;
 \endif
+SET check_function_bodies=off;
 \ir ../../internal/db/schema.sql
+RESET check_function_bodies;
 
 SET statement_timeout='4min';
 SET timezone='UTC';
@@ -14,7 +16,7 @@ SET jit=off;
 SET max_parallel_workers_per_gather=0;
 SET client_min_messages=notice;
 SHOW server_version;
-SHOW lc_collate;
+SELECT datlocprovider,datcollate,datctype FROM pg_database WHERE datname=current_database();
 SHOW shared_buffers;
 SHOW full_page_writes;
 SHOW wal_compression;
