@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/db"
 	"github.com/fetburner/rokuban/internal/store"
+	"github.com/fetburner/rokuban/internal/store/pgstore"
 )
 
 const shelfAssetsProbeDatabaseName = "rokuban_e20_2564_bench"
@@ -25,80 +25,6 @@ const shelfAssetsProbeDatabaseName = "rokuban_e20_2564_bench"
 type shelfAssetsProbeCase struct {
 	name      string
 	filter    store.RecordingFilter
-	predicate string
-}
-
-func shelfAssetsProbeQueries(predicate string) (current, candidate string) {
-	liveWhere := "WHERE r.deleted_at IS NULL AND r.superseded_at IS NULL"
-	if predicate != "" {
-		liveWhere += "\n      AND " + predicate
-	}
-	common := `
-watched_events AS MATERIALIZED (
-    SELECT DISTINCT r.network_id, r.service_id, r.program_start_at
-    FROM recordings r
-    JOIN recording_watched w ON w.recording_id = r.id
-),
-live AS (
-    SELECT r.id, r.title, r.program_start_at, r.network_id, r.service_id,
-           rs.value, pa.recording_id AS playable_recording_id,
-           we.network_id AS watched_network_id
-    FROM recordings r
-    JOIN recording_series rs ON rs.recording_id = r.id
-    LEFT JOIN watched_events we
-      ON we.network_id = r.network_id
-     AND we.service_id = r.service_id
-     AND we.program_start_at = r.program_start_at
-    `
-	current = "WITH playable_assets AS (\n" +
-		"    SELECT DISTINCT ma.recording_id\n" +
-		"    FROM media_assets ma\n" +
-		"    JOIN LATERAL active_media_asset_copies(ma.id, $1::text) c ON true\n" +
-		"    WHERE ma.kind IN ('original', 'encoded')\n" +
-		"),\n" + common +
-		"    LEFT JOIN playable_assets pa ON pa.recording_id = r.id\n" +
-		"    " + liveWhere + "\n)\n" + shelfAssetsProbeAggregate
-	candidate = "WITH " + common +
-		`    LEFT JOIN LATERAL (
-        SELECT ma.recording_id
-        FROM media_assets ma
-        JOIN LATERAL active_media_asset_copies(ma.id, $1::text) c ON true
-        WHERE ma.recording_id = r.id
-          AND ma.kind IN ('original', 'encoded')
-        LIMIT 1
-    ) pa ON true
-    ` + liveWhere + "\n)\n" + shelfAssetsProbeAggregate
-	return current, candidate
-}
-
-const shelfAssetsProbeAggregate = `
-SELECT l.value,
-       (array_agg(l.title ORDER BY l.program_start_at DESC, l.id DESC))[1]::text AS title,
-       count(*) AS recording_count,
-       count(*) FILTER (WHERE l.playable_recording_id IS NOT NULL) AS playable_count,
-       (count(DISTINCT (l.network_id, l.service_id, l.program_start_at))
-           FILTER (WHERE l.playable_recording_id IS NOT NULL AND l.watched_network_id IS NULL))::bigint AS unwatched_count,
-       max(l.program_start_at)::timestamptz AS latest_start_at,
-       (array_agg(l.id ORDER BY l.program_start_at DESC, l.id DESC))[1]::bigint AS representative_id
-FROM live l
-GROUP BY l.value
-ORDER BY recording_count DESC, l.value ASC NULLS LAST`
-
-func queryShelfAssetsProbe(ctx context.Context, pool *pgxpool.Pool, query string) (map[string]shelfResult, error) {
-	rows, err := pool.Query(ctx, query, pgx.QueryExecModeExec, "")
-	if err != nil { return nil, err }
-	defer rows.Close()
-	out := make(map[string]shelfResult)
-	for rows.Next() {
-		var value pgtype.Text
-		var got shelfResult
-		if err := rows.Scan(&value, &got.title, &got.recording, &got.playable,
-			&got.unwatched, &got.latest, &got.representative); err != nil { return nil, err }
-		var v *string
-		if value.Valid { v = &value.String }
-		out[shelfKey(v)] = got
-	}
-	return out, rows.Err()
 }
 
 func shelfProbePercentile(in []time.Duration, p float64) time.Duration {
@@ -138,27 +64,38 @@ func TestShelfAssetsScopedProbe(t *testing.T) {
 
 	cases := []shelfAssetsProbeCase{
 		{name:"unfiltered", filter:store.RecordingFilter{}},
-		{name:"genre-period", filter:benchGenrePeriodFilter, predicate:benchGenrePeriodPredicate},
-		{name:"keyword", filter:benchKeywordFilter, predicate:benchKeywordPredicate},
-		{name:"site", filter:store.RecordingFilter{Sites:[]string{"secondary"}}, predicate:"r.site = 'secondary'"},
+		{name:"genre-period", filter:benchGenrePeriodFilter},
+		{name:"keyword", filter:benchKeywordFilter},
+		{name:"site", filter:store.RecordingFilter{Sites:[]string{"secondary"}}},
 	}
 	outDir := os.Getenv("ROKUBAN_E20_2564_OUT_DIR")
 	var samples [][]string
 	var plans [][]string
 	for _, tc := range cases {
-		currentSQL, candidateSQL := shelfAssetsProbeQueries(tc.predicate)
-		current, err := queryShelfAssetsProbe(ctx,pool,currentSQL)
-		if err != nil { t.Fatalf("%s current clone: %v",tc.name,err) }
+		currentSQL,args,err:=pgstore.ProbeE202564ShelvesSQL(tc.filter,"",false)
+        if err!=nil { t.Fatal(err) }
+        candidateSQL,candidateArgs,err:=pgstore.ProbeE202564ShelvesSQL(tc.filter,"",true)
+        if err!=nil { t.Fatal(err) }
+        if len(args)<1 || len(candidateArgs)!=len(args) { t.Fatal("expected same bind count") }
+        var allStores bool
+        if err:=pool.QueryRow(ctx,"SELECT $1::text IS NULL",pgx.QueryExecModeExec,candidateArgs[0]).Scan(&allStores); err!=nil || !allStores { t.Fatalf("expected NULL for all places: %v",err) }
+        recs:=pgstore.NewRecordings(pool,"")
+        runCandidate:=func()(map[string]shelfResult,error){
+            rows,e:=recs.ProbeE202564Shelves(ctx,tc.filter,true)
+            if e!=nil {return nil,e}
+            return shelfResultsFromStore(rows),nil
+        }
 		production, err := queryProductionShelves(ctx,pool,tc.filter)
 		if err != nil { t.Fatalf("%s production query: %v",tc.name,err) }
-		checkSameShelves(t,tc.name+" current clone vs production",current,production)
-		candidate, err := queryShelfAssetsProbe(ctx,pool,candidateSQL)
+		candidate, err := runCandidate()
 		if err != nil { t.Fatalf("%s candidate: %v",tc.name,err) }
 		checkSameShelves(t,tc.name+" candidate vs production",candidate,production)
+        if t.Failed() {t.FailNow()}
+        t.Logf("probe parity case=%s shelves=%d",tc.name,len(production))
 
-		for _, variant := range []struct{name,sql string}{{"current-clone",currentSQL},{"scoped-lateral",candidateSQL}} {
+		for _, variant := range []struct{name,sql string}{{"current-bound",currentSQL},{"scoped-lateral",candidateSQL}} {
 			var raw []byte
-			err := pool.QueryRow(ctx,"EXPLAIN (ANALYZE, BUFFERS, TIMING ON, FORMAT JSON) "+variant.sql,pgx.QueryExecModeExec,"").Scan(&raw)
+			err := pool.QueryRow(ctx,"EXPLAIN (ANALYZE, BUFFERS, TIMING ON, FORMAT JSON) "+variant.sql,append([]any{pgx.QueryExecModeExec},args...)...).Scan(&raw)
 			if err != nil { t.Fatalf("%s %s explain: %v",tc.name,variant.name,err) }
 			plans=append(plans,[]string{tc.name,variant.name,string(raw)})
 			t.Logf("probe explain case=%s variant=%s json=%s",tc.name,variant.name,raw)
@@ -171,7 +108,7 @@ func TestShelfAssetsScopedProbe(t *testing.T) {
 			for _,variant:=range order {
 				started:=time.Now()
 				var got map[string]shelfResult
-				if variant=="current" { got,err=queryProductionShelves(ctx,pool,tc.filter) } else { got,err=queryShelfAssetsProbe(ctx,pool,candidateSQL) }
+				if variant=="current" { got,err=queryProductionShelves(ctx,pool,tc.filter) } else { got,err=runCandidate() }
 				elapsed:=time.Since(started)
 				if err!=nil { t.Fatalf("%s %s round %d: %v",tc.name,variant,round+1,err) }
 				checkSameShelves(t,tc.name+" "+variant,got,production)
