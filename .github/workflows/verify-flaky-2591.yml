@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: ./.github/actions/setup-web
       - uses: ./.github/actions/install-apt-cached
         with:
@@ -32,14 +32,14 @@ jobs:
           evidence="$RUNNER_TEMP/proof-2591"
           mkdir -p "$evidence"
           src=e2e/recording-next-episode.mjs
-          test "$(git rev-parse HEAD^)" = cdaca5b8c93673ed1aaceb0bc4491559e82e527c
+          test "$(git rev-parse HEAD~2)" = cdaca5b8c93673ed1aaceb0bc4491559e82e527c
           test "$(git hash-object "$src")" = 1286e96fb978729c285723011ba289b0cddc99ef
           cp "$src" "$evidence/candidate-source.mjs"
           google-chrome --version | tee "$evidence/chrome.txt"
           run_suite() {
             node e2e/run.mjs --scripts recording-next-episode --shard 1/1 --preview
           }
-          git show HEAD^:web/"$src" > "$src"
+          git show HEAD~2:web/"$src" > "$src"
           test "$(git hash-object "$src")" = c6caaf89cfc9c67d4ad89dd9e8b820de2f4c8a11
           python3 ../.github/diagnostics/flaky-2591.py "$src"
           set +e
