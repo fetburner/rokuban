@@ -1,0 +1,73 @@
+name: E20-6 prepared statement guard verification
+on:
+  push:
+    branches: [dot/verify-e20-2565-prepared]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: disposable-guard-test
+          POSTGRES_DB: rokuban_e20_2565_test
+          POSTGRES_INITDB_ARGS: "--locale=C.UTF-8 --encoding=UTF8"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rokuban_e20_2565_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 5432:5432
+    env:
+      ROKUBAN_TEST_DATABASE_URL: postgres://postgres:disposable-guard-test@127.0.0.1:5432/rokuban_e20_2565_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Candidate test and tagged regression evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(gofmt -l internal/store/pgstore/recordingquery_prepared_test.go)"
+          mkdir -p "$RUNNER_TEMP/e20-2565"
+          go test -count=1 -v -run '^TestRecordingSearchDoesNotPrepare$' ./internal/store/pgstore | tee "$RUNNER_TEMP/e20-2565/guard.log"
+          grep -F -- '--- PASS: TestRecordingSearchDoesNotPrepare' "$RUNNER_TEMP/e20-2565/guard.log"
+      - name: Verify the controlled removal is detected
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("internal/store/pgstore/recordingquery.go")
+          text=p.read_text()
+          old="rows, err := s.pool.Query(ctx, sql, append([]any{pgx.QueryExecModeExec}, d.args...)...)"
+          assert text.count(old)==1
+          p.write_text(text.replace(old,"rows, err := s.pool.Query(ctx, sql, d.args...)",1))
+          PY
+          trap 'git restore internal/store/pgstore/recordingquery.go' EXIT
+          set +e
+          go test -count=1 -v -run '^TestRecordingSearchDoesNotPrepare$' ./internal/store/pgstore | tee "$RUNNER_TEMP/e20-2565/mutation.log"
+          result=${PIPESTATUS[0]}
+          set -e
+          test "$result" = 1
+          grep -F -- '--- FAIL: TestRecordingSearchDoesNotPrepare' "$RUNNER_TEMP/e20-2565/mutation.log"
+          grep -F -- 'List call 1 left named prepared statements:' "$RUNNER_TEMP/e20-2565/mutation.log"
+      - name: PostgreSQL store integration and race checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- internal/store/pgstore/recordingquery.go
+          go test -race -count=1 ./internal/store/pgstore | tee "$RUNNER_TEMP/e20-2565/pgstore-race.log"
+      - name: Save verification logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e20-2565-prepared-guard
+          path: ${{ runner.temp }}/e20-2565/
+          retention-days: 14
