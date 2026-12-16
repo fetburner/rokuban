@@ -113,11 +113,14 @@ for (const width of [412, 390, 360, 320]) {
   let releaseFonts
   const held = new Promise((resolve) => { releaseFonts = resolve })
   let heldNoto = 0
+  let notoHeld
+  const notoIsHeld = new Promise((resolve) => { notoHeld = resolve })
   const context = await browser.newContext({ viewport: { width, height: 823 }, ...MOBILE })
   const page = await newPage(context, `${width}px`)
   await page.route('**/*.woff2', async (route) => {
     if (route.request().url().includes('noto-sans-jp')) {
       heldNoto++
+      notoHeld()
       await held
     }
     await route.continue()
@@ -125,7 +128,11 @@ for (const width of [412, 390, 360, 320]) {
   await page.goto(`${BASE}/recordings`, { waitUntil: 'domcontentloaded' })
   const row = metadataOf(page, 'main li', target)
   await row.waitFor({ state: 'visible', timeout: 15_000 })
-  await page.waitForFunction(() => document.fonts.status === 'loading', undefined, { timeout: 10_000 })
+  // Geist の読み込みではなく、Noto の woff2 を保留したことを待つ。
+  await Promise.race([
+    notoIsHeld,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${width}px: Noto Sans JP request was not held within 10s`)), 10_000).unref()),
+  ])
   if (width === 412) {
     // Deterministic pre-swap width to reproduce the one-line → two-line boundary.
     await row.evaluate((metadata) => { metadata.style.letterSpacing = '-5px' })

@@ -21,7 +21,7 @@ import { gzipSync } from 'node:zlib'
 import { chromium } from 'playwright'
 
 import { FIXED_NOW, apiHandler } from '../design-fixtures.mjs'
-import { installApiStubs } from '../lib.mjs'
+import { fontsSettled, installApiStubs } from '../lib.mjs'
 
 const MOBILE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }
 const THROTTLES = {
@@ -69,10 +69,13 @@ async function startStatic(dist) {
 // page.clock は performance.now と performance.getEntries* も差し替えるので、時刻は
 // PerformanceObserver の項目とイベントの timeStamp（どちらもブラウザ側の時計）だけで取る。
 function instrument() {
-  const state = (window.__font = { shifts: [], fontsDone: [], fontArrivals: [], fcp: undefined })
+  const state = (window.__font = { shifts: [], fontsDone: [], fontArrivals: [], fcp: undefined, lcp: undefined })
   new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) if (entry.name === 'first-contentful-paint') state.fcp = entry.startTime
   }).observe({ type: 'paint', buffered: true })
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) state.lcp = entry.startTime
+  }).observe({ type: 'largest-contentful-paint', buffered: true })
   const describe = (node) => {
     const element = node?.nodeType === 1 ? node : node?.parentElement
     if (!element) return null
@@ -129,9 +132,11 @@ async function measure(browser, origin, throttleName, delayName) {
     await page.clock.setFixedTime(FIXED_NOW)
     await installApiStubs(page, apiHandler())
     let fontRequests = 0
+    let notoRequests = 0
     let fontsPending = 0
     await page.route('**/*.woff2', async (route) => {
       fontRequests++
+      if (route.request().url().includes('noto-sans-jp')) notoRequests++
       fontsPending++
       try {
         if (delayed(route.request().url())) await wait(FONT_DELAY_MS)
@@ -147,11 +152,20 @@ async function measure(browser, origin, throttleName, delayName) {
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle.cpu })
     }
     await page.goto(`${origin}/recordings`, { waitUntil: 'load' })
-    // 一覧の行が出て、保留したフォントがすべて返り、文書のフォントが揃ってから 1.5 秒見る。
+    // 一覧の行が出て、Noto の woff2 の要求が出て、保留したフォントがすべて返り、文書のフォントが揃ってから 1.5 秒見る。
+    // 和文の CSS は最初のデータの描画の後に読むので、Geist が先に届いても Noto の要求はまだ出ていない。
+    // 要求が出る前に抜けると、Noto の到着が観測の窓の外に出る。
     await page.locator('[data-testid="recording-row-metadata"]').first().waitFor({ timeout: 60_000 })
     const deadline = Date.now() + 60_000
-    while (fontsPending > 0 || fontRequests === 0) {
-      assert.ok(Date.now() < deadline, 'fonts did not settle')
+    while (fontsPending > 0 || notoRequests === 0) {
+      assert.ok(Date.now() < deadline, `fonts did not settle (noto requests=${notoRequests}, pending=${fontsPending})`)
+      await wait(100)
+    }
+    // Noto の面が document.fonts に入り、使う字の読み込みが終わるまで待つ。回線を絞ると 15 秒の既定では足りない。
+    await fontsSettled(page, 60_000)
+    // 面の読み込みの間に増えた要求が、保留した遅延を終えるのを待つ。
+    while (fontsPending > 0) {
+      assert.ok(Date.now() < deadline, `fonts did not settle (pending=${fontsPending})`)
       await wait(100)
     }
     await page.evaluate(() => document.fonts.ready)
@@ -168,6 +182,7 @@ async function measure(browser, origin, throttleName, delayName) {
       fontShiftSum: data.shifts.filter(fontShift).reduce((n, s) => n + s.value, 0),
       otherShiftSum: data.shifts.filter((s) => !fontShift(s)).reduce((n, s) => n + s.value, 0),
       fcp: data.fcp,
+      lcp: data.lcp,
       fontRequests,
       shifts: data.shifts.map((s) => ({ ...s, font: fontShift(s) })),
       fontsDone: data.fontsDone,
@@ -311,11 +326,11 @@ async function main() {
       }
     }
     const groups = Map.groupBy(results, (r) => `${r.throttle}/${r.delay}/${r.variant}`)
-    console.log(['condition', 'n', 'cls', 'clsAll', 'fontShift', 'otherShift', 'fcp'].join('\t'))
+    console.log(['condition', 'n', 'cls', 'clsAll', 'fontShift', 'otherShift', 'fcp', 'lcp'].join('\t'))
     for (const [key, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
       const m = (k) => median(group.map((r) => r.metrics[k]))
       console.log([key, group.length, m('cls').toFixed(4), group.map((r) => r.metrics.cls.toFixed(4)).join(','),
-        m('fontShiftSum').toFixed(4), m('otherShiftSum').toFixed(4), Math.round(m('fcp'))].join('\t'))
+        m('fontShiftSum').toFixed(4), m('otherShiftSum').toFixed(4), Math.round(m('fcp')), Math.round(m('lcp'))].join('\t'))
     }
     // 最初の周回の各条件について、フォントの読み込み完了と、大きい順に 3 件のシフトの時刻と出どころを出す。
     for (const r of results.filter((x) => x.iteration === 1)) {

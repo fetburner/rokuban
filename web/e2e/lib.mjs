@@ -25,6 +25,20 @@ export function launchBrowser(engine = 'chromium', options) {
 export const log = (...a) => console.log(...a)
 
 /**
+ * fontsSettled は、和文 webfont の CSS が入り、画面が使う面をすべて読み終えるまで待つ。
+ * 和文の CSS は最初のデータの描画の後に入る（src/lib/japanese-font.ts）。そのため
+ * document.fonts.ready だけでは Geist しか待たず、待った後に和文の差し替えで寸法が変わる。
+ */
+export async function fontsSettled(page, timeout = 15_000) {
+  await page.waitForFunction(() => [...document.fonts].some((face) => face.family.includes('Noto Sans JP')), undefined, { timeout })
+  // 面が入っただけでは、使う字の読み込みは始まっていない。レイアウトを確定させてから待つ。
+  await page.evaluate(() => {
+    void document.body.offsetHeight
+    return document.fonts.ready.then(() => {})
+  })
+}
+
+/**
  * finish は判定結果（`ng`）を集計して表示し、終了コードを決めて `process.exit`
  * する（呼び出し元に戻らない）。`browser` を渡すと終了前に close する。
  */

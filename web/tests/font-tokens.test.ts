@@ -7,7 +7,7 @@ import ts from 'typescript'
 import { requireValue } from '../src/test/require-value.ts'
 
 /**
- * 和文フォント基盤（Noto Sans JP）が index.css / src に正しく配線されているかを見るテスト。
+ * 和文フォント基盤（Noto Sans JP）が index.css / fonts-ja.css / src に正しく配線されているかを見るテスト。
  *
  * **フォントが実際に描画に使われるかは jsdom では測れない**（design-tokens.test.ts
  * と同じ理由 --- Tailwind のクラスは解決されず、フォントファイルも取得されない）。
@@ -17,7 +17,8 @@ import { requireValue } from '../src/test/require-value.ts'
  * tabular-nums` が実際に等幅を作ることを DOM の実測幅で見る）。ここで見るのは
  * 文字列として確かめられることだけ:
  *
- *   1. Noto Sans JP を import しているか（自前配布。CDN 参照ではない）
+ *   1. Noto Sans JP を import しているか（自前配布。CDN 参照ではない）。import は
+ *      描画を止めるメイン CSS ではなく fonts-ja.css に置き、最初のデータの描画の後に読む
  *   2. `--font-sans` が Geist → Noto Sans JP → 和文システムフォントの順で並んでいるか
  *      （Geist は日本語グリフを持たないので、和文はフォールバックで Noto Sans JP に
  *      渡る。順序を間違えると和文だけでなく英数字まで Noto に落ちる）
@@ -31,6 +32,8 @@ import { requireValue } from '../src/test/require-value.ts'
 
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const indexCss = readFileSync(path.join(webDir, 'src/index.css'), 'utf8')
+const fontsJaCss = readFileSync(path.join(webDir, 'src/fonts-ja.css'), 'utf8')
+const mainTsx = readFileSync(path.join(webDir, 'src/main.tsx'), 'utf8')
 
 /** fontSansValue は `--font-sans:` の値（次のセミコロンまで）を取り出す。 */
 function fontSansValue(): string {
@@ -115,7 +118,16 @@ describe('Noto Sans JP の導入', () => {
     // unicode-range 分割のある @fontsource-variable パッケージを使う。CDN 参照
     // （Google Fonts の <link> 等）は自前配布の要件（issue #225）に反するので、
     // node_modules 由来の import であることまで見る
-    expect(indexCss).toMatch(/@import\s+["']@fontsource-variable\/noto-sans-jp["'];/)
+    expect(fontsJaCss).toMatch(/@import\s+["']@fontsource-variable\/noto-sans-jp["'];/)
+  })
+
+  it('メイン CSS には置かず、最初のデータの描画の後に fonts-ja.css を読む', () => {
+    // メイン CSS に戻すと、和文の字種チャンク（1 画面 0.5〜0.7 MB）が最初の通信になり、
+    // モバイル回線で API と画像の帯域を奪う（docs/frontend/stack.md「サイズへの影響」）
+    expect(indexCss).not.toMatch(/noto-sans-jp/)
+    // 呼び出しの書き方（引数の並びや改行）には依存せず、呼び出しと動的 import が別々にあることを見る
+    expect(mainTsx).toMatch(/scheduleJapaneseFont\(/)
+    expect(mainTsx).toMatch(/import\(\s*['"]\.\/fonts-ja\.css['"]\s*\)/)
   })
 
   it('--font-sans が Geist Variable → Noto Sans JP Variable の順で並ぶ', () => {

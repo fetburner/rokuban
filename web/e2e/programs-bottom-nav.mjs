@@ -32,7 +32,7 @@
 //   E2E_URL=http://localhost:4173 node e2e/run.mjs programs-bottom-nav
 //
 // 合格なら exit 0、1 つでも NG なら exit 1。
-import { finish, installApiStubs, launchBrowser, log, verifyBundleMatchesOrExit } from './lib.mjs'
+import { finish, fontsSettled, installApiStubs, launchBrowser, log, verifyBundleMatchesOrExit } from './lib.mjs'
 
 const URL_BASE = process.env.E2E_URL ?? 'http://localhost:40773'
 
@@ -174,7 +174,7 @@ await page.clock.setFixedTime(FIXED_NOW)
 await installApiStubs(page, apiHandler)
 await page.goto(URL_BASE + '/programs', { waitUntil: 'domcontentloaded' })
 await page.locator('li[data-program-id]').first().waitFor({ timeout: 15000 })
-await page.evaluate(() => document.fonts.ready)
+await fontsSettled(page)
 await page.waitForTimeout(500)
 
 const initial = await measure(page)

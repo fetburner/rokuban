@@ -14,7 +14,7 @@ import { mkdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { apiHandler, FIXED_NOW } from './design-fixtures.mjs'
-import { installApiStubs } from './lib.mjs'
+import { fontsSettled, installApiStubs } from './lib.mjs'
 
 export const URL_BASE = process.env.E2E_URL ?? 'http://localhost:40773'
 const SHOT_ROOT =
@@ -289,8 +289,9 @@ export const homeWatchScreen = {
  * 有限のアニメーションの待ちだけは上限で打ち切る（後段の判定は描画された状態を測る）。
  */
 async function settleAfterOpen(page, pending, label) {
+  const fontError = await fontsSettled(page).then(() => null, (error) => error)
+  if (fontError !== null) return `${label}: 和文 webfont の読み込みが終わらない（${fontError.message.split('\n')[0]}）`
   await page.evaluate(async () => {
-    await document.fonts.ready
     const finite = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
     await Promise.race([
       Promise.all(finite.map((a) => a.finished.catch(() => {}))),

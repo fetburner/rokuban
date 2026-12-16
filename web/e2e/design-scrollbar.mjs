@@ -41,6 +41,7 @@ import {
 } from './design-support.mjs'
 import {
   finish,
+  fontsSettled,
   installApiStubs,
   launchBrowser,
   log,
@@ -277,7 +278,7 @@ for (const theme of ['light', 'dark']) {
     await context.close()
     continue
   }
-  await page.evaluate(() => document.fonts.ready)
+  await fontsSettled(page)
   // 位置の決定（useLayoutEffect）と番兵の観測が済むまで待つ。棚は開いた回の位置にあり、つまみは途中にある。
   // 待っている間に「新しい回」の自動読み込みが走っても、つまみの位置が変わるだけで判定は変わらない。
   await page.waitForTimeout(500)
