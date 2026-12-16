@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -164,5 +164,28 @@ describe('信号色', () => {
     expect(hue('tally', scope)).toBeLessThan(40)
     expect(hue('warning', scope)).toBeGreaterThanOrEqual(40)
     expect(hue('warning', scope)).toBeLessThan(90)
+  })
+})
+
+describe('スクロールバー', () => {
+  // `color-scheme` が無いと、ダークでもブラウザはスクロールバーをライト用に描き、
+  // 消灯した地の上に白いレールが通る（docs/frontend/design.md「スクロールバーは
+  // テーマに追従させる」）。見た目の合否は e2e/design-scrollbar.mjs が実画素で測る。
+  it.each([
+    [':root' as const, 'light'],
+    ['.dark' as const, 'dark'],
+  ])('%s の color-scheme は %s', (scope, expected) => {
+    const match = /(?:^|[;\s{])color-scheme:\s*([^;]+);/.exec(block(scope))
+    expect(match?.[1]?.trim()).toBe(expected)
+  })
+
+  // 部品ごとに `::-webkit-scrollbar` で整えると作法がばらけ、標準プロパティを当てた
+  // 要素では Chromium が使わないので効かない記述になる。指定は index.css の 1 箇所に集める。
+  it('src に ::-webkit-scrollbar の個別指定が無い', () => {
+    const srcDir = path.join(webDir, 'src')
+    const offenders = readdirSync(srcDir, { recursive: true, encoding: 'utf8' })
+      .filter((file) => /\.(tsx?|css)$/.test(file))
+      .filter((file) => readFileSync(path.join(srcDir, file), 'utf8').includes('-webkit-scrollbar'))
+    expect(offenders).toEqual([])
   })
 })
