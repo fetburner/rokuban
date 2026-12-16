@@ -1,0 +1,72 @@
+name: E20-12 shared backlog threshold verification
+on:
+  push:
+    branches: [dot/verify-e20-2614-transfer-threshold]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: disposable-backlog-test
+          POSTGRES_DB: backlog_threshold_test
+          POSTGRES_INITDB_ARGS: "--locale=C.UTF-8 --encoding=UTF8"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d backlog_threshold_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 5432:5432
+    env:
+      ROKUBAN_TEST_DATABASE_URL: postgres://postgres:disposable-backlog-test@127.0.0.1:5432/backlog_threshold_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify store and both production paths under race
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/e20-2614"
+          test -z "$(gofmt -l internal/store/storage_transfer.go internal/encode/encode_reconcile.go internal/metrics/dbcollector/transfer_backlog.go)"
+          go test -race -count=1 ./internal/store ./internal/encode ./internal/metrics/dbcollector | tee "$RUNNER_TEMP/e20-2614/candidate.log"
+      - name: Verify inclusive threshold mutation fails on worker and gauge
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'git restore internal/store/storage_transfer.go' EXIT
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("internal/store/storage_transfer.go")
+          text=p.read_text()
+          old="return limit > 0 && assets >= int64(limit)"
+          assert text.count(old)==1
+          p.write_text(text.replace(old,"return limit > 0 && assets > int64(limit)",1))
+          PY
+          set +e
+          go test -count=1 -v -run '^(TestEncodeReconcile_TransferBacklogStopsEncodesIntoTheSourceStore|TestTransferBacklogCollector_ReadsSavedCounts)$' ./internal/encode ./internal/metrics/dbcollector | tee "$RUNNER_TEMP/e20-2614/mutation.log"
+          result=${PIPESTATUS[0]}
+          set -e
+          test "$result" = 1
+          grep -F -- '--- FAIL: TestEncodeReconcile_TransferBacklogStopsEncodesIntoTheSourceStore/limit_1_stops_the_encode' "$RUNNER_TEMP/e20-2614/mutation.log"
+          grep -F -- '--- FAIL: TestTransferBacklogCollector_ReadsSavedCounts/count_reached_the_limit' "$RUNNER_TEMP/e20-2614/mutation.log"
+          grep -F -- '--- PASS: TestEncodeReconcile_TransferBacklogStopsEncodesIntoTheSourceStore/limit_2_allows_the_encode' "$RUNNER_TEMP/e20-2614/mutation.log"
+          grep -F -- '--- PASS: TestTransferBacklogCollector_ReadsSavedCounts/count_below_the_limit' "$RUNNER_TEMP/e20-2614/mutation.log"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version-file: .tool-versions
+          args: ./internal/store ./internal/encode/... ./internal/metrics/dbcollector/...
+      - name: Save evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e20-2614-backlog
+          path: ${{ runner.temp }}/e20-2614/
+          retention-days: 14

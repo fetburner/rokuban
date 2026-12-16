@@ -354,7 +354,7 @@ func (w *EncodeReconcileWorker) backpressuredStores(ctx context.Context, limited
 		}
 		if !slices.ContainsFunc(limited, func(name string) bool {
 			snap, ok := saved[name]
-			return ok && snap.Assets >= int64(w.StoragePolicy.TransferBacklogLimit(name))
+			return ok && store.TransferBacklogReachedLimit(snap.Assets, w.StoragePolicy.TransferBacklogLimit(name))
 		}) {
 			return nil, nil
 		}
@@ -385,7 +385,7 @@ func (w *EncodeReconcileWorker) backpressuredStores(ctx context.Context, limited
 		write := written[name]
 		// 止める判断は、DB に残った件数で行う。保存済みのほうが新しいときは、ゲージと同じ新しい件数になる。
 		backlog := write.Current
-		stopped := backlog >= int64(limit)
+		stopped := store.TransferBacklogReachedLimit(backlog, limit)
 		if stopped {
 			blocked[name] = true
 		}
@@ -393,7 +393,7 @@ func (w *EncodeReconcileWorker) backpressuredStores(ctx context.Context, limited
 			// 状態の変化は、新しい件数を書いたパスが見る。
 			continue
 		}
-		wasStopped := write.HadPrevious && write.Previous >= int64(limit)
+		wasStopped := write.HadPrevious && store.TransferBacklogReachedLimit(write.Previous, limit)
 		switch {
 		case stopped && !wasStopped:
 			slog.Warn("encode_reconcile: transfer backlog reached the limit; not enqueuing encodes into this store",
