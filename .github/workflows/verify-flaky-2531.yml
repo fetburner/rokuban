@@ -1,0 +1,60 @@
+name: Next episode failure-snapshot proof (2531)
+
+on:
+  push:
+    branches: [dot/verify-flaky-2531-20261216]
+
+permissions:
+  contents: read
+
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup-web
+      - uses: ./.github/actions/install-apt-cached
+        with:
+          playwright-browser: chrome
+      - run: pnpm build
+        working-directory: web
+      - name: Check failure-only snapshot and Range counting
+        working-directory: web
+        shell: bash
+        env:
+          E2E_URL: http://localhost:40773
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/proof-2531"
+          mkdir -p "$evidence"
+          src=e2e/recording-next-episode.mjs
+          grep -q 'originalTsRangeResponses' "$src"
+          test "$(git hash-object "$src")" = f1dafea403b485e9c7ca7be1c2c840b2803dfc86
+          google-chrome --version
+          run_suite() {
+            node e2e/run.mjs --scripts recording-next-episode --shard 1/1 --preview
+          }
+          run_suite 2>&1 | tee "$evidence/stock.log"
+          grep -Fq '=== ⑪ 全画面の収まりと、原本のみの回への自動遷移 ===' "$evidence/stock.log"
+          if grep -Fq 'originalTsRangeResponses' "$evidence/stock.log"; then
+            echo 'unexpected failure snapshot on clean run' >&2
+            exit 1
+          fi
+          python3 ../.github/diagnostics/flaky-2531.py "$src"
+          set +e
+          run_suite 2>&1 | tee "$evidence/forced.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -eq 1
+          python3 ../.github/diagnostics/flaky-2531-check.py "$evidence/forced.log"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: next-episode-2531-proof
+          path: ${{ runner.temp }}/proof-2531/*.log
+          if-no-files-found: warn
+          retention-days: 7
