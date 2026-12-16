@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 3
+          fetch-depth: 4
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -92,6 +92,9 @@ jobs:
             path.write_text(text.replace(ptr,mutant+ptr,1))
           PY
           for pkg in pgstore mysqlstore; do
+            go test -count=1 -v -run '^TestRecordObservationsContract$' -skip '^TestRecordObservationsContract$/^late_failed_replay_does_not_restore_superseded_history$' "./internal/store/$pkg" | tee "$RUNNER_TEMP/e20-2566/$pkg-stock-mutant.log"
+            grep -F -- '--- PASS: TestRecordObservationsContract (' "$RUNNER_TEMP/e20-2566/$pkg-stock-mutant.log"
+            if grep -F 'late_failed_replay_does_not_restore_superseded_history' "$RUNNER_TEMP/e20-2566/$pkg-stock-mutant.log"; then exit 1; fi
             set +e
             go test -count=1 -v -run '^TestRecordObservationsContract$/^late_failed_replay_does_not_restore_superseded_history$' "./internal/store/$pkg" | tee "$RUNNER_TEMP/e20-2566/$pkg-mutant.log"
             result=${PIPESTATUS[0]}
@@ -100,6 +103,17 @@ jobs:
             grep -F 'step=3/' "$RUNNER_TEMP/e20-2566/$pkg-mutant.log" | grep -F 'returned recordingID='
             grep -F -- '--- FAIL: TestRecordObservationsContract/late_failed_replay_does_not_restore_superseded_history' "$RUNNER_TEMP/e20-2566/$pkg-mutant.log"
           done
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version-file: .tool-versions
+          args: ./internal/store/contracttest/...
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Lint contract documentation
+        run: node scripts/docs-lint.mjs --workers 4 --files docs/data/store-contracts.md
       - name: Save raw evidence
         if: always()
         uses: actions/upload-artifact@v7
