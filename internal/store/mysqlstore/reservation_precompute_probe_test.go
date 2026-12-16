@@ -1,0 +1,324 @@
+package mysqlstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/csv"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fetburner/rokuban/internal/mysqltest"
+	"github.com/fetburner/rokuban/internal/store"
+)
+
+// All data lives in the fresh database returned by mysqltest.SetupDB.
+func seedMySQLPrecompute(t *testing.T, db *sql.DB) {
+	t.Helper()
+	const num = "1+a.d+10*b.d+100*c.d+1000*d.d+10000*e.d+100000*f.d"
+	const title = "CONCAT('シリーズ',LPAD(MOD(n-1,141),3,'0'),' 第',n,'回')"
+	const key = "CONCAT('シリーズ',LPAD(MOD(n-1,141),3,'0'))"
+	const start = "TIMESTAMP('2026-01-01 00:00:00')+INTERVAL n MINUTE"
+	stmts := []string{
+		"CREATE TABLE bench_digits(d TINYINT NOT NULL PRIMARY KEY)",
+		"INSERT INTO bench_digits VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)",
+		"CREATE TABLE bench_nums(n INT NOT NULL PRIMARY KEY)",
+		"INSERT INTO bench_nums(n) SELECT " + num + " FROM bench_digits a CROSS JOIN bench_digits b CROSS JOIN bench_digits c CROSS JOIN bench_digits d CROSS JOIN bench_digits e CROSS JOIN bench_digits f WHERE " + num + "<=134000",
+		"INSERT INTO program_snapshots(site,program_id,title,start_at,duration_ms,network_id,service_id,channel_type,channel,event_id,service_name) SELECT 'bench',n," + title + "," + start + ",1800000,32678,5168,'GR','27',n,'benchmark' FROM bench_nums WHERE n<=2000",
+		"INSERT INTO reservations(site,program_id) SELECT 'bench',n FROM bench_nums WHERE n<=2000",
+		"INSERT INTO epg_programs(site,program_id,network_id,service_id,event_id,start_at,duration_ms,end_at,is_free,name,series_key) " +
+			"SELECT 'bench',n,32678,5168,n," + start + ",1800000,TIMESTAMP('2026-01-01 00:30:00')+INTERVAL n MINUTE,TRUE," + title + "," + key + " FROM bench_nums WHERE n<=2000 AND MOD(n,100)<>0",
+		"INSERT INTO epg_programs(site,program_id,network_id,service_id,event_id,start_at,duration_ms,end_at,is_free,name,series_key) " +
+			"SELECT 'bench',1000000+n,32678,5169,n,CURRENT_TIMESTAMP(6)+INTERVAL (1440+n) MINUTE,1800000,CURRENT_TIMESTAMP(6)+INTERVAL (1470+n) MINUTE,TRUE," + title + "," + key + " FROM bench_nums",
+		"INSERT INTO label_rules(`key`,value,keyword,priority,value_key) SELECT 'series',CONCAT('棚',n),CONCAT('シリーズ',LPAD(n-1,3,'0')),MOD(n,3),CONCAT('棚',n) FROM bench_nums WHERE n<=50",
+		"INSERT INTO recordings(source,site,network_id,service_id,event_id,service_name,channel_type,channel,title,program_start_at,program_duration_ms,status,genres,series_key) " +
+			"SELECT 'manual','bench',32678,5168,10000+n,'benchmark','GR','27'," + title + ",TIMESTAMP('2020-01-01 00:00:00')+INTERVAL n MINUTE,1800000,'finished',JSON_ARRAY()," + key + " FROM bench_nums WHERE n<=73000",
+		"ANALYZE TABLE reservations,program_snapshots,epg_programs,label_rules,recordings",
+		"CREATE TABLE bench2562_reserved (site varchar(191) COLLATE utf8mb4_0900_bin NOT NULL, program_id bigint NOT NULL, series longtext NULL, PRIMARY KEY(site,program_id))",
+		"CREATE TABLE bench2562_epg LIKE bench2562_reserved",
+		"CREATE TABLE bench2562_generation (generation bigint NOT NULL, site varchar(191) COLLATE utf8mb4_0900_bin NOT NULL, program_id bigint NOT NULL, series longtext NULL, PRIMARY KEY(generation,site,program_id))",
+		"CREATE TABLE bench2562_active (singleton boolean PRIMARY KEY, generation bigint NOT NULL)",
+		"INSERT INTO bench2562_active VALUES (TRUE,0)",
+	}
+	for i, q := range stmts {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatalf("seed statement %d: %v", i+1, err)
+		}
+	}
+	var ver string
+	var rec, res, rules, epg int
+	if err := db.QueryRowContext(t.Context(), "SELECT VERSION(),(SELECT count(*) FROM recordings),(SELECT count(*) FROM reservations),(SELECT count(*) FROM label_rules),(SELECT count(*) FROM epg_programs)").Scan(&ver, &rec, &res, &rules, &epg); err != nil {
+		t.Fatal(err)
+	}
+	if rec != 73000 || res != 2000 || rules != 50 || epg != 135980 {
+		t.Fatalf("wrong fixture: %d/%d/%d/%d", rec, res, rules, epg)
+	}
+	t.Logf("MySQL %s, GOMAXPROCS=%d recordings=%d reservations=%d rules=%d epg=%d", ver, runtime.GOMAXPROCS(0), rec, res, rules, epg)
+}
+
+type mysql2562Variant struct{ name, query, populate, keyUpdate string }
+
+func mysql2562Queries(t *testing.T) []mysql2562Variant {
+	t.Helper()
+	const old = "(SELECT eps.value FROM epg_program_series eps WHERE eps.site = r.site AND eps.program_id = r.program_id)"
+	if !strings.Contains(reservationDetailsQuery, old) {
+		t.Fatal("reservation projection changed")
+	}
+	const joined = " LEFT JOIN LATERAL (SELECT lr.id FROM label_rules lr WHERE e.search_name COLLATE utf8mb4_0900_bin LIKE CONCAT('%',lr.keyword_key,'%') ESCAPE '!' ORDER BY lr.priority DESC,lr.id ASC LIMIT 1) w ON TRUE LEFT JOIN label_rules lr ON lr.id=w.id"
+	const values = "e.site,e.program_id,COALESCE(lr.value_key,e.series_key) COLLATE utf8mb4_0900_bin"
+	const reserve = " FROM reservations x JOIN epg_programs e ON e.site=x.site AND e.program_id=x.program_id "
+	const epg = " FROM epg_programs e "
+	const key = " WHERE e.site='bench' AND e.program_id=1 "
+	const upsert = " ON DUPLICATE KEY UPDATE series=VALUES(series)"
+	project := func(join string) string {
+		return strings.Replace(reservationDetailsQuery, old, "c.series", 1) + join + " ORDER BY r.site, s.start_at"
+	}
+	return []mysql2562Variant{
+		{name: "baseline", query: reservationDetailsQuery + " ORDER BY r.site,s.start_at"},
+		{name: "reserved", query: project(" LEFT JOIN bench2562_reserved c ON c.site=r.site AND c.program_id=r.program_id"),
+			populate:  "INSERT INTO bench2562_reserved SELECT " + values + reserve + joined,
+			keyUpdate: "INSERT INTO bench2562_reserved SELECT " + values + reserve + joined + key + upsert},
+		{name: "epg", query: project(" LEFT JOIN bench2562_epg c ON c.site=r.site AND c.program_id=r.program_id"),
+			populate:  "INSERT INTO bench2562_epg SELECT " + values + epg + joined,
+			keyUpdate: "INSERT INTO bench2562_epg SELECT " + values + epg + joined + key + upsert},
+		{name: "generation", query: project(" LEFT JOIN bench2562_active a ON a.singleton LEFT JOIN bench2562_generation c ON c.generation=a.generation AND c.site=r.site AND c.program_id=r.program_id"),
+			populate:  "INSERT INTO bench2562_generation SELECT (SELECT generation+1 FROM bench2562_active WHERE singleton)," + values + reserve + joined,
+			keyUpdate: "INSERT INTO bench2562_generation SELECT (SELECT generation FROM bench2562_active WHERE singleton)," + values + reserve + joined + key + upsert},
+	}
+}
+
+func TestMySQLReservationPrecomputeProbe(t *testing.T) {
+	out := os.Getenv("ROKUBAN_E20_2562_OUTPUT")
+	if out == "" {
+		t.Skip("set ROKUBAN_E20_2562_OUTPUT")
+	}
+	db := mysqltest.SetupDB(t)
+	seedMySQLPrecompute(t, db)
+	ctx := t.Context()
+	cases := mysql2562Queries(t)
+	for _, c := range cases[1:] {
+		for round := 0; round < 3; round++ {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			table := map[string]string{"reserved": "bench2562_reserved", "epg": "bench2562_epg"}[c.name]
+			if table != "" {
+				if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := tx.ExecContext(ctx, c.populate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err := got.RowsAffected()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.name == "generation" {
+				if _, err := tx.ExecContext(ctx, "UPDATE bench2562_active SET generation=generation+1 WHERE singleton"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("rebuild variant=%s round=%d rows=%d ms=%.3f", c.name, round+1, n, float64(time.Since(start))/float64(time.Millisecond))
+			if c.name == "generation" {
+				start = time.Now()
+				if _, err := db.ExecContext(ctx, "DELETE FROM bench2562_generation WHERE generation < (SELECT generation FROM bench2562_active WHERE singleton)"); err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("generation prune round=%d ms=%.3f", round+1, float64(time.Since(start))/float64(time.Millisecond))
+			}
+		}
+	}
+	mysql2562Compare(t, db, cases)
+	for _, i := range []int{0, 1} {
+		if err := mysql2562Update(ctx, db, cases[1:], i); err != nil {
+			t.Fatal(err)
+		}
+		mysql2562Compare(t, db, cases)
+	}
+	file, err := os.Create(filepath.Join(out, "sql.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	w := csv.NewWriter(file)
+	if err := w.Write([]string{"phase", "workers", "variant", "sample", "latency_ns", "update_count", "update_max_ns"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, update := range []bool{false, true} {
+		for _, n := range []int{1, 4, 8} {
+			for _, c := range cases {
+				mysql2562Measure(t, db, c, n, update, w)
+			}
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		t.Fatal(err)
+	}
+	if err := mysql2562Update(ctx, db, cases[1:], 0); err != nil {
+		t.Fatal(err)
+	}
+	mysql2562Compare(t, db, cases)
+}
+
+func mysql2562Compare(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
+	t.Helper()
+	var base []store.ReservationDetails
+	for i, c := range variants {
+		result, err := queryRows(t.Context(), db, "benchmark reservations", c.query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+		if err != nil || len(result) != 2000 {
+			t.Fatalf("%s got %d rows, %v", c.name, len(result), err)
+		}
+		if i == 0 {
+			base = result
+			var missing int
+			for _, row := range base {
+				if row.Series == nil {
+					missing++
+				}
+			}
+			if missing < 20 {
+				t.Fatalf("missing EPG rows not represented: %d", missing)
+			}
+		} else {
+			for j, row := range result {
+				if !reflect.DeepEqual(row, base[j]) {
+					t.Fatalf("%s full result mismatch at row %d: pick=%v want=%v", c.name, j, row.Series, base[j].Series)
+				}
+			}
+		}
+	}
+}
+
+func mysql2562Measure(t *testing.T, db *sql.DB, c mysql2562Variant, n int, updating bool, w *csv.Writer) {
+	t.Helper()
+	ctx := t.Context()
+	const total = 120
+	read := func() error {
+		rows, err := db.QueryContext(ctx, c.query)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var count int
+		for rows.Next() {
+			count++
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if count != 2000 {
+			return fmt.Errorf("wrong row count %d", count)
+		}
+		return nil
+	}
+	for range 4 {
+		if err := read(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs := make(chan int, total)
+	for i := range total {
+		jobs <- i
+	}
+	close(jobs)
+	times := make([]time.Duration, total)
+	errs := make(chan error, total+1)
+	var wg sync.WaitGroup
+	var writes []time.Duration
+	phase := "steady"
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	if updating {
+		phase = "title updates"
+		go func() {
+			defer close(done)
+			tick := time.NewTicker(30 * time.Millisecond)
+			defer tick.Stop()
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				case <-tick.C:
+				}
+				start := time.Now()
+				if err := mysql2562Update(ctx, db, []mysql2562Variant{c}, i); err != nil {
+					errs <- err
+					return
+				}
+				writes = append(writes, time.Since(start))
+			}
+		}()
+	}
+	for range n {
+		wg.Go(func() {
+			for i := range jobs {
+				start := time.Now()
+				if err := read(); err != nil {
+					errs <- err
+				}
+				times[i] = time.Since(start)
+			}
+		})
+	}
+	wg.Wait()
+	close(stop)
+	if updating {
+		<-done
+	}
+	close(errs)
+	for e := range errs {
+		t.Fatal(e)
+	}
+	var maxWrite, over int64
+	for _, x := range writes {
+		maxWrite = max(maxWrite, int64(x))
+	}
+	for i, x := range times {
+		if x > 50*time.Millisecond {
+			over++
+		}
+		if err := w.Write([]string{phase, strconv.Itoa(n), c.name, strconv.Itoa(i), strconv.FormatInt(int64(x), 10), strconv.Itoa(len(writes)), strconv.FormatInt(maxWrite, 10)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(times)
+	t.Logf("sql phase=%q workers=%d variant=%s p50=%s p95=%s p99=%s max=%s over50=%d updates=%d maxUpdate=%s", phase, n, c.name,
+		times[59], times[113], times[118], times[119], over, len(writes), time.Duration(maxWrite))
+}
+
+func mysql2562Update(ctx context.Context, db *sql.DB, variants []mysql2562Variant, i int) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	title := []string{"シリーズ003 第1回", "非分類 新規"}[i%2]
+	key := []string{"シリーズ003", "非分類 新規"}[i%2]
+	if _, err := tx.ExecContext(ctx, "UPDATE epg_programs SET name=?,series_key=? WHERE site='bench' AND program_id=1", title, key); err != nil {
+		return err
+	}
+	for _, c := range variants {
+		if c.keyUpdate != "" {
+			if _, err := tx.ExecContext(ctx, c.keyUpdate); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
