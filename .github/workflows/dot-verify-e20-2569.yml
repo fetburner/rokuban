@@ -1,0 +1,132 @@
+name: Dot verify E20-10 rule match types
+on:
+  push:
+    branches: [dot/verify-e20-2569-v2]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: rokuban
+          POSTGRES_PASSWORD: rokuban
+          POSTGRES_DB: rokuban_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rokuban -d rokuban_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+      mysql:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      ROKUBAN_TEST_DATABASE_URL: postgres://rokuban:rokuban@127.0.0.1:5432/rokuban_test?sslmode=disable
+      ROKUBAN_TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:3306)/
+      ROKUBAN_REQUIRE_MYSQL: "1"
+      GOMAXPROCS: "4"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 6
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exact candidate source and versions
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          MY_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD^)" = 15e5dcaaf8cc49b0f0eee64a27265f7a87b0c5e9
+          git merge-base --is-ancestor 27cc60799cf9717ae1f04bb032d0474c88d7789b HEAD^
+          git diff --exit-code HEAD^ -- . ':!.github/workflows/dot-verify-e20-2569.yml' ':!.github/workflows/publish-sha.yml'
+          test "$(git hash-object internal/api/rules.go)" = 78b92441a224977f6810409d551d24cdd8969341
+          test "$(git hash-object internal/api/rules_text_match_test.go)" = 4e85a9c8ce4197f39bf06a63b3bde13e4136894b
+          test "$(git hash-object internal/api/search.go)" = 95c32b40180d721089305f43c9e01931fd60fd5a
+          test "$(git hash-object internal/epgimport/rule.go)" = ef7af1553a5e1ad8513cd171b599bc385b0a8ade
+          test "$(git hash-object internal/rulequery/conditions.go)" = 802baa8342a169549a464bdb39274a0dc319684b
+          test "$(git hash-object internal/store/contracttest/rules.go)" = bc664cbb45655009f79228a465850d6a257e54fa
+          test "$(git hash-object internal/store/mysqlstore/rules.go)" = 910c778a03be4ab0b8aaacb542f39b87f5f49a78
+          test "$(git hash-object internal/store/mysqlstore/rules_contract_test.go)" = a911f8ff9cc6485737f410ed4b0f930224246439
+          test "$(git hash-object internal/store/mysqlstore/rulesql.go)" = ce2e8ea3eb06a638c2af4b98d8849aa5034df2d6
+          test "$(git hash-object internal/store/pgstore/rule_list.go)" = 106c294d3009c5d19053e58f5f5cce8585d703c9
+          test "$(git hash-object internal/store/pgstore/rules.go)" = d41dd758d33642f23c32ea903bd325f4074abae5
+          test "$(git hash-object internal/store/pgstore/rules_contract_test.go)" = ebe9933d14580fccec15e849a36dcdbcc266a944
+          test "$(git hash-object internal/store/pgstore/rulesql.go)" = 320702fe021d942c9bc24d00279a531a4d923700
+          test "$(git hash-object internal/store/rules.go)" = 5ace83f773fec77405d21e371751f0c0c42509a9
+          test -z "$(gofmt -l internal/api/rules.go internal/api/rules_text_match_test.go internal/api/search.go internal/epgimport/rule.go internal/rulequery/conditions.go internal/store/contracttest/rules.go internal/store/mysqlstore/rules.go internal/store/mysqlstore/rules_contract_test.go internal/store/mysqlstore/rulesql.go internal/store/pgstore/rule_list.go internal/store/pgstore/rules.go internal/store/pgstore/rules_contract_test.go internal/store/pgstore/rulesql.go internal/store/rules.go)"
+          go version
+          docker exec "$PG_CONTAINER" psql -U rokuban -d rokuban_test -Atc 'select version()'
+          docker exec "$MY_CONTAINER" mysql -uroot -proot -Nse 'select version()'
+      - name: PostgreSQL and MySQL rule contracts plus API and validator
+        run: |
+          set -euxo pipefail
+          go test -race -count=1 -v ./internal/store/pgstore ./internal/store/mysqlstore -run '^TestRulesContract$|^TestRuleImportPreservesConcurrentMetadata$|^TestEPGContract$'
+          go test -race -count=1 ./internal/rulequery ./internal/store ./internal/api ./internal/epgimport
+      - name: Invalid-value acceptance mutation and restored control
+        shell: bash
+        run: |
+          set -euxo pipefail
+          path=internal/rulequery/conditions.go
+          for field in target mode; do
+            FIELD="$field" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path('internal/rulequery/conditions.go')
+          s = p.read_text()
+          cases = {
+              'target': ('case MatchTargetName, MatchTargetDescription, MatchTargetExtended:', ', "other":'),
+              'mode': ('case MatchModeKeyword, MatchModeRegex:', ', "glob":'),
+          }
+          old, suffix = cases[os.environ['FIELD']]
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, old[:-1] + suffix))
+          PY
+            git diff -- "$path"
+            for p in internal/api internal/store/pgstore internal/store/mysqlstore; do
+              if [[ "$p" == internal/api ]]; then
+                run="^TestRuleTextMatchEnumsAtAPI$/^$field$"
+                marker="invalid text matches reached store"
+              else
+                run="^TestRulesContract$/^invalid_text_match_enums_rejected_at_the_store_boundary$/^(Create|Update|ImportNew|Reimport)$/^$field$"
+                marker="want boundary error"
+              fi
+              log="$RUNNER_TEMP/$(basename "$p")-$field.log"
+              if go test -race -count=1 -v "./$p" -run "$run" >"$log" 2>&1; then
+                cat "$log"
+                echo "unexpected green: $p accepted invalid $field"
+                exit 1
+              fi
+              cat "$log"
+              grep -F -- "$marker" "$log"
+              grep -F -- '--- FAIL:' "$log"
+            done
+            git restore -- "$path"
+            git diff --exit-code
+          done
+          go test -race -count=1 -v ./internal/api -run '^TestRuleTextMatchEnumsAtAPI$'
+          go test -race -count=1 -v ./internal/store/pgstore ./internal/store/mysqlstore -run '^TestRulesContract$/^(text_match_enums_across_stored_rows|invalid_text_match_enums_rejected_at_the_store_boundary)$'
+      - name: Build all supported Go build-tag paths
+        run: go vet -tags s3conformance,conformance ./...
+      - name: Scoped lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version-file: .tool-versions
+          args: ./internal/rulequery ./internal/store ./internal/store/pgstore ./internal/store/mysqlstore ./internal/store/contracttest ./internal/api ./internal/epgimport
