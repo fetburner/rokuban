@@ -219,11 +219,13 @@ describe('scheduleJapaneseFont', () => {
       }
     })
 
-    it('mark を差し替えられる', () => {
+    it('mark を差し替えられ、読み込みの解決後に write が 1 回呼ばれる', async () => {
       const write = vi.fn()
       const load = vi.fn(() => Promise.resolve())
       scheduleJapaneseFont(queryClient, load, { mark: { read: () => true, write } })
       expect(load).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(write).toHaveBeenCalledTimes(1)
     })
   })
 })
