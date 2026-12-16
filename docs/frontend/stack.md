@@ -238,11 +238,15 @@ Safari（iOS の全ブラウザを含む WebKit）での CLS は未測定であ�
 
 #### 和文フォントは最初のデータの描画の後に読む
 
-Noto の @font-face はメイン CSS から別の CSS に分け、最初の画面のデータを描いた後に読む。データを取らない画面では 3 秒後に読む。
+Noto の @font-face はメイン CSS から別の CSS に分け、最初の画面のデータを描いた後に読む。どの画面でも、データの描画を待つのは最長 3 秒である。
+
+タイマーは `main.tsx` の評価時から全画面で動く。実回線で API の応答が 3 秒を超えると、待たずに読み始めるので、帯域を取り合う。
 
 メイン CSS に置くと、モバイル回線では Noto の字種チャンク（1 画面 0.5〜0.7 MB）が最初の通信になり、API と画像の帯域を奪う。Lighthouse は、実測の LCP より前に始まった通信を LCP までの経路に含めて推計する。そのためスマホでは、FCP・TBT・CLS がほぼ満点でも LCP だけで点を落としていた。
 
 読み始めるのは、取得中のクエリが無く、どれかのクエリが応答を持った状態が 2 フレーム続いたときである。番組リストは site の応答を描いた後に番組のクエリを始めるので、1 回目の応答の直後に読むと、行の題名より前に字種チャンクが並ぶ。読み込みに失敗しても、和文はシステムフォントで描かれる。
+
+再訪問では待たない。CSS の取得に一度成功したら localStorage（キー `rokuban.japanese-font-loaded`）に印を付け、次回からは起動時にすぐ読む。印が無い、または localStorage が使えない・例外を投げる環境では、上の初回と同じくデータの描画を待つ。印を付けるのは CSS の取得が成功した時点で、woff2 の取得までは待たない。印があっても Noto の woff2 が HTTP キャッシュから消えていれば、起動時の通信で API と画像と帯域を取り合う。これは受け入れる。印が無ければ再訪問でも毎回、システムフォントから Noto への切り替えとシフトが起きるためである。
 
 Lighthouse の点（Ubuntu の実行機、各 5 回の中央値）は次のとおりである。
 
@@ -256,17 +260,21 @@ Lighthouse の点（Ubuntu の実行機、各 5 回の中央値）は次のと�
 | デスクトップ `/recordings` | 94 | 97 |
 | デスクトップ `/programs`（グリッド） | 95 | 98 |
 
-macOS の実ブラウザで回線と CPU を絞って測ると、`/recordings` の LCP は 3,880 ms から 3,408 ms に縮んだ（各 5 回の中央値）。FCP も 3,648 ms から 3,252 ms に縮んだ。CLS は webfont を遅らせる 3 条件とも 0.0042 のままで、書体由来のシフトは 0 だった。
+macOS の実ブラウザで回線と CPU を絞って測ると、`/recordings` の LCP は 3,880 ms から 3,408 ms に縮んだ（各 5 回の中央値）。FCP も 3,648 ms から 3,252 ms に縮んだ。この 2 つは Noto の到着より前に決まる値なので、下の不備の影響を受けない。
+
+この計測の CLS は根拠にしない。計測（`font-fallback.mjs`）は、行が出て Geist が届くと観測を終えており、データの描画の後に出る Noto の要求を待っていなかった。そのため、Noto を遅らせる条件と回線を絞る条件では Noto の到着が観測の窓の外に出て、「CLS は 0.0042 のまま、書体由来のシフトは 0」という結果は、Noto の差し替えによるシフトを見ていない可能性がある。待ちは直したが、macOS での測り直しは済んでいない。
 
 Ubuntu では CLS が少し増える。デスクトップのグリッドは 0.011 から 0.067 に、モバイルの `/recordings` は 0.006 から 0.045 になった。動いたのは、ヘッダーの右側の操作部と、録画一覧の絞り込みのボタンである。和文がシステムフォントから Noto に替わる時点が、データを描いた後に移ったためである。ヒラギノの無い Linux だけで起き、どれも 0.1 を下回る。Windows（游ゴシックとメイリオ）は測っていない。
+
+未解決の事項として、Windows の CLS が未測定である。游ゴシックとメイリオは縦の寸法が Noto と大きく違うので、和文の差し替えによる CLS が Linux より増える恐れがある。対策の候補は、和文のフォールバック書体の計量を Noto に合わせる @font-face（`ascent-override` など）と、シフトした要素の高さの固定である。どちらも実装していない。Linux の増加（上の 0.045 と 0.067）と合わせて、macOS と Windows で測ってから採否を決める。
 
 <details><summary>根拠</summary>
 
 - 実装: `web/src/lib/japanese-font.ts`（読み始める時機）、`web/src/fonts-ja.css`（Noto の import）、`web/src/main.tsx`
 - 単体テスト: `web/src/lib/japanese-font.test.ts`。import の置き場所と呼び出しは `web/tests/font-tokens.test.ts`
-- e2e の待ち: `web/e2e/lib.mjs` の `fontsSettled`。`document.fonts.ready` だけでは Geist しか待たないので、Noto の面が入るまで待つ
+- e2e の待ち: `web/e2e/lib.mjs` の `fontsSettled`。`document.fonts.ready` だけでは Geist しか待たないので、Noto の面が入るまで待つ。`font-fallback.mjs` も Noto の woff2 の要求が出るのを待ってから `fontsSettled` を呼ぶ
 - Lighthouse: GitHub Actions の Lighthouse benchmark（`lighthouse`）。分ける前は main 相当、分けた後はこのブランチ。動いた要素と原因（Web font loaded）は標準出力の `diagnosis` の `layoutShifts`
-- macOS: 同じワークフローの `font-fallback`（main との交互の比較）
+- macOS: 同じワークフローの `font-fallback`（main との交互の比較）。LCP と FCP の値の出典で、CLS は上のとおり根拠にしない
 - 分けた後の転送: メイン CSS 19.1 KB、Noto の CSS 33.6 KB（gzip、`pnpm build` の表示）
 
 </details>
