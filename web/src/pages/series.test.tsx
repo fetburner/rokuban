@@ -50,6 +50,7 @@ function shelf(
     representativeId,
     thumbnailUrl: `/api/media/recordings/${representativeId}/thumbnail?fixture=1`,
     thumbnailSmallUrl: `/api/media/recordings/${representativeId}/thumbnail?size=small&fixture=1`,
+    thumbnailXsmallUrl: `/api/media/recordings/${representativeId}/thumbnail?size=xsmall&fixture=1`,
   }
 }
 
@@ -120,6 +121,10 @@ describe('SeriesPage', () => {
     const content = await screen.findByTestId('page-content')
     const link = await within(content).findByRole('link', { name: 'NHK高校講座のシリーズ' })
     expect(link.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/11/thumbnail?size=small&fixture=1')
+    expect(link.querySelector('img')).toHaveAttribute(
+      'srcset',
+      '/api/media/recordings/11/thumbnail?size=xsmall&fixture=1 192w, /api/media/recordings/11/thumbnail?size=small&fixture=1 672w',
+    )
   })
 
   it('既定は新着順で、件数順・名前順へ切り替えられる（先頭が 3 通りとも異なる）', async () => {

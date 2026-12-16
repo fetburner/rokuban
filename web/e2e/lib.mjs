@@ -153,6 +153,7 @@ export function recordingMedia(id, profiles = [], { original = true, playbackUrl
     ...(playbackUrl === undefined ? {} : { playbackUrl }),
     thumbnailUrl: `/api/media/recordings/${id}/thumbnail`,
     thumbnailSmallUrl: `/api/media/recordings/${id}/thumbnail?size=small`,
+    thumbnailXsmallUrl: `/api/media/recordings/${id}/thumbnail?size=xsmall`,
     seekTilesUrl: `/api/media/recordings/${id}/seek-tiles`,
     encoded: profiles.map((profile) => ({
       profile,

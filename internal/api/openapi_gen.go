@@ -2344,6 +2344,10 @@ type RecordingMedia struct {
 	// 小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。
 	ThumbnailSmallUrl string `json:"thumbnailSmallUrl"`
 	ThumbnailUrl      string `json:"thumbnailUrl"`
+
+	// ThumbnailXsmallUrl 一覧の行用の最小のサムネイルの URL（`thumbnailUrl` に `?size=xsmall` を付けた形、192×108 以内）。
+	// 行専用の版が無い録画では、streamer が小さい版、それも無ければ本体を返す。クライアントは組み立てない。
+	ThumbnailXsmallUrl string `json:"thumbnailXsmallUrl"`
 }
 
 // RecordingShelf defines model for RecordingShelf.
@@ -2365,6 +2369,9 @@ type RecordingShelf struct {
 
 	// ThumbnailUrl 代表の録画のサムネイルの URL（`Recording.media.thumbnailUrl` と同じ形）。クライアントは組み立てない。
 	ThumbnailUrl string `json:"thumbnailUrl"`
+
+	// ThumbnailXsmallUrl 代表の録画の行用の最小のサムネイルの URL（`Recording.media.thumbnailXsmallUrl` と同じ形）。クライアントは組み立てない。
+	ThumbnailXsmallUrl string `json:"thumbnailXsmallUrl"`
 
 	// Title 代表の録画の生のタイトル（シリーズ名の下の副見出しに使う）。
 	Title string `json:"title"`

@@ -103,6 +103,7 @@ const shelves = [{
   representativeId: episodes.at(-1).id,
   thumbnailUrl: `/api/media/recordings/${episodes.at(-1).id}/thumbnail`,
   thumbnailSmallUrl: `/api/media/recordings/${episodes.at(-1).id}/thumbnail?size=small`,
+  thumbnailXsmallUrl: `/api/media/recordings/${episodes.at(-1).id}/thumbnail?size=xsmall`,
 }]
 
 /** keysetPage は `GET /api/recordings` の並び順・キーセットカーソル・件数上限を行に当てる。 */

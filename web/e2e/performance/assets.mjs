@@ -19,11 +19,12 @@ export async function makeMedia(work, mediaDir, run) {
 
   const sizes = []
   const frameDigests = new Set()
-  const { imageVariants, videoWidth, videoHeight, smallWidth, smallHeight, recordings } = FIXTURE
+  const { imageVariants, videoWidth, videoHeight, smallWidth, smallHeight, xsmallWidth, xsmallHeight, recordings } = FIXTURE
   for (let variant = 1; variant <= imageVariants; variant++) {
     const video = join(source, `${variant}.mp4`)
     const poster = join(source, `${variant}.jpg`)
     const small = join(source, `${variant}-small.jpg`)
+    const xsmall = join(source, `${variant}-xsmall.jpg`)
     // Vary motion phase and color; neither a flat rectangle nor 10,000 identical posters.
     await run('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i',
       `testsrc2=size=${videoWidth}x${videoHeight}:rate=30000/1001`,
@@ -33,19 +34,24 @@ export async function makeMedia(work, mediaDir, run) {
     await run('ffmpeg', ['-nostdin', '-v', 'error', '-ss', String((variant % 7) + 1), '-i', video, '-frames:v', '1', '-q:v', '2', poster])
     await run('ffmpeg', ['-nostdin', '-v', 'error', '-i', poster,
       '-vf', `scale=${smallWidth}:${smallHeight}:flags=lanczos,setsar=1`, '-frames:v', '1', '-q:v', '4', small])
+    await run('ffmpeg', ['-nostdin', '-v', 'error', '-i', poster,
+      '-vf', `scale=${xsmallWidth}:${xsmallHeight}:flags=lanczos,setsar=1`, '-frames:v', '1', '-q:v', '4', xsmall])
 
     const videoInfo = await dimensions(video, run)
     const posterInfo = await dimensions(poster, run)
     const smallInfo = await dimensions(small, run)
+    const xsmallInfo = await dimensions(xsmall, run)
     assert.deepEqual([videoInfo.width, videoInfo.height, videoInfo.codec_name], [videoWidth, videoHeight, 'h264'], 'fixture video')
     assert.ok(videoInfo.duration >= 8 && videoInfo.duration < 9, 'fixture video duration')
     assert.deepEqual([posterInfo.width, posterInfo.height], [videoWidth, videoHeight], 'fixture hero JPEG')
     assert.deepEqual([smallInfo.width, smallInfo.height], [smallWidth, smallHeight], 'fixture card JPEG')
+    assert.deepEqual([xsmallInfo.width, xsmallInfo.height], [xsmallWidth, xsmallHeight], 'fixture row JPEG')
 
     const digest = createHash('sha256').update(await readFile(poster)).digest('hex')
     frameDigests.add(digest)
-    const sizesForVariant = await Promise.all([video, poster, small].map(async (path) => (await stat(path)).size))
-    sizes.push({ variant, video: sizesForVariant[0], poster: sizesForVariant[1], small: sizesForVariant[2], videoInfo, posterInfo, smallInfo, posterSha256: digest })
+    const sizesForVariant = await Promise.all([video, poster, small, xsmall].map(async (path) => (await stat(path)).size))
+    sizes.push({ variant, video: sizesForVariant[0], poster: sizesForVariant[1], small: sizesForVariant[2], xsmall: sizesForVariant[3],
+      videoInfo, posterInfo, smallInfo, xsmallInfo, posterSha256: digest })
   }
   assert.equal(frameDigests.size, imageVariants, 'fixture poster diversity')
 
@@ -57,6 +63,7 @@ export async function makeMedia(work, mediaDir, run) {
       link(join(source, `${variant}.mp4`), join(mediaDir, 'encoded', `${id}.mp4`)),
       link(join(source, `${variant}.jpg`), join(mediaDir, 'thumbnails', `${id}.jpg`)),
       link(join(source, `${variant}-small.jpg`), join(mediaDir, 'thumbnails', `${id}_small.jpg`)),
+      link(join(source, `${variant}-xsmall.jpg`), join(mediaDir, 'thumbnails', `${id}_xsmall.jpg`)),
     ])
   }
   return sizes

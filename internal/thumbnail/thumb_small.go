@@ -21,20 +21,37 @@ import (
 	"github.com/fetburner/rokuban/internal/storemarker"
 )
 
-// 一覧・カード用の小さいサムネイルの形（固定。設定キーは設けない）:
+// 小さい版の形（どちらも固定。設定キーは設けない）。JPEG の品質はどちらも -q:v 4 で、縦横比を保ち、
+// 枠の外へ余白を足さない。入力が枠より小さいときは拡大しない。値の根拠は docs/storage/contract.md のサムネイルの節。
 //
-//	最大 672×378 の JPEG（縦横比を保ち、枠の外へ余白を足さない）/ JPEG の品質 -q:v 4
-//
-// 672 は、表示幅の最大（1280 幅の録画カードで約 326px）を DPR 2 で拡大せずに賄う最小の 16:9 の幅である。
-// 一覧の行（約 85px）と系列ハブ（192px）は、この幅で DPR 2 を十分に賄う。値の根拠は
-// docs/storage/contract.md のサムネイルの節。
+//	thumb_sm: 最大 672×378。672 は、表示幅の最大（1280 幅の録画カードで約 326px）を DPR 2 で拡大せずに賄う最小の 16:9 の幅。
+//	thumb_xs: 最大 192×108。録画一覧の行（約 85px）と幅 80px の枠を DPR 2 で賄う。系列ハブ（192px）やカードには足りない。
 const smallThumbnailQuality = "4"
 
-// smallThumbnailFilter は入力を 672×378 以内へ縮小する。入力が枠より小さいときは拡大しない。
-// 縦横比は保つので、出力は 16:9 なら 672×378、4:3 なら 504×378 になる（余白は足さない）。
-const smallThumbnailFilter = "scale='min(672,iw)':'min(378,ih)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1"
+// smallThumbnailVariant は 1 種類の小さい版の作り方である。
+type smallThumbnailVariant struct {
+	kind string
+	// filter は入力を枠以内へ縮小する。縦横比は保つので、16:9 なら枠いっぱい、4:3 なら幅が縮む（余白は足さない）。
+	filter string
+	// fileSuffix は rel_path の録画 ID の後ろに付ける名前（例 thumbnails/12_small.jpg）。
+	fileSuffix string
+}
 
-// SmallThumbnailWorker は派生の置き場にある本体サムネイルを縮小して、thumb_sm として公開する。
+// smallThumbnailVariants は 1 つのジョブが作る小さい版を、作る順に並べる。
+var smallThumbnailVariants = []smallThumbnailVariant{
+	{
+		kind:       store.AssetKindThumbSmall,
+		filter:     "scale='min(672,iw)':'min(378,ih)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1",
+		fileSuffix: "_small",
+	},
+	{
+		kind:       store.AssetKindThumbXSmall,
+		filter:     "scale='min(192,iw)':'min(108,ih)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1",
+		fileSuffix: "_xsmall",
+	},
+}
+
+// SmallThumbnailWorker は派生の置き場にある本体サムネイルを縮小して、thumb_sm と thumb_xs として公開する。
 //
 // 入力は本体サムネイルの JPEG だけで、原本は読まない。入力は args.Store の置き場から
 // InputObjects で読み、その置き場の名前は投入側（本体のコピーがある置き場）が決める。
@@ -52,11 +69,13 @@ type SmallThumbnailWorker struct {
 	Mount        storemarker.MountedStore
 	ScratchDir   string
 	FFmpeg       string
+	// variants は作る小さい版を絞る。nil なら smallThumbnailVariants のすべてを作る（テストで片方だけ作るときに使う）。
+	variants []smallThumbnailVariant
 }
 
-// Work は thumb_sm ジョブを実行する。
+// Work は thumb_small ジョブを実行する。1 つのジョブが thumb_sm と thumb_xs の両方を作る。
 //
-// レベルトリガー: 同じ本体から作った active な小さい版が既にあれば成功扱いで終える。
+// レベルトリガー: kind ごとに、同じ本体から作った active な小さい版が既にあれば作らない。両方あれば成功扱いで終える。
 // 本体の行が無い・ごみ箱・削除済みなら、再試行しても埋まらないので成功扱いで終える。
 func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnailJobArgs) error {
 	recordingID := args.RecordingID
@@ -68,25 +87,24 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 		return fmt.Errorf("derived publish target is required")
 	}
 
-	has, err := w.Media.HasActiveSmallThumbnailForSource(ctx, recordingID, args.SourceGeneration)
-	if err != nil {
-		return fmt.Errorf("checking existing small thumbnail: %w", err)
+	variants := w.variants
+	if variants == nil {
+		variants = smallThumbnailVariants
 	}
-	if has {
-		log.Info("thumb_small: already committed for this thumbnail generation, skipping")
+	var missing []smallThumbnailVariant
+	for _, variant := range variants {
+		has, err := w.Media.HasActiveSmallThumbnailForSource(ctx, recordingID, args.SourceGeneration, variant.kind)
+		if err != nil {
+			return fmt.Errorf("checking existing %s: %w", variant.kind, err)
+		}
+		if has {
+			log.Info("thumb_small: already committed for this thumbnail generation, skipping", "kind", variant.kind)
+			continue
+		}
+		missing = append(missing, variant)
+	}
+	if len(missing) == 0 {
 		return nil
-	}
-
-	generation, found, err := w.Media.GetDerivedMediaAssetGeneration(ctx, recordingID, store.AssetKindThumbSmall)
-	if err != nil {
-		return fmt.Errorf("loading small thumbnail generation: %w", err)
-	}
-	if found {
-		generation++
-	}
-	relPath, generation, err := w.nextUnusedRelPath(ctx, recordingID, generation)
-	if err != nil {
-		return fmt.Errorf("choosing small thumbnail path: %w", err)
 	}
 
 	scratchDir, err := fsink.NewScratchDir(w.ScratchDir, "thumb_small", fmt.Sprintf("%d-", recordingID))
@@ -99,20 +117,44 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 	if err != nil {
 		return fmt.Errorf("reading source thumbnail: %w", err)
 	}
-	outputPath := filepath.Join(scratchDir, "small.jpg")
-	if err := w.resizeSmall(ctx, inputPath, outputPath); err != nil {
-		return fmt.Errorf("resizing small thumbnail: %w", err)
+	for _, variant := range missing {
+		if err := w.publishVariant(ctx, log, args, variant, inputPath, scratchDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// publishVariant は 1 種類の小さい版を縮小して公開する。本体が作り直された・既に公開済みなら何もしない。
+func (w *SmallThumbnailWorker) publishVariant(ctx context.Context, log *slog.Logger, args jobs.SmallThumbnailJobArgs,
+	variant smallThumbnailVariant, inputPath, scratchDir string) error {
+	recordingID := args.RecordingID
+	generation, found, err := w.Media.GetDerivedMediaAssetGeneration(ctx, recordingID, variant.kind)
+	if err != nil {
+		return fmt.Errorf("loading %s generation: %w", variant.kind, err)
+	}
+	if found {
+		generation++
+	}
+	relPath, generation, err := w.nextUnusedRelPath(ctx, recordingID, variant, generation)
+	if err != nil {
+		return fmt.Errorf("choosing %s path: %w", variant.kind, err)
+	}
+
+	outputPath := filepath.Join(scratchDir, variant.kind+".jpg")
+	if err := w.resize(ctx, variant, inputPath, outputPath); err != nil {
+		return fmt.Errorf("resizing %s: %w", variant.kind, err)
 	}
 	info, err := os.Stat(outputPath)
 	if err != nil {
-		return fmt.Errorf("stat scratch small thumbnail: %w", err)
+		return fmt.Errorf("stat scratch %s: %w", variant.kind, err)
 	}
 	if info.Size() == 0 {
-		return fmt.Errorf("scratch small thumbnail is empty")
+		return fmt.Errorf("scratch %s is empty", variant.kind)
 	}
 
 	pending := store.PendingMediaAssetCopy{
-		RecordingID: recordingID, Kind: store.AssetKindThumbSmall, RelPath: relPath,
+		RecordingID: recordingID, Kind: variant.kind, RelPath: relPath,
 		DerivedGeneration: generation, ReserveNewGeneration: true,
 	}
 	size, published, err := mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, outputPath, mediapublish.ObjectContentType(relPath), false,
@@ -121,33 +163,33 @@ func (w *SmallThumbnailWorker) Work(ctx context.Context, args jobs.SmallThumbnai
 		},
 		func(size int64, sum [sha256.Size]byte) (bool, error) {
 			return w.DerivedTarget.Publisher().PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
-				RecordingID: recordingID, RelPath: relPath, SizeBytes: size,
+				RecordingID: recordingID, Kind: variant.kind, RelPath: relPath, SizeBytes: size,
 				DerivedGeneration: generation, SHA256: sum[:], SourceGeneration: args.SourceGeneration, PendingCopy: true,
 			}, func() error { return nil })
 		})
 	if err != nil {
-		return fmt.Errorf("publishing small thumbnail: %w", err)
+		return fmt.Errorf("publishing %s: %w", variant.kind, err)
 	}
 	if !published {
-		log.Info("thumb_small: source changed or already committed, skipping")
+		log.Info("thumb_small: source changed or already committed, skipping", "kind", variant.kind)
 		return nil
 	}
-	log.Info("thumb_small: committed", "rel_path", relPath, "size_bytes", size)
+	log.Info("thumb_small: committed", "kind", variant.kind, "rel_path", relPath, "size_bytes", size)
 	return nil
 }
 
 // smallThumbnailRelPath は派生の置き場の相対パスを返す。世代 0 は接尾辞なし、再生成は世代を付けて上書きしない。
-func smallThumbnailRelPath(recordingID, generation int64) string {
+func smallThumbnailRelPath(recordingID int64, variant smallThumbnailVariant, generation int64) string {
 	suffix := ""
 	if generation > 0 {
 		suffix = fmt.Sprintf(".g%d", generation)
 	}
-	return fmt.Sprintf("thumbnails/%d_small%s.jpg", recordingID, suffix)
+	return fmt.Sprintf("thumbnails/%d%s%s.jpg", recordingID, variant.fileSuffix, suffix)
 }
 
-func (w *SmallThumbnailWorker) nextUnusedRelPath(ctx context.Context, recordingID, generation int64) (string, int64, error) {
+func (w *SmallThumbnailWorker) nextUnusedRelPath(ctx context.Context, recordingID int64, variant smallThumbnailVariant, generation int64) (string, int64, error) {
 	for {
-		relPath := smallThumbnailRelPath(recordingID, generation)
+		relPath := smallThumbnailRelPath(recordingID, variant, generation)
 		_, err := w.DerivedTarget.Objects().Head(ctx, relPath)
 		if errors.Is(err, objstore.ErrNotFound) {
 			return relPath, generation, nil
@@ -157,7 +199,7 @@ func (w *SmallThumbnailWorker) nextUnusedRelPath(ctx context.Context, recordingI
 			return "", 0, err
 		}
 		if generation == int64(^uint64(0)>>1) {
-			return "", 0, fmt.Errorf("small thumbnail generation overflow")
+			return "", 0, fmt.Errorf("%s generation overflow", variant.kind)
 		}
 		generation++
 	}
@@ -199,13 +241,13 @@ func (w *SmallThumbnailWorker) fetchSource(ctx context.Context, storeName, relPa
 	return inputPath, nil
 }
 
-// resizeSmall は入力の JPEG を小さい版へ縮小する（ffmpeg は mediaexec 経由）。
-func (w *SmallThumbnailWorker) resizeSmall(ctx context.Context, inputPath, outputPath string) error {
+// resize は入力の JPEG を小さい版へ縮小する（ffmpeg は mediaexec 経由）。
+func (w *SmallThumbnailWorker) resize(ctx context.Context, variant smallThumbnailVariant, inputPath, outputPath string) error {
 	args := []string{
 		"-y",
 		"-i", inputPath,
 		"-frames:v", "1",
-		"-vf", smallThumbnailFilter,
+		"-vf", variant.filter,
 		"-q:v", smallThumbnailQuality,
 		outputPath,
 	}

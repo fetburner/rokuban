@@ -707,11 +707,14 @@ func (s *Media) ReportEncodeProgress(ctx context.Context, progress store.EncodeP
 	return nil
 }
 
-// PublishSmallThumbnail は録画・本体サムネイル・小さいサムネイルの状態を再確認し、ファイルの SHA-256 とともに公開する。
-// 本体が active でその SHA-256 が入力と一致するときだけ公開する。同じ本体の小さいサムネイルが active なら公開しない。
+// PublishSmallThumbnail は録画・本体サムネイル・小さい版（in.Kind）の状態を再確認し、ファイルの SHA-256 とともに公開する。
+// 本体が active でその世代が入力と一致するときだけ公開する。同じ本体の同じ kind の小さい版が active なら公開しない。
 func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbnailPublishInput, publish func() error) (bool, error) {
 	if publish == nil {
 		return false, errors.New("publishing small thumbnail: publisher is nil")
+	}
+	if !store.IsSmallThumbnailKind(in.Kind) {
+		return false, fmt.Errorf("publishing small thumbnail: kind %q is not a small thumbnail", in.Kind)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -739,7 +742,7 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 		return false, fmt.Errorf("loading active thumbnail generation for small thumbnail: %w", err)
 	}
 	has, err := q.HasActiveSmallThumbnailForSource(ctx, sqlcgen.HasActiveSmallThumbnailForSourceParams{
-		RecordingID: in.RecordingID, SourceGeneration: in.SourceGeneration,
+		RecordingID: in.RecordingID, SourceGeneration: in.SourceGeneration, Kind: in.Kind,
 		DerivedStore: s.derivedStoreName(), StagingStores: s.derivedStagingStores(),
 	})
 	if err != nil {
@@ -749,7 +752,7 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
 	}
 	assetID, err := q.UpsertSmallThumbnailMediaAsset(ctx, sqlcgen.UpsertSmallThumbnailMediaAssetParams{
-		RecordingID: in.RecordingID, SizeBytes: in.SizeBytes, DerivedGeneration: in.DerivedGeneration,
+		RecordingID: in.RecordingID, Kind: in.Kind, SizeBytes: in.SizeBytes, DerivedGeneration: in.DerivedGeneration,
 		Sha256: in.SHA256,
 	})
 	if err != nil {

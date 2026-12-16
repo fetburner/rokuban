@@ -13,6 +13,7 @@ export type ShelfRow = {
   representativeId: number
   /** 代表の録画の小さいサムネイル URL（API が返す値）。 */
   thumbnailSmallUrl: string
+  thumbnailXsmallUrl: string
 }
 
 /**
@@ -34,6 +35,7 @@ export function buildShelfRows(shelves: readonly RecordingShelf[]): ShelfRow[] {
         latestStartAt: shelf.latestStartAt,
         representativeId: shelf.representativeId,
         thumbnailSmallUrl: shelf.thumbnailSmallUrl,
+        thumbnailXsmallUrl: shelf.thumbnailXsmallUrl,
       },
     ]
   })

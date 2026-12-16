@@ -13,7 +13,7 @@ END $$;
 
 CREATE TEMP TABLE fixture_clock ON COMMIT DROP AS SELECT :'anchor'::timestamptz AS at;
 CREATE TEMP TABLE fixture_media ON COMMIT DROP AS
-SELECT * FROM jsonb_to_recordset(:'assets'::jsonb) AS m(variant integer, video bigint, poster bigint, small bigint);
+SELECT * FROM jsonb_to_recordset(:'assets'::jsonb) AS m(variant integer, video bigint, poster bigint, small bigint, xsmall bigint);
 
 CREATE TEMP TABLE fixture_names ON COMMIT DROP AS
 SELECT i AS id, format('%s%s', stems[(i-1)%20+1], eras[(i-1)/20+1]) AS name
@@ -72,7 +72,8 @@ SELECT r.id, v.kind, v.profile, v.size_bytes
 FROM recordings r
 JOIN fixture_media m ON m.variant = (r.id-1)%16+1
 CROSS JOIN LATERAL (VALUES
-  ('encoded', 'fixture-1080p', m.video), ('thumbnail', NULL, m.poster), ('thumb_sm', NULL, m.small)
+  ('encoded', 'fixture-1080p', m.video), ('thumbnail', NULL, m.poster), ('thumb_sm', NULL, m.small),
+  ('thumb_xs', NULL, m.xsmall)
 ) v(kind, profile, size_bytes);
 
 INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
@@ -80,11 +81,12 @@ SELECT a.id, 'perf', CASE a.kind
   WHEN 'encoded' THEN format('encoded/%s.mp4', a.recording_id)
   WHEN 'thumbnail' THEN format('thumbnails/%s.jpg', a.recording_id)
   WHEN 'thumb_sm' THEN format('thumbnails/%s_small.jpg', a.recording_id)
+  WHEN 'thumb_xs' THEN format('thumbnails/%s_xsmall.jpg', a.recording_id)
 END, a.derived_generation, 'active'
 FROM media_assets a;
 
 INSERT INTO media_asset_thumb_sm_sources (media_asset_id, source_generation)
-SELECT id, 0 FROM media_assets WHERE kind = 'thumb_sm';
+SELECT id, 0 FROM media_assets WHERE kind IN ('thumb_sm', 'thumb_xs');
 
 -- Ensure the home resume hero can load a frame, not only a fallback graphic.
 INSERT INTO recording_playback_positions (recording_id, position_ms, updated_at)

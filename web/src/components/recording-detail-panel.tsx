@@ -76,6 +76,7 @@ import { shouldShowRecordingSite, sourceLabels } from '@/lib/recording-search'
 import { recordingsQueryKeyPrefix } from '@/lib/events'
 import { programTitle } from '@/lib/program-labels'
 import { nextEpisode } from '@/lib/series'
+import { rowThumbnailSrcSet } from '@/lib/thumbnail-srcset'
 import { useMoveRecordingToTrash } from '@/lib/use-recording-trash'
 
 /**
@@ -1134,6 +1135,8 @@ export function RecordingDetail({
                       <span className="relative aspect-video w-20 shrink-0 overflow-hidden rounded bg-muted">
                         <img
                           src={item.media.thumbnailSmallUrl}
+                          srcSet={rowThumbnailSrcSet(item.media)}
+                          sizes="80px"
                           alt=""
                           loading="lazy"
                           className="size-full object-cover"

@@ -18,16 +18,19 @@ func TestSmallThumbnailRelPath(t *testing.T) {
 	tests := []struct {
 		name        string
 		recordingID int64
+		variant     smallThumbnailVariant
 		generation  int64
 		wantRelPath string
 	}{
-		{"first generation keeps the bare name", 42, 0, "thumbnails/42_small.jpg"},
-		{"regenerated generation gets a suffix", 42, 3, "thumbnails/42_small.g3.jpg"},
+		{"first generation keeps the bare name", 42, smallThumbnailVariants[0], 0, "thumbnails/42_small.jpg"},
+		{"regenerated generation gets a suffix", 42, smallThumbnailVariants[0], 3, "thumbnails/42_small.g3.jpg"},
+		{"row variant has its own name", 42, smallThumbnailVariants[1], 0, "thumbnails/42_xsmall.jpg"},
+		{"regenerated row variant gets a suffix", 42, smallThumbnailVariants[1], 3, "thumbnails/42_xsmall.g3.jpg"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := smallThumbnailRelPath(tt.recordingID, tt.generation); got != tt.wantRelPath {
-				t.Fatalf("smallThumbnailRelPath(%d, %d) = %q, want %q", tt.recordingID, tt.generation, got, tt.wantRelPath)
+			if got := smallThumbnailRelPath(tt.recordingID, tt.variant, tt.generation); got != tt.wantRelPath {
+				t.Fatalf("smallThumbnailRelPath(%d, %s, %d) = %q, want %q", tt.recordingID, tt.variant.kind, tt.generation, got, tt.wantRelPath)
 			}
 		})
 	}
@@ -63,28 +66,33 @@ func decodeSmallThumbnail(t *testing.T, path string) image.Image {
 	return img
 }
 
-// TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling は、縦横比を保って 672×378 以内へ縮小し、
+// TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling は、縦横比を保って各版の枠（672×378 と 192×108）以内へ縮小し、
 // 余白を足さず、入力より大きくしないことを確かめる。出力の寸法そのものを見る（余白を足すと寸法が枠に揃う）。
 func TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling(t *testing.T) {
 	dir := t.TempDir()
 	w := &SmallThumbnailWorker{FFmpeg: ""}
+	small, xsmall := smallThumbnailVariants[0], smallThumbnailVariants[1]
 	tests := []struct {
-		name  string
-		size  string
-		wantW int
-		wantH int
+		name    string
+		variant smallThumbnailVariant
+		size    string
+		wantW   int
+		wantH   int
 	}{
-		{"16:9 full HD fills the box", "1920x1080", 672, 378},
-		{"4:3 HD keeps 4:3 with no padding", "1440x1080", 504, 378},
-		{"3:2 SD keeps 3:2 with no padding", "720x480", 567, 378},
-		{"small source is not upscaled", "160x90", 160, 90},
+		{"16:9 full HD fills the box", small, "1920x1080", 672, 378},
+		{"4:3 HD keeps 4:3 with no padding", small, "1440x1080", 504, 378},
+		{"3:2 SD keeps 3:2 with no padding", small, "720x480", 567, 378},
+		{"small source is not upscaled", small, "160x90", 160, 90},
+		{"row variant: 16:9 full HD fills the box", xsmall, "1920x1080", 192, 108},
+		{"row variant: 4:3 HD keeps 4:3 with no padding", xsmall, "1440x1080", 144, 108},
+		{"row variant: small source is not upscaled", xsmall, "160x90", 160, 90},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			in := smallThumbnailFixture(t, dir, tt.size)
-			out := filepath.Join(dir, "out-"+tt.size+".jpg")
-			if err := w.resizeSmall(context.Background(), in, out); err != nil {
-				t.Fatalf("resizeSmall: %v", err)
+			out := filepath.Join(dir, "out-"+tt.variant.kind+"-"+tt.size+".jpg")
+			if err := w.resize(context.Background(), tt.variant, in, out); err != nil {
+				t.Fatalf("resize: %v", err)
 			}
 			img := decodeSmallThumbnail(t, out)
 			if got := img.Bounds().Size(); got.X != tt.wantW || got.Y != tt.wantH {

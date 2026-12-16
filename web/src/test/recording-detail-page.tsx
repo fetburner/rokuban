@@ -192,6 +192,7 @@ export function createFakeServer(options: {
         representativeId: 1,
         thumbnailUrl: '/t',
         thumbnailSmallUrl: '/t',
+        thumbnailXsmallUrl: '/t',
       }))))
     }
 

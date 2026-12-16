@@ -63,6 +63,7 @@ function recording(now, id, extra = {}) {
     media: {
       thumbnailUrl: `/api/media/recordings/${id}/thumbnail`,
       thumbnailSmallUrl: `/api/media/recordings/${id}/thumbnail?size=small`,
+      thumbnailXsmallUrl: `/api/media/recordings/${id}/thumbnail?size=xsmall`,
       seekTilesUrl: `/api/media/recordings/${id}/seek-tiles`,
       encoded: [{
         profile: 'h264', url: `/api/media/recordings/${id}/file?profile=h264`,

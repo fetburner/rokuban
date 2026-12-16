@@ -88,7 +88,9 @@ function surfaceReady(surface, selectors, fixture, marker, requireVideo) {
   if (surface === 'recordings') {
     const images = [...document.querySelectorAll('main img[src*="/thumbnail"]')]
     const title = document.querySelector('main')?.textContent.includes(marker)
-    return title && images.some((image) => imageReady(image, fixture.smallWidth, fixture.smallHeight)) &&
+    // Rows offer both sizes through srcset; the browser picks one from the display width and DPR.
+    return title && images.some((image) => imageReady(image, fixture.xsmallWidth, fixture.xsmallHeight) ||
+      imageReady(image, fixture.smallWidth, fixture.smallHeight)) &&
       visible(document.querySelector(selectors.recordingRow))
   }
   if (surface === 'programs-grid') {

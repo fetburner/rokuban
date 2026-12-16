@@ -10,6 +10,7 @@ export const TARGET = 91
 export const FIXTURE = Object.freeze({
   recordings: 10_000, series: 100, services: 48, programs: 18_432, reservations: 200,
   imageVariants: 16, videoWidth: 1920, videoHeight: 1080, smallWidth: 672, smallHeight: 378,
+  xsmallWidth: 192, xsmallHeight: 108,
 })
 export const routes = [
   ['home', '/'],

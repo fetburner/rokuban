@@ -138,8 +138,8 @@ async function verifyAPI(origin, anchor, mediaSizes) {
   assert.equal(epg.length, FIXTURE.services * 2, 'API EPG one-hour window')
   assert.ok(resume.some((r) => r.id === 1), 'API continue-watching fixture')
   const { media } = recent.find((r) => r.id === 1)
-  const { poster, small, video } = mediaSizes[0]
-  for (const [path, bytes] of [[media.thumbnailUrl, poster], [media.thumbnailSmallUrl, small]]) {
+  const { poster, small, xsmall, video } = mediaSizes[0]
+  for (const [path, bytes] of [[media.thumbnailUrl, poster], [media.thumbnailSmallUrl, small], [media.thumbnailXsmallUrl, xsmall]]) {
     const image = await getResponse(origin + path)
     assert.equal(image.headers.get('content-type'), 'image/jpeg')
     assert.equal((await image.arrayBuffer()).byteLength, bytes, `thumbnail body size: ${path}`)
@@ -267,8 +267,9 @@ export async function launchEnvironment({ root, work, out, commit, cleanups }) {
   const counts = JSON.parse(await psql(['-Atf', join(here, 'fixture-counts.sql')]))
   validateFixture({ ...counts, imageVariants: assets.length,
     videoWidth: assets[0]?.videoInfo.width, videoHeight: assets[0]?.videoInfo.height,
-    smallWidth: assets[0]?.smallInfo.width, smallHeight: assets[0]?.smallInfo.height })
-  assert.equal(counts.activeMediaCopies, FIXTURE.recordings * 3, 'fixture active media copies')
+    smallWidth: assets[0]?.smallInfo.width, smallHeight: assets[0]?.smallInfo.height,
+    xsmallWidth: assets[0]?.xsmallInfo.width, xsmallHeight: assets[0]?.xsmallInfo.height })
+  assert.equal(counts.activeMediaCopies, FIXTURE.recordings * 4, 'fixture active media copies')
 
   const { origin, stop: stopServer } = await startServer()
   console.log('Fixture: checking the embedded bundle, API, media and SSE')
