@@ -1,0 +1,69 @@
+name: Next episode regression proof (2591)
+
+on:
+  push:
+    branches: [dot/verify-flaky-2591-20261216]
+
+permissions:
+  contents: read
+
+jobs:
+  chrome:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: ./.github/actions/setup-web
+      - uses: ./.github/actions/install-apt-cached
+        with:
+          playwright-browser: chrome
+      - run: pnpm build
+        working-directory: web
+      - name: Compare under held episode 1 response
+        working-directory: web
+        shell: bash
+        env:
+          E2E_URL: http://localhost:40773
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/proof-2591"
+          mkdir -p "$evidence"
+          src=e2e/recording-next-episode.mjs
+          test "$(git rev-parse HEAD^)" = cdaca5b8c93673ed1aaceb0bc4491559e82e527c
+          test "$(git hash-object "$src")" = 1286e96fb978729c285723011ba289b0cddc99ef
+          cp "$src" "$evidence/candidate-source.mjs"
+          google-chrome --version | tee "$evidence/chrome.txt"
+          run_suite() {
+            node e2e/run.mjs --scripts recording-next-episode --shard 1/1 --preview
+          }
+          git show HEAD^:web/"$src" > "$src"
+          test "$(git hash-object "$src")" = c6caaf89cfc9c67d4ad89dd9e8b820de2f4c8a11
+          python3 ../.github/diagnostics/flaky-2591.py "$src"
+          set +e
+          run_suite 2>&1 | tee "$evidence/base-delayed.log"
+          code=${PIPESTATUS[0]}
+          set -e
+          test "$code" -ne 0
+          grep -Fq 'REGRESSION_PROBE episode 1 media held and native duration non-finite' "$evidence/base-delayed.log"
+          grep -Fq '=== ② 終端カードが出て、ボタンが読める ===' "$evidence/base-delayed.log"
+          grep -Fq "Failed to set the 'currentTime' property on 'HTMLMediaElement': The provided double value is non-finite." "$evidence/base-delayed.log"
+          cp "$evidence/candidate-source.mjs" "$src"
+          python3 ../.github/diagnostics/flaky-2591.py "$src"
+          run_suite 2>&1 | tee "$evidence/candidate-delayed.log"
+          grep -Fq 'REGRESSION_PROBE episode 1 media held and native duration non-finite' "$evidence/candidate-delayed.log"
+          grep -Fq 'REGRESSION_PROBE episode 1 playToEnd passed' "$evidence/candidate-delayed.log"
+          grep -Fq '=== ⑪ 全画面の収まりと、原本のみの回への自動遷移 ===' "$evidence/candidate-delayed.log"
+          cp "$evidence/candidate-source.mjs" "$src"
+          test "$(git hash-object "$src")" = 1286e96fb978729c285723011ba289b0cddc99ef
+          run_suite 2>&1 | tee "$evidence/candidate-stock.log"
+          grep -Fq '=== ⑪ 全画面の収まりと、原本のみの回への自動遷移 ===' "$evidence/candidate-stock.log"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: next-episode-2591-regression
+          path: ${{ runner.temp }}/proof-2591/*.log
+          if-no-files-found: warn
+          retention-days: 7
