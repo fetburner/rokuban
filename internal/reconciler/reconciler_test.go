@@ -548,9 +548,11 @@ func TestReconciler_DefersScheduleForReservationWithInvalidOptions(t *testing.T)
 	const (
 		desiredProgramID int64 = 100000500019710
 		invalidProgramID int64 = 100000500019711
+		missingProgramID int64 = 100000500019712
 	)
 	createReservation(t, pool, desiredProgramID, "正常な予約", time.Now().Add(time.Hour))
 	createReservation(t, pool, invalidProgramID, "壊れた予約", time.Now().Add(2*time.Hour))
+	createReservation(t, pool, missingProgramID, "未登録の正常な予約", time.Now().Add(3*time.Hour))
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO program_overrides (site, program_id, overrides)
 		VALUES ($1, $2, '{"priority":"high"}'::jsonb)`, "default", invalidProgramID); err != nil {
@@ -578,10 +580,10 @@ func TestReconciler_DefersScheduleForReservationWithInvalidOptions(t *testing.T)
 	if calls := scheduleCallIDs(mock, http.MethodDelete); len(calls) != 0 {
 		t.Errorf("schedules for desired and invalid-option reservations should not be deleted, got %v", calls)
 	}
-	if calls := scheduleCallIDs(mock, http.MethodPost); len(calls) != 0 {
-		t.Errorf("existing schedules should not be recreated, got POST calls for %v", calls)
+	if calls := scheduleCallIDs(mock, http.MethodPost); len(calls) != 1 || calls[0] != missingProgramID {
+		t.Errorf("POST calls = %v, want only the valid missing schedule %d", calls, missingProgramID)
 	}
-	for _, programID := range []int64{desiredProgramID, invalidProgramID} {
+	for _, programID := range []int64{desiredProgramID, invalidProgramID, missingProgramID} {
 		if _, exists := mock.Schedules()[programID]; !exists {
 			t.Errorf("schedule %d should remain present", programID)
 		}

@@ -32,7 +32,8 @@ type SyncEvaluationRow struct {
 	Overrides       json.RawMessage
 }
 
-// SyncCandidate は同期評価クエリの 1 行を、解決した実効オプションと skip 判定に組み合わせたもの。
+// SyncCandidate は同期評価クエリの 1 行と、実効オプションの解決結果を組み合わせたもの。
+// 成功値とエラーは非公開フィールドに分け、呼び出し側は Success で成功状態を明示的に得る。
 //
 // クエリは同期判定前の候補を返す。effective.skip を含む実効オプションの判定を
 // 呼び出し側が個別に書くと適用漏れが起きるため、この型と EvaluateSyncCandidates に
@@ -42,21 +43,34 @@ type SyncCandidate struct {
 	Reservation SyncReservation
 	// Snapshot は番組の事実のスナップショット。Reservation が存在すれば必ず対応する行がある。
 	Snapshot SyncProgramSnapshot
-	// Options は base / overrides / program_intents.action を合成した実効オプション。
-	// Err != nil のときは意味を持たない（ゼロ値）。
+
+	success *SyncCandidateSuccess
+	err     error
+}
+
+// SyncCandidateSuccess は正常に解決した候補の実効値。
+type SyncCandidateSuccess struct {
 	Options Options
-	// Skipped は Options.IsSkipped() の結果。Err != nil のときは意味を持たない。
 	Skipped bool
-	// Err は base / overrides の jsonb が壊れていて EffectiveOptions が失敗した場合のエラー。
-	// 握り潰さず、対象行を除外して続けるか処理全体を失敗させるかを呼び出し元が決める。
-	Err error
+}
+
+// Success は解決済みの値を返す。失敗候補では nil とエラーを返すため、エラーを
+// 見落として成功情報のゼロ値を使うことはできない。
+func (c SyncCandidate) Success() (*SyncCandidateSuccess, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	if c.success == nil {
+		return nil, fmt.Errorf("sync candidate has no outcome")
+	}
+	return c.success, nil
 }
 
 // EvaluateSyncCandidates は候補行を EffectiveOptions に通して、同期対象を判定する。
-// SQL 側は候補までしか絞らないため、呼び出し側は Skipped を適用して最終判断する。
+// SQL 側は候補までしか絞らないため、呼び出し側は Success から取得した Skipped を適用して最終判断する。
 // 呼び出し元が候補だけを見て絞り込みを自前で再実装すると、絞り込みの半分を書き忘れる見逃しが再発する。
 //
-// 行ごとの unmarshal エラーは Err に載せて返す（握り潰さない）。
+// 行ごとの unmarshal エラーは候補の失敗結果として返す（握り潰さない）。
 func EvaluateSyncCandidates(rows []SyncEvaluationRow) []SyncCandidate {
 	candidates := make([]SyncCandidate, 0, len(rows))
 	for _, row := range rows {
@@ -65,7 +79,7 @@ func EvaluateSyncCandidates(rows []SyncEvaluationRow) []SyncCandidate {
 			candidates = append(candidates, SyncCandidate{
 				Reservation: row.Reservation,
 				Snapshot:    row.ProgramSnapshot,
-				Err: fmt.Errorf("resolving effective options for program %d: %w",
+				err: fmt.Errorf("resolving effective options for program %d: %w",
 					row.Reservation.ProgramID, err),
 			})
 			continue
@@ -73,8 +87,10 @@ func EvaluateSyncCandidates(rows []SyncEvaluationRow) []SyncCandidate {
 		candidates = append(candidates, SyncCandidate{
 			Reservation: row.Reservation,
 			Snapshot:    row.ProgramSnapshot,
-			Options:     opts,
-			Skipped:     opts.IsSkipped(),
+			success: &SyncCandidateSuccess{
+				Options: opts,
+				Skipped: opts.IsSkipped(),
+			},
 		})
 	}
 	return candidates

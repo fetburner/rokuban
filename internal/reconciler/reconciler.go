@@ -544,16 +544,17 @@ func (r *Reconciler) listDesired(ctx context.Context) ([]desiredReservation, map
 	var desired []desiredReservation
 	unresolvedProgramIDs := make(map[int64]struct{})
 	for _, c := range reservation.EvaluateSyncCandidates(rows) {
-		if c.Err != nil {
+		resolved, err := c.Success()
+		if err != nil {
 			// 解決不能は「録らない」意図ではない。既存 schedule の削除も保留する。
 			unresolvedProgramIDs[c.Reservation.ProgramID] = struct{}{}
-			slog.Error("reconciler: resolving effective options", "program_id", c.Reservation.ProgramID, "err", c.Err)
+			slog.Error("reconciler: resolving effective options", "program_id", c.Reservation.ProgramID, "err", err)
 			continue
 		}
-		if c.Skipped {
+		if resolved.Skipped {
 			continue
 		}
-		desired = append(desired, desiredReservation{res: c.Reservation, snap: c.Snapshot, opts: c.Options})
+		desired = append(desired, desiredReservation{res: c.Reservation, snap: c.Snapshot, opts: resolved.Options})
 	}
 	return desired, unresolvedProgramIDs, nil
 }

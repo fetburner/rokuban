@@ -298,12 +298,14 @@ func TestPresyncCollector_InvalidOptionsWithObservedScheduleAreNotMissing(t *tes
 	const programID int64 = 6800125
 	seedPresyncReservation(t, pool, programID, time.Now().Add(time.Hour))
 	seedInvalidPresyncOptions(t, pool, programID)
-	seedObservedSchedule(t, pool, programID, mirakc.Options{Priority: 10}, []string{mirakc.ProgramTag(programID)})
+	seedObservedSchedule(t, pool, programID, mirakc.Options{Priority: 17}, []string{mirakc.ProgramTag(programID)})
 	markScheduleSnapshot(t, pool)
 
 	c := newPresyncCollector(pool)
-	if got := labeledGaugeValue(t, c, "rokuban_presync_pending", map[string]string{"reason": "missing"}); got != 0 {
-		t.Errorf("observed invalid-options reservation missing = %v, want 0", got)
+	for _, reason := range []string{"missing", "options", "options_deferred"} {
+		if got := labeledGaugeValue(t, c, "rokuban_presync_pending", map[string]string{"reason": reason}); got != 0 {
+			t.Errorf("observed invalid-options reservation %s = %v, want 0", reason, got)
+		}
 	}
 	if _, ok := labeledGaugeValueOk(t, c, "rokuban_presync_pending_earliest_start_timestamp_seconds", map[string]string{"reason": "missing"}); ok {
 		t.Error("missing earliest series must not be reported for an observed invalid-options reservation")
