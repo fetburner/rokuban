@@ -499,19 +499,12 @@ func newRuleValues(in store.RuleInput) (ruleValues, error) {
 		keepOriginal:        inputValues.KeepOriginal,
 		encodeProfiles:      string(profiles),
 		filenameTemplate:    inputValues.FilenameTemplate,
-		metadata:            "{}",
 	}
-	if in.Metadata != nil {
-		metadata := *in.Metadata
-		if metadata == nil {
-			metadata = map[string]any{}
-		}
-		raw, err := json.Marshal(metadata)
-		if err != nil {
-			return v, fmt.Errorf("marshalling rule metadata: %w", err)
-		}
-		v.metadata = string(raw)
+	metadata, err := json.Marshal(inputValues.Metadata)
+	if err != nil {
+		return v, fmt.Errorf("marshalling rule metadata: %w", err)
 	}
+	v.metadata = string(metadata)
 	return v, nil
 }
 

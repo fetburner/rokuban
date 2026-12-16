@@ -357,7 +357,7 @@ func ruleCreateParams(in store.RuleInput) (sqlcgen.CreateRuleParams, error) {
 	params := sqlcgen.CreateRuleParams{
 		Name: in.Name, Description: values.Description, Enabled: values.Enabled, Priority: values.Priority,
 		KeepOriginal: values.KeepOriginal, EncodeProfiles: values.EncodeProfiles,
-		FilenameTemplate: values.FilenameTemplate, Metadata: json.RawMessage("{}"),
+		FilenameTemplate: values.FilenameTemplate,
 	}
 	if in.IsFree != nil {
 		params.IsFree = pgtype.Bool{Bool: *in.IsFree, Valid: true}
@@ -373,13 +373,11 @@ func ruleCreateParams(in store.RuleInput) (sqlcgen.CreateRuleParams, error) {
 	if in.DedupeWindowSeconds != nil {
 		params.DedupeWindow = secondsToInterval(*in.DedupeWindowSeconds)
 	}
-	if in.Metadata != nil {
-		metadata, err := json.Marshal(*in.Metadata)
-		if err != nil {
-			return params, fmt.Errorf("marshalling rule metadata: %w", err)
-		}
-		params.Metadata = metadata
+	metadata, err := json.Marshal(values.Metadata)
+	if err != nil {
+		return params, fmt.Errorf("marshalling rule metadata: %w", err)
 	}
+	params.Metadata = metadata
 	return params, nil
 }
 

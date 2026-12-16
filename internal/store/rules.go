@@ -130,7 +130,7 @@ type Rules interface {
 // DedupeWindowSeconds・KeepOriginal・EncodeProfiles は既存の値を残し、RuleInput の
 // 同じフィールドは使わない。EPGStation のルールからの変換はこれらの値を作らないので、
 // 入力の値で置き換えると、再取り込みのたびに既定値へ戻ってしまう。Metadata も既存値を残す。
-// EPGStation の識別子は別に保存する。Name・Enabled・IsFree・DurationMinMs・DurationMaxMs・
+// EPGStation の識別子は rule_import_keys 表に保存する。Name・Enabled・IsFree・DurationMinMs・DurationMaxMs・
 // PeriodStartAt・PeriodEndAt・FilenameTemplate と子条件は入力で置き換える。
 type RuleImport interface {
 	// ImportEPGStationRule は EPGStation rule ID のルールを作成または更新し、子条件を全置換する。
@@ -142,7 +142,7 @@ type RuleImport interface {
 }
 
 // RuleInputValues は、ルール入力の非 nullable な列に適用する業務上の既定値と正規化結果である。
-// SQL 型への変換と Metadata の JSON 表現は方言ごとの adapter が行う。
+// Metadata は nil にならない。SQL 型への変換と Metadata の JSON 表現は方言ごとの adapter が行う。
 type RuleInputValues struct {
 	Description      string
 	Enabled          bool
@@ -151,13 +151,15 @@ type RuleInputValues struct {
 	KeepOriginal     string
 	EncodeProfiles   []string
 	FilenameTemplate string
+	Metadata         map[string]any
 }
 
 // NormalizeRuleInput は、両 DB adapter で共通するルール入力の既定値と正規化を解決する。
+// Metadata は、入力が省略または nil の map のとき空の map にする。それ以外は入力の map を返す。
 func NormalizeRuleInput(in RuleInput) RuleInputValues {
 	values := RuleInputValues{
 		Description: "", Enabled: true, Priority: 10, KeepOriginal: "always",
-		EncodeProfiles: CanonicalizeStrings(nil), FilenameTemplate: "",
+		EncodeProfiles: CanonicalizeStrings(nil), FilenameTemplate: "", Metadata: map[string]any{},
 	}
 	if in.Description != nil {
 		values.Description = *in.Description
@@ -179,6 +181,9 @@ func NormalizeRuleInput(in RuleInput) RuleInputValues {
 	}
 	if in.FilenameTemplate != nil {
 		values.FilenameTemplate = *in.FilenameTemplate
+	}
+	if in.Metadata != nil && *in.Metadata != nil {
+		values.Metadata = *in.Metadata
 	}
 	return values
 }
