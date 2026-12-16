@@ -66,6 +66,22 @@ describe('scheduleJapaneseFont', () => {
     expect(load).toHaveBeenCalledTimes(1)
   })
 
+  it('応答を描いた直後に次のクエリが始まる画面では、その応答まで待つ', async () => {
+    const load = vi.fn(() => Promise.resolve())
+    scheduleJapaneseFont(queryClient, load)
+    const dependent = deferred<string[]>()
+    await queryClient.fetchQuery({ queryKey: ['services'], queryFn: () => Promise.resolve(['NHK']) })
+    // 最初の応答を描いた次のフレームで、その応答に依存するクエリが始まる
+    await vi.advanceTimersByTimeAsync(16)
+    void queryClient.fetchQuery({ queryKey: ['programs'], queryFn: () => dependent.promise })
+    await frames()
+    expect(load).not.toHaveBeenCalled()
+
+    dependent.resolve(['番組'])
+    await frames()
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
   it('取得に失敗しても、その画面は描かれるので読む', async () => {
     const load = vi.fn(() => Promise.resolve())
     scheduleJapaneseFont(queryClient, load)
@@ -99,6 +115,27 @@ describe('scheduleJapaneseFont', () => {
     response.resolve(['録画'])
     await frames()
     expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('描画を待つ間にキャッシュが何度変わっても 1 回だけ読む', async () => {
+    const load = vi.fn(() => Promise.resolve())
+    scheduleJapaneseFont(queryClient, load)
+    await queryClient.fetchQuery({ queryKey: ['services'], queryFn: () => Promise.resolve(['NHK']) })
+    queryClient.setQueryData(['services'], ['NHK', 'BS'])
+    queryClient.setQueryData(['channels'], ['1'])
+    await frames()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('描画を待つ間に取り消しても読まない', async () => {
+    const load = vi.fn(() => Promise.resolve())
+    const cancel = scheduleJapaneseFont(queryClient, load)
+    await queryClient.fetchQuery({ queryKey: ['recordings'], queryFn: () => Promise.resolve(['録画']) })
+    cancel()
+    await frames()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(load).not.toHaveBeenCalled()
   })
 
   it('取り消すと、データが届いても時間が経っても読まない', async () => {
