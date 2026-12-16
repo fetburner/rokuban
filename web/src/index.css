@@ -2,16 +2,6 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
-/*
- * Noto Sans JP は SIL OFL 1.1（Copyright Google Inc.）。ライセンス表示は
- * public/THIRD_PARTY_NOTICES に置く --- ここに `/*!` バナーコメントを書いても
- * Tailwind v4（Lightning CSS）のビルドで丸ごと落ちることを実測で確認した
- * （dist の CSS にコメントが 1 つも残らない）。public/ 配下ならビルドを
- * 経由せず dist 直下にそのままコピーされる（ファビコンの SVG コメントと同じ
- * 「配布物に残す」方式。docs/frontend/branding.md「ファビコンはスクリプトで
- * 生成する」）。
- */
-@import "@fontsource-variable/noto-sans-jp";
 
 /*
  * Geist の到着前に英数字を描く代わりの書体。Arial の幅と縦の計量を Geist に合わせ、差し替えで
