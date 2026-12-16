@@ -7,7 +7,7 @@ import puppeteer from 'puppeteer-core'
 import { command } from './environment.mjs'
 import { chromeTLSOptions } from './transport.mjs'
 import { readTLSProgramSample } from './transport-protocol.mjs'
-import { FIXTURE, RENDER_MARK, cases, readSample, settings, validateRenderTiming } from './protocol.mjs'
+import { FIXTURE, RENDER_MARK, cases, diagnose, readSample, settings, validateRenderTiming } from './protocol.mjs'
 
 const READY_TIMEOUT = 15_000
 const heroImage = '[data-testid="home-hero-thumbnail-image"]'
@@ -184,6 +184,7 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
         await writeFile(join(out, filename), report)
         result[ext] = filename
       }
+      result.diagnosis = diagnose(lh.lhr)
       const metrics = readSample(lh.lhr, condition, { url, scriptURL: env.bundle.scriptURL, chromeVersion: chrome.version })
       const { observedNavigationStartTs, observedTraceEndTs } = lh.lhr.audits?.metrics?.details?.items?.[0] ?? {}
       const prefix = RENDER_MARK + ':'

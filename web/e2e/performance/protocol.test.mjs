@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import manifest from './package.json' with { type: 'json' }
 import { test } from 'vitest'
-import { cases, FIXTURE, readSample, settings, summarize, validateFixture, validateRenderTiming, validateSettings } from './protocol.mjs'
+import { cases, diagnose, FIXTURE, readSample, settings, summarize, validateFixture, validateRenderTiming, validateSettings } from './protocol.mjs'
 
 test('the two Lighthouse emulations and all seven conditions are explicit', () => {
   assert.equal(cases.length, 7)
@@ -101,4 +101,25 @@ test('content becoming ready after collection cannot pass as a real scored rende
   assert.throws(() => validateRenderTiming([{ ts: 999999 }], 1000000, 1300000), /inside the Lighthouse trace/)
   assert.throws(() => validateRenderTiming([], 1000000, 1300000), /inside the Lighthouse trace/)
   assert.throws(() => validateRenderTiming([{ ts: 1200400 }], 1000000, undefined), /invalid Lighthouse trace interval/)
+})
+
+test('the diagnosis names the metric scores, the LCP element and the largest savings without failing on missing audits', () => {
+  assert.deepEqual(diagnose({}), { metricScores: {}, lcpElement: undefined, lcpPhases: [], opportunities: [], mainThread: [], bootup: [], longTasks: [] })
+  const report = diagnose({ audits: {
+    'first-contentful-paint': { id: 'first-contentful-paint', numericValue: 2400.4, score: 0.7 },
+    'cumulative-layout-shift': { id: 'cumulative-layout-shift', numericValue: 0.04567, score: 0.98 },
+    'lcp-breakdown-insight': { id: 'lcp-breakdown-insight', score: 0, details: { type: 'list', items: [
+      { type: 'table', items: [{ subpart: 'timeToFirstByte', duration: 600.2 }, { subpart: 'elementRenderDelay', duration: 1800 }] },
+      { type: 'node', snippet: '<img class="hero">' },
+    ] } },
+    'render-blocking-insight': { id: 'render-blocking-insight', score: 0, displayValue: '300 ms', metricSavings: { FCP: 300, LCP: 300 } },
+    'unused-javascript': { id: 'unused-javascript', score: 0.5, metricSavings: { LCP: 900 } },
+    'already-fine': { id: 'already-fine', score: 1, metricSavings: { LCP: 5000 } },
+    'bootup-time': { details: { items: [{ url: 'http://127.0.0.1/assets/index-x.js', total: 812.6 }] } },
+  } })
+  assert.deepEqual(report.metricScores, { fcp: { ms: 2400, score: 0.7 }, cls: { ms: 0.046, score: 0.98 } })
+  assert.equal(report.lcpElement, '<img class="hero">')
+  assert.deepEqual(report.lcpPhases, [['timeToFirstByte', 600], ['elementRenderDelay', 1800]])
+  assert.deepEqual(report.opportunities.map(({ id }) => id), ['unused-javascript', 'render-blocking-insight'])
+  assert.deepEqual(report.bootup, [['index-x.js', 813]])
 })
