@@ -217,6 +217,9 @@ log('\n=== ② ごみ箱: 要求を出さない（プレースホルダー固定
 for (const viewport of VIEWPORTS) {
   log(`\n=== ③ カード表示: 要求 URL・loading・画素幅（${viewport.name}px）（表示幅が大きい形） ===`)
   const { context, page } = await open('', 'サムネイル判定 1', viewport)
+  // リスト表示で出た行専用の版の要求は数えない。カードに切り替えた後の要求だけを見る。
+  await settle(page)
+  thumbRequests.length = 0
   await page.getByRole('button', { name: 'カード表示', exact: true }).click()
   await page.getByTestId('recording-card').first().waitFor({ timeout: 15000 })
   await settle(page)

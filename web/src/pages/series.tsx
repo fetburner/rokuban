@@ -340,6 +340,8 @@ function SeriesThumbnail({ row, view }: { row: ShelfRow; view: RecordingView }) 
         <span aria-hidden className="block size-full bg-muted" />
       ) : (
         <img
+          // 行とカードで別の要素にする。srcset を外しただけでは、行で選んだ小さな画像が残る。
+          key={view === 'card' ? 'card' : 'row'}
           src={row.thumbnailSmallUrl}
           srcSet={view === 'card' ? undefined : rowThumbnailSrcSet(row)}
           sizes={view === 'card' ? undefined : '112px'}

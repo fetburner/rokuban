@@ -170,6 +170,8 @@ export function RecordingRow({
       >
         {!trash && !thumbFailed ? (
           <img
+            // 行とカードで別の要素にする。srcset を外しただけでは、行で選んだ小さな画像が残る。
+            key={card ? 'card' : 'row'}
             src={recording.media.thumbnailSmallUrl}
             srcSet={card ? undefined : rowThumbnailSrcSet(recording.media)}
             sizes={card ? undefined : ROW_THUMBNAIL_SIZES}
