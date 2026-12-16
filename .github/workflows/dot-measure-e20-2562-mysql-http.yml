@@ -1,0 +1,55 @@
+name: E20-3 MySQL candidate HTTP
+on:
+  push:
+    branches: [dot/measure-e20-2562-mysql-http-seed-order]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:9.7
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        command: --skip-log-bin --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ROKUBAN_TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:3306)/
+      ROKUBAN_REQUIRE_MYSQL: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile benchmark harness
+        run: go test -c -o /tmp/e20-2562-mysql.test ./internal/store/mysqlstore
+      - name: Run real compact endpoint on one CPU
+        working-directory: internal/store/mysqlstore
+        env:
+          GOMAXPROCS: "1"
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+        run: |
+          set -eo pipefail
+          mkdir -p "${RUNNER_TEMP}/e20-2562-mysql"
+          export ROKUBAN_E20_2562_OUTPUT="${RUNNER_TEMP}/e20-2562-mysql"
+          cpu=$(awk '/Cpus_allowed_list:/{print $2}' /proc/self/status | cut -d, -f1 | cut -d- -f1)
+          docker update --cpuset-cpus "$cpu" "$MYSQL_SERVICE_ID"
+          echo "Shared CPU $cpu"
+          taskset -c "$cpu" /tmp/e20-2562-mysql.test -test.v -test.timeout 16m -test.run '^TestMySQLReservationPrecomputeProbe$' | tee "${RUNNER_TEMP}/e20-2562-mysql/console.log"
+      - name: Save raw samples
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e20-2562-mysql-http-samples
+          path: ${{ runner.temp }}/e20-2562-mysql/
+          retention-days: 14
