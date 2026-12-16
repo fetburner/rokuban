@@ -133,20 +133,33 @@ function settle(page) {
     .catch(() => ng.push('画面内のサムネイルが読み込み完了しない'))
 }
 
-/** measure は一覧のサムネイル画像の属性と寸法を DOM 順に返す。 */
+/**
+ * measure は一覧のサムネイル画像の属性と寸法を DOM 順に返す。
+ * srcset の画像の naturalWidth は密度で割った値（sizes の幅）になるので、選ばれた URL（currentSrc）を
+ * srcset なしで読み直して画素幅を測る。読み直しはキャッシュから返る。
+ */
 function measure(page) {
   return page.evaluate(() =>
-    [...document.querySelectorAll('img[src*="/thumbnail"]')].map((img) => {
-      const r = img.getBoundingClientRect()
-      return {
-        loading: img.getAttribute('loading'),
-        fetchPriority: img.getAttribute('fetchpriority'),
-        width: r.width,
-        inView: r.top >= 0 && r.top < innerHeight,
-        natural: img.naturalWidth,
-        complete: img.complete,
-      }
-    }),
+    Promise.all(
+      [...document.querySelectorAll('img[src*="/thumbnail"]')].map(async (img) => {
+        const r = img.getBoundingClientRect()
+        let natural = img.naturalWidth
+        if (img.srcset && img.complete && img.currentSrc) {
+          const probe = new Image()
+          probe.src = img.currentSrc
+          await probe.decode().catch(() => {})
+          natural = probe.naturalWidth
+        }
+        return {
+          loading: img.getAttribute('loading'),
+          fetchPriority: img.getAttribute('fetchpriority'),
+          width: r.width,
+          inView: r.top >= 0 && r.top < innerHeight,
+          natural,
+          complete: img.complete,
+        }
+      }),
+    ),
   )
 }
 
