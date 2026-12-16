@@ -350,7 +350,10 @@ for (const theme of ['light', 'dark']) {
   }
 
   // ページ全体のスクロールバー。棚の高さは画面に収まる予算で決まり、ページはほとんど溢れないので、
-  // 判定のためにページを縦に伸ばす。帯の後ろはページ地（body の地がキャンバスに伝わる）。
+  // 判定のためにページを縦に伸ばす。帯の後ろは body の地（キャンバスに伝わる）なので、棚の余白とは別に body で採る。
+  const { backdrop: bodyBackdrop } = await page.locator('body').evaluate(readColor, 'backgroundColor')
+  const pageGround = bodyBackdrop.slice(0, 3).map(Math.round)
+  log(`  page/${theme}: 地（body） rgb(${pageGround.join(',')})`)
   await page.evaluate(() => {
     document.body.style.minHeight = '300vh'
   })
@@ -365,7 +368,7 @@ for (const theme of ['light', 'dark']) {
     if (engine === 'chromium') ng.push(`page/${theme}: ページのスクロールバーが描かれていない（幅 ${pageGutter}px）`)
   } else {
     const band = { x: 1440 - pageGutter, y: 0, width: pageGutter, height: 900, trackTop: 0, trackBottom: 900 }
-    report(`page/${theme}`, await measureBar(page, band, ground), ground, 900 * (900 / pageScrollHeight) * 1.5 + 16)
+    report(`page/${theme}`, await measureBar(page, band, pageGround), pageGround, 900 * (900 / pageScrollHeight) * 1.5 + 16)
   }
   await context.close()
 }
