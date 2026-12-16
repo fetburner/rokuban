@@ -129,9 +129,10 @@ type Rules interface {
 // 既存のルールを更新するとき、Description・Priority・DedupeEnabled・DedupeThreshold・
 // DedupeWindowSeconds・KeepOriginal・EncodeProfiles は既存の値を残し、RuleInput の
 // 同じフィールドは使わない。EPGStation のルールからの変換はこれらの値を作らないので、
-// 入力の値で置き換えると、再取り込みのたびに既定値へ戻ってしまう。Metadata は
-// EPGStation の識別子で上書きする。Name・Enabled・IsFree・DurationMinMs・DurationMaxMs・
-// PeriodStartAt・PeriodEndAt・FilenameTemplate と子条件は入力で置き換える。
+// 入力の値で置き換えると、再取り込みのたびに既定値へ戻ってしまう。Metadata も既存値を残す。
+// EPGStation の識別子は rule_import_keys 表に保存する。Name・Enabled・IsFree・
+// DurationMinMs・DurationMaxMs・PeriodStartAt・PeriodEndAt・FilenameTemplate と
+// 子条件は入力で置き換える。
 type RuleImport interface {
 	// ImportEPGStationRule は EPGStation rule ID のルールを作成または更新し、子条件を全置換する。
 	// 作成または更新と子条件は 1 つのトランザクションで確定する。
@@ -139,6 +140,53 @@ type RuleImport interface {
 	// 同じ新しい ID への同時の取り込みは 1 本だけが作成し、負けた側は更新になるか ErrConflict を返す。
 	// 検査: 「EPGStation import uses stable identity atomically」、版の前進は「writes advance ruler input revisions」。
 	ImportEPGStationRule(ctx context.Context, epgstationRuleID int64, in RuleInput) (created bool, err error)
+}
+
+// RuleInputValues は、ルール入力の非 nullable な列に適用する業務上の既定値と正規化結果である。
+// Metadata は nil にならない。SQL 型への変換と、Metadata を JSON にする処理は、方言ごとの adapter が行う。
+type RuleInputValues struct {
+	Description      string
+	Enabled          bool
+	Priority         int32
+	DedupeEnabled    bool
+	KeepOriginal     string
+	EncodeProfiles   []string
+	FilenameTemplate string
+	Metadata         map[string]any
+}
+
+// NormalizeRuleInput は、ルール入力に、両 DB adapter に共通する既定値を当て、値を正規化する。
+// Metadata は、省略したときと nil の map を渡したときは空の map にし、それ以外は入力の map をそのまま使う。
+func NormalizeRuleInput(in RuleInput) RuleInputValues {
+	values := RuleInputValues{
+		Description: "", Enabled: true, Priority: 10, KeepOriginal: "always",
+		EncodeProfiles: CanonicalizeStrings(nil), FilenameTemplate: "", Metadata: map[string]any{},
+	}
+	if in.Description != nil {
+		values.Description = *in.Description
+	}
+	if in.Enabled != nil {
+		values.Enabled = *in.Enabled
+	}
+	if in.Priority != nil {
+		values.Priority = *in.Priority
+	}
+	if in.DedupeEnabled != nil {
+		values.DedupeEnabled = *in.DedupeEnabled
+	}
+	if in.KeepOriginal != nil {
+		values.KeepOriginal = *in.KeepOriginal
+	}
+	if in.EncodeProfiles != nil {
+		values.EncodeProfiles = CanonicalizeStrings(*in.EncodeProfiles)
+	}
+	if in.FilenameTemplate != nil {
+		values.FilenameTemplate = *in.FilenameTemplate
+	}
+	if in.Metadata != nil && *in.Metadata != nil {
+		values.Metadata = *in.Metadata
+	}
+	return values
 }
 
 // CanonicalizeStrings は encode_profiles の入力を保存用の正規形にする。空の値と重複を除き、昇順に並べる。

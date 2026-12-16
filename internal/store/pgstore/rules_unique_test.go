@@ -85,3 +85,32 @@ func TestRuleImportPreservesConcurrentMetadata(t *testing.T) {
 		t.Fatalf("metadata after concurrent write = %v", after.Metadata)
 	}
 }
+
+func TestRuleCreateStoresMetadataAsObject(t *testing.T) {
+	var nilMap map[string]any
+	tests := []struct {
+		name     string
+		metadata *map[string]any
+	}{
+		{name: "omitted", metadata: nil},
+		{name: "nil map", metadata: &nilMap},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := testutil.SetupDB(t)
+			rules := NewRules(pool, []string{"default"})
+			ctx := t.Context()
+			rule, err := rules.Create(ctx, store.RuleInput{Name: "metadata", Metadata: tt.metadata})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kind string
+			if err := pool.QueryRow(ctx, "SELECT jsonb_typeof(metadata) FROM rules WHERE id = $1", rule.ID).Scan(&kind); err != nil {
+				t.Fatal(err)
+			}
+			if kind != "object" {
+				t.Fatalf("jsonb_typeof(metadata) = %q, want object", kind)
+			}
+		})
+	}
+}

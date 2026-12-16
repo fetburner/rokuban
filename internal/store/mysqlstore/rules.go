@@ -457,7 +457,7 @@ func replaceRuleChildren(ctx context.Context, tx *sql.Tx, id int64, in store.Rul
 	return nil
 }
 
-// ruleValues は rules 表へ書く値である。未指定は既定値に直す（Postgres の ruleCreateParams と同じ既定）。
+// ruleValues は rules 表へ書く値である。業務上の既定値は store.NormalizeRuleInput が決める。
 type ruleValues struct {
 	name                string
 	description         string
@@ -478,49 +478,33 @@ type ruleValues struct {
 }
 
 func newRuleValues(in store.RuleInput) (ruleValues, error) {
+	inputValues := store.NormalizeRuleInput(in)
+	profiles, err := json.Marshal(inputValues.EncodeProfiles)
+	if err != nil {
+		return ruleValues{}, fmt.Errorf("encoding encode profiles: %w", err)
+	}
 	v := ruleValues{
-		name: in.Name, enabled: true, priority: 10, keepOriginal: "always",
-		encodeProfiles: "[]", metadata: "{}",
-		isFree: in.IsFree, durationMinMs: in.DurationMinMs, durationMaxMs: in.DurationMaxMs,
-		periodStartAt: in.PeriodStartAt, periodEndAt: in.PeriodEndAt,
-		dedupeThreshold: in.DedupeThreshold, dedupeWindowSeconds: in.DedupeWindowSeconds,
+		name:                in.Name,
+		description:         inputValues.Description,
+		enabled:             inputValues.Enabled,
+		priority:            inputValues.Priority,
+		isFree:              in.IsFree,
+		durationMinMs:       in.DurationMinMs,
+		durationMaxMs:       in.DurationMaxMs,
+		periodStartAt:       in.PeriodStartAt,
+		periodEndAt:         in.PeriodEndAt,
+		dedupeEnabled:       inputValues.DedupeEnabled,
+		dedupeThreshold:     in.DedupeThreshold,
+		dedupeWindowSeconds: in.DedupeWindowSeconds,
+		keepOriginal:        inputValues.KeepOriginal,
+		encodeProfiles:      string(profiles),
+		filenameTemplate:    inputValues.FilenameTemplate,
 	}
-	if in.Description != nil {
-		v.description = *in.Description
+	metadata, err := json.Marshal(inputValues.Metadata)
+	if err != nil {
+		return v, fmt.Errorf("marshalling rule metadata: %w", err)
 	}
-	if in.Enabled != nil {
-		v.enabled = *in.Enabled
-	}
-	if in.Priority != nil {
-		v.priority = *in.Priority
-	}
-	if in.DedupeEnabled != nil {
-		v.dedupeEnabled = *in.DedupeEnabled
-	}
-	if in.KeepOriginal != nil {
-		v.keepOriginal = *in.KeepOriginal
-	}
-	if in.EncodeProfiles != nil {
-		profiles, err := json.Marshal(store.CanonicalizeStrings(*in.EncodeProfiles))
-		if err != nil {
-			return v, fmt.Errorf("encoding encode profiles: %w", err)
-		}
-		v.encodeProfiles = string(profiles)
-	}
-	if in.FilenameTemplate != nil {
-		v.filenameTemplate = *in.FilenameTemplate
-	}
-	if in.Metadata != nil {
-		metadata := *in.Metadata
-		if metadata == nil {
-			metadata = map[string]any{}
-		}
-		raw, err := json.Marshal(metadata)
-		if err != nil {
-			return v, fmt.Errorf("marshalling rule metadata: %w", err)
-		}
-		v.metadata = string(raw)
-	}
+	v.metadata = string(metadata)
 	return v, nil
 }
 
