@@ -166,7 +166,21 @@ export function diagnose(lhr) {
     .map((item) => [fileName(item.url), Math.round(item.total ?? item.scripting ?? 0)])
   const longTasks = (audits['long-tasks']?.details?.items ?? []).slice(0, 5)
     .map((item) => [fileName(item.url), Math.round(item.startTime ?? 0), Math.round(item.duration ?? 0)])
-  return { metricScores, lcpElement: snippetOf(lcpAudit?.details), lcpPhases, opportunities, mainThread, bootup, longTasks }
+  // Lantern の推計は、実測の LCP より前に始まった通信を経路に含める。何がそこに入るかを大きい順に出す。
+  const observedLcp = audits.metrics?.details?.items?.[0]?.observedLargestContentfulPaint
+  const requests = audits['network-requests']?.details?.items ?? []
+  const beforeLcp = Number.isFinite(observedLcp) ? requests.filter((item) => item.networkRequestTime < observedLcp) : []
+  const kib = (bytes) => Math.round((bytes ?? 0) / 102.4) / 10
+  const network = {
+    observedLcpMs: Number.isFinite(observedLcp) ? Math.round(observedLcp) : undefined,
+    totalKiB: kib(requests.reduce((sum, item) => sum + (item.transferSize ?? 0), 0)),
+    beforeLcp: { count: beforeLcp.length, KiB: kib(beforeLcp.reduce((sum, item) => sum + (item.transferSize ?? 0), 0)) },
+    byType: Object.entries(Object.groupBy(beforeLcp, (item) => item.resourceType ?? 'Other'))
+      .map(([type, items]) => [type, items.length, kib(items.reduce((sum, item) => sum + (item.transferSize ?? 0), 0))]),
+    largest: [...beforeLcp].sort((a, b) => (b.transferSize ?? 0) - (a.transferSize ?? 0)).slice(0, 10)
+      .map((item) => [fileName(item.url), item.resourceType, kib(item.transferSize), Math.round(item.networkRequestTime), item.priority]),
+  }
+  return { metricScores, lcpElement: snippetOf(lcpAudit?.details), lcpPhases, opportunities, mainThread, bootup, longTasks, network }
 }
 
 function statistics(values) {
