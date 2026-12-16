@@ -14,7 +14,7 @@ import { pageTitle } from './lib/document-title'
 import { parseHomeMode, type HomeMode } from './lib/home-mode'
 import { type LiveAudioChoice, validLiveAudio } from './lib/live'
 import { parseCanonicalSearchConditions } from './lib/program-search'
-import { prefetchProgramsRoute, prefetchRecordingsRoute } from './lib/route-prefetch'
+import { prefetchProgramsRoute } from './lib/route-prefetch'
 import {
   parseProgramsSearch,
   serviceIdSchema,
@@ -281,11 +281,6 @@ const recordingsRoute = createRoute({
     parseRecordingsSearch(search),
   // `pages/recordings.tsx` の `<PageHeader title="録画">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('録画') }] }),
-  loaderDeps: ({ search }) => search,
-  // 番組と同じく待たずに返す。先頭ページのキーは画面と共有する。
-  loader: ({ context, deps }) => {
-    if (context.queryClient) prefetchRecordingsRoute(context.queryClient, deps)
-  },
   component: lazyRouteComponent(() => import('./pages/recordings'), 'RecordingsPage'),
 })
 
