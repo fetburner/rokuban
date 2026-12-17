@@ -27,6 +27,11 @@ func TestRulesContract(t *testing.T) {
 				observed, count := mysqltest.OpenObservedPool(t, db, afterFirstSelect)
 				return NewRules(observed, allSites), count
 			},
+			SeedTextMatch: func(t *testing.T, ruleID int64, seq int, target, mode string) {
+				t.Helper()
+				execFixture(t, db, `INSERT INTO rule_text_matches (rule_id, seq, target, mode, value, case_sensitive, negate) VALUES (?, ?, ?, ?, 'stored', false, false)`,
+					ruleID, seq, target, mode)
+			},
 			SeedReservation: func(t *testing.T, ruleID int64, withIntent bool) (string, int64) {
 				t.Helper()
 				p := seedReservationProgram(t, db, "rules contract", contracttest.ReservationProgramOptions{

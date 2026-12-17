@@ -93,9 +93,9 @@ func compileTextMatch(match rulequery.TextMatch, arg func(any) string) string {
 	column := textTargetColumn(match.Target)
 	var clause string
 	switch match.Mode {
-	case "keyword":
+	case rulequery.MatchModeKeyword:
 		clause = keywordClause(column, match.Value, match.CaseSensitive, arg)
-	case "regex":
+	case rulequery.MatchModeRegex:
 		// 正規表現方言は Postgres POSIX ARE（~ / ~*）。ユーザーが書いたパターンの意味を
 		// 壊さないよう、列は生のまま使う。
 		if match.CaseSensitive {
@@ -133,13 +133,13 @@ func keywordClause(col string, value string, caseSensitive bool, arg func(any) s
 	return normCol + " LIKE ('%' || normalize_search_text(like_escape(" + arg(value) + ")) || '%') ESCAPE '\\'"
 }
 
-func textTargetColumn(target string) string {
+func textTargetColumn(target rulequery.MatchTarget) string {
 	switch target {
-	case "name":
+	case rulequery.MatchTargetName:
 		return "p.name"
-	case "description":
+	case rulequery.MatchTargetDescription:
 		return "p.description"
-	case "extended":
+	case rulequery.MatchTargetExtended:
 		// jsonb をテキスト化して検索する。
 		return "coalesce(p.extended::text, '')"
 	default:
@@ -312,8 +312,8 @@ func loadRuleConditions(ctx context.Context, q *sqlcgen.Queries, ruleID int64) (
 	}
 	for _, match := range texts {
 		conditions.TextMatches = append(conditions.TextMatches, rulequery.TextMatch{
-			Target:        match.Target,
-			Mode:          match.Mode,
+			Target:        rulequery.MatchTarget(match.Target),
+			Mode:          rulequery.MatchMode(match.Mode),
 			Value:         match.Value,
 			CaseSensitive: match.CaseSensitive,
 			Negate:        match.Negate,

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fetburner/rokuban/internal/reservation"
+	"github.com/fetburner/rokuban/internal/rulequery"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -24,6 +25,9 @@ type RulesFixture struct {
 	// ObserveRuleReads は同じ DB を読む store と SELECT 実行数を返す。最初の結果を読み終えた直後の
 	// afterFirstSelect は、別接続で書き込むための同期点である（nil なら回数だけ数える）。
 	ObserveRuleReads func(t *testing.T, afterFirstSelect func()) (store.Rules, func() int64)
+
+	// SeedTextMatch は従来の DB 文字列を adapter を通さずに保存する。
+	SeedTextMatch func(t *testing.T, ruleID int64, seq int, target, mode string)
 
 	// SeedReservation は指定したルールに属する予約を作る。withIntent が true なら
 	// record 意図を作り、false なら意図も override も無い予約にする。
@@ -49,6 +53,8 @@ func RunRules(t *testing.T, newFixture NewRulesFixture) {
 	t.Helper()
 	t.Run("CRUD and site lookup", func(t *testing.T) { runRuleCRUD(t, newFixture) })
 	t.Run("rule input defaults and normalization", func(t *testing.T) { runRuleInputNormalization(t, newFixture) })
+	t.Run("text match enums across stored rows", func(t *testing.T) { runRuleTextMatchStoredEnums(t, newFixture) })
+	t.Run("invalid text match enums rejected at the store boundary", func(t *testing.T) { runRuleTextMatchInvalidEnums(t, newFixture) })
 	t.Run("list preserves grouping and order", func(t *testing.T) { runRuleListGrouping(t, newFixture) })
 	t.Run("list statement count", func(t *testing.T) { runRuleListCount(t, newFixture) })
 	t.Run("list reads one snapshot", func(t *testing.T) { runRuleReadSnapshot(t, newFixture, true) })
@@ -110,6 +116,105 @@ func runRuleCRUD(t *testing.T, newFixture NewRulesFixture) {
 	}
 	if want := []string{"aac", "h264"}; !slices.Equal(withProfiles.EncodeProfiles, want) {
 		t.Fatalf("EncodeProfiles = %v, want %v", withProfiles.EncodeProfiles, want)
+	}
+}
+
+func runRuleTextMatchStoredEnums(t *testing.T, newFixture NewRulesFixture) {
+	f := newFixture(t)
+	ctx := context.Background()
+	in := store.RuleInput{Name: "stored text matches"}
+	row, err := f.Store.Create(ctx, in)
+	if err != nil {
+		t.Fatalf("Create = %v", err)
+	}
+	targets := []struct {
+		db   string
+		want rulequery.MatchTarget
+	}{
+		{"name", rulequery.MatchTargetName},
+		{"description", rulequery.MatchTargetDescription},
+		{"extended", rulequery.MatchTargetExtended},
+	}
+	modes := []struct {
+		db   string
+		want rulequery.MatchMode
+	}{
+		{"keyword", rulequery.MatchModeKeyword},
+		{"regex", rulequery.MatchModeRegex},
+	}
+	for _, target := range targets {
+		for _, mode := range modes {
+			f.SeedTextMatch(t, row.ID, len(in.TextMatches), target.db, mode.db)
+			in.TextMatches = append(in.TextMatches, store.RuleTextMatch{Target: target.want, Mode: mode.want, Value: "stored"})
+		}
+	}
+	got, err := f.Store.Get(ctx, row.ID)
+	if err != nil || !slices.Equal(got.TextMatches, in.TextMatches) {
+		t.Fatalf("Get = %+v, %v, want %+v", got.TextMatches, err, in.TextMatches)
+	}
+	rows, err := f.Store.List(ctx)
+	if err != nil || len(rows) != 1 || !slices.Equal(rows[0].TextMatches, in.TextMatches) {
+		t.Fatalf("List = %+v, %v, want text matches %+v", rows, err, in.TextMatches)
+	}
+	updated, err := f.Store.Update(ctx, row.ID, in)
+	if err != nil || !slices.Equal(updated.TextMatches, in.TextMatches) {
+		t.Fatalf("Update = %+v, %v, want %+v", updated.TextMatches, err, in.TextMatches)
+	}
+}
+
+func runRuleTextMatchInvalidEnums(t *testing.T, newFixture NewRulesFixture) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const externalID = 121
+	validMatch := store.RuleTextMatch{Target: rulequery.MatchTargetName, Mode: rulequery.MatchModeKeyword, Value: "valid"}
+	original := store.RuleInput{Name: "original", TextMatches: []store.RuleTextMatch{validMatch}}
+	if created, err := f.Import.ImportEPGStationRule(ctx, externalID, original); err != nil || !created {
+		t.Fatalf("seed ImportEPGStationRule = %t, %v; want created", created, err)
+	}
+	initial, err := f.Store.List(ctx)
+	if err != nil || len(initial) != 1 {
+		t.Fatalf("List after seed = %+v, %v; want one rule", initial, err)
+	}
+	operations := []struct {
+		name string
+		run  func(store.RuleInput) error
+	}{
+		{"Create", func(in store.RuleInput) error { _, err := f.Store.Create(ctx, in); return err }},
+		{"Update", func(in store.RuleInput) error { _, err := f.Store.Update(ctx, initial[0].ID, in); return err }},
+		{"ImportNew", func(in store.RuleInput) error {
+			_, err := f.Import.ImportEPGStationRule(ctx, externalID+1, in)
+			return err
+		}},
+		{"Reimport", func(in store.RuleInput) error {
+			_, err := f.Import.ImportEPGStationRule(ctx, externalID, in)
+			return err
+		}},
+	}
+	cases := []struct {
+		name    string
+		invalid store.RuleTextMatch
+		want    string
+	}{
+		{"target", store.RuleTextMatch{Target: "other", Mode: rulequery.MatchModeKeyword, Value: "x"}, `textMatches[1]: unknown target "other"`},
+		{"mode", store.RuleTextMatch{Target: rulequery.MatchTargetName, Mode: "glob", Value: "x"}, `textMatches[1]: unknown mode "glob"`},
+		{"empty target", store.RuleTextMatch{Mode: rulequery.MatchModeKeyword, Value: "x"}, `textMatches[1]: unknown target ""`},
+		{"empty mode", store.RuleTextMatch{Target: rulequery.MatchTargetName, Value: "x"}, `textMatches[1]: unknown mode ""`},
+	}
+	for _, op := range operations {
+		for _, tc := range cases {
+			t.Run(op.name+"/"+tc.name, func(t *testing.T) {
+				in := store.RuleInput{Name: "must not write", TextMatches: []store.RuleTextMatch{validMatch, tc.invalid}}
+				// DB CHECK の違反ではなく、Go の境界検証が要素番号つきのエラーを返す。
+				if err := op.run(in); err == nil || err.Error() != tc.want {
+					t.Fatalf("%s = %v; want boundary error %q", op.name, err, tc.want)
+				}
+			})
+		}
+	}
+	rows, err := f.Store.List(ctx)
+	if err != nil || len(rows) != 1 || rows[0].ID != initial[0].ID || rows[0].Name != original.Name ||
+		!slices.Equal(rows[0].TextMatches, original.TextMatches) {
+		t.Fatalf("List after rejected writes = %+v, %v; want unchanged original", rows, err)
 	}
 }
 

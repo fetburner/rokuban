@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/db/sqlcgen"
+	"github.com/fetburner/rokuban/internal/rulequery"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -100,6 +101,9 @@ func (s *Rules) Sites(ctx context.Context, id int64) ([]string, error) {
 
 // Create はルール本体と全ての子条件を原子的に作成する。
 func (s *Rules) Create(ctx context.Context, in store.RuleInput) (store.Rule, error) {
+	if err := rulequery.ValidateTextMatches(in.TextMatches); err != nil {
+		return store.Rule{}, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return store.Rule{}, fmt.Errorf("beginning rule creation: %w", err)
@@ -134,6 +138,9 @@ func (s *Rules) Create(ctx context.Context, in store.RuleInput) (store.Rule, err
 
 // Update はルール本体と全ての子条件を置き換える。同じルールへの更新は直列化する。
 func (s *Rules) Update(ctx context.Context, id int64, in store.RuleInput) (store.Rule, error) {
+	if err := rulequery.ValidateTextMatches(in.TextMatches); err != nil {
+		return store.Rule{}, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return store.Rule{}, fmt.Errorf("beginning rule update: %w", err)
@@ -221,6 +228,9 @@ func (s *Rules) Delete(ctx context.Context, id int64) (store.RuleDeleteResult, e
 
 // ImportEPGStationRule は EPGStation rule ID のルールを作成または更新し、子条件を全置換する。
 func (s *Rules) ImportEPGStationRule(ctx context.Context, epgstationRuleID int64, in store.RuleInput) (bool, error) {
+	if err := rulequery.ValidateTextMatches(in.TextMatches); err != nil {
+		return false, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning epgstation rule import: %w", err)
@@ -301,7 +311,7 @@ func loadRule(ctx context.Context, q *sqlcgen.Queries, row sqlcgen.Rule) (store.
 	}
 	for _, text := range texts {
 		rule.TextMatches = append(rule.TextMatches, store.RuleTextMatch{
-			Target: text.Target, Mode: text.Mode, Value: text.Value,
+			Target: rulequery.MatchTarget(text.Target), Mode: rulequery.MatchMode(text.Mode), Value: text.Value,
 			CaseSensitive: text.CaseSensitive, Negate: text.Negate,
 		})
 	}
@@ -417,7 +427,7 @@ func replaceRuleChildren(ctx context.Context, q *sqlcgen.Queries, id int64, in s
 	}
 	for i, text := range in.TextMatches {
 		if err := q.InsertRuleTextMatch(ctx, sqlcgen.InsertRuleTextMatchParams{
-			RuleID: id, Seq: int32(i), Target: text.Target, Mode: text.Mode, Value: text.Value,
+			RuleID: id, Seq: int32(i), Target: string(text.Target), Mode: string(text.Mode), Value: text.Value,
 			CaseSensitive: text.CaseSensitive, Negate: text.Negate,
 		}); err != nil {
 			return fmt.Errorf("inserting text match %d: %w", i, err)

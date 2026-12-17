@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/fetburner/rokuban/internal/ptr"
 	"github.com/fetburner/rokuban/internal/rulequery"
 	"github.com/fetburner/rokuban/internal/store"
 )
@@ -73,13 +72,7 @@ func conditionsFromSearch(in ProgramSearchRequest) rulequery.Conditions {
 	}
 	if in.TextMatches != nil {
 		for _, m := range *in.TextMatches {
-			c.TextMatches = append(c.TextMatches, rulequery.TextMatch{
-				Target:        string(m.Target),
-				Mode:          string(m.Mode),
-				Value:         m.Value,
-				CaseSensitive: ptr.Deref(m.CaseSensitive),
-				Negate:        ptr.Deref(m.Negate),
-			})
+			c.TextMatches = append(c.TextMatches, textMatchFromAPI(m))
 		}
 	}
 	if in.Services != nil {
@@ -118,7 +111,7 @@ func conditionsFromSearch(in ProgramSearchRequest) rulequery.Conditions {
 // searchRegexError は不正な正規表現のメッセージまたは検証処理の失敗を返す。
 func searchRegexError(ctx context.Context, h *Server, c rulequery.Conditions) (string, error) {
 	for _, m := range c.TextMatches {
-		if m.Mode != "regex" {
+		if m.Mode != rulequery.MatchModeRegex {
 			continue
 		}
 		if msg, err := regexPatternError(ctx, h, m.Value); msg != "" || err != nil {

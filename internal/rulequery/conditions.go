@@ -31,10 +31,27 @@ type Conditions struct {
 	Sites []string
 }
 
+// MatchTarget は文字列条件が照合する番組項目である。
+type MatchTarget string
+
+const (
+	MatchTargetName        MatchTarget = "name"
+	MatchTargetDescription MatchTarget = "description"
+	MatchTargetExtended    MatchTarget = "extended"
+)
+
+// MatchMode は文字列条件の照合方法である。
+type MatchMode string
+
+const (
+	MatchModeKeyword MatchMode = "keyword"
+	MatchModeRegex   MatchMode = "regex"
+)
+
 // TextMatch は番組テキスト条件。
 type TextMatch struct {
-	Target        string // name | description | extended
-	Mode          string // keyword | regex
+	Target        MatchTarget
+	Mode          MatchMode
 	Value         string
 	CaseSensitive bool
 	Negate        bool
@@ -67,13 +84,8 @@ func Validate(c Conditions) error {
 	if len(c.Sites) == 0 {
 		return fmt.Errorf("sites is required")
 	}
-	for i, match := range c.TextMatches {
-		if match.Target != "name" && match.Target != "description" && match.Target != "extended" {
-			return fmt.Errorf("textMatches[%d]: unknown target %q", i, match.Target)
-		}
-		if match.Mode != "keyword" && match.Mode != "regex" {
-			return fmt.Errorf("textMatches[%d]: unknown mode %q", i, match.Mode)
-		}
+	if err := ValidateTextMatches(c.TextMatches); err != nil {
+		return err
 	}
 	for i, window := range c.Times {
 		if window.Weekdays < 1 || window.Weekdays > 127 {
@@ -81,6 +93,23 @@ func Validate(c Conditions) error {
 		}
 		if window.StartSec < 0 || window.StartSec > 86400 || window.EndSec < 0 || window.EndSec > 86400 {
 			return fmt.Errorf("times[%d]: time seconds out of range", i)
+		}
+	}
+	return nil
+}
+
+// ValidateTextMatches は外部入力から得た照合先と照合方法が既知の値かを検証する。
+func ValidateTextMatches(matches []TextMatch) error {
+	for i, match := range matches {
+		switch match.Target {
+		case MatchTargetName, MatchTargetDescription, MatchTargetExtended:
+		default:
+			return fmt.Errorf("textMatches[%d]: unknown target %q", i, match.Target)
+		}
+		switch match.Mode {
+		case MatchModeKeyword, MatchModeRegex:
+		default:
+			return fmt.Errorf("textMatches[%d]: unknown mode %q", i, match.Mode)
 		}
 	}
 	return nil

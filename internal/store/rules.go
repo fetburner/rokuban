@@ -4,16 +4,12 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	"github.com/fetburner/rokuban/internal/rulequery"
 )
 
 // RuleTextMatch は、ルールが番組の文字列項目に適用する条件である。
-type RuleTextMatch struct {
-	Target        string
-	Mode          string
-	Value         string
-	CaseSensitive bool
-	Negate        bool
-}
+type RuleTextMatch = rulequery.TextMatch
 
 // RuleService は、ルールが対象とする放送サービスである。
 type RuleService struct {
@@ -31,7 +27,7 @@ type RuleTimeWindow struct {
 // RuleInput は、ルール本体と子条件の保存内容である。
 //
 // ポインタのフィールドが nil のときは、ルールの既定値を使う。子条件の nil と空は
-// 同じ意味で、どちらも子行を作らない。
+// 同じ意味で、どちらも子行を作らない。TextMatches の対象・照合方法は保存前に検証する。
 type RuleInput struct {
 	Name                string
 	Description         *string

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/fetburner/rokuban/internal/rulequery"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -80,6 +81,9 @@ func (s *Rules) Sites(ctx context.Context, id int64) ([]string, error) {
 
 // Create はルール本体と全ての子条件を原子的に作成する。
 func (s *Rules) Create(ctx context.Context, in store.RuleInput) (store.Rule, error) {
+	if err := rulequery.ValidateTextMatches(in.TextMatches); err != nil {
+		return store.Rule{}, err
+	}
 	values, err := newRuleValues(in)
 	if err != nil {
 		return store.Rule{}, err
@@ -111,6 +115,9 @@ func (s *Rules) Create(ctx context.Context, in store.RuleInput) (store.Rule, err
 
 // Update はルール本体と全ての子条件を置き換える。同じルールへの更新は直列化する。
 func (s *Rules) Update(ctx context.Context, id int64, in store.RuleInput) (store.Rule, error) {
+	if err := rulequery.ValidateTextMatches(in.TextMatches); err != nil {
+		return store.Rule{}, err
+	}
 	values, err := newRuleValues(in)
 	if err != nil {
 		return store.Rule{}, err
@@ -209,6 +216,9 @@ func (s *Rules) Delete(ctx context.Context, id int64) (store.RuleDeleteResult, e
 // 既存行の値を残す（同時に書かれた手動の値を取り込みが上書きしない）。
 // 同じ新しい ID への同時取り込みは一意キーで 1 本だけが作成し、負けた側は ErrConflict になる。
 func (s *Rules) ImportEPGStationRule(ctx context.Context, epgstationRuleID int64, in store.RuleInput) (bool, error) {
+	if err := rulequery.ValidateTextMatches(in.TextMatches); err != nil {
+		return false, err
+	}
 	externalID := strconv.FormatInt(epgstationRuleID, 10)
 	values, err := newRuleValues(in)
 	if err != nil {
@@ -419,7 +429,7 @@ func replaceRuleChildren(ctx context.Context, tx *sql.Tx, id int64, in store.Rul
 	for i, text := range in.TextMatches {
 		if _, err := tx.ExecContext(ctx, `
  INSERT INTO rule_text_matches (rule_id, seq, target, mode, value, case_sensitive, negate) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			id, i, text.Target, text.Mode, text.Value, text.CaseSensitive, text.Negate); err != nil {
+			id, i, string(text.Target), string(text.Mode), text.Value, text.CaseSensitive, text.Negate); err != nil {
 			return fmt.Errorf("inserting text match %d: %w", i, err)
 		}
 	}
