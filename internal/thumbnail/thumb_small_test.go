@@ -41,6 +41,10 @@ func TestSmallThumbnailRelPath(t *testing.T) {
 func smallThumbnailFixture(t *testing.T, dir, size string) string {
 	t.Helper()
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		// CI で ffmpeg の導入が壊れたときに、寸法の判定が黙って skip に戻らないようにする。
+		if os.Getenv("ROKUBAN_REQUIRE_FFMPEG") != "" {
+			t.Fatalf("ffmpeg not in PATH but ROKUBAN_REQUIRE_FFMPEG is set: %v", err)
+		}
 		t.Skip("ffmpeg is not installed")
 	}
 	out := filepath.Join(dir, "src-"+size+".jpg")

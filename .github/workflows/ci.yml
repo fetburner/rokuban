@@ -1048,10 +1048,33 @@ jobs:
   # ただし組むのは amd64 だけで、arm64 へのクロスビルドは publish-sha.yml でしか通らない。
   # PR では gha への書き出しを止める。書いたキャッシュは上限を超えると最終アクセスの古い順に追い出され、
   # main の buildkit キャッシュや go-test-timings- まで消えるため。読み取りは残すので、PR は main のキャッシュを読む。
+  #
+  # 組んだ本番イメージ（rokuban:test-full。Debian trixie の FFmpeg 7.1.5）の中で、実 ffmpeg を呼ぶ Go のテストも回す（#2509）。
+  # test-shard は ubuntu-latest の FFmpeg 8.x で回るので、7.1.5 でだけ出る退行はそこでは見つからない。
+  # 新しいジョブは作らず、ここで組んだイメージをそのまま使う。DB を使うテストもあるので postgres を持つ。
   docker:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: rokuban
+          POSTGRES_PASSWORD: rokuban
+          POSTGRES_DB: rokuban_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rokuban"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v7
+      # テストバイナリを組むためだけに使う。build キャッシュは持たない（キャッシュの容量を増やさない）。
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
       - uses: docker/setup-buildx-action@v4
       # rokuban:test は migrate 用の ffmpeg 非同梱イメージ。server --all は
       # その上に ffmpeg を積んだ Dockerfile.full（rokuban:test-full）で起動する。
@@ -1071,3 +1094,9 @@ jobs:
       # 中身は scripts/image-smoke.sh。手元でも bake の後に同じスクリプトを回せる。
       - name: Check the built images
         run: scripts/image-smoke.sh
+      # 中身は scripts/image-ffmpeg-test.sh。ROKUBAN_REQUIRE_FFMPEG=1 で回し、受け入れの
+      # TestCutEncode_RealFFmpeg_LengthAndAVSync が skip でなく PASS したことまで確かめる。
+      - name: Test real FFmpeg in the production image
+        env:
+          ROKUBAN_TEST_DATABASE_URL: postgres://rokuban:rokuban@localhost:5432/rokuban_test?sslmode=disable
+        run: scripts/image-ffmpeg-test.sh
