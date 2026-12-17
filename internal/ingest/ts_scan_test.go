@@ -116,7 +116,7 @@ func TestTSScan_StatisticsAreWrittenAfterIngestCommit(t *testing.T) {
 	}
 	var scanRows int
 	testutil.RequireNoError(t, pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM media_asset_ts_scans WHERE media_asset_id = $1`, assetID,
+		`SELECT count(*) FROM media_asset_inspections WHERE inspector = 'ts' AND media_asset_id = $1`, assetID,
 	).Scan(&scanRows), "querying scan marker after ingest commit")
 	if scanRows != 0 {
 		t.Fatalf("scan markers after ingest commit = %d, want 0", scanRows)
@@ -259,7 +259,7 @@ func scannedSize(t *testing.T, pool *pgxpool.Pool, assetID int64) int64 {
 	t.Helper()
 	var size int64
 	testutil.RequireNoError(t, pool.QueryRow(context.Background(),
-		`SELECT scanned_size_bytes FROM media_asset_ts_scans WHERE media_asset_id = $1`, assetID,
+		`SELECT scanned_size_bytes FROM media_asset_inspections WHERE inspector = 'ts' AND media_asset_id = $1`, assetID,
 	).Scan(&size), "querying scan size")
 	return size
 }

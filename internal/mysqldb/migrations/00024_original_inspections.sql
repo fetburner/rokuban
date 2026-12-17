@@ -7,8 +7,9 @@ ALTER TABLE media_asset_inspections ADD COLUMN inspector VARCHAR(32) NOT NULL DE
 ALTER TABLE media_asset_inspections ALTER COLUMN inspector DROP DEFAULT;
 ALTER TABLE media_asset_inspections ADD CONSTRAINT media_asset_inspections_inspector_check CHECK (inspector <> '');
 
--- 検査の完了だけを表す述語。削除可否と候補選択は inspector を問わない。どの形式の
--- inspector も、バイト列が自分の形式だと確かめてからでなければ記録を書かない。
+-- 検査の完了だけを表す述語。削除可否と候補選択は inspector を問わない。形式は
+-- ingest が供給元の content.type で確定し、inspector は自分の形式として検査できた
+-- ときだけ記録を書く。
 CREATE VIEW current_inspected_originals AS
 SELECT a.id AS media_asset_id
 FROM media_assets a
@@ -24,14 +25,9 @@ SELECT v.media_asset_id
 FROM current_inspected_originals v
 JOIN media_asset_inspections s ON s.media_asset_id = v.media_asset_id AND s.inspector = 'ts';
 
--- 旧名の読み手（catalog の文書と既存のクエリ）は TS の詳細だけを読む。
-CREATE VIEW media_asset_ts_scans AS
-SELECT media_asset_id, scanned_size_bytes, content_revision
-FROM media_asset_inspections
-WHERE inspector = 'ts';
-
 -- +goose Down
-DROP VIEW media_asset_ts_scans;
+-- 旧スキーマは TS の検査しか持てないので、他の inspector の行は捨てる（再検査で戻る）。
+DELETE FROM media_asset_inspections WHERE inspector <> 'ts';
 CREATE OR REPLACE VIEW current_ts_scanned_originals AS
 SELECT a.id AS media_asset_id
 FROM media_assets a

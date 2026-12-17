@@ -1361,17 +1361,6 @@ CREATE TABLE public.media_asset_transfer_objects (
 COMMENT ON TABLE public.media_asset_transfer_objects IS 'Ownership evidence for destination object keys created by an in-flight media asset transfer.';
 
 --
--- Name: media_asset_ts_scans; Type: VIEW; Schema: public; Owner: -
---
-
-CREATE VIEW public.media_asset_ts_scans AS
- SELECT media_asset_id,
-    scanned_size_bytes,
-    content_revision
-   FROM public.media_asset_inspections
-  WHERE (inspector = 'ts'::text);
-
---
 -- Name: media_assets_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 

@@ -2,7 +2,6 @@ package tsscan
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -28,16 +27,21 @@ var _ inspection.Inspector[Details] = Inspector{}
 // Name returns the key recorded with the completion record.
 func (Inspector) Name() string { return InspectorName }
 
-// Inspect reads r through the TS packet validator and the statistics counter. It
-// returns ErrUnsupportedOriginal when the bytes are not packet-aligned transport
-// stream, so no completion record is written for another format.
+// Inspect feeds r to the statistics counter exactly as the pre-inspection scan
+// did. The counter resyncs on the next sync byte after damaged or missing bytes,
+// so a recording with corruption still yields statistics and a completion.
+//
+// The format is already fixed at ingest from the supplier's content.type, so the
+// bytes are not sniffed here. ErrUnsupportedOriginal is returned only when the
+// whole file yields no counted TS packet: a completion with empty statistics
+// would otherwise let the original be deleted without any inspection evidence.
 func (Inspector) Inspect(_ context.Context, r io.Reader) (Details, error) {
 	counter := tsstat.NewCounter(io.Discard)
-	if _, err := io.Copy(counter, tsstat.NewValidatingReader(r)); err != nil {
-		if errors.Is(err, tsstat.ErrNotTransportStream) {
-			return Details{}, fmt.Errorf("%w: %w", inspection.ErrUnsupportedOriginal, err)
-		}
+	if _, err := io.Copy(counter, r); err != nil {
 		return Details{}, fmt.Errorf("reading original: %w", err)
+	}
+	if len(counter.Stats()) == 0 {
+		return Details{}, fmt.Errorf("%w: no transport stream packet in the file", inspection.ErrUnsupportedOriginal)
 	}
 
 	metrics.TSScanDroppedPackets.Add(float64(counter.TotalDrops()))

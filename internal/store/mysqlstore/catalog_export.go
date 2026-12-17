@@ -404,8 +404,9 @@ func exportDropPositions(ctx context.Context, q rowQuerier) ([]catalogdoc.DropPo
 func exportMediaAssetTSScans(ctx context.Context, q rowQuerier) ([]catalogdoc.MediaAssetTSScan, error) {
 	return queryRows(ctx, q, "media_asset_ts_scans", `
  SELECT s.media_asset_id, s.scanned_size_bytes
- FROM media_asset_ts_scans s
+ FROM media_asset_inspections s
  JOIN media_assets a ON a.id = s.media_asset_id AND a.content_revision = s.content_revision
+ WHERE s.inspector = 'ts'
  ORDER BY s.media_asset_id`,
 		func(rows *sql.Rows) (catalogdoc.MediaAssetTSScan, error) {
 			var s catalogdoc.MediaAssetTSScan

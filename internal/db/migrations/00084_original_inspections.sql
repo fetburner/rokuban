@@ -10,8 +10,9 @@ ALTER TABLE media_asset_inspections ADD COLUMN inspector text NOT NULL DEFAULT '
 ALTER TABLE media_asset_inspections ALTER COLUMN inspector DROP DEFAULT;
 ALTER TABLE media_asset_inspections ADD CONSTRAINT media_asset_inspections_inspector_check CHECK (inspector <> '');
 
--- 検査の完了だけを表す述語。削除可否と候補選択は inspector を問わない。どの形式の
--- inspector も、バイト列が自分の形式だと確かめてからでなければ記録を書かない。
+-- 検査の完了だけを表す述語。削除可否と候補選択は inspector を問わない。形式は
+-- ingest が供給元の content.type で確定し、inspector は自分の形式として検査できた
+-- ときだけ記録を書く。
 CREATE VIEW current_inspected_originals AS
  SELECT id AS media_asset_id
    FROM media_assets a
@@ -25,12 +26,6 @@ CREATE OR REPLACE VIEW current_ts_scanned_originals AS
    FROM current_inspected_originals v
    JOIN media_asset_inspections s ON ((s.media_asset_id = v.media_asset_id))
   WHERE (s.inspector = 'ts'::text);
-
--- 旧名の読み手（catalog の文書と既存のクエリ）は TS の詳細だけを読む。
-CREATE VIEW media_asset_ts_scans AS
- SELECT media_asset_id, scanned_size_bytes, content_revision
-   FROM media_asset_inspections
-  WHERE (inspector = 'ts'::text);
 
 -- 原本の削除は、現在の内容に一致する検査の完了だけを要求する。品質（ドロップ数）は
 -- 削除の条件にしない。未対応・失敗・古い結果では行が無いので、削除されない。
@@ -107,7 +102,8 @@ $$;
 COMMENT ON VIEW public.current_inspected_originals IS '現在の内容のリビジョンとサイズに一致する検査の完了を持つ原本を表す。inspector を問わない。';
 
 -- +goose Down
-DROP VIEW media_asset_ts_scans;
+-- 旧スキーマは TS の検査しか持てないので、他の inspector の行は捨てる（再検査で戻る）。
+DELETE FROM media_asset_inspections WHERE inspector <> 'ts';
 CREATE OR REPLACE VIEW current_ts_scanned_originals AS
  SELECT id AS media_asset_id
    FROM media_assets a

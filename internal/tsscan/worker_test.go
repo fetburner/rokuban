@@ -96,7 +96,7 @@ func TestScanWorker_SizeMismatchFailsWithoutWriting(t *testing.T) {
 		t.Errorf("rows written on mismatch: stats=%v positions=%v", stats, positions)
 	}
 	var markers int
-	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM media_asset_ts_scans WHERE media_asset_id = $1`, assetID).Scan(&markers); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM media_asset_inspections WHERE inspector = 'ts' AND media_asset_id = $1`, assetID).Scan(&markers); err != nil {
 		t.Fatalf("counting markers: %v", err)
 	}
 	if markers != 0 {
@@ -104,18 +104,15 @@ func TestScanWorker_SizeMismatchFailsWithoutWriting(t *testing.T) {
 	}
 }
 
-// TestScanWorker_RejectsNonTransportStreamWithoutWriting は、TS でないバイト列に
-// 統計も検査の完了も書かないことを固定する。0x47 を偶然含む乱数でも、188 バイト境界の
-// 同期バイトを確かめるので、偽の統計と削除条件を満たさない。
-func TestScanWorker_RejectsNonTransportStreamWithoutWriting(t *testing.T) {
+// TestScanWorker_RejectsFileWithoutTransportPacketsWithoutWriting は、TS パケットを
+// 1 つも数えられないファイルに統計も検査の完了も書かないことを固定する。形式は
+// ingest で供給元の content.type から確定済みなので、バイト列は嗅ぎ分けない。
+// 空の統計で完了すると、検査の証拠なしに原本が削除可能になる。
+func TestScanWorker_RejectsFileWithoutTransportPacketsWithoutWriting(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	recordingID := dbtest.Recording(t, pool, func(fixtureParams *dbtest.RecordingParams) { fixtureParams.EventID = 12931 })
 	mediaDir := t.TempDir()
 	data := make([]byte, 1<<20)
-	for i := range data {
-		data[i] = byte(i*17 + 3)
-	}
-	data[1] = 0x47
 	assetID := seedOriginalAsset(t, pool, mediaDir, recordingID, "not-ts/original.m2ts", data)
 	worker := newScanWorker(pgstoretest.Media(pool), mediaDir)
 	if err := runWorkerViaJobQFake(context.Background(), worker, ScanArgs{RecordingID: recordingID}); err == nil {
@@ -518,7 +515,7 @@ func scannedSize(t *testing.T, pool *pgxpool.Pool, assetID int64) int64 {
 	t.Helper()
 	var size int64
 	if err := pool.QueryRow(context.Background(),
-		`SELECT scanned_size_bytes FROM media_asset_ts_scans WHERE media_asset_id = $1`, assetID,
+		`SELECT scanned_size_bytes FROM media_asset_inspections WHERE inspector = 'ts' AND media_asset_id = $1`, assetID,
 	).Scan(&size); err != nil {
 		t.Fatalf("querying scan size: %v", err)
 	}

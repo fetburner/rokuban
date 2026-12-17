@@ -344,6 +344,10 @@ thumbnail と seek tiles の公開前 staged file は `.rokuban-media-asset-` �
 - 外した版の腕: パラメータを取らないので view `removed_encoded_assets` にする。条件は要求行があり、profile が `encode_profiles` に無く、他の版が残ることである。他の版とは実体無しでない active なコピーを持つ原本か、要求行の無い encoded を指す。足し直しで desired に戻った版は、要求行が残っていても消さない。他の版を条件に含めるのは、削除 reconcile が列挙した until_encoded 原本を、述語を再評価せずに unlink するからである。API が原本ありを見て通した直後に原本が消えても、最後の版は消えず `encodedAssets` に戻る。API の 0 コピー検査と `encodedAssets` の射影も同じ view を引く
   - 実体無しまで他の版に数えると、読める版が残らないのに外した版を消す。外す版自身は実体無しでも列挙する。除くと削除側に拾われず、行が残り続ける
 
+#### 検査の完了の判定の書き方
+
+検査の完了の判定は、候補ごとに索引を 1 回引くスカラー副問い合わせで書く。JOIN や相関 EXISTS は計画が二乗になる。
+
 検査の完了の判定は、主キー `media_asset_id` で引くスカラー副問い合わせで書く。JOIN して `s.scanned_size_bytes = a.size_bytes` と書くと、PostgreSQL は異なる表の列どうしの等号を独立と見なし、1 行に絞られると見積もる。検査済みの集合が入れ子ループの内側で Materialize され、候補 × 検査済みで二乗になる。副問い合わせなら候補ごとに索引を 1 回引くだけで済む。相関 `EXISTS` の中に等号を移しても直らない（`until_encoded` が 50% の合成データで約 2,900 ms）。集合は JOIN と同じで、検査記録の無い原本は NULL との比較で不一致になる。
 
 各述語の測定条件、計画、結果は [削除述語の性能測定](retention/predicate-performance.md) にある。

@@ -339,7 +339,7 @@ func TestExportRescue_RoundTrip(t *testing.T) {
 	}
 	var restoredScannedSize int64
 	if err := pool.QueryRow(ctx,
-		`SELECT scanned_size_bytes FROM media_asset_ts_scans WHERE media_asset_id = $1`, assetID,
+		`SELECT scanned_size_bytes FROM media_asset_inspections WHERE inspector = 'ts' AND media_asset_id = $1`, assetID,
 	).Scan(&restoredScannedSize); err != nil {
 		t.Fatalf("query media_asset_ts_scans: %v", err)
 	}
@@ -420,7 +420,7 @@ func TestRescueMissingMediaAssetTSScansDoesNotInferFromDropStats(t *testing.T) {
 	}
 
 	var scanCount int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_asset_ts_scans WHERE media_asset_id = $1`, assetID).Scan(&scanCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_asset_inspections WHERE inspector = 'ts' AND media_asset_id = $1`, assetID).Scan(&scanCount); err != nil {
 		t.Fatalf("query media_asset_ts_scans: %v", err)
 	}
 	if scanCount != 0 {

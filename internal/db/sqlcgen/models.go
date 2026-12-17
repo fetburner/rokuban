@@ -282,12 +282,6 @@ type MediaAssetTransferObject struct {
 	CreatedAt time.Time
 }
 
-type MediaAssetTsScan struct {
-	MediaAssetID     int64
-	ScannedSizeBytes int64
-	ContentRevision  int64
-}
-
 // Physical media copies that a filesystem scan failed to observe
 type MissingMediaAsset struct {
 	FirstSeen        time.Time

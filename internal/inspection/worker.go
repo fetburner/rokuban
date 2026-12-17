@@ -38,6 +38,8 @@ func (w *ScanWorker[T]) Work(ctx context.Context, args ScanArgs) error {
 	started := time.Now()
 	result := "failure"
 	defer func() {
+		// The rokuban_ts_scan_* names are kept after the move to the shared job so
+		// existing dashboards and alerts keep working; today only TS is inspected.
 		metrics.TSScanDuration.Observe(time.Since(started).Seconds())
 		metrics.TSScanJobs.WithLabelValues(result).Inc()
 	}()
