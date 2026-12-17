@@ -1,5 +1,6 @@
+import type { QueryClient } from '@tanstack/react-query'
 import {
-  createRootRoute,
+  createRootRouteWithContext,
   createRoute,
   HeadContent,
   lazyRouteComponent,
@@ -26,8 +27,15 @@ import {
   type RecordingsPageSearch,
 } from './lib/recording-search'
 import { asInteger, validValue } from './lib/url-search'
+import { recordingsListParams, recordingsListQueryOptions } from './pages/recordings-list-query'
 
-const rootRoute = createRootRoute({
+/**
+ * RouterContext はルートの loader に渡す値。queryClient はアプリの起動時に渡す（`main.tsx`）。
+ * テストのルーターは渡さないことがあり、そのときは先読みをしない。
+ */
+export type RouterContext = { queryClient?: QueryClient }
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
   // 子ルートの画面名が無い場合に使う製品名の既定値。
   head: () => ({ meta: [{ title: 'Rokuban' }] }),
   component: () => (
@@ -269,6 +277,16 @@ const recordingsRoute = createRoute({
     parseRecordingsSearch(search),
   // `pages/recordings.tsx` の `<PageHeader title="録画">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('録画') }] }),
+  // 画面の JS（遅延読み込みで約 27 ファイル）の取得と並べて、最初のページの API を取り始める。
+  // 遅い回線では、JS を取り終えてから API を出すと往復が直列に重なる。画面は同じ queryKey の
+  // キャッシュを使うので、二重には取らない。待たずに返すので、画面の表示は先読みを待たない。
+  // 外れても画面が自分で取るだけである。ホバーの先読み（preload）では取らない。
+  loaderDeps: ({ search }) => search,
+  loader: ({ context, preload, deps }) => {
+    if (context.queryClient && !preload) {
+      void context.queryClient.prefetchInfiniteQuery(recordingsListQueryOptions(recordingsListParams(deps)))
+    }
+  },
   component: lazyRouteComponent(() => import('./pages/recordings'), 'RecordingsPage'),
 })
 
