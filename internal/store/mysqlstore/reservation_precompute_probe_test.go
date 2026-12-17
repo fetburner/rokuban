@@ -181,6 +181,12 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 		return s
 	}
 	const route = "/api/reservations/compact?grouping=series"
+	// The prior SQL parity checks deliberately exercised and canceled the slow baseline.
+	// Reset source+candidate rows so the HTTP before/after probe starts from a known state.
+	if err := mysql2562Update(ctx, db, cases[1:], 0); err != nil {
+		t.Fatal(err)
+	}
+	assertMySQL2562Series(t, db, cases, "棚1")
 
 	base := newServer(cases[0])
 	base.Client().Timeout = 30 * time.Second
@@ -221,12 +227,16 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 		}
 	}
 	t.Logf("candidate compact HTTP bodies match (%d bytes); baseline HTTP parity is bounded/unmeasured if it exceeded 30s", len(candidateBody))
+	if err := waitMySQL2562Idle(t, db, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
 	initial := append([]byte(nil), candidateBody...)
 	for _, c := range cases[1:] {
 		if err := mysql2562Update(ctx, db, []mysql2562Variant{c}, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
+	assertMySQL2562Series(t, db, cases, "未分類 ベンチマーク変更")
 	candidateBody = nil
 	for i, srv := range candidates {
 		body, err := responseBytes(srv)
@@ -299,6 +309,29 @@ type mysql2562HTTPStore struct {
 
 func (m *mysql2562HTTPStore) ListReservations(ctx context.Context) ([]store.ReservationDetails, error) {
 	return queryRows(ctx, m.db, "benchmark candidate", m.query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+}
+
+func waitMySQL2562Idle(t *testing.T, db *sql.DB, timeout time.Duration) error {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		var active int
+		err := db.QueryRowContext(t.Context(), `
+			SELECT count(*) FROM information_schema.processlist
+			WHERE db=DATABASE() AND command <> 'Sleep'
+			  AND info NOT LIKE 'SELECT count(*) FROM information_schema.processlist%'`).Scan(&active)
+		if err != nil {
+			return fmt.Errorf("inspect MySQL processlist: %w", err)
+		}
+		if active == 0 {
+			t.Log("MySQL processlist idle before candidate HTTP sampling")
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("MySQL processlist still has %d active statements after %s", active, timeout)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 func assertMySQL2562Series(t *testing.T, db *sql.DB, variants []mysql2562Variant, want string) {
