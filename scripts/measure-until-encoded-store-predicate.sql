@@ -98,8 +98,8 @@ UNION ALL
 SELECT id + 60000, id, 'seek_tiles', NULL::text, 'active', format('seek-tiles/%s.jpg', id), 1000000
 FROM recordings WHERE id <= 18800;
 
-INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes)
-SELECT id, size_bytes FROM media_assets WHERE kind = 'original' AND recording_id <= 19000;
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+SELECT id, 'ts', size_bytes FROM media_assets WHERE kind = 'original' AND recording_id <= 19000;
 
 INSERT INTO recording_cm_detections (recording_id, cm_ranges)
 SELECT id, '{[0,1000)}'::int8multirange FROM recordings WHERE id % 10 = 0;
@@ -152,7 +152,7 @@ SELECT
     (SELECT count(*) FROM media_assets WHERE kind = 'original') AS originals,
     (SELECT count(*) FROM media_assets WHERE kind = 'original' AND state = 'deleting') AS deleting_originals,
     (SELECT count(*) FROM media_assets WHERE kind = 'encoded') AS encoded,
-    (SELECT count(*) FROM media_asset_ts_scans) AS ts_scans,
+    (SELECT count(*) FROM media_asset_inspections) AS inspections,
     (SELECT count(*) FROM encoded_asset_rebuild_requests) AS rebuild_requests,
     (SELECT count(*) FROM unsatisfied_encode_rebuilds) AS unsatisfied_rebuilds;
 SELECT a.kind, c.store, c.state, count(*) AS copies

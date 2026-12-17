@@ -104,7 +104,7 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 	conn.Release()
 	seedRecordingScanBenchmark(t, pool)
 	reevaluateAndVacuumShelfBenchmark(t, pool)
-	for _, table := range []string{"record_sync", "media_asset_ts_scans", "drop_stats", "recording_cm_detections", "recording_chapter_ownership", "media_asset_cuts"} {
+	for _, table := range []string{"record_sync", "media_asset_inspections", "drop_stats", "recording_cm_detections", "recording_chapter_ownership", "media_asset_cuts"} {
 		if _, err := pool.Exec(ctx, "VACUUM ANALYZE "+table); err != nil {
 			t.Fatalf("vacuum-analyzing %s: %v", table, err)
 		}
@@ -151,19 +151,19 @@ func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
 		run            func(*pgstore.Recordings) (int, error)
 	}{
 		{name: "list 50", want: 50, mutantDetected: true,
-			wantRead: slices.Concat(common, []string{"media_asset_ts_scans", "media_asset_cuts"}),
+			wantRead: slices.Concat(common, []string{"media_asset_inspections", "media_asset_cuts"}),
 			run: func(s *pgstore.Recordings) (int, error) {
 				rows, err := s.List(ctx, list50, store.AllRecordingGroups)
 				return len(rows), err
 			}},
 		{name: "list 200", want: 200, mutantDetected: true,
-			wantRead: slices.Concat(common, []string{"media_asset_ts_scans", "media_asset_cuts"}),
+			wantRead: slices.Concat(common, []string{"media_asset_inspections", "media_asset_cuts"}),
 			run: func(s *pgstore.Recordings) (int, error) {
 				rows, err := s.List(ctx, list200, store.AllRecordingGroups)
 				return len(rows), err
 			}},
 		{name: "get original", want: 1,
-			wantRead: slices.Concat(common, []string{"media_asset_ts_scans"}),
+			wantRead: slices.Concat(common, []string{"media_asset_inspections"}),
 			run: func(s *pgstore.Recordings) (int, error) {
 				_, err := s.Get(ctx, getOriginalID, store.AllRecordingGroups)
 				return 1, err
@@ -404,8 +404,8 @@ SELECT r.site, 'bench-' || r.id, r.id, r.id,
        CASE WHEN r.id % 50 = 0 THEN 'failed' ELSE 'finished' END
 FROM recordings r;
 
-INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
-SELECT a.id, a.size_bytes, a.content_revision
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision)
+SELECT a.id, 'ts', a.size_bytes, a.content_revision
 FROM media_assets a
 WHERE a.kind = 'original';
 
@@ -553,7 +553,7 @@ WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.reltuples >= $1`, recording
 	for _, table := range large {
 		out[table.name] = table.rows
 	}
-	for _, want := range []string{"recordings", "media_assets", "record_sync", "media_asset_ts_scans",
+	for _, want := range []string{"recordings", "media_assets", "record_sync", "media_asset_inspections",
 		"recording_cm_detections", "recording_chapter_ownership"} {
 		if _, ok := out[want]; !ok {
 			t.Fatalf("table %s has fewer than %d rows; the seed no longer covers the tables the list reads", want, recordingScanLargeTable)

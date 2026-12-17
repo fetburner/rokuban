@@ -661,7 +661,7 @@ WHERE desired_store IS NOT NULL
       WHERE q.recording_id = r.id
   )
   AND EXISTS (
-      SELECT 1 FROM current_ts_scanned_originals s
+      SELECT 1 FROM current_inspected_originals s
       WHERE s.media_asset_id = a.id
   )
   AND NOT EXISTS (
@@ -987,15 +987,34 @@ CREATE VIEW public.cm_logo_candidate_desired AS
                    FROM public.active_present_media_asset_copies(original.id, NULL::text) active_present_media_asset_copies(id, media_asset_id, store, rel_path, state, created_at, deleted_at, generation)))))));
 
 --
--- Name: media_asset_ts_scans; Type: TABLE; Schema: public; Owner: -
+-- Name: media_asset_inspections; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.media_asset_ts_scans (
+CREATE TABLE public.media_asset_inspections (
     media_asset_id bigint NOT NULL,
     scanned_size_bytes bigint NOT NULL,
     content_revision bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT media_asset_ts_scans_scanned_size_bytes_check CHECK ((scanned_size_bytes >= 0))
+    inspector text NOT NULL,
+    CONSTRAINT media_asset_inspections_inspector_check CHECK ((inspector <> ''::text)),
+    CONSTRAINT media_asset_inspections_scanned_size_bytes_check CHECK ((scanned_size_bytes >= 0))
 );
+
+--
+-- Name: current_inspected_originals; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.current_inspected_originals AS
+ SELECT id AS media_asset_id
+   FROM public.media_assets a
+  WHERE ((kind = 'original'::text) AND (size_bytes = ( SELECT s.scanned_size_bytes
+           FROM public.media_asset_inspections s
+          WHERE ((s.media_asset_id = a.id) AND (s.content_revision = a.content_revision)))));
+
+--
+-- Name: VIEW current_inspected_originals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON VIEW public.current_inspected_originals IS '現在の内容のリビジョンとサイズに一致する検査の完了を持つ原本を表す。inspector を問わない。';
 
 --
 -- Name: current_ts_scanned_originals; Type: VIEW; Schema: public; Owner: -
@@ -1005,8 +1024,8 @@ CREATE VIEW public.current_ts_scanned_originals AS
  SELECT id AS media_asset_id
    FROM public.media_assets a
   WHERE ((kind = 'original'::text) AND (size_bytes = ( SELECT s.scanned_size_bytes
-           FROM public.media_asset_ts_scans s
-          WHERE ((s.media_asset_id = a.id) AND (s.content_revision = a.content_revision)))));
+           FROM public.media_asset_inspections s
+          WHERE ((s.media_asset_id = a.id) AND (s.content_revision = a.content_revision) AND (s.inspector = 'ts'::text)))));
 
 --
 -- Name: VIEW current_ts_scanned_originals; Type: COMMENT; Schema: public; Owner: -
@@ -2090,6 +2109,13 @@ ALTER TABLE ONLY public.media_asset_cuts
     ADD CONSTRAINT media_asset_cuts_pkey PRIMARY KEY (media_asset_id);
 
 --
+-- Name: media_asset_inspections media_asset_inspections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.media_asset_inspections
+    ADD CONSTRAINT media_asset_inspections_pkey PRIMARY KEY (media_asset_id);
+
+--
 -- Name: media_asset_thumb_sm_sources media_asset_thumb_sm_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2123,13 +2149,6 @@ ALTER TABLE ONLY public.media_asset_transfer_attempts
 
 ALTER TABLE ONLY public.media_asset_transfer_objects
     ADD CONSTRAINT media_asset_transfer_objects_pkey PRIMARY KEY (copy_id, rel_path);
-
---
--- Name: media_asset_ts_scans media_asset_ts_scans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.media_asset_ts_scans
-    ADD CONSTRAINT media_asset_ts_scans_pkey PRIMARY KEY (media_asset_id);
 
 --
 -- Name: media_assets media_assets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2771,6 +2790,13 @@ ALTER TABLE ONLY public.media_asset_cuts
     ADD CONSTRAINT media_asset_cuts_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id);
 
 --
+-- Name: media_asset_inspections media_asset_inspections_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.media_asset_inspections
+    ADD CONSTRAINT media_asset_inspections_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id);
+
+--
 -- Name: media_asset_thumb_sm_sources media_asset_thumb_sm_sources_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2797,13 +2823,6 @@ ALTER TABLE ONLY public.media_asset_transfer_attempts
 
 ALTER TABLE ONLY public.media_asset_transfer_objects
     ADD CONSTRAINT media_asset_transfer_objects_copy_id_fkey FOREIGN KEY (copy_id) REFERENCES public.media_asset_copies(id) ON DELETE CASCADE;
-
---
--- Name: media_asset_ts_scans media_asset_ts_scans_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.media_asset_ts_scans
-    ADD CONSTRAINT media_asset_ts_scans_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id);
 
 --
 -- Name: media_assets media_assets_recording_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

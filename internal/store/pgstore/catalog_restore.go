@@ -28,7 +28,7 @@ import (
 // 順序: 再評価ロック → rules（+ 子）→ label_rules → program_snapshots →
 // program_intents / program_overrides → recordings → recording_purge_requests →
 // recording_watched → recording_processing_policy → media_assets → チャプター所有 2 表 →
-// drop_stats → drop_positions → media_asset_ts_scans → 分類ルールの全件再評価 →
+// drop_stats → drop_positions → media_asset_inspections（TS の完了）→ 分類ルールの全件再評価 →
 // ID シーケンスのリセット → ruler 入力の版の更新。
 // 全部 1 トランザクションで、途中失敗なら何も残さない。
 func (s *Catalog) Restore(ctx context.Context, doc *catalogdoc.Document, options store.RestoreOptions) (*store.RestoreResult, error) {
@@ -179,7 +179,7 @@ func applyDocument(ctx context.Context, tx pgx.Tx, doc *catalogdoc.Document, opt
 		return nil, err
 	}
 
-	// media_asset_ts_scans は media_assets を参照し、文書化された復元順で
+	// media_asset_inspections は media_assets を参照し、文書化された復元順で
 	// drop_positions の後に来る。キーが無い文書は空配列として扱う。
 	if err := applyMediaAssetTSScans(ctx, q, doc.MediaAssetTSScans, res); err != nil {
 		return nil, err
@@ -719,11 +719,12 @@ func applyDropPositions(ctx context.Context, q *sqlcgen.Queries, positions []cat
 	return nil
 }
 
-// applyMediaAssetTSScans は media_asset_ts_scans を復元し、件数を res.MediaAssetTSScans に書く。
+// applyMediaAssetTSScans は TS の検査の完了を復元し、件数を res.MediaAssetTSScans に書く。
 func applyMediaAssetTSScans(ctx context.Context, q *sqlcgen.Queries, scans []catalogdoc.MediaAssetTSScan, res *store.RestoreResult) error {
 	for _, s := range scans {
-		if err := q.UpsertMediaAssetTSScan(ctx, sqlcgen.UpsertMediaAssetTSScanParams{
+		if err := q.UpsertMediaAssetInspection(ctx, sqlcgen.UpsertMediaAssetInspectionParams{
 			MediaAssetID:     s.MediaAssetID,
+			Inspector:        "ts",
 			ScannedSizeBytes: s.ScannedSizeBytes,
 		}); err != nil {
 			return fmt.Errorf("upserting media_asset_ts_scan asset=%d: %w", s.MediaAssetID, err)

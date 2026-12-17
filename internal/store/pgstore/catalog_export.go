@@ -17,7 +17,7 @@ import (
 // 呼び手も持たなかったため issue #441 で落とした）。
 //
 // これは単一スナップショットからの読み取りである。recordings を読んだ後に
-// media_assets / drop_stats / drop_positions / media_asset_ts_scans を読むため、トランザクション無しで発行すると
+// media_assets / drop_stats / drop_positions / media_asset_inspections を読むため、トランザクション無しで発行すると
 // その間に作られた録画のアセットだけが media_assets 側に写り、
 // Catalog.Restore（internal/store/pgstore/catalog_restore.go）が recordings → media_assets の順で
 // 1 トランザクション書き込むときに FK 違反でその世代がまるごと復元不能になる
@@ -326,11 +326,11 @@ func exportDropPositions(ctx context.Context, q *sqlcgen.Queries) ([]catalogdoc.
 	return out, nil
 }
 
-// exportMediaAssetTSScans は media_asset_ts_scans を文書の型付き行に変換する。
+// exportMediaAssetTSScans は TS の検査の完了を文書の型付き行に変換する。
 func exportMediaAssetTSScans(ctx context.Context, q *sqlcgen.Queries) ([]catalogdoc.MediaAssetTSScan, error) {
 	rows, err := q.CatalogListMediaAssetTSScans(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("listing media_asset_ts_scans: %w", err)
+		return nil, fmt.Errorf("listing media_asset_inspections: %w", err)
 	}
 	out := make([]catalogdoc.MediaAssetTSScan, 0, len(rows))
 	for _, s := range rows {

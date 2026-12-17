@@ -1,5 +1,5 @@
 -- catalog エクスポート / rescue 用（M3-9 / issue #71）。
--- 保護対象はルール・分類ルール・録画・media_assets・media_asset_ts_scans・drop_stats・drop_positions・意図・上書き（と意図の FK 先
+-- 保護対象はルール・分類ルール・録画・media_assets・media_asset_inspections・drop_stats・drop_positions・意図・上書き（と意図の FK 先
 -- program_snapshots）。EPG 射影と schedule/record/tuner_sync は再構築可能なので
 -- 含めない（docs/storage.md §8）。
 
@@ -79,8 +79,9 @@ SELECT * FROM drop_stats ORDER BY media_asset_id, pid;
 SELECT * FROM drop_positions ORDER BY media_asset_id, byte_offset;
 
 -- name: CatalogListMediaAssetTSScans :many
-SELECT s.* FROM media_asset_ts_scans s
+SELECT s.media_asset_id, s.scanned_size_bytes, s.content_revision FROM media_asset_inspections s
 JOIN media_assets a ON a.id = s.media_asset_id AND a.content_revision = s.content_revision
+WHERE s.inspector = 'ts'
 ORDER BY s.media_asset_id;
 
 -- 意図・上書きの FK 先。
@@ -375,7 +376,7 @@ ON CONFLICT (id) DO UPDATE SET
     ) THEN EXCLUDED.sha256 ELSE media_assets.sha256 END
 RETURNING id, kind, content_revision
 )
-DELETE FROM media_asset_ts_scans s USING published p
+DELETE FROM media_asset_inspections s USING published p
 WHERE s.media_asset_id = p.id AND p.kind = 'original' AND p.content_revision > 0;
 
 -- name: CatalogUpsertDropStat :exec

@@ -96,7 +96,7 @@ func TestListMissingEncodeProfiles(t *testing.T) {
 			testutil.MustExec(t, pool, "deleting media asset copies",
 				`DELETE FROM media_asset_copies WHERE media_asset_id IN (SELECT id FROM media_assets WHERE recording_id = $1)`, id)
 			testutil.MustExec(t, pool, "deleting media asset ts scans",
-				`DELETE FROM media_asset_ts_scans WHERE media_asset_id IN (SELECT id FROM media_assets WHERE recording_id = $1)`, id)
+				`DELETE FROM media_asset_inspections WHERE media_asset_id IN (SELECT id FROM media_assets WHERE recording_id = $1)`, id)
 			testutil.MustExec(t, pool, "deleting media assets",
 				`DELETE FROM media_assets WHERE recording_id = $1`, id)
 		}, want: nil, dropped: nil},

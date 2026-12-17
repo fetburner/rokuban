@@ -115,7 +115,7 @@ func upsertMediaAsset(ctx context.Context, tx *sql.Tx, a catalogdoc.MediaAsset, 
 		return err
 	}
 	if a.Kind == "original" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_ts_scans WHERE media_asset_id = ?`, a.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_inspections WHERE media_asset_id = ?`, a.ID); err != nil {
 			return fmt.Errorf("deleting stale ts scan of asset %d: %w", a.ID, err)
 		}
 	}

@@ -13,48 +13,50 @@ import (
 
 const tsScanBatchSize = 500
 
-// GetActiveOriginalForTSScan は計測が必要な active 原本を返す。
-func (s *Media) GetActiveOriginalForTSScan(ctx context.Context, recordingID int64) (store.TSScanSource, error) {
-	row, err := sqlcgen.New(s.pool).GetActiveOriginalForTSScan(ctx, sqlcgen.GetActiveOriginalForTSScanParams{
+var _ store.TSInspection = (*Media)(nil)
+
+// GetActiveOriginalForInspection は検査が必要な active 原本を返す。
+func (s *Media) GetActiveOriginalForInspection(ctx context.Context, recordingID int64) (store.InspectionSource, error) {
+	row, err := sqlcgen.New(s.pool).GetActiveOriginalForInspection(ctx, sqlcgen.GetActiveOriginalForInspectionParams{
 		RecordingID: recordingID, StoreName: s.storeName,
 	})
 	if err != nil {
-		return store.TSScanSource{}, mediaQueryError(err, fmt.Sprintf("loading active original for TS scan on recording %d", recordingID))
+		return store.InspectionSource{}, mediaQueryError(err, fmt.Sprintf("loading active original for inspection on recording %d", recordingID))
 	}
-	return store.TSScanSource{MediaAsset: store.MediaAsset{ID: row.ID, Store: s.storeName, RelPath: row.RelPath, SizeBytes: row.SizeBytes}, ContentRevision: row.ContentRevision}, nil
+	return store.InspectionSource{MediaAsset: store.MediaAsset{ID: row.ID, Store: s.storeName, RelPath: row.RelPath, SizeBytes: row.SizeBytes}, ContentRevision: row.ContentRevision}, nil
 }
 
-// ListMissingTSScanRecordings は計測記録の無い、またはサイズが古い原本をページ単位で返す。
-func (s *Media) ListMissingTSScanRecordings(ctx context.Context, afterRecordingID int64, limit int32) ([]int64, error) {
-	rows, err := sqlcgen.New(s.pool).ListMissingTSScanRecordings(ctx, sqlcgen.ListMissingTSScanRecordingsParams{
+// ListMissingInspectionRecordings は現在の検査記録が無い原本をページ単位で返す。
+func (s *Media) ListMissingInspectionRecordings(ctx context.Context, afterRecordingID int64, limit int32) ([]int64, error) {
+	rows, err := sqlcgen.New(s.pool).ListMissingInspectionRecordings(ctx, sqlcgen.ListMissingInspectionRecordingsParams{
 		AfterRecordingID: afterRecordingID,
 		RowLimit:         limit,
 		StoreName:        mediaStoreNameArg(s.storeName),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("listing missing TS scan recordings: %w", err)
+		return nil, fmt.Errorf("listing missing inspection recordings: %w", err)
 	}
 	return rows, nil
 }
 
-// ReplaceScan は読んだ内容のリビジョン・サイズが現在も一致する原本の計測値を 1 tx で置き換える。
-func (s *Media) ReplaceScan(ctx context.Context, source store.TSScanSource, scannedSizeBytes int64, stats []store.RecordingDropStat, positions []store.RecordingDropPosition) (bool, error) {
+// CommitTSInspection は読んだ内容のリビジョン・サイズが現在も一致する原本の TS 詳細と検査記録を 1 tx で置き換える。
+func (s *Media) CommitTSInspection(ctx context.Context, source store.InspectionSource, inspector string, scannedSizeBytes int64, stats []store.RecordingDropStat, positions []store.RecordingDropPosition) (bool, error) {
 	assetID := source.ID
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("beginning TS scan replacement for media asset %d: %w", assetID, err)
+		return false, fmt.Errorf("beginning inspection replacement for media asset %d: %w", assetID, err)
 	}
 	defer rollback(tx)
 	q := sqlcgen.New(tx)
 
-	currentSize, err := q.LockActiveOriginalForTSScan(ctx, sqlcgen.LockActiveOriginalForTSScanParams{
+	currentSize, err := q.LockActiveOriginalForInspection(ctx, sqlcgen.LockActiveOriginalForInspectionParams{
 		MediaAssetID: assetID, StoreName: s.storeName, ContentRevision: source.ContentRevision,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("checking media asset %d before replacing TS scan: %w", assetID, err)
+		return false, fmt.Errorf("checking media asset %d before replacing inspection: %w", assetID, err)
 	}
 	if currentSize != scannedSizeBytes {
 		// 読んでいる間に in-place 登録がファイルを差し替えうる。書かずに成功扱いにする。
@@ -69,15 +71,15 @@ func (s *Media) ReplaceScan(ctx context.Context, source store.TSScanSource, scan
 		return false, fmt.Errorf("deleting drop_positions for media asset %d: %w", assetID, err)
 	}
 	if err := replaceTSScanRows(ctx, q, assetID, stats, positions); err != nil {
-		return false, fmt.Errorf("replacing TS scan rows for media asset %d: %w", assetID, mapDatabaseError(err))
+		return false, fmt.Errorf("replacing TS detail rows for media asset %d: %w", assetID, mapDatabaseError(err))
 	}
-	if err := q.UpsertMediaAssetTSScan(ctx, sqlcgen.UpsertMediaAssetTSScanParams{
-		MediaAssetID: assetID, ScannedSizeBytes: scannedSizeBytes,
+	if err := q.UpsertMediaAssetInspection(ctx, sqlcgen.UpsertMediaAssetInspectionParams{
+		MediaAssetID: assetID, Inspector: inspector, ScannedSizeBytes: scannedSizeBytes,
 	}); err != nil {
-		return false, fmt.Errorf("upserting TS scan marker for media asset %d: %w", assetID, err)
+		return false, fmt.Errorf("upserting inspection marker for media asset %d: %w", assetID, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("committing TS scan replacement for media asset %d: %w", assetID, mapDatabaseError(err))
+		return false, fmt.Errorf("committing inspection replacement for media asset %d: %w", assetID, mapDatabaseError(err))
 	}
 	return true, nil
 }

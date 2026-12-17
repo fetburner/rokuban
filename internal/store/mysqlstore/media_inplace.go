@@ -184,7 +184,7 @@ WHERE id = ?`, asset.SizeBytes, now, id); err != nil {
 	}
 	if asset.Kind == store.AssetKindOriginal {
 		// 原本の内容が変わったので、凍結した TS の走査結果を捨てる。
-		if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_ts_scans WHERE media_asset_id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_inspections WHERE media_asset_id = ?`, id); err != nil {
 			return 0, 0, fmt.Errorf("deleting stale ts scan of in-place asset %q: %w", asset.RelPath, err)
 		}
 	}

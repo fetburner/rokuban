@@ -38,7 +38,7 @@ func seedIngested(t *testing.T, pool *pgxpool.Pool, recordingID, size int64, sta
 }
 
 // seedIngestedScan は seedIngested と同じ原本と凍結済みの方針を作り、計測値と位置を
-// 契約の ReplaceScan で置く。計測記録と計測サイズは ReplaceScan が同時に書く。
+// 契約の CommitTSInspection で置く。計測記録と計測サイズは CommitTSInspection が同時に書く。
 func seedIngestedScan(t *testing.T, pool *pgxpool.Pool, recordingID, size int64, stats []store.RecordingDropStat, positions []store.RecordingDropPosition) int64 {
 	t.Helper()
 	ctx := context.Background()
@@ -49,12 +49,12 @@ func seedIngestedScan(t *testing.T, pool *pgxpool.Pool, recordingID, size int64,
 	dbtest.ProcessingPolicy(t, pool, recordingID)
 
 	media := pgstoretest.Media(pool)
-	source, err := media.GetActiveOriginalForTSScan(ctx, recordingID)
+	source, err := media.GetActiveOriginalForInspection(ctx, recordingID)
 	if err != nil {
 		t.Fatalf("loading original of recording %d for drop scan: %v", recordingID, err)
 	}
 	// 計測サイズには原本サイズを渡す。一致しなければ書かれないので、false はテストの失敗にする。
-	stored, err := media.ReplaceScan(ctx, source, size, stats, positions)
+	stored, err := media.CommitTSInspection(ctx, source, "ts", size, stats, positions)
 	if err != nil {
 		t.Fatalf("storing drop scan of recording %d: %v", recordingID, err)
 	}
@@ -149,7 +149,7 @@ func TestRecordingDropSummary_RequiresCurrentTSScan(t *testing.T) {
 	unmeasuredAssetID := seedIngested(t, pool, unmeasured, 1000, map[int32][4]int64{
 		0x100: {500, 2, 1, 0},
 	})
-	if _, err := pool.Exec(ctx, `DELETE FROM media_asset_ts_scans WHERE media_asset_id = $1`, unmeasuredAssetID); err != nil {
+	if _, err := pool.Exec(ctx, `DELETE FROM media_asset_inspections WHERE media_asset_id = $1`, unmeasuredAssetID); err != nil {
 		t.Fatalf("deleting TS scan marker: %v", err)
 	}
 

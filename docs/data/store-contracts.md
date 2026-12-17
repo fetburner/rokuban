@@ -401,7 +401,7 @@ TS の計測結果は、対象の状態を再確認した上で一括して保�
 
 <details><summary>根拠</summary>
 
-- 契約: `internal/store.TSScan`
+- 契約: `internal/store.TSInspection`
 - PostgreSQL 実装: `internal/store/pgstore.Media`
 - MySQL 実装: `internal/store/mysqlstore.Media`
 

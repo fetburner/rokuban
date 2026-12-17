@@ -59,21 +59,21 @@ func TestExportRescue_RoundTrip(t *testing.T) {
 		fixtureParams.SizeBytes = 999_000
 	})
 
-	// 計測は TS scan の契約で書く。ReplaceScan は計測サイズが書く時点の原本サイズと
+	// 計測は TS scan の契約で書く。CommitTSInspection は計測サイズが書く時点の原本サイズと
 	// 一致するときだけ書くので、原本を 999_000 のうちに計測し、その後で原本サイズを
 	// 1_000_000 に変える。計測サイズ ≠ 原本サイズの状態が残り、復元が原本サイズを計測値
 	// として使うと見過ごすのを防ぐ。content_revision を進めるトリガーは無い（schema.sql）。
 	pidType, elapsedMs := "video", int64(1000)
 	media := pgstoretest.Media(pool)
-	source, err := media.GetActiveOriginalForTSScan(ctx, recID)
+	source, err := media.GetActiveOriginalForInspection(ctx, recID)
 	if err != nil {
-		t.Fatalf("GetActiveOriginalForTSScan: %v", err)
+		t.Fatalf("GetActiveOriginalForInspection: %v", err)
 	}
-	scanned, err := media.ReplaceScan(ctx, source, 999_000,
+	scanned, err := media.CommitTSInspection(ctx, source, "ts", 999_000,
 		[]store.RecordingDropStat{{Pid: 0x100, Packets: 10000, Drops: 3, PidType: &pidType}},
 		[]store.RecordingDropPosition{{Pid: 0x100, ByteOffset: 188, ElapsedMs: &elapsedMs}})
 	if err != nil || !scanned {
-		t.Fatalf("ReplaceScan: scanned=%v err=%v, want a written scan", scanned, err)
+		t.Fatalf("CommitTSInspection: scanned=%v err=%v, want a written scan", scanned, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE media_assets SET size_bytes = $2 WHERE id = $1`, assetID, int64(1_000_000)); err != nil {
 		t.Fatalf("changing original size after the scan: %v", err)
@@ -339,7 +339,7 @@ func TestExportRescue_RoundTrip(t *testing.T) {
 	}
 	var restoredScannedSize int64
 	if err := pool.QueryRow(ctx,
-		`SELECT scanned_size_bytes FROM media_asset_ts_scans WHERE media_asset_id = $1`, assetID,
+		`SELECT scanned_size_bytes FROM media_asset_inspections WHERE inspector = 'ts' AND media_asset_id = $1`, assetID,
 	).Scan(&restoredScannedSize); err != nil {
 		t.Fatalf("query media_asset_ts_scans: %v", err)
 	}
@@ -420,7 +420,7 @@ func TestRescueMissingMediaAssetTSScansDoesNotInferFromDropStats(t *testing.T) {
 	}
 
 	var scanCount int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_asset_ts_scans WHERE media_asset_id = $1`, assetID).Scan(&scanCount); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM media_asset_inspections WHERE inspector = 'ts' AND media_asset_id = $1`, assetID).Scan(&scanCount); err != nil {
 		t.Fatalf("query media_asset_ts_scans: %v", err)
 	}
 	if scanCount != 0 {
