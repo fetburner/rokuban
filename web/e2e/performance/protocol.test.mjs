@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import manifest from './package.json' with { type: 'json' }
 import { test } from 'vitest'
-import { cases, diagnose, FIXTURE, readSample, settings, summarize, summarizeComparison, validateFixture, variantOrder, validateRenderTiming, validateSettings } from './protocol.mjs'
+import { cases, diagnose, FIXTURE, readSample, settings, summarize, summarizeComparison, validateFixture, variantOrder, validateRenderTiming,
+  validateSettings } from './protocol.mjs'
 
 test('the two Lighthouse emulations and all seven conditions are explicit', () => {
   assert.equal(cases.length, 7)
@@ -15,6 +16,26 @@ test('the two Lighthouse emulations and all seven conditions are explicit', () =
   assert.equal(settings('desktop').throttling.throughputKbps, 10240)
   assert.equal(settings('mobile').throttling.throughputKbps, 1638.4)
   assert.equal(settings('mobile').throttling.rttMs, 150)
+  assert.equal(settings('mobile').throttlingMethod, 'simulate')
+  assert.equal(settings('mobile').throttling.requestLatencyMs, 0)
+})
+
+test('devtools throttling uses Lighthouse mobileSlow4G DevTools values and is checked against the report', () => {
+  const mobile = settings('mobile', 'devtools')
+  assert.equal(mobile.throttlingMethod, 'devtools')
+  assert.equal(mobile.throttling.requestLatencyMs, 562.5)
+  assert.ok(Math.abs(mobile.throttling.downloadThroughputKbps - 1474.56) < 1e-9)
+  assert.equal(mobile.throttling.uploadThroughputKbps, 675)
+  assert.equal(mobile.throttling.cpuSlowdownMultiplier, 4)
+  const desktop = settings('desktop', 'devtools')
+  assert.equal(desktop.throttling.requestLatencyMs, 150)
+  assert.equal(desktop.throttling.downloadThroughputKbps, 9216)
+  assert.equal(desktop.throttling.cpuSlowdownMultiplier, 1)
+  validateSettings(mobile, 'mobile', 'devtools')
+  // Lantern の結果を実スロットルの結果として、またその逆として読まない。
+  assert.throws(() => validateSettings(settings('mobile'), 'mobile', 'devtools'), /throttlingMethod/)
+  assert.throws(() => validateSettings(mobile, 'mobile'), /throttlingMethod/)
+  assert.throws(() => settings('mobile', 'provided'), /unknown throttling method/)
 })
 
 test('wrong device, throttling, viewport or storage reset are rejected', () => {
@@ -81,6 +102,10 @@ test('only an actual scored production navigation with healthy assets and metric
   })
   assert.equal(readSample(makeResult(), condition, args).score, 91)
   assert.equal(readSample(makeResult(), condition, args).benchmarkIndex, 1523)
+  const devtools = makeResult()
+  devtools.configSettings = settings(condition.device, 'devtools')
+  assert.equal(readSample(devtools, condition, { ...args, throttlingMethod: 'devtools' }).score, 91)
+  assert.throws(() => readSample(devtools, condition, args), /throttlingMethod/)
   const noBenchmark = makeResult()
   delete noBenchmark.environment.benchmarkIndex
   assert.equal(readSample(noBenchmark, condition, args).benchmarkIndex, null)
@@ -149,18 +174,22 @@ test('the diagnosis names the metric scores, the LCP element and the largest sav
 })
 
 test('a comparison pairs the two trees by round and never passes or fails on the target', () => {
-  const sample = (score, lcpMs, benchmarkIndex) => ({ score, fcpMs: 1000, lcpMs, tbtMs: 100, cls: 0.01, transferredBytes: 500, benchmarkIndex })
+  const sample = (score, lcpMs, benchmarkIndex) => ({ score, fcpMs: 1000, lcpMs, tbtMs: 100, cls: 0.01, transferredBytes: 500,
+    readyMs: lcpMs + 100, benchmarkIndex })
   const results = cases.flatMap((condition) => [1, 2, 3].flatMap((iteration) => [
     // 回ごとに実行機の速さが揺れても、同じ回の差は 2 点と 200 ms のまま残る。
     { ...condition, iteration, variant: 'base', sample: sample(70 + iteration * 5, 4000 - iteration * 300, 3000) },
     { ...condition, iteration, variant: 'change', sample: sample(72 + iteration * 5, 3800 - iteration * 300, 3010) },
   ]))
-  const summary = summarizeComparison(results, { sampleCount: 3, interactionsOK: true })
+  const summary = summarizeComparison(results, { sampleCount: 3, interactionsOK: true, throttlingMethod: 'devtools' })
   assert.equal(summary.verdict, 'comparison')
+  assert.equal(summary.throttlingMethod, 'devtools')
+  assert.equal(summarizeComparison(results, { sampleCount: 3, interactionsOK: true }).throttlingMethod, 'simulate')
   const [first] = summary.conditions
   assert.equal(first.pairs, 3)
   assert.deepEqual(first.delta.score, { min: 2, median: 2, max: 2 })
   assert.deepEqual(first.delta.lcpMs, { min: -200, median: -200, max: -200 })
+  assert.deepEqual(first.delta.readyMs, { min: -200, median: -200, max: -200 })
   assert.deepEqual(first.base.stats.score, { min: 75, median: 80, max: 85 })
   assert.deepEqual(first.change.stats.benchmarkIndex, { min: 3010, median: 3010, max: 3010 })
 
