@@ -149,28 +149,29 @@ cm_detect ジョブは `(recording_id, recording_duration_ms)`、cm_logo_candida
 
 </details>
 
-#### TS scan の定期パス
+#### 原本の検査の定期パス
 
-TS の統計も、コミット後のヒントと定期パスの二重で埋める。定期パスは未計測の原本を候補にする。読み出しに失敗した scan に終端記録は作らず、後続の reconcile が再投入する。
+原本の検査も、コミット後のヒントと定期パスの二重で埋める。定期パスは現在の検査の完了が無い原本を候補にする。読み出しに失敗した検査に終端記録は作らず、後続の reconcile が再投入する。
 
-`ts_scan` は active な original を先頭から全体読み、`tsstat.Counter` で `drop_stats` / `drop_positions` を置き換える。`media_asset_ts_scans` には計測サイズを記録し、サイズが変わるか内容が差し替われば再計測する。ごみ箱の録画と `missing_media_assets` の原本は候補から除外する。計測済みの判定は view `current_ts_scanned_originals` にまとめてある。理由は [削除エンジン](../storage/retention.md) の「削除可否の述語に名前を与える」を参照。
+検査ジョブは active な original を先頭から全体読み、完了を `media_asset_inspections` に記録する。TS の inspector は同じ tx で `drop_stats` / `drop_positions` を置き換える。完了の行は内容のリビジョンとサイズを持ち、サイズが変わるか内容が差し替われば再検査する。ごみ箱の録画と `missing_media_assets` の原本は候補から除外する。候補の判定は view `current_inspected_originals`（inspector を問わない）にまとめてある。TS の詳細を表示する側だけが `current_ts_scanned_originals` を使う。理由は [削除エンジン](../storage/retention.md) の「削除可否の述語に名前を与える」を参照。
 
-候補は recording ID の keyset pagination で拾う。ページが上限に達したら、次のカーソルを持つ reconcile ジョブを投入する。KEDA の `--once` で reconcile ワーカーが再起動しても、先頭に未計測の失敗が残る候補集合から後続ページへ進める。scan の timeout は有限（6 時間。未検証）で、プロセスが死んだ `running` ジョブは River の rescuer が回収する。scan は冪等で再実行できるので、advisory lock は持たない。timeout が最長の原本より短いと、その原本の scan は timeout と再試行を繰り返す。
+候補は recording ID の keyset pagination で拾う。ページが上限に達したら、次のカーソルを持つ reconcile ジョブを投入する。KEDA の `--once` で reconcile ワーカーが再起動しても、先頭に未検査の失敗が残る候補集合から後続ページへ進める。検査の timeout は有限（6 時間。未検証）で、プロセスが死んだ `running` ジョブは River の rescuer が回収する。検査は冪等で再実行できるので、advisory lock は持たない。timeout が最長の原本より短いと、その原本の検査は timeout と再試行を繰り返す。
 
 継続ジョブの投入に失敗した場合は、ログに残してパスを成功で終える。次の定期パスが先頭から再確認する。
 
-ingest の commit 後に scan をヒント投入し、既定 15 分の reconcile が取りこぼしを拾う。`worker.periodic_jobs: false` では `rokuban enqueue ts-scan-reconcile` を CronJob から実行する。scan は ingest の後に原本を全量読む。追加読み出しのコストは未検証である。
+ingest の commit 後に検査をヒント投入し、既定 15 分の reconcile が取りこぼしを拾う。`worker.periodic_jobs: false` では `rokuban enqueue ts-scan-reconcile` を CronJob から実行する。検査は ingest の後に原本を全量読む。追加読み出しのコストは未検証である。
 
-読み出しに失敗した scan の再投入は、上記のとおり後続の reconcile が行う。削除条件が scan 完了を要求するようになった後は、恒久的な読み出し失敗がある原本は保持され続ける。
+読み出しに失敗した検査の再投入は、上記のとおり後続の reconcile が行う。**削除条件が検査の完了を要求するので、恒久的な読み出し失敗・未対応の形式の原本は保持され続ける。** 安全側の失敗であり、解消するには原本を差し替えるか、その形式の inspector を足す。
 
 <details><summary>根拠</summary>
 
-- TS scan の継続カーソルが新しい worker で再開すること: `TestTSScanReconcile_ContinuationSurvivesFreshWorker`
+- 検査の継続カーソルが新しい worker で再開すること: `TestTSScanReconcile_ContinuationSurvivesFreshWorker`
 - 継続投入の失敗でパスを失敗させないこと: `jobs.EnqueueContinuation` がエラーを返さない
 - 投入の失敗で Error、成功で Warn を出すこと: `TestEnqueueContinuation_LogsFailureAndSuccess`
-- 計測済みの判定: view `current_ts_scanned_originals`
+- 現在の検査の完了: view `current_inspected_originals`
+- TS 詳細の現在の完了: view `current_ts_scanned_originals`
 - サムネイルの補完ジョブ: `thumbnail_reconcile`
-- TS scan の補完ジョブ: `ts-scan-reconcile`
+- 検査の補完ジョブ: `ts-scan-reconcile`
 
 </details>
 

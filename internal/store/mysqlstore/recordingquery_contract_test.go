@@ -181,8 +181,8 @@ VALUES (?, ?, ?, 'active', 0)`, assetID, copyStore, fmt.Sprintf("contract/%s/%d.
 INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type) VALUES (?, 256, ?, ?, ?, ?, 'video')`,
 				assetID, o.DropStats.Packets, o.DropStats.Drops, o.DropStats.Errors, o.DropStats.Scrambled)
 			execFixture(t, db, `
-INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
-SELECT id, size_bytes, content_revision FROM media_assets WHERE id = ?`, assetID)
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision)
+SELECT id, 'ts', size_bytes, content_revision FROM media_assets WHERE id = ?`, assetID)
 		}
 	} else if o.DropStats != nil {
 		t.Fatalf("fixture DropStats needs Playable")

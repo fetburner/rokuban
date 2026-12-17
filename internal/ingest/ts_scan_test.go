@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
+	"github.com/fetburner/rokuban/internal/inspection"
 	jobqfaketest "github.com/fetburner/rokuban/internal/jobq/jobqfake/testutil"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/mirakc"
@@ -55,8 +56,14 @@ func pcrPacket(pid, cc int, base uint64) []byte {
 
 func runTSScan(t *testing.T, pool *pgxpool.Pool, mediaDir string, recordingID int64) {
 	t.Helper()
-	worker := &tsscan.ScanWorker{ScanStores: tsscan.ScanStores{Media: pgstoretest.Media(pool)}, MediaDir: mediaDir}
-	job := tsscan.ScanArgs{RecordingID: recordingID}
+	media := pgstoretest.Media(pool)
+	worker := &inspection.ScanWorker[tsscan.Details]{
+		Catalog:   media,
+		Inspector: tsscan.Inspector{},
+		Committer: tsscan.Committer{Media: media},
+		MediaDir:  mediaDir,
+	}
+	job := inspection.ScanArgs{RecordingID: recordingID}
 	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), worker, job), "ScanWorker.Work")
 }
 

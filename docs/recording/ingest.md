@@ -115,23 +115,26 @@ TS の拡張子は `.m2ts`、配信の MIME は `video/MP2T` である。原本�
 
 </details>
 
-### 5.2 TS 統計の解析ジョブ
+### 5.2 原本の検査ジョブ（TS 統計）
 
-原本の TS 統計は、コミット後の解析ジョブがファイルから読んで採る。ingest 自身は TS のバイト列を解釈しない。
+原本の統計は、コミット後の読み取り専用の検査ジョブがファイルから読んで採る。ingest 自身は原本のバイト列を解釈しない。
 
-ingest は mirakc の status・長さ・SHA-256 を確認して原本をコミットする。コミット後に解析ジョブが active な原本をファイルから読み、188 バイト境界の統計を採る。
+**検査の実行・再収束・対象の同一性照合は形式に依存しない。** ジョブの引数は録画と置き場だけで、形式ごとの解析と詳細は inspector に閉じる（TS は `internal/tsscan`）。完了は `media_asset_inspections` に「どの inspector が、どの内容のリビジョンとサイズで完了したか」として 1 行で記録する。TS の詳細（PID 別の統計とドロップ位置）は `drop_stats` / `drop_positions` に置き、完了の行と 1 tx で書く。
 
-採取する統計は、PID ごとの continuity counter 不連続、transport_error_indicator、scrambling_control の 3 つである。PID 別サマリを media_assets に紐づくテーブルへ格納し、UI で表示する。解析ロジックは `internal/tsstat`、呼び出し元は `internal/tsscan` の解析ジョブに限る。
+ingest は mirakc の status・長さ・SHA-256 を確認して原本をコミットする。コミット後に検査ジョブが active な原本を先頭から読み、188 バイト境界の統計を採る。採取する統計は、PID ごとの continuity counter 不連続、transport_error_indicator、scrambling_control の 3 つである。PID 別サマリを UI で表示する。解析ロジックは `internal/tsstat`、呼び出し元は TS の inspector に限る。
 
-計測記録は計測したサイズを持つ。現在の原本サイズと一致する計測記録ができるまで、エンコード後に原本を消す方針の原本は削除対象にならない。解析後の全量読み出しにかかる追加コストは未検証である。
+**完了と品質は別である。** 検査が完了したことは削除の条件になりうるが、ドロップが 0 であることは削除の条件でも正常の証拠でもない。逆に、未検査をゼロドロップとして表示してもいけない（`dropSummary` は完了が現在のときだけ付く）。現在の原本サイズと内容のリビジョンに一致する完了ができるまで、エンコード後に原本を消す方針の原本は削除対象にならない。解析後の全量読み出しにかかる追加コストは未検証である。
 
-未解決: 解析は入力が TS かを確かめず、TS でない原本にも計測記録を作る。同期バイトの無いバイト列では統計が空のまま、偶然 0x47 を含む乱数のバイト列では偽の統計を採って成功し（8 MiB の乱数で実測）、どちらも削除の条件を満たす。いまの原本は mirakc が返す TS だけなので起きないが、別の形式を足す前に、検査の完了と品質の判定を分ける必要がある。
+**入力の形式は inspector が確かめる。** TS の inspector は 188 バイト境界の同期バイトを検査し、TS でないバイト列には統計も完了も書かない。同期バイトを位置探索すると、0x47 を偶然含む乱数に偽の統計を採ってしまう（8 MiB の乱数で実測）。未対応の形式・読み出し失敗・古い結果では完了の行が無いので、原本は削除されない。
 
 <details><summary>根拠</summary>
 
-- 解析ジョブ: `ts_scan`
-- 計測したサイズの記録: `media_asset_ts_scans`
+- 検査ジョブ: `ts_scan`（kind と物理キューは互換のため固定。実行内容は原本の検査）
+- 完了の記録: `media_asset_inspections`（`inspector` / `scanned_size_bytes` / `content_revision`）
+- 現在の完了の述語: view `current_inspected_originals`（inspector を問わない）
 - 削除対象にならない原本の方針: `until_encoded`
+- 形式の検証: `internal/tsstat` の `NewValidatingReader`
+- 完了と品質の分離: `internal/inspection` の `ScanWorker` と `Committer`
 
 </details>
 

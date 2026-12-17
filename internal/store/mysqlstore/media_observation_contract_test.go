@@ -52,10 +52,10 @@ ON DUPLICATE KEY UPDATE recording_id = incoming.recording_id, program_id = incom
 	f.SetRecordingDropStats = func(t *testing.T, assetID int64, stats []store.RecordingDropStat) {
 		t.Helper()
 		// 計測済みの判定（current_ts_scanned_originals）は、計測時のサイズと版が原本の現在のものに一致することを要求する。
-		execFixture(t, db, `DELETE FROM media_asset_ts_scans WHERE media_asset_id = ?`, assetID)
+		execFixture(t, db, `DELETE FROM media_asset_inspections WHERE media_asset_id = ?`, assetID)
 		execFixture(t, db, `
-INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
-SELECT id, size_bytes, content_revision FROM media_assets WHERE id = ?`, assetID)
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision)
+SELECT id, 'ts', size_bytes, content_revision FROM media_assets WHERE id = ?`, assetID)
 		for _, stat := range stats {
 			execFixture(t, db, `
 INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type)

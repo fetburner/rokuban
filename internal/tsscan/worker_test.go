@@ -13,6 +13,7 @@ import (
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
 	"github.com/fetburner/rokuban/internal/inplace"
+	"github.com/fetburner/rokuban/internal/inspection"
 	"github.com/fetburner/rokuban/internal/jobq"
 	jobqfaketest "github.com/fetburner/rokuban/internal/jobq/jobqfake/testutil"
 	"github.com/fetburner/rokuban/internal/store"
@@ -31,6 +32,15 @@ type recordingEnqueuer struct {
 func (enqueuer *recordingEnqueuer) Enqueue(_ context.Context, args jobq.Args, _ ...jobq.EnqueueOpt) (jobq.Result, error) {
 	enqueuer.args = append(enqueuer.args, args)
 	return jobq.Result{}, nil
+}
+
+func newScanWorker(media store.TSInspection, mediaDir string) *inspection.ScanWorker[Details] {
+	return &inspection.ScanWorker[Details]{
+		Catalog:   media,
+		Inspector: Inspector{},
+		Committer: Committer{Media: media},
+		MediaDir:  mediaDir,
+	}
 }
 
 func seedOriginalAsset(t *testing.T, pool *pgxpool.Pool, mediaDir string, recordingID int64, relPath string, content []byte) int64 {
@@ -78,7 +88,7 @@ func TestScanWorker_SizeMismatchFailsWithoutWriting(t *testing.T) {
 		t.Fatalf("changing DB size: %v", err)
 	}
 	args := ScanArgs{RecordingID: recordingID}
-	if err := runWorkerViaJobQFake(context.Background(), (&ScanWorker{ScanStores: ScanStores{Media: pgstoretest.Media(pool)}, MediaDir: mediaDir}), args); err == nil {
+	if err := runWorkerViaJobQFake(context.Background(), (newScanWorker(pgstoretest.Media(pool), mediaDir)), args); err == nil {
 		t.Fatal("ScanWorker.Work() succeeded with DB size != file size, want error")
 	}
 	stats, positions := readTSScanRows(t, pool, assetID)
@@ -94,13 +104,43 @@ func TestScanWorker_SizeMismatchFailsWithoutWriting(t *testing.T) {
 	}
 }
 
+// TestScanWorker_RejectsNonTransportStreamWithoutWriting は、TS でないバイト列に
+// 統計も検査の完了も書かないことを固定する。0x47 を偶然含む乱数でも、188 バイト境界の
+// 同期バイトを確かめるので、偽の統計と削除条件を満たさない。
+func TestScanWorker_RejectsNonTransportStreamWithoutWriting(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	recordingID := dbtest.Recording(t, pool, func(fixtureParams *dbtest.RecordingParams) { fixtureParams.EventID = 12931 })
+	mediaDir := t.TempDir()
+	data := make([]byte, 1<<20)
+	for i := range data {
+		data[i] = byte(i*17 + 3)
+	}
+	data[1] = 0x47
+	assetID := seedOriginalAsset(t, pool, mediaDir, recordingID, "not-ts/original.m2ts", data)
+	worker := newScanWorker(pgstoretest.Media(pool), mediaDir)
+	if err := runWorkerViaJobQFake(context.Background(), worker, ScanArgs{RecordingID: recordingID}); err == nil {
+		t.Fatal("ScanWorker.Work() succeeded for non-TS bytes, want an error")
+	}
+	stats, positions := readTSScanRows(t, pool, assetID)
+	if len(stats) != 0 || len(positions) != 0 {
+		t.Errorf("rows written for non-TS bytes: stats=%v positions=%v", stats, positions)
+	}
+	var inspections int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM media_asset_inspections WHERE media_asset_id = $1`, assetID).Scan(&inspections); err != nil {
+		t.Fatalf("counting inspections: %v", err)
+	}
+	if inspections != 0 {
+		t.Errorf("inspection markers for non-TS bytes = %d, want 0", inspections)
+	}
+}
+
 // TestReconcileWorker_RecordsLastPass: a completed pass saves the ts_scan marker in loop_success_markers.
 func TestReconcileWorker_RecordsLastPass(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	markers := pgstoretest.Reservations(pool)
 	ctx := context.Background()
 	args := ReconcileArgs{}
-	if err := runWorkerViaJobQFake(ctx, (&ReconcileWorker{Enqueuer: &recordingEnqueuer{}, ReconcileStores: ReconcileStores{Media: pgstoretest.Media(pool)}, Locator: pgstoretest.Media(pool), Markers: markers}), args); err != nil {
+	if err := runWorkerViaJobQFake(ctx, (&inspection.ReconcileWorker{Catalog: pgstoretest.Media(pool), Enqueuer: &recordingEnqueuer{}, Locator: pgstoretest.Media(pool), Markers: markers}), args); err != nil {
 		t.Fatalf("ReconcileWorker.Work: %v", err)
 	}
 	saved, err := markers.ReadLoopMarkers(ctx, store.LoopReconcilePass)
@@ -129,7 +169,7 @@ type tsScanPositionRow struct {
 
 func runTSScan(t *testing.T, pool *pgxpool.Pool, mediaDir string, recordingID int64) {
 	t.Helper()
-	worker := &ScanWorker{ScanStores: ScanStores{Media: pgstoretest.Media(pool)}, MediaDir: mediaDir}
+	worker := newScanWorker(pgstoretest.Media(pool), mediaDir)
 	args := ScanArgs{RecordingID: recordingID}
 	if err := runWorkerViaJobQFake(context.Background(), worker, args); err != nil {
 		t.Fatalf("ScanWorker.Work: %v", err)
@@ -243,8 +283,8 @@ func TestTSScan_ReplacementRollsBackStatisticsAndMarkerTogether(t *testing.T) {
 		t.Fatalf("seeding old drop_positions: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes)
-		VALUES ($1, $2)`, assetID, len(oldBytes)); err != nil {
+		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+		VALUES ($1, 'ts', $2)`, assetID, len(oldBytes)); err != nil {
 		t.Fatalf("seeding old scan marker: %v", err)
 	}
 	oldStats, oldPositions := readTSScanRows(t, pool, assetID)
@@ -274,7 +314,7 @@ func TestTSScan_ReplacementRollsBackStatisticsAndMarkerTogether(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS fail_ts_scan_position_insert()`)
 	})
 
-	worker := &ScanWorker{ScanStores: ScanStores{Media: pgstoretest.Media(pool)}, MediaDir: mediaDir}
+	worker := newScanWorker(pgstoretest.Media(pool), mediaDir)
 	args := ScanArgs{RecordingID: recordingID}
 	if err := runWorkerViaJobQFake(ctx, worker, args); err == nil {
 		t.Fatal("ScanWorker.Work() succeeded with failing drop_positions trigger, want error")
@@ -323,7 +363,7 @@ func TestTSScanReconcile_EnqueuesOnlyUnmeasuredCurrentOriginals(t *testing.T) {
 		{assetID: missingAssetID, size: 1},
 	} {
 		if _, err := pool.Exec(ctx,
-			`INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes) VALUES ($1, $2)`,
+			`INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes) VALUES ($1, 'ts', $2)`,
 			row.assetID, row.size,
 		); err != nil {
 			t.Fatalf("seeding scan record for %d: %v", row.assetID, err)
@@ -336,7 +376,7 @@ func TestTSScanReconcile_EnqueuesOnlyUnmeasuredCurrentOriginals(t *testing.T) {
 	}
 
 	enqueuer := &recordingEnqueuer{}
-	w := &ReconcileWorker{Enqueuer: enqueuer, ReconcileStores: ReconcileStores{Media: pgstoretest.Media(pool)}, Locator: pgstoretest.Media(pool)}
+	w := &inspection.ReconcileWorker{Catalog: pgstoretest.Media(pool), Enqueuer: enqueuer, Locator: pgstoretest.Media(pool)}
 	args := ReconcileArgs{}
 	if err := runWorkerViaJobQFake(context.Background(), w, args); err != nil {
 		t.Fatalf("ReconcileWorker.Work: %v", err)
@@ -371,7 +411,7 @@ func TestTSScanReconcile_ContinuationSurvivesFreshWorker(t *testing.T) {
 	seedOriginalAsset(t, pool, mediaDir, firstID, "ts-scan/window-first.m2ts", []byte("first"))
 	seedOriginalAsset(t, pool, mediaDir, secondID, "ts-scan/window-second.m2ts", []byte("second"))
 	enqueuer := &recordingEnqueuer{}
-	firstWorker := &ReconcileWorker{Enqueuer: enqueuer, ReconcileStores: ReconcileStores{Media: pgstoretest.Media(pool)}, Locator: pgstoretest.Media(pool), RowLimit: 1}
+	firstWorker := &inspection.ReconcileWorker{Catalog: pgstoretest.Media(pool), Enqueuer: enqueuer, Locator: pgstoretest.Media(pool), RowLimit: 1}
 	ctx := context.Background()
 	if err := runWorkerViaJobQFake(ctx, firstWorker, ReconcileArgs{}); err != nil {
 		t.Fatalf("first reconcile pass: %v", err)
@@ -394,7 +434,7 @@ func TestTSScanReconcile_ContinuationSurvivesFreshWorker(t *testing.T) {
 
 	// KEDA starts a fresh --once process for each queue item. The next page must
 	// come from the continuation args, not state held by the previous worker.
-	secondWorker := &ReconcileWorker{Enqueuer: enqueuer, ReconcileStores: ReconcileStores{Media: pgstoretest.Media(pool)}, Locator: pgstoretest.Media(pool), RowLimit: 1}
+	secondWorker := &inspection.ReconcileWorker{Catalog: pgstoretest.Media(pool), Enqueuer: enqueuer, Locator: pgstoretest.Media(pool), RowLimit: 1}
 	if err := runWorkerViaJobQFake(ctx, secondWorker, ReconcileArgs{AfterRecordingID: continuationAfter}); err != nil {
 		t.Fatalf("second reconcile page: %v", err)
 	}
@@ -413,7 +453,7 @@ func TestTSScanReconcile_ShortPageDoesNotContinue(t *testing.T) {
 	recordingID := dbtest.Recording(t, pool, func(fixtureParams *dbtest.RecordingParams) { fixtureParams.EventID = 12914 })
 	seedOriginalAsset(t, pool, mediaDir, recordingID, "ts-scan/short-page.m2ts", []byte("original"))
 	enqueuer := &recordingEnqueuer{}
-	w := &ReconcileWorker{Enqueuer: enqueuer, ReconcileStores: ReconcileStores{Media: pgstoretest.Media(pool)}, Locator: pgstoretest.Media(pool), RowLimit: 2}
+	w := &inspection.ReconcileWorker{Catalog: pgstoretest.Media(pool), Enqueuer: enqueuer, Locator: pgstoretest.Media(pool), RowLimit: 2}
 	if err := runWorkerViaJobQFake(context.Background(), w, ReconcileArgs{}); err != nil {
 		t.Fatalf("short reconcile page: %v", err)
 	}

@@ -12,10 +12,10 @@ package riverbind
 import (
 	"fmt"
 
+	"github.com/fetburner/rokuban/internal/inspection"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobq/riveradapter"
 	"github.com/fetburner/rokuban/internal/jobs"
-	"github.com/fetburner/rokuban/internal/tsscan"
 )
 
 // bindings の順序に意味は無い（NewWorkers の登録順とも一致しない）。並びは kind の集合を見やすくするためだけ。
@@ -33,7 +33,7 @@ var bindings = []func(*jobq.Registry) error{
 	riveradapter.Bind[jobs.CMDetectReconcileArgs],
 	riveradapter.Bind[jobs.StorageTransferReconcileArgs],
 	riveradapter.Bind[jobs.StorageTransferArgs],
-	riveradapter.Bind[tsscan.ReconcileArgs],
+	riveradapter.Bind[inspection.ReconcileArgs],
 	riveradapter.Bind[jobs.EncodeJobArgs],
 	riveradapter.Bind[jobs.CatalogExportArgs],
 	riveradapter.Bind[jobs.ThumbnailJobArgs],
@@ -43,7 +43,7 @@ var bindings = []func(*jobq.Registry) error{
 	riveradapter.Bind[jobs.CMLogoCandidateJobArgs],
 	riveradapter.Bind[jobs.DeleteReconcileArgs],
 	riveradapter.Bind[jobs.StorageSyncArgs],
-	riveradapter.Bind[tsscan.ScanArgs],
+	riveradapter.Bind[inspection.ScanArgs],
 }
 
 // BindAll は registry の各 kind に River の worker builder を預ける。registry は

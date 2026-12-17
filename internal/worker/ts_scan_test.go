@@ -11,12 +11,12 @@ import (
 )
 
 type tsScanRouteStore struct {
-	store.TSScan
+	store.TSInspection
 	err error
 }
 
-func (s tsScanRouteStore) GetActiveOriginalForTSScan(context.Context, int64) (store.TSScanSource, error) {
-	return store.TSScanSource{}, s.err
+func (s tsScanRouteStore) GetActiveOriginalForInspection(context.Context, int64) (store.InspectionSource, error) {
+	return store.InspectionSource{}, s.err
 }
 
 func TestNewWorkersTSScanUsesStoreScopedMedia(t *testing.T) {
@@ -25,9 +25,9 @@ func TestNewWorkersTSScanUsesStoreScopedMedia(t *testing.T) {
 	unscopedErr := errors.New("unscoped TS scan store called")
 	scopedErr := errors.New("store-scoped TS scan store called")
 	registry := NewWorkers(&RegistrationConfig{
-		UnscopedTSScan: tsscan.ReconcileStores{Media: tsScanRouteStore{err: unscopedErr}},
+		UnscopedTSScan: tsscan.Stores{Media: tsScanRouteStore{err: unscopedErr}},
 		StoreWorkers: []*StoreWorkerConfig{
-			{Mount: testMountedStore("tokyo", ""), TSScan: tsscan.ScanStores{Media: tsScanRouteStore{err: scopedErr}}},
+			{Mount: testMountedStore("tokyo", ""), TSScan: tsscan.Stores{Media: tsScanRouteStore{err: scopedErr}}},
 		},
 	})
 

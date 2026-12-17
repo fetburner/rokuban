@@ -393,7 +393,7 @@ SHA-256 待ちは、同じ River job を snooze し、結果の 3 値と duratio
 
 完走時刻の系列は `rokuban_ts_scan_reconcile_last_success_timestamp_seconds` である。DB に保存した時刻を scrape のたびに読み直して出すので、パスが ScaledJob の `--once` で動いても、常駐 Pod の scrape から見える。
 
-各 scan の成否は、`rokuban_ts_scan_jobs_total` と River のジョブ状態で確認する。
+各 scan の成否は、`rokuban_ts_scan_jobs_total` と River のジョブ状態で確認する。ドロップ・エラー・スクランブルの計器は、TS と確認できたバイト列だけを数える。非 TS・読み出し失敗・古い結果では検査の完了を書かないので、原本は削除されない。
 
 <details><summary>根拠</summary>
 

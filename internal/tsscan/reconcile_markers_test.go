@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fetburner/rokuban/internal/inspection"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 	"github.com/fetburner/rokuban/internal/testutil"
@@ -57,7 +58,7 @@ func (m *tsScanMarkerRecorder) ReadLoopMarkers(context.Context, string) (map[str
 func TestReconcileWorkerMarker_FullPassMarksAfterSuccess(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	markers := &tsScanMarkerRecorder{}
-	w := &ReconcileWorker{Enqueuer: &recordingEnqueuer{}, ReconcileStores: ReconcileStores{Media: pgstoretest.Media(pool)}, Locator: pgstoretest.Media(pool), Markers: markers}
+	w := &inspection.ReconcileWorker{Catalog: pgstoretest.Media(pool), Enqueuer: &recordingEnqueuer{}, Locator: pgstoretest.Media(pool), Markers: markers}
 	if err := runWorkerViaJobQFake(context.Background(), w, ReconcileArgs{}); err != nil {
 		t.Fatalf("ReconcileWorker.Work: %v", err)
 	}
@@ -69,7 +70,7 @@ func TestReconcileWorkerMarker_FullPassMarksAfterSuccess(t *testing.T) {
 func TestReconcileWorkerMarker_FailedListingDoesNotMark(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	markers := &tsScanMarkerRecorder{}
-	w := &ReconcileWorker{Enqueuer: &recordingEnqueuer{}, ReconcileStores: ReconcileStores{Media: failingTSScanListing{pgstoretest.Media(pool)}}, Locator: pgstoretest.Media(pool), Markers: markers}
+	w := &inspection.ReconcileWorker{Catalog: failingTSScanListing{pgstoretest.Media(pool)}, Enqueuer: &recordingEnqueuer{}, Locator: pgstoretest.Media(pool), Markers: markers}
 	if err := runWorkerViaJobQFake(context.Background(), w, ReconcileArgs{}); err == nil {
 		t.Fatal("ReconcileWorker.Work = nil, want the listing error")
 	}
@@ -81,7 +82,7 @@ func TestReconcileWorkerMarker_FailedListingDoesNotMark(t *testing.T) {
 func TestReconcileWorkerMarker_WriteFailureFailsThePass(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	markers := &tsScanMarkerRecorder{err: errors.New("marker write rejected")}
-	w := &ReconcileWorker{Enqueuer: &recordingEnqueuer{}, ReconcileStores: ReconcileStores{Media: pgstoretest.Media(pool)}, Locator: pgstoretest.Media(pool), Markers: markers}
+	w := &inspection.ReconcileWorker{Catalog: pgstoretest.Media(pool), Enqueuer: &recordingEnqueuer{}, Locator: pgstoretest.Media(pool), Markers: markers}
 	if err := runWorkerViaJobQFake(context.Background(), w, ReconcileArgs{}); err == nil {
 		t.Fatal("ReconcileWorker.Work = nil, want the marker write error")
 	}
@@ -89,9 +90,9 @@ func TestReconcileWorkerMarker_WriteFailureFailsThePass(t *testing.T) {
 
 // failingTSScanListing は未計測の原本の列挙だけを失敗させる。
 type failingTSScanListing struct {
-	store.TSScan
+	store.TSInspection
 }
 
-func (failingTSScanListing) ListMissingTSScanRecordings(context.Context, int64, int32) ([]int64, error) {
+func (failingTSScanListing) ListMissingInspectionRecordings(context.Context, int64, int32) ([]int64, error) {
 	return nil, errors.New("listing rejected")
 }

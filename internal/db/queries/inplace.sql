@@ -93,7 +93,7 @@ RETURNING id, kind, content_revision,
          ELSE COALESCE(media_asset_generation_from_rel_path(sqlc.arg('rel_path')::text), 0)
     END::bigint AS generation
 ), invalidated AS (
-    DELETE FROM media_asset_ts_scans s USING published p
+    DELETE FROM media_asset_inspections s USING published p
     WHERE s.media_asset_id = p.id AND p.kind = 'original' AND p.content_revision > 0
 )
 SELECT id, generation FROM published;

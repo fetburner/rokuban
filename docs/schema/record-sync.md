@@ -94,8 +94,8 @@ CREATE TABLE drop_stats (
 
 <details><summary>根拠</summary>
 
-- 解析ジョブ: `ts_scan`（188 バイト境界、読み取り専用）
-- 計測時のサイズの記録: `media_asset_ts_scans`
+- 検査ジョブ: `ts_scan`（TS は 188 バイト境界、読み取り専用）
+- 検査の完了と計測時のサイズの記録: `media_asset_inspections`（TS の詳細は `drop_stats` / `drop_positions`）
 
 </details>
 
@@ -151,7 +151,7 @@ CREATE TABLE drop_positions (
 <details><summary>根拠</summary>
 
 - 合計を持つ表: `drop_stats`
-- 位置を書く解析: `ts_scan`
+- 位置を書く検査: `ts_scan`
 
 </details>
 

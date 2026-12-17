@@ -67,8 +67,8 @@ func markRecordingUntilEncoded(t *testing.T, pool *pgxpool.Pool, recordingID int
 		profiles = []string{}
 	}
 	testutil.MustExec(t, pool, "marking original as scanned", `
-		INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes)
-		SELECT id, size_bytes FROM media_assets
+		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+		SELECT id, 'ts', size_bytes FROM media_assets
 		WHERE recording_id = $1 AND kind = 'original'
 		ON CONFLICT (media_asset_id) DO NOTHING`, recordingID)
 	testutil.MustExec(t, pool, "setting recording_processing_policy", `INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles)

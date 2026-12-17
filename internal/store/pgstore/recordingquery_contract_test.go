@@ -206,8 +206,8 @@ INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, 
 				t.Fatalf("creating fixture drop stats: %v", err)
 			}
 			if _, err := pool.Exec(ctx, `
-INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision)
-SELECT id, size_bytes, content_revision FROM media_assets WHERE id = $1`, assetID); err != nil {
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision)
+SELECT id, 'ts', size_bytes, content_revision FROM media_assets WHERE id = $1`, assetID); err != nil {
 				t.Fatalf("creating fixture ts scan: %v", err)
 			}
 		}

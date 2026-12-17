@@ -84,7 +84,11 @@ type CurrentCmAttempt struct {
 	PolicyGeneration int64
 }
 
-// CurrentTsScannedOriginal は、内容のリビジョンと計測サイズが現在の原本に一致する計測記録を持つ原本を表す。内容の書き手は同じ文で計測記録を取り消す。コピーの state は削除済み原本の drop summary を保つため条件に含めず、active 限定が必要な呼び出し側で絞る。
+// 現在の内容のリビジョンとサイズに一致する検査の完了を持つ原本を表す。inspector を問わない。
+type CurrentInspectedOriginal struct {
+	MediaAssetID int64
+}
+
 type CurrentTsScannedOriginal struct {
 	MediaAssetID int64
 }
@@ -236,6 +240,13 @@ type MediaAssetCopyTransferProgress struct {
 type MediaAssetCut struct {
 	MediaAssetID int64
 	KeepRanges   pgtype.Multirange[pgtype.Range[pgtype.Int8]]
+}
+
+type MediaAssetInspection struct {
+	MediaAssetID     int64
+	ScannedSizeBytes int64
+	ContentRevision  int64
+	Inspector        string
 }
 
 type MediaAssetThumbSmSource struct {

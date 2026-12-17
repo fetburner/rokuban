@@ -32,7 +32,7 @@ const untilEncodedDeletableSQL = `EXISTS (
     AND r.deleted_at IS NULL
     AND JSON_LENGTH(p.encode_profiles) > 0
     AND NOT EXISTS (SELECT 1 FROM unsatisfied_encode_rebuilds q WHERE q.recording_id = r.id)
-    AND EXISTS (SELECT 1 FROM current_ts_scanned_originals s WHERE s.media_asset_id = a.id)
+    AND EXISTS (SELECT 1 FROM current_inspected_originals s WHERE s.media_asset_id = a.id)
     AND NOT EXISTS (SELECT 1 FROM unencoded_desired_profiles u WHERE u.recording_id = r.id)
     AND NOT EXISTS (
       SELECT 1

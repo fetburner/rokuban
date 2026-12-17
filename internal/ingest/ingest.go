@@ -20,6 +20,7 @@ import (
 
 	"github.com/fetburner/rokuban/internal/config"
 	"github.com/fetburner/rokuban/internal/fsink"
+	"github.com/fetburner/rokuban/internal/inspection"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/mediapath"
@@ -29,7 +30,6 @@ import (
 	"github.com/fetburner/rokuban/internal/reservation"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/storemarker"
-	"github.com/fetburner/rokuban/internal/tsscan"
 )
 
 // errIngestRecordEndedAbnormally は、追従中の record が finished ではなく
@@ -1213,7 +1213,7 @@ func enqueueCMDetectionIfNeeded(ctx context.Context, detectionStore store.CMDete
 //
 // thumbnail 投入も対象録画を絞った reconcile で、poster・再選択・seek_tiles を
 // 定期パスと同じ query で判定する。
-// TS scan もヒント。候補の真実は periodic reconcile が DB から取り直す。
+// 原本の検査もヒント。候補の真実は periodic reconcile が DB から取り直す。
 // すべて best-effort で、投入失敗はログに残して ingest の成否には影響させない。
 func (w *IngestWorker) enqueueIngestFollowups(ctx context.Context, client *mirakc.Client, recordID string, recordingID int64, log *slog.Logger) {
 	enqueueEncodeReconcileHint(ctx, w.Enqueuer, recordingID)
@@ -1229,8 +1229,8 @@ func (w *IngestWorker) enqueueIngestFollowups(ctx context.Context, client *mirak
 	if thumbErr != nil {
 		log.Error("ingest: failed to enqueue thumbnail reconcile", "recording_id", recordingID, "err", thumbErr)
 	}
-	if enqueueErr := tsscan.EnqueueScan(ctx, w.Enqueuer, recordingID, w.Mount.Name); enqueueErr != nil {
-		log.Error("ingest: failed to enqueue TS scan", "recording_id", recordingID, "err", enqueueErr)
+	if enqueueErr := inspection.EnqueueScan(ctx, w.Enqueuer, recordingID, w.Mount.Name); enqueueErr != nil {
+		log.Error("ingest: failed to enqueue original inspection", "recording_id", recordingID, "err", enqueueErr)
 	}
 	if _, err := client.DeleteRecord(ctx, recordID, true); err != nil {
 		log.Error("ingest: failed to delete edge record (committed OK)", "err", err)

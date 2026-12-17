@@ -4,10 +4,10 @@ import (
 	"time"
 
 	"github.com/fetburner/rokuban/internal/config"
+	"github.com/fetburner/rokuban/internal/inspection"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/store"
-	"github.com/fetburner/rokuban/internal/tsscan"
 )
 
 // newWorkerSpec は worker が購読するキューと定期投入するジョブの仕様を組み立てる。
@@ -19,8 +19,8 @@ import (
 // 並べ替えや絞り込みは jobq.WorkerSpec と起動形態（--queues / --sites /
 // worker.periodic_jobs）が担う。
 //
-// この関数が cmd にあるのは、tsscan が internal/jobs を import しているので、
-// jobs 側に置くと tsscan.ReconcileArgs を並べられないからである（構成の根で組む）。
+// この関数が cmd にあるのは、inspection が internal/jobs を import しているので、
+// jobs 側に置くと inspection.ReconcileArgs を並べられないからである（構成の根で組む）。
 //
 // stores は --stores で解決したマウント済みの FS 置き場。置き場で修飾する物理キューは
 // この集合で展開する（config の名前ではなく、このプロセスが実際に持つ置き場で決める）。
@@ -152,7 +152,7 @@ func workerPeriodicJobSpecs(cfg *config.Config, sites, stores []string, pruner s
 		jobq.PeriodicJobSpec{Interval: 15 * time.Minute, Args: jobs.EncodeReconcileArgs{}},
 		// ingest 完了時のヒント投入を補うバックストップとして encode reconcile と揃える。
 		jobq.PeriodicJobSpec{Interval: 15 * time.Minute, Args: jobs.ThumbnailReconcileArgs{}},
-		jobq.PeriodicJobSpec{Interval: 15 * time.Minute, Args: tsscan.ReconcileArgs{}},
+		jobq.PeriodicJobSpec{Interval: 15 * time.Minute, Args: inspection.ReconcileArgs{}},
 	)
 	if cfg.CMDetect.Enabled {
 		specs = append(specs, jobq.PeriodicJobSpec{Interval: 15 * time.Minute, Args: jobs.CMDetectReconcileArgs{}})

@@ -375,7 +375,7 @@ ON CONFLICT (id) DO UPDATE SET
     ) THEN EXCLUDED.sha256 ELSE media_assets.sha256 END
 RETURNING id, kind, content_revision
 )
-DELETE FROM media_asset_ts_scans s USING published p
+DELETE FROM media_asset_inspections s USING published p
 WHERE s.media_asset_id = p.id AND p.kind = 'original' AND p.content_revision > 0;
 
 -- name: CatalogUpsertDropStat :exec

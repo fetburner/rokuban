@@ -327,7 +327,7 @@ thumbnail と seek tiles の公開前 staged file は `.rokuban-media-asset-` �
 
 「このアセットは消してよいか」を決める腕は、ごみ箱腕（猶予超過 or 今すぐ purge）・until_encoded 腕（派生物完備）・外した版の腕・旧世代コピーの腕・desired から外れた FS コピーの腕の 5 つである。これを消費するのは `internal/db/queries/delete_reconcile.sql` の入口（腕ごとに 1 つ）・前パスの拾い直し・否定形 2 つである。ただし配置の腕の入口は `internal/db/queries/storage_transfer.sql` にある。
 
-以前は 2 腕を 5 クエリに手で複製しており、`cardinality(encode_profiles) > 0` のガードが複製の 1 つ（入口）にしか入らずドリフトした。削除可否の腕はスキーマ側に名前を与え、消費するクエリはそこへの参照にする。共有する TS 計測済み条件も別の述語にまとめる。
+以前は 2 腕を 5 クエリに手で複製しており、`cardinality(encode_profiles) > 0` のガードが複製の 1 つ（入口）にしか入らずドリフトした。削除可否の腕はスキーマ側に名前を与え、消費するクエリはそこへの参照にする。共有する検査の完了条件も別の述語にまとめる。
 
 #### 腕ごとの述語
 
@@ -339,12 +339,12 @@ thumbnail と seek tiles の公開前 staged file は `.rokuban-media-asset-` �
   - 未解決: `deleting` が多いと、否定形（`ListUnqualifiedDeletingAssets`）は述語の全集合を Materialize して Join Filter で突き合わせる計画に落ちうる。合成データの 1,000 件では、置き場の条件の無い view も 50% で 234.9 ms だった。この計画に落ちるかは、述語の書き方ではなく `deleting` の件数が決める。
   - 条件 2 の「派生物」にシークプレビュー用タイル（`kind = 'seek_tiles'`）を含める。**含めないとタイルを作る前に原本が消え、タイルを二度と作れない**（原本が唯一の入力である）。タイル生成が恒久的に失敗し続ける録画は原本が保持され続ける。poster は長さが取れなくても 1 枚で続行するが、タイルは続行しないので、恒久的な失敗は poster より起きやすい。代表的な形（最後のタイルが映像の終端を指す）は、抜き出し位置を終端の手前へ寄せ、それでも取れなければ直前のタイルで埋めて対処してある。未解決: 映像の無い入力（音声だけの録画やデータ放送）はタイルを作れず、原本が保持され続ける。データ放送に対応するときに扱う
 - 旧世代コピー: `old_generation_media_asset_copies` を候補選択・再試行・復元判定で共有する。overlap は現行世代の最初のコピー行の `created_at` から数える。旧コピーの作成時刻から数えると、新ファイルを公開した直後に旧コピーを消してしまうためである。現行世代の行が無いとき、または実体無しでない現行の active コピーがどの置き場にも無いときは候補にしない。作り直した新しいファイルが消えていると、旧世代が唯一残った中身になりうるからである
-- TS の計測済み判定: view `current_ts_scanned_originals` にする。計測記録の内容のリビジョンとサイズが原本に一致する条件も共通述語にする。候補選択・API 表示・削除可否が別々に条件を持つと、内容の差し替え後に再計測と削除可否が食い違う。述語に `state` は含めず、ごみ箱の drop summary を保ち、active 限定が必要な呼び出し側でだけ絞る
+- 検査の完了の判定: view `current_inspected_originals` にする。検査記録の内容のリビジョンとサイズが原本に一致する条件も共通述語にする。完了は inspector を問わない。形式ごとの詳細を表示する側だけが `current_ts_scanned_originals` のように inspector で絞る。候補選択・API 表示・削除可否が別々に条件を持つと、内容の差し替え後に再検査と削除可否が食い違う。述語に `state` は含めず、ごみ箱の drop summary を保ち、active 限定が必要な呼び出し側でだけ絞る
 - ごみ箱腕: `grace_cutoff` がパラメータなので view には畳めず、set-returning SQL 関数 `trash_deletable_recordings(grace_cutoff)` にする
 - 外した版の腕: パラメータを取らないので view `removed_encoded_assets` にする。条件は要求行があり、profile が `encode_profiles` に無く、他の版が残ることである。他の版とは実体無しでない active なコピーを持つ原本か、要求行の無い encoded を指す。足し直しで desired に戻った版は、要求行が残っていても消さない。他の版を条件に含めるのは、削除 reconcile が列挙した until_encoded 原本を、述語を再評価せずに unlink するからである。API が原本ありを見て通した直後に原本が消えても、最後の版は消えず `encodedAssets` に戻る。API の 0 コピー検査と `encodedAssets` の射影も同じ view を引く
   - 実体無しまで他の版に数えると、読める版が残らないのに外した版を消す。外す版自身は実体無しでも列挙する。除くと削除側に拾われず、行が残り続ける
 
-TS の計測済み判定は、主キー `media_asset_id` で引くスカラー副問い合わせで書く。JOIN して `s.scanned_size_bytes = a.size_bytes` と書くと、PostgreSQL は異なる表の列どうしの等号を独立と見なし、1 行に絞られると見積もる。計測済みの集合が入れ子ループの内側で Materialize され、候補 × 計測済みで二乗になる。副問い合わせなら候補ごとに索引を 1 回引くだけで済む。相関 `EXISTS` の中に等号を移しても直らない（`until_encoded` が 50% の合成データで約 2,900 ms）。集合は JOIN と同じで、計測記録の無い原本は NULL との比較で不一致になる。
+検査の完了の判定は、主キー `media_asset_id` で引くスカラー副問い合わせで書く。JOIN して `s.scanned_size_bytes = a.size_bytes` と書くと、PostgreSQL は異なる表の列どうしの等号を独立と見なし、1 行に絞られると見積もる。検査済みの集合が入れ子ループの内側で Materialize され、候補 × 検査済みで二乗になる。副問い合わせなら候補ごとに索引を 1 回引くだけで済む。相関 `EXISTS` の中に等号を移しても直らない（`until_encoded` が 50% の合成データで約 2,900 ms）。集合は JOIN と同じで、検査記録の無い原本は NULL との比較で不一致になる。
 
 各述語の測定条件、計画、結果は [削除述語の性能測定](retention/predicate-performance.md) にある。
 

@@ -166,8 +166,8 @@ func markRecordingUntilEncoded(t *testing.T, pool *pgxpool.Pool, recordingID int
 		profiles = []string{}
 	}
 	testutil.MustExec(t, pool, "marking original as scanned", `
-		INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes)
-		SELECT id, size_bytes FROM media_assets
+		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+		SELECT id, 'ts', size_bytes FROM media_assets
 		WHERE recording_id = $1 AND kind = 'original'
 		ON CONFLICT (media_asset_id) DO NOTHING`, recordingID)
 	testutil.MustExec(t, pool, "setting recording_processing_policy", `INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles)
@@ -1068,7 +1068,7 @@ func TestDeleteReconcileWorker_UntilEncodedWhileDeleting_RevertsToActive(t *test
 		}},
 		{name: "scan marker no longer matches the original size", unqualify: func(t *testing.T, pool *pgxpool.Pool, assetID, _ int64) {
 			testutil.MustExec(t, pool, "making scan marker stale",
-				"UPDATE media_asset_ts_scans SET scanned_size_bytes = scanned_size_bytes - 1 WHERE media_asset_id = $1", assetID)
+				"UPDATE media_asset_inspections SET scanned_size_bytes = scanned_size_bytes - 1 WHERE media_asset_id = $1", assetID)
 		}},
 	}
 	for _, tc := range tests {

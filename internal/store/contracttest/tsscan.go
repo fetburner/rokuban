@@ -14,6 +14,9 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 )
 
+// tsInspector は TS adapter が media_asset_inspections.inspector に書くキー。
+const tsInspector = "ts"
+
 // TSScanSnapshot は計測結果と、それらが対応する原本サイズを表す。
 // ScannedSizeBytes が -1 の場合、計測 marker は無い。
 type TSScanSnapshot struct {
@@ -24,7 +27,7 @@ type TSScanSnapshot struct {
 
 // TSScanFixture は TS scan 契約と、その状態を作るための実装別フックをまとめる。
 type TSScanFixture struct {
-	Store                   store.TSScan
+	Store                   store.TSInspection
 	Catalog                 store.Catalog
 	NewOriginal             func(t *testing.T, sizeBytes int64, trashed bool) (recordingID, assetID int64)
 	NewEncodedOnlyRecording func(t *testing.T) (recordingID, assetID int64)
@@ -32,9 +35,11 @@ type TSScanFixture struct {
 	SetAssetSize            func(t *testing.T, assetID, sizeBytes int64)
 	SetAssetState           func(t *testing.T, assetID int64, state string)
 	SetScannedSize          func(t *testing.T, assetID, scannedSizeBytes int64)
-	SeedSnapshot            func(t *testing.T, assetID int64, snapshot TSScanSnapshot)
-	BeginAssetStateChange   func(t *testing.T, assetID int64, state string) func()
-	WaitForLockWaiter       func(t *testing.T, operation string)
+	// SetInspection は inspector と内容のリビジョンを指定して検査の完了を書く。
+	SetInspection         func(t *testing.T, assetID int64, inspector string, scannedSizeBytes, contentRevision int64)
+	SeedSnapshot          func(t *testing.T, assetID int64, snapshot TSScanSnapshot)
+	BeginAssetStateChange func(t *testing.T, assetID int64, state string) func()
+	WaitForLockWaiter     func(t *testing.T, operation string)
 	// InPlace と OtherStoreInPlace は、同じ置き場と別の置き場から既存ファイルを登録する。
 	InPlace           InPlaceRegistrar
 	OtherStoreInPlace InPlaceRegistrar
@@ -81,6 +86,9 @@ func RunTSScan(t *testing.T, newStore NewTSScanStore) {
 	t.Run("a marker of another content revision is not current", func(t *testing.T) {
 		runTSScanStaleRevisionMarkers(t, newStore)
 	})
+	t.Run("records the inspector key on the completion", func(t *testing.T) {
+		runTSScanInspectorKey(t, newStore)
+	})
 }
 
 func runTSScanReads(t *testing.T, newStore NewTSScanStore) {
@@ -88,25 +96,34 @@ func runTSScanReads(t *testing.T, newStore NewTSScanStore) {
 	ctx := context.Background()
 
 	currentID, currentAssetID := f.NewOriginal(t, 8, false)
-	asset, err := f.Store.GetActiveOriginalForTSScan(ctx, currentID)
+	asset, err := f.Store.GetActiveOriginalForInspection(ctx, currentID)
 	if err != nil {
-		t.Fatalf("GetActiveOriginalForTSScan(unmeasured) error = %v", err)
+		t.Fatalf("GetActiveOriginalForInspection(unmeasured) error = %v", err)
 	}
 	if asset.ID != currentAssetID || asset.SizeBytes != 8 {
 		t.Fatalf("active original = %+v, want asset %d size 8", asset, currentAssetID)
 	}
 	f.SetScannedSize(t, currentAssetID, 8)
-	if _, err := f.Store.GetActiveOriginalForTSScan(ctx, currentID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("GetActiveOriginalForTSScan(current marker) error = %v, want ErrNotFound", err)
+	if _, err := f.Store.GetActiveOriginalForInspection(ctx, currentID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetActiveOriginalForInspection(current marker) error = %v, want ErrNotFound", err)
+	}
+
+	// 選別は inspector を問わない。ある形式の検査が完了した原本を、別の形式の
+	// inspector がもう一度読まない。完了は削除の条件でもあるので、詳細の有無ではなく
+	// 完了そのもので選別する。
+	otherInspectorID, otherInspectorAssetID := f.NewOriginal(t, 13, false)
+	f.SetInspection(t, otherInspectorAssetID, "test-second-format", 13, 0)
+	if _, err := f.Store.GetActiveOriginalForInspection(ctx, otherInspectorID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetActiveOriginalForInspection(completed by another inspector) error = %v, want ErrNotFound", err)
 	}
 
 	staleID, staleAssetID := f.NewOriginal(t, 9, false)
 	f.SetScannedSize(t, staleAssetID, 8)
 	trashedID, _ := f.NewOriginal(t, 10, true)
 
-	got, err := f.Store.ListMissingTSScanRecordings(ctx, 0, 10)
+	got, err := f.Store.ListMissingInspectionRecordings(ctx, 0, 10)
 	if err != nil {
-		t.Fatalf("ListMissingTSScanRecordings: %v", err)
+		t.Fatalf("ListMissingInspectionRecordings: %v", err)
 	}
 	if !slices.Contains(got, staleID) {
 		t.Errorf("missing TS scan recordings = %v, want stale recording %d", got, staleID)
@@ -117,21 +134,31 @@ func runTSScanReads(t *testing.T, newStore NewTSScanStore) {
 	if slices.Contains(got, trashedID) {
 		t.Errorf("missing TS scan recordings = %v, trashed recording %d should be excluded", got, trashedID)
 	}
+	if slices.Contains(got, otherInspectorID) {
+		t.Errorf("missing TS scan recordings = %v, recording %d completed by another inspector should be excluded", got, otherInspectorID)
+	}
+	document, err := f.Catalog.Export(ctx)
+	if err != nil {
+		t.Fatalf("Catalog.Export while reading another inspector's completion: %v", err)
+	}
+	if got := readTSScanSnapshotForAsset(document, otherInspectorAssetID).ScannedSizeBytes; got != -1 {
+		t.Errorf("TS detail view for another inspector's completion = %d, want no TS marker", got)
+	}
 
 	deletingID, deletingAssetID := f.NewOriginal(t, 11, false)
 	f.SetAssetState(t, deletingAssetID, "deleting")
-	if _, err := f.Store.GetActiveOriginalForTSScan(ctx, deletingID); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("GetActiveOriginalForTSScan(deleting original) error = %v, want ErrNotFound", err)
+	if _, err := f.Store.GetActiveOriginalForInspection(ctx, deletingID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("GetActiveOriginalForInspection(deleting original) error = %v, want ErrNotFound", err)
 	}
 
 	encodedOnlyID, _ := f.NewEncodedOnlyRecording(t)
-	if _, err := f.Store.GetActiveOriginalForTSScan(ctx, encodedOnlyID); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("GetActiveOriginalForTSScan(encoded-only recording) error = %v, want ErrNotFound", err)
+	if _, err := f.Store.GetActiveOriginalForInspection(ctx, encodedOnlyID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("GetActiveOriginalForInspection(encoded-only recording) error = %v, want ErrNotFound", err)
 	}
 
-	got, err = f.Store.ListMissingTSScanRecordings(ctx, 0, 20)
+	got, err = f.Store.ListMissingInspectionRecordings(ctx, 0, 20)
 	if err != nil {
-		t.Fatalf("ListMissingTSScanRecordings after adding excluded assets: %v", err)
+		t.Fatalf("ListMissingInspectionRecordings after adding excluded assets: %v", err)
 	}
 	if slices.Contains(got, deletingID) {
 		t.Errorf("missing TS scan recordings = %v, deleting original %d should be excluded", got, deletingID)
@@ -142,13 +169,13 @@ func runTSScanReads(t *testing.T, newStore NewTSScanStore) {
 
 	missingID, missingAssetID := f.NewOriginal(t, 12, false)
 	f.MarkOriginalMissing(t, missingAssetID)
-	if _, err := f.Store.GetActiveOriginalForTSScan(ctx, missingID); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("GetActiveOriginalForTSScan(missing copy) = %v, want ErrNotFound", err)
+	if _, err := f.Store.GetActiveOriginalForInspection(ctx, missingID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("GetActiveOriginalForInspection(missing copy) = %v, want ErrNotFound", err)
 	}
-	if _, err := f.Store.GetActiveOriginalForTSScan(ctx, staleID); err != nil {
-		t.Errorf("GetActiveOriginalForTSScan(present unmeasured copy) = %v, want found", err)
+	if _, err := f.Store.GetActiveOriginalForInspection(ctx, staleID); err != nil {
+		t.Errorf("GetActiveOriginalForInspection(present unmeasured copy) = %v, want found", err)
 	}
-	got, err = f.Store.ListMissingTSScanRecordings(ctx, 0, 20)
+	got, err = f.Store.ListMissingInspectionRecordings(ctx, 0, 20)
 	if err != nil || !slices.Contains(got, staleID) || slices.Contains(got, missingID) {
 		t.Errorf("TS scan candidates = %v, %v; want present %d included and missing %d excluded", got, err, staleID, missingID)
 	}
@@ -158,25 +185,25 @@ func runTSScanReplacementRejectsEncodedAsset(t *testing.T, newStore NewTSScanSto
 	f := newStore(t)
 	ctx := context.Background()
 	_, assetID := f.NewEncodedOnlyRecording(t)
-	source := store.TSScanSource{MediaAsset: store.MediaAsset{ID: assetID}}
+	source := store.InspectionSource{MediaAsset: store.MediaAsset{ID: assetID}}
 
-	applied, err := f.Store.ReplaceScan(ctx, source, 1,
+	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 1,
 		[]store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1}},
 		[]store.RecordingDropPosition{{Pid: 256, ByteOffset: 188}},
 	)
 	if err != nil {
-		t.Fatalf("ReplaceScan for encoded asset: %v", err)
+		t.Fatalf("CommitTSInspection for encoded asset: %v", err)
 	}
 	if applied {
-		t.Fatal("ReplaceScan for encoded asset = true, want no replacement")
+		t.Fatal("CommitTSInspection for encoded asset = true, want no replacement")
 	}
 	document, err := f.Catalog.Export(ctx)
 	if err != nil {
-		t.Fatalf("Catalog.Export after rejected encoded-asset ReplaceScan: %v", err)
+		t.Fatalf("Catalog.Export after rejected encoded-asset CommitTSInspection: %v", err)
 	}
 	got := readTSScanSnapshotForAsset(document, assetID)
 	if len(got.Stats) != 0 || len(got.Positions) != 0 || got.ScannedSizeBytes != -1 {
-		t.Fatalf("Catalog.Export for encoded asset %d after rejected ReplaceScan: len(DropStats) = %d, len(DropPositions) = %d, ScannedSizeBytes = %d, want 0, 0, -1 (no scan marker)", assetID, len(got.Stats), len(got.Positions), got.ScannedSizeBytes)
+		t.Fatalf("Catalog.Export for encoded asset %d after rejected CommitTSInspection: len(DropStats) = %d, len(DropPositions) = %d, ScannedSizeBytes = %d, want 0, 0, -1 (no scan marker)", assetID, len(got.Stats), len(got.Positions), got.ScannedSizeBytes)
 	}
 }
 
@@ -184,7 +211,7 @@ func runTSScanReplacement(t *testing.T, newStore NewTSScanStore) {
 	f := newStore(t)
 	ctx := context.Background()
 	recordingID, assetID := f.NewOriginal(t, 6, false)
-	source, sourceErr := f.Store.GetActiveOriginalForTSScan(ctx, recordingID)
+	source, sourceErr := f.Store.GetActiveOriginalForInspection(ctx, recordingID)
 	if sourceErr != nil {
 		t.Fatal(sourceErr)
 	}
@@ -197,23 +224,23 @@ func runTSScanReplacement(t *testing.T, newStore NewTSScanStore) {
 	elapsed := int64(1234)
 	wantStats := []store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1, PidType: &pidType}}
 	wantPositions := []store.RecordingDropPosition{{Pid: 256, ByteOffset: 188, ElapsedMs: &elapsed}}
-	applied, err := f.Store.ReplaceScan(ctx, source, 6, wantStats, wantPositions)
+	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, wantStats, wantPositions)
 	if err != nil {
-		t.Fatalf("ReplaceScan: %v", err)
+		t.Fatalf("CommitTSInspection: %v", err)
 	}
 	if !applied {
-		t.Fatal("ReplaceScan() = false, want replacement")
+		t.Fatal("CommitTSInspection() = false, want replacement")
 	}
 	requireTSScanSnapshot(t, f, recordingID, TSScanSnapshot{Stats: wantStats, Positions: wantPositions})
 	assertCurrentTSScanMarker(t, f, recordingID, 6)
 
 	f.SetAssetSize(t, assetID, 7)
-	updated, err := f.Store.ReplaceScan(ctx, source, 6, wantStats, wantPositions)
+	updated, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, wantStats, wantPositions)
 	if err != nil {
-		t.Fatalf("ReplaceScan after original size changed: %v", err)
+		t.Fatalf("CommitTSInspection after original size changed: %v", err)
 	}
 	if updated {
-		t.Fatal("ReplaceScan after original size changed = true, want no replacement")
+		t.Fatal("CommitTSInspection after original size changed = true, want no replacement")
 	}
 	requireTSScanSnapshot(t, f, recordingID, TSScanSnapshot{Stats: wantStats, Positions: wantPositions})
 	assertStaleTSScanMarker(t, f, recordingID, assetID, 7, 6)
@@ -223,7 +250,7 @@ func runTSScanReplacementAfterStateChange(t *testing.T, newStore NewTSScanStore)
 	f := newStore(t)
 	ctx := context.Background()
 	recordingID, assetID := f.NewOriginal(t, 6, false)
-	source, sourceErr := f.Store.GetActiveOriginalForTSScan(ctx, recordingID)
+	source, sourceErr := f.Store.GetActiveOriginalForInspection(ctx, recordingID)
 	if sourceErr != nil {
 		t.Fatal(sourceErr)
 	}
@@ -245,28 +272,28 @@ func runTSScanReplacementAfterStateChange(t *testing.T, newStore NewTSScanStore)
 	}
 	resultCh := make(chan replaceResult, 1)
 	go func() {
-		applied, err := f.Store.ReplaceScan(ctx, source, 6,
+		applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6,
 			[]store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1}},
 			[]store.RecordingDropPosition{{Pid: 256, ByteOffset: 188}},
 		)
 		resultCh <- replaceResult{applied: applied, err: err}
 	}()
-	f.WaitForLockWaiter(t, "ReplaceScan after asset state changed")
+	f.WaitForLockWaiter(t, "CommitTSInspection after asset state changed")
 	finish()
 
 	select {
 	case result := <-resultCh:
 		if result.err != nil {
-			t.Fatalf("ReplaceScan after asset state changed: %v", result.err)
+			t.Fatalf("CommitTSInspection after asset state changed: %v", result.err)
 		}
 		if result.applied {
-			t.Fatal("ReplaceScan after asset state changed = true, want no replacement")
+			t.Fatal("CommitTSInspection after asset state changed = true, want no replacement")
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("ReplaceScan did not finish after the asset state change committed")
+		t.Fatal("CommitTSInspection did not finish after the asset state change committed")
 	}
 	// ブロッカーが asset を非 active にしたままなので、active へ戻して
-	// GetActiveOriginalForTSScan が古い印を観測できるようにする。
+	// GetActiveOriginalForInspection が古い印を観測できるようにする。
 	f.SetAssetState(t, assetID, "active")
 	requireTSScanSnapshot(t, f, recordingID, before)
 	assertStaleTSScanMarker(t, f, recordingID, assetID, 6, before.ScannedSizeBytes)
@@ -276,7 +303,7 @@ func runTSScanReplacementRollback(t *testing.T, newStore NewTSScanStore) {
 	f := newStore(t)
 	ctx := context.Background()
 	recordingID, assetID := f.NewOriginal(t, 6, false)
-	source, sourceErr := f.Store.GetActiveOriginalForTSScan(ctx, recordingID)
+	source, sourceErr := f.Store.GetActiveOriginalForInspection(ctx, recordingID)
 	if sourceErr != nil {
 		t.Fatal(sourceErr)
 	}
@@ -288,7 +315,7 @@ func runTSScanReplacementRollback(t *testing.T, newStore NewTSScanStore) {
 
 	pidType := "video"
 	elapsed := int64(1234)
-	_, err := f.Store.ReplaceScan(ctx, source, 6,
+	_, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6,
 		[]store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1, PidType: &pidType}},
 		[]store.RecordingDropPosition{
 			{Pid: 256, ByteOffset: 188, ElapsedMs: &elapsed},
@@ -296,10 +323,10 @@ func runTSScanReplacementRollback(t *testing.T, newStore NewTSScanStore) {
 		},
 	)
 	if err == nil {
-		t.Fatal("ReplaceScan() succeeded with a failing drop_positions insert, want error")
+		t.Fatal("CommitTSInspection() succeeded with a failing drop_positions insert, want error")
 	}
 	if !errors.Is(err, store.ErrConflict) {
-		t.Fatalf("ReplaceScan() error = %v, want store.ErrConflict", err)
+		t.Fatalf("CommitTSInspection() error = %v, want store.ErrConflict", err)
 	}
 	requireTSScanSnapshot(t, f, recordingID, before)
 	assertStaleTSScanMarker(t, f, recordingID, assetID, 6, before.ScannedSizeBytes)
@@ -357,8 +384,8 @@ func requireTSScanSnapshot(t *testing.T, f TSScanFixture, recordingID int64, wan
 
 func assertCurrentTSScanMarker(t *testing.T, f TSScanFixture, recordingID, scannedSizeBytes int64) {
 	t.Helper()
-	if _, err := f.Store.GetActiveOriginalForTSScan(context.Background(), recordingID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("GetActiveOriginalForTSScan(%d) after current-size scan = %v, want ErrNotFound", recordingID, err)
+	if _, err := f.Store.GetActiveOriginalForInspection(context.Background(), recordingID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetActiveOriginalForInspection(%d) after current-size scan = %v, want ErrNotFound", recordingID, err)
 	}
 	if got := readTSScanSnapshot(t, f, recordingID).ScannedSizeBytes; got != scannedSizeBytes {
 		t.Fatalf("Catalog.Export.MediaAssetTSScans scanned size for recording %d = %d, want %d", recordingID, got, scannedSizeBytes)
@@ -367,9 +394,9 @@ func assertCurrentTSScanMarker(t *testing.T, f TSScanFixture, recordingID, scann
 
 func assertStaleTSScanMarker(t *testing.T, f TSScanFixture, recordingID, assetID, sizeBytes, scannedSizeBytes int64) {
 	t.Helper()
-	asset, err := f.Store.GetActiveOriginalForTSScan(context.Background(), recordingID)
+	asset, err := f.Store.GetActiveOriginalForInspection(context.Background(), recordingID)
 	if err != nil || asset.ID != assetID || asset.SizeBytes != sizeBytes {
-		t.Fatalf("GetActiveOriginalForTSScan(%d) with stale marker: ID = %d, SizeBytes = %d, err = %v, want ID %d, SizeBytes %d, nil error", recordingID, asset.ID, asset.SizeBytes, err, assetID, sizeBytes)
+		t.Fatalf("GetActiveOriginalForInspection(%d) with stale marker: ID = %d, SizeBytes = %d, err = %v, want ID %d, SizeBytes %d, nil error", recordingID, asset.ID, asset.SizeBytes, err, assetID, sizeBytes)
 	}
 	if got := readTSScanSnapshot(t, f, recordingID).ScannedSizeBytes; got != scannedSizeBytes {
 		t.Fatalf("Catalog.Export.MediaAssetTSScans stale size for recording %d = %d, want %d", recordingID, got, scannedSizeBytes)
@@ -381,16 +408,42 @@ func runTSScanReplacementRequiresPresentOriginal(t *testing.T, newStore NewTSSca
 	ctx := t.Context()
 	for _, missing := range []bool{false, true} {
 		id, assetID := f.NewOriginal(t, 8, false)
-		source, err := f.Store.GetActiveOriginalForTSScan(ctx, id)
+		source, err := f.Store.GetActiveOriginalForInspection(ctx, id)
 		if err != nil {
 			t.Fatalf("getting TS scan source: %v", err)
 		}
 		if missing {
 			f.MarkOriginalMissing(t, assetID)
 		}
-		applied, err := f.Store.ReplaceScan(ctx, source, 8, nil, nil)
+		applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 8, nil, nil)
 		if err != nil || applied == missing {
-			t.Errorf("ReplaceScan after missing=%v: %v, %v; want applied=%v, nil", missing, applied, err, !missing)
+			t.Errorf("CommitTSInspection after missing=%v: %v, %v; want applied=%v, nil", missing, applied, err, !missing)
 		}
+	}
+}
+
+// runTSScanInspectorKey は、完了の行が adapter の渡した inspector キーを持ち、
+// TS の詳細を表示する側がそのキーで絞ることを検査する。
+func runTSScanInspectorKey(t *testing.T, newStore NewTSScanStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	recordingID, assetID := f.NewOriginal(t, 6, false)
+	source, err := f.Store.GetActiveOriginalForInspection(ctx, recordingID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, err := f.Store.CommitTSInspection(ctx, source, "test-second-format", 6, nil, nil)
+	if err != nil || !applied {
+		t.Fatalf("CommitTSInspection with another inspector = %v, %v, want applied", applied, err)
+	}
+	if _, err := f.Store.GetActiveOriginalForInspection(ctx, recordingID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetActiveOriginalForInspection after another inspector completed = %v, want ErrNotFound", err)
+	}
+	document, err := f.Catalog.Export(ctx)
+	if err != nil {
+		t.Fatalf("Catalog.Export: %v", err)
+	}
+	if got := readTSScanSnapshotForAsset(document, assetID).ScannedSizeBytes; got != -1 {
+		t.Fatalf("Catalog.Export.MediaAssetTSScans for another inspector = %d, want no TS marker", got)
 	}
 }
