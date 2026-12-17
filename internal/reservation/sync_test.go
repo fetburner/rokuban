@@ -1,6 +1,9 @@
 package reservation
 
 import (
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -23,12 +26,13 @@ func TestEvaluateSyncCandidates_FiltersBaseSkip(t *testing.T) {
 		t.Fatalf("len(candidates) = %d, want 2 (skip フラグ付きの形では両方取得できること)", len(candidates))
 	}
 
-	byProgramID := make(map[int64]SyncCandidate, len(candidates))
+	byProgramID := make(map[int64]*SyncCandidateSuccess, len(candidates))
 	for _, c := range candidates {
-		if c.Err != nil {
-			t.Fatalf("candidate for program %d has unexpected error: %v", c.Reservation.ProgramID, c.Err)
+		success, err := c.Success()
+		if err != nil {
+			t.Fatalf("candidate for program %d has unexpected error: %v", c.Reservation.ProgramID, err)
 		}
-		byProgramID[c.Reservation.ProgramID] = c
+		byProgramID[c.Reservation.ProgramID] = success
 	}
 
 	if !byProgramID[100].Skipped {
@@ -39,15 +43,14 @@ func TestEvaluateSyncCandidates_FiltersBaseSkip(t *testing.T) {
 	}
 
 	// 絞り込み済みリスト: reconciler.listDesired と同じ絞り込み（Skipped を除く）。
-	var filtered []SyncCandidate
+	var filtered []int64
 	for _, c := range candidates {
-		if c.Skipped {
-			continue
+		if !byProgramID[c.Reservation.ProgramID].Skipped {
+			filtered = append(filtered, c.Reservation.ProgramID)
 		}
-		filtered = append(filtered, c)
 	}
-	if len(filtered) != 1 || filtered[0].Reservation.ProgramID != 200 {
-		t.Fatalf("filtered candidates = %+v, want only program_id=200 "+
+	if len(filtered) != 1 || filtered[0] != 200 {
+		t.Fatalf("filtered program IDs = %v, want only 200 "+
 			"(base.skip=true の予約が絞り込み済みリストに混ざってはならない)", filtered)
 	}
 }
@@ -55,23 +58,45 @@ func TestEvaluateSyncCandidates_FiltersBaseSkip(t *testing.T) {
 // TestEvaluateSyncCandidates_BrokenJSONReturnsErr は base の jsonb が壊れている
 // 行を Skipped: false のまま握りつぶさないこと（不変条件: jsonb の Unmarshal
 // 失敗を握りつぶさない）を確認する。呼び出し元がどう扱うか（ログして除外する/
-// 全体を失敗させる）はこの関数の責務ではないため、Err に載せて返すところまでを
+// 全体を失敗させる）はこの関数の責務ではないため、成功値を返さずエラーを伝えるところまでを
 // 検証する。
 func TestEvaluateSyncCandidates_BrokenJSONReturnsErr(t *testing.T) {
 	rows := []SyncEvaluationRow{
-		{
-			Reservation: SyncReservation{ProgramID: 300, Base: []byte(`not json`)},
-		},
+		{Reservation: SyncReservation{ProgramID: 300, Base: []byte(`not json`)}},
+		{Reservation: SyncReservation{ProgramID: 301}},
+		{Reservation: SyncReservation{ProgramID: 302, Base: []byte(`{"skip":true}`)}},
 	}
 
 	candidates := EvaluateSyncCandidates(rows)
-	if len(candidates) != 1 {
-		t.Fatalf("len(candidates) = %d, want 1", len(candidates))
+	if len(candidates) != len(rows) {
+		t.Fatalf("len(candidates) = %d, want %d", len(candidates), len(rows))
 	}
-	if candidates[0].Err == nil {
-		t.Fatal("expected an error for broken base jsonb, got nil (a broken row must not be silently treated as Skipped=false)")
+	failed, err := candidates[0].Success()
+	if err == nil {
+		t.Fatal("expected an error for broken base jsonb, got nil (malformed options must not become successful zero options)")
 	}
-	if candidates[0].Skipped {
-		t.Error("Skipped should be false (meaningless) when Err is set, not true")
+	if failed != nil {
+		t.Fatalf("failed candidate exposed success data: %+v", failed)
+	}
+	var syntaxErr *json.SyntaxError
+	if !errors.As(err, &syntaxErr) {
+		t.Fatalf("error %T %v does not preserve the JSON syntax error", err, err)
+	}
+	if !strings.Contains(err.Error(), "program 300") {
+		t.Fatalf("error %q does not identify the failed row", err)
+	}
+
+	normal, err := candidates[1].Success()
+	if err != nil || normal == nil || normal.Skipped {
+		t.Fatalf("program 301 success = (%+v, %v), want non-skipped success", normal, err)
+	}
+	skipped, err := candidates[2].Success()
+	if err != nil || skipped == nil || !skipped.Skipped {
+		t.Fatalf("program 302 success = (%+v, %v), want skipped success", skipped, err)
+	}
+
+	zero, err := (SyncCandidate{}).Success()
+	if err == nil || zero != nil {
+		t.Fatalf("zero candidate Success() = (%+v, %v), want (nil, error)", zero, err)
 	}
 }

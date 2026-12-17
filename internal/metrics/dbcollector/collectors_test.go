@@ -15,6 +15,7 @@ import (
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
 	"github.com/fetburner/rokuban/internal/mirakc"
+	"github.com/fetburner/rokuban/internal/schedulesync"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 	rokutest "github.com/fetburner/rokuban/internal/testutil"
@@ -298,12 +299,16 @@ func TestPresyncCollector_InvalidOptionsWithObservedScheduleAreNotMissing(t *tes
 	const programID int64 = 6800125
 	seedPresyncReservation(t, pool, programID, time.Now().Add(time.Hour))
 	seedInvalidPresyncOptions(t, pool, programID)
-	seedObservedSchedule(t, pool, programID, mirakc.Options{Priority: 10}, []string{mirakc.ProgramTag(programID)})
+	// 壊れた options をゼロ値の成功に置き換えると、比較には既定 priority が使われる。
+	// observed の priority が既定値と同じだとその置き換えを差分として検出できないため、既定値と異なる値にする。
+	seedObservedSchedule(t, pool, programID, mirakc.Options{Priority: schedulesync.DefaultPriority + 7}, []string{mirakc.ProgramTag(programID)})
 	markScheduleSnapshot(t, pool)
 
 	c := newPresyncCollector(pool)
-	if got := labeledGaugeValue(t, c, "rokuban_presync_pending", map[string]string{"reason": "missing"}); got != 0 {
-		t.Errorf("observed invalid-options reservation missing = %v, want 0", got)
+	for _, reason := range []string{"missing", "options", "options_deferred"} {
+		if got := labeledGaugeValue(t, c, "rokuban_presync_pending", map[string]string{"reason": reason}); got != 0 {
+			t.Errorf("observed invalid-options reservation %s = %v, want 0", reason, got)
+		}
 	}
 	if _, ok := labeledGaugeValueOk(t, c, "rokuban_presync_pending_earliest_start_timestamp_seconds", map[string]string{"reason": "missing"}); ok {
 		t.Error("missing earliest series must not be reported for an observed invalid-options reservation")
