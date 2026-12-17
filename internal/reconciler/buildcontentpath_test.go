@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/fetburner/rokuban/internal/contentpath"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/programid"
 	"github.com/fetburner/rokuban/internal/reservation"
 )
@@ -41,7 +42,7 @@ func TestBuildContentPath_EmptyTemplateUsesDefaultTemplate(t *testing.T) {
 		t.Fatalf("buildContentPath: %v", err)
 	}
 	data := contentpath.NewData(snap.Title, snap.StartAt, snap.Channel, int(serviceID), snap.ChannelType)
-	want, err := contentpath.Build(contentpath.DefaultTemplate, data)
+	want, err := contentpath.Build(contentpath.DefaultTemplate, data, originalformat.TS)
 	if err != nil {
 		t.Fatalf("contentpath.Build: %v", err)
 	}

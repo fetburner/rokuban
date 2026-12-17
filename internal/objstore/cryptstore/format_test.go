@@ -10,6 +10,7 @@ import (
 	"github.com/fetburner/rokuban/internal/encode"
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/objstore"
+	"github.com/fetburner/rokuban/internal/originalformat"
 )
 
 func TestContentPathKeyLimit(t *testing.T) {
@@ -28,7 +29,7 @@ func TestContentPathKeyLimit(t *testing.T) {
 		{name: "repeated title directories", tmpl: "{{.Title}}/{{.Title}}/{{.Title}}", wantErr: errKey},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			content, err := contentpath.Build(tc.tmpl, data)
+			content, err := contentpath.Build(tc.tmpl, data, originalformat.TS)
 			if err != nil {
 				t.Fatal(err)
 			}
