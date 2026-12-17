@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { RouterProvider } from '@tanstack/react-router'
+import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +19,7 @@ import {
 } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
 import { DropStatsTable } from '@/components/drop-stats-table'
+import { routeTree } from '@/routes'
 import { createLoadedAppRouter } from '@/test/app-router'
 
 /**
@@ -528,6 +529,80 @@ describe('RecordingsPage タブ', () => {
     await screen.findByText('マッチする録画')
 
     expect(router.state.location.search).toMatchObject({ q: 'マッチ' })
+  })
+})
+
+/**
+ * renderPrefetchedPage は本番（`main.tsx`）と同じく queryClient を context に渡したルーターで開く。
+ * ルートの loader が最初のページを先読みし、画面は同じキャッシュを使う形を確かめる。
+ */
+async function renderPrefetchedPage(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+  const router = createRouter({
+    routeTree,
+    context: { queryClient },
+    history: createMemoryHistory({ initialEntries: [path] }),
+  })
+  await router.load()
+  return {
+    queryClient,
+    router,
+    render: () =>
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <RouterProvider router={router as never} />
+          </ToastProvider>
+        </QueryClientProvider>,
+      ),
+  }
+}
+
+/**
+ * listRequests は一覧の本体（1 ページ 50 件）の GET だけを返す。殻の部品が別の条件
+ * （`status=finished&limit=20`）で録画を取るので、件数で取り直しを見るときはそれを除く。
+ */
+function listRequests(fetchMock: ReturnType<typeof vi.fn>): URL[] {
+  return recordingsRequests(fetchMock).filter((url) => url.searchParams.get('limit') === '50')
+}
+
+describe('RecordingsPage 最初のページの先読み', () => {
+  it('画面を描く前に一覧を取り始め、画面は同じ結果を使って取り直さない', async () => {
+    const server = createFakeRecordingsServer({ library: [sampleRecording()] })
+    const page = await renderPrefetchedPage('/recordings')
+
+    await waitFor(() => expect(listRequests(server.fetchMock)).toHaveLength(1))
+
+    page.render()
+    expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
+    await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
+    expect(listRequests(server.fetchMock)).toHaveLength(1)
+  })
+
+  it('検索条件とごみ箱のタブも画面と同じ条件で先読みする', async () => {
+    const server = createFakeRecordingsServer({
+      trash: [sampleRecording({ id: 2, title: '捨てた録画', deletedAt: '2026-01-02T00:00:00Z' })],
+    })
+    const page = await renderPrefetchedPage('/recordings?tab=trash&q=' + encodeURIComponent('捨て'))
+
+    await waitFor(() => expect(listRequests(server.fetchMock)).toHaveLength(1))
+    const [prefetched] = listRequests(server.fetchMock)
+    expect(prefetched?.searchParams.get('trash')).toBe('true')
+    expect(prefetched?.searchParams.get('q')).toBe('捨て')
+
+    page.render()
+    expect(await screen.findByText('捨てた録画')).toBeInTheDocument()
+    await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
+    expect(listRequests(server.fetchMock)).toHaveLength(1)
+  })
+
+  it('ホバーの先読み（preload）では一覧を取らない', async () => {
+    const server = createFakeRecordingsServer({ library: [sampleRecording()] })
+    const page = await renderPrefetchedPage('/')
+    server.fetchMock.mockClear()
+
+    await page.router.preloadRoute({ to: '/recordings' })
+    expect(listRequests(server.fetchMock)).toHaveLength(0)
   })
 })
 
