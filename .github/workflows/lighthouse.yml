@@ -128,7 +128,7 @@ jobs:
           table=
           if [[ -f "$summary" ]] &&
              parsed_verdict=$(jq -er '.verdict | strings' "$summary") &&
-             parsed_table=$(jq -er '.conditions[] | "| \(.device) | \(.surface) | \([.samples[] | select(.sample)] | length) / \(.samples | length) | \(.stats.score.min // "–") | \(.stats.score.median // "–") |"' "$summary"); then
+             parsed_table=$(jq -er '.conditions[] | "| \(.device) | \(.surface) | \([.samples[] | select(.sample)] | length) / \(.samples | length) | \(.stats.score.min // "–") | \(.stats.score.median // "–") | \(.stats.benchmarkIndex.median // "–") |"' "$summary"); then
             verdict=$parsed_verdict
             table=$parsed_table
           fi
@@ -142,7 +142,7 @@ jobs:
             printf '## Lighthouse: %s\n\n' "$outcome"
             printf 'Runner exit: %d; log exit: %d. See the artifact for evidence.\n\n' "$status" "$log_status"
             if [[ -n "$table" ]]; then
-              printf '| Device | Surface | Valid / attempted | Minimum | Median |\n| --- | --- | --- | --- | --- |\n'
+              printf '| Device | Surface | Valid / attempted | Minimum | Median | Benchmark index |\n| --- | --- | --- | --- | --- | --- |\n'
               printf '%s\n' "$table"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

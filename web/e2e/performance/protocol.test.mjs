@@ -38,13 +38,14 @@ test('an incomplete seed cannot pass', () => {
 
 test('a bad sample cannot be dropped and a diagnostic cannot pass', () => {
   const records = cases.flatMap((condition) => [81, 91, 95, 100, 90].map((score, i) => ({
-    ...condition, iteration: i + 1, sample: { score, fcpMs: 1, lcpMs: 2, tbtMs: 0, cls: 0, transferredBytes: 100 },
+    ...condition, iteration: i + 1, sample: { score, fcpMs: 1, lcpMs: 2, tbtMs: 0, cls: 0, transferredBytes: 100, benchmarkIndex: 1000 + i },
   })))
   const args = { sampleCount: 5, diagnostic: false, interactionsOK: true }
   const report = summarize(records, args)
   assert.equal(report.verdict, 'pass')
   assert.deepEqual(report.conditions[0].stats.score, { min: 81, median: 91, max: 100 })
   assert.equal(report.conditions[0].samples.length, 5)
+  assert.deepEqual(report.conditions[0].stats.benchmarkIndex, { min: 1000, median: 1002, max: 1004 })
   assert.equal(summarize(records.slice(1), args).verdict, 'invalid')
   assert.equal(summarize([...records.slice(1), records[1]], args).verdict, 'invalid')
   assert.equal(summarize(records, { ...args, interactionsOK: false }).verdict, 'invalid')
@@ -64,7 +65,7 @@ test('only an actual scored production navigation with healthy assets and metric
   const condition = cases[0]
   const makeResult = () => ({
     lighthouseVersion: manifest.devDependencies.lighthouse,
-    environment: { hostUserAgent: 'Mozilla/5.0 Chrome/158.0.0.0' },
+    environment: { hostUserAgent: 'Mozilla/5.0 Chrome/158.0.0.0', benchmarkIndex: 1523.4 },
     requestedUrl: url,
     finalDisplayedUrl: url,
     configSettings: settings(condition.device),
@@ -79,6 +80,10 @@ test('only an actual scored production navigation with healthy assets and metric
     },
   })
   assert.equal(readSample(makeResult(), condition, args).score, 91)
+  assert.equal(readSample(makeResult(), condition, args).benchmarkIndex, 1523)
+  const noBenchmark = makeResult()
+  delete noBenchmark.environment.benchmarkIndex
+  assert.equal(readSample(noBenchmark, condition, args).benchmarkIndex, null)
   const wrongVersion = makeResult()
   wrongVersion.lighthouseVersion = '0.0.0'
   assert.throws(() => readSample(wrongVersion, condition, args), /unexpected Lighthouse version/)

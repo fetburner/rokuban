@@ -71,6 +71,8 @@ async function run(config) {
   const out = config.out ? resolve(config.out) : await mkdtemp(join(tmpdir(), `rokuban-${kind}-report-`))
   if (config.out) await mkdir(out, { mode: 0o700 })
   console.log(`Reports (kept): ${out}`)
+  // 実行機の CPU はログにも出す。成果物を落とせないときに、別の実行と比べられるかを確かめるため。
+  console.log(`Host CPU: ${cpus()[0]?.model ?? 'unknown'} x ${cpus().length}`)
   const meta = {
     startedAt: new Date().toISOString(),
     node: process.version,
@@ -203,7 +205,8 @@ async function run(config) {
           const result = await measureSample({ env, chrome, headless: Boolean(config.headless), work, out, condition, iteration })
           requested.push(result)
           console.log(`${condition.device}/${condition.surface} ${iteration}/${config.sampleCount}: ${result.sample?.score ?? 'INVALID'}` +
-            (result.diagnosis ? ' ' + Object.entries(result.diagnosis.metricScores).map(([key, { ms, score }]) => `${key}=${ms}(${score})`).join(' ') : ''))
+            (result.diagnosis ? ' ' + Object.entries(result.diagnosis.metricScores).map(([key, { ms, score }]) => `${key}=${ms}(${score})`).join(' ') : '') +
+            (result.sample?.benchmarkIndex ? ` benchmark=${result.sample.benchmarkIndex}` : ''))
           // 成果物は手元に落とせないことがあるので、各条件の 1 回目は原因の手がかりもログに出す。
           if (iteration === 1 && result.diagnosis) {
             const causes = Object.fromEntries(Object.entries(result.diagnosis).filter(([key]) => key !== 'metricScores'))

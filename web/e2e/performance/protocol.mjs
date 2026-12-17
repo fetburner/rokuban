@@ -115,7 +115,14 @@ export function readSample(lhr, condition, { url, scriptURL, chromeVersion }) {
     return [key, value]
   }))
   assert.ok(metrics.fcpMs > 0 && metrics.lcpMs > 0 && metrics.transferredBytes > 0, 'nonpositive paint/transfer metric')
-  return { score: Math.round(rawScore * 100), ...metrics, runWarnings: lhr.runWarnings ?? [] }
+  // 実行機の CPU の速さ（Lighthouse の簡易ベンチマーク）。TBT は観測した処理時間を倍率で伸ばすので、
+  // 実行機が違うと同じビルドでも大きく変わる。判定には使わず、別の実行と比べられるかの手がかりに残す。
+  const benchmarkIndex = lhr.environment?.benchmarkIndex
+  return {
+    score: Math.round(rawScore * 100), ...metrics,
+    benchmarkIndex: Number.isFinite(benchmarkIndex) && benchmarkIndex > 0 ? Math.round(benchmarkIndex) : null,
+    runWarnings: lhr.runWarnings ?? [],
+  }
 }
 
 const scoredMetrics = {
@@ -207,6 +214,8 @@ export function summarize(results, { sampleCount, diagnostic, interactionsOK, fa
     const stats = valid.length ? Object.fromEntries(['score', ...Object.keys(auditMetrics)].map((key) => [
       key, statistics(valid.map(({ sample }) => sample[key])),
     ])) : null
+    const benchmarks = valid.map(({ sample }) => sample.benchmarkIndex)
+    if (stats && benchmarks.every(Number.isFinite)) stats.benchmarkIndex = statistics(benchmarks)
     return {
       ...condition, complete, stats,
       meetsBudget: complete && sampleCount >= MIN_SAMPLES && stats.score.median >= TARGET,
