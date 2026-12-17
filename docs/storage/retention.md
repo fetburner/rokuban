@@ -182,7 +182,7 @@ ruler ごと止まる障害（worker 全停止・DB 到達不能）では、断�
 
 `EncodeProfiles` の nil について。`reservation.Options.EncodeProfiles`（`*[]string`）は nil=未指定 / `&[]string{}`=明示的な「エンコードなし」を区別する。しかし `recording_processing_policy.encode_profiles` は NOT NULL text[] で「未指定」という第三の状態を表現できないため、凍結時は両者を等しく `'{}'` にまとめる。区別が必要な場面（override の差分表示等）は `program_overrides.overrides` 自身に当たればよく、このスナップショットの役目ではない。
 
-クランプについて。ルールと override はそれぞれ自分の表の中では、`keepOriginal='until_encoded'` に `encodeProfiles` が空という組み合わせを禁止する CHECK を満たしている。それでも `EffectiveOptions` のマージ結果としてこのドリフトが生成されうる。`recording_processing_policy` にも同じ組み合わせを禁止する CHECK（下記「条件 2 の『全プロファイル完備』」参照）がある。実効値をそのまま書くと、この INSERT は CHECK 違反でロールバックする。
+クランプについて。ルールの CHECK と override 更新時の実効値検証があっても、その後のルール変更などで `EffectiveOptions` のマージ結果にこのドリフトが生成されうる。また、入力検証を経ずに保存された不明な保持値は、凍結時だけ `always` として扱う。保存済み上書きや有効なプロファイル指定は変更しない。`recording_processing_policy` にも同じ組み合わせを禁止する CHECK（下記「条件 2 の『全プロファイル完備』」参照）がある。実効値をそのまま書くと、この INSERT は CHECK 違反でロールバックする。
 
 原本 media_asset の INSERT と同一 tx なので、そのロールバックは録画そのものの消失に直結する（不変条件 3「コミット = DB 行」）。原本を失うリスクを負ってまで守る価値のある不変ではないので、書く直前に `always` へ直す。実効的な `encodeProfiles` が空で `keepOriginal` が `until_encoded` なら、`always` にしてから書く。ユーザーの意図（override の値そのもの）は `program_overrides` 側に残るので失われない。失われるのはこの録画のスナップショットにおける効力だけで、次にルールがプロファイルを持てば別の録画では正しく `until_encoded` になる。
 
