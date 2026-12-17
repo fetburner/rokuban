@@ -319,7 +319,7 @@ func waitMySQL2562Idle(t *testing.T, db *sql.DB, timeout time.Duration) error {
 		err := db.QueryRowContext(t.Context(), `
 			SELECT count(*) FROM information_schema.processlist
 			WHERE db=DATABASE() AND command <> 'Sleep'
-			  AND info NOT LIKE 'SELECT count(*) FROM information_schema.processlist%'`).Scan(&active)
+			  AND TRIM(info) NOT LIKE 'SELECT count(*) FROM information_schema.processlist%'`).Scan(&active)
 		if err != nil {
 			return fmt.Errorf("inspect MySQL processlist: %w", err)
 		}
