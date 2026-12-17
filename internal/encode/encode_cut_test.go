@@ -31,6 +31,21 @@ import (
 
 func int64ptr(value int64) *int64 { return &value }
 
+// lookPathRealFFmpeg は ffmpeg / ffprobe のパスを返す。無ければ skip するが、
+// ROKUBAN_REQUIRE_FFMPEG が設定されていれば落とす。CI の test-shard と、本番イメージ
+// （FFmpeg 7.1.5）で回す docker ジョブで、実 ffmpeg の判定が黙って skip に戻らないようにする。
+func lookPathRealFFmpeg(t *testing.T, name string) string {
+	t.Helper()
+	path, err := exec.LookPath(name)
+	if err != nil {
+		if os.Getenv("ROKUBAN_REQUIRE_FFMPEG") != "" {
+			t.Fatalf("%s not in PATH but ROKUBAN_REQUIRE_FFMPEG is set: %v", name, err)
+		}
+		t.Skipf("%s not installed", name)
+	}
+	return path
+}
+
 // cutFFmpegProfile は実 ffmpeg の統合テストが使う最小の cut プロファイル。
 // Scaler/Height を 0 にしてあるので、filtergraph は trim → concat → null だけに
 // なり、測っているものが「切り取り」だけであることが保証される。
@@ -53,14 +68,8 @@ func cutFFmpegProfile() config.EncodeProfile {
 // 1 フレームを超える（`ffargs.CutFilterComplex` の doc コメント参照）。
 func TestCutEncode_RealFFmpeg_LengthAndAVSync(t *testing.T) {
 	t.Parallel()
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not installed")
-	}
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip("ffprobe not installed")
-	}
+	ffmpeg := lookPathRealFFmpeg(t, "ffmpeg")
+	ffprobe := lookPathRealFFmpeg(t, "ffprobe")
 
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.mp4")
@@ -455,10 +464,7 @@ func TestEncodeWorker_ReplacesCutAssetAndRemovesOldPath(t *testing.T) {
 	if pool == nil {
 		return
 	}
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not installed")
-	}
+	ffmpeg := lookPathRealFFmpeg(t, "ffmpeg")
 	ctx := context.Background()
 	mediaDir := t.TempDir()
 	scratchDir := t.TempDir()
@@ -920,14 +926,8 @@ func TestEncodeReconcile_AllCutRecordingEnqueuesNothing(t *testing.T) {
 // ビープする。keep（[0,1s) と [2s,4s)）で切った出力では、両方が 2.0s に出るはず。
 func TestCutEncode_RealFFmpeg_AudioLeadsVideo(t *testing.T) {
 	t.Parallel()
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not installed")
-	}
-	ffprobe, err := exec.LookPath("ffprobe")
-	if err != nil {
-		t.Skip("ffprobe not installed")
-	}
+	ffmpeg := lookPathRealFFmpeg(t, "ffmpeg")
+	ffprobe := lookPathRealFFmpeg(t, "ffprobe")
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.ts")
 	out := filepath.Join(dir, "out.mp4")
