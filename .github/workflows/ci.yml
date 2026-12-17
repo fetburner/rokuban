@@ -1046,8 +1046,11 @@ jobs:
   # publish と同じ docker-bake.hcl で組むので、bake の定義が壊れたら main に入る前にここで落ちる。
   # gha キャッシュも bake の定義が持ち、publish-sha.yml / release.yml と共有する。
   # ただし組むのは amd64 だけで、arm64 へのクロスビルドは publish-sha.yml でしか通らない。
-  # PR では gha への書き出しを止める。書いたキャッシュは上限を超えると最終アクセスの古い順に追い出され、
-  # main の buildkit キャッシュや go-test-timings- まで消えるため。読み取りは残すので、PR は main のキャッシュを読む。
+  # gha へは書き出さない（PR でも main でも読み取り専用）。image と full の scope に書くのは publish-sha.yml（main）と
+  # release.yml（タグ）だけにする（#2409）。ここで書くと、amd64 だけの manifest が同じ scope の multi-arch の manifest を
+  # 置き換え、その直後に始まった publish が arm64 の依存の layer と apt を作り直していた（main 18 本中 2 本、1 回約 4 分）。
+  # 読み取りは残すので、ここは publish が書いた amd64 の layer を読む。PR が書かない理由は、書いたキャッシュが上限を
+  # 超えると最終アクセスの古い順に追い出され、main の buildkit キャッシュや go-test-timings- まで消えるため。
   #
   # 組んだ本番イメージ（rokuban:test-full。Debian trixie の FFmpeg 7.1.5）の中で、実 ffmpeg を呼ぶ Go のテストも回す（#2509）。
   # test-shard は ubuntu-latest の FFmpeg 8.x で回るので、7.1.5 でだけ出る退行はそこでは見つからない。
@@ -1089,7 +1092,7 @@ jobs:
             image.tags=rokuban:test
             full.tags=rokuban:test-full
         env:
-          GHA_CACHE_WRITE: ${{ github.event_name != 'pull_request' }}
+          GHA_CACHE_WRITE: "false"
       # イメージの起動検査（JLSE の ldd・nobody での書き込み・compose・healthz・SPA・catalog_export）。
       # 中身は scripts/image-smoke.sh。手元でも bake の後に同じスクリプトを回せる。
       - name: Check the built images
