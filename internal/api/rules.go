@@ -218,6 +218,9 @@ func (h *Server) validateRuleInput(in RuleInput, savedSites map[string]struct{})
 	if strings.TrimSpace(in.Name) == "" {
 		return errors.New("name is required")
 	}
+	if in.KeepOriginal != nil && !in.KeepOriginal.Valid() {
+		return fmt.Errorf("keepOriginal must be always or until_encoded, got %q", *in.KeepOriginal)
+	}
 	if in.KeepOriginal != nil && *in.KeepOriginal == RuleInputKeepOriginalUntilEncoded {
 		if in.EncodeProfiles == nil || len(*in.EncodeProfiles) == 0 {
 			return errors.New("encodeProfiles is required when keepOriginal is until_encoded")
