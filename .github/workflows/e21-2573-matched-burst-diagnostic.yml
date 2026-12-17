@@ -1,0 +1,87 @@
+name: E21-2 isolated matched transfer burst
+
+on:
+  push:
+    branches: [dot/diag-2573-matched-burst-20261217]
+
+permissions:
+  contents: read
+
+jobs:
+  kind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      E2E_CLUSTER: rokuban-e21-2573-burst
+      E2E_OVERLAY: e2e-two-stores
+      E2E_NAMESPACE: rokuban-e2e-stores
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Provision pinned local Kubernetes tools
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/e21-bin" "$RUNNER_TEMP/e21-results"
+          GOBIN="$RUNNER_TEMP/e21-bin" go install sigs.k8s.io/kind@v0.32.0
+          kustomize_version="$(awk '$1 == "kustomize" {print $2}' .tool-versions)"
+          test -n "$kustomize_version"
+          GOBIN="$RUNNER_TEMP/e21-bin" go install "sigs.k8s.io/kustomize/kustomize/v5@v$kustomize_version"
+          (
+            cd "$RUNNER_TEMP/e21-bin"
+            curl -fsSL --retry 3 https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl -o kubectl
+            curl -fsSL --retry 3 https://dl.k8s.io/release/v1.36.1/bin/linux/amd64/kubectl.sha256 -o kubectl.sha256
+            printf '%s  kubectl\n' "$(cat kubectl.sha256)" | sha256sum --check
+            chmod +x kubectl
+          )
+          echo "$RUNNER_TEMP/e21-bin" >> "$GITHUB_PATH"
+          docker info --format '{{.ServerVersion}}'
+          command -v rsync
+          git show --no-patch --format='diagnostic=%H app_parent=%P'
+      - name: Matched serial and burst required copy arrivals
+        shell: bash
+        run: |
+          export E2E_RESULTS="$RUNNER_TEMP/e21-results/matched-arrivals.tsv"
+          original=deploy/k8s/e2e/checks/06-two-stores.sh
+          cp "$original" "$RUNNER_TEMP/two-stores-original.sh"
+          trap 'cp "$RUNNER_TEMP/two-stores-original.sh" "$original"' EXIT
+          sed -n '1,/^# ---- 6.1 14 本/{/^# ---- 6.1 14 本/d;/^plan /d;p;}' "$RUNNER_TEMP/two-stores-original.sh" > "$original"
+          cat .github/diagnostics/e21-2573-matched-burst.sh >> "$original"
+          bash -n "$original"
+          diff -u "$RUNNER_TEMP/two-stores-original.sh" "$original" > "$RUNNER_TEMP/e21-results/diagnostic-only.diff" || test "$?" = 1
+          start=$(date +%s)
+          rc=0
+          bash deploy/k8s/e2e/run.sh --only 6 2>&1 | tee "$RUNNER_TEMP/e21-results/matched-arrivals.log" || rc=$?
+          printf 'probe_exit=%d probe_wall_seconds=%d\n' "$rc" "$(( $(date +%s) - start ))" | tee "$RUNNER_TEMP/e21-results/probe-exit.txt"
+          summary_rc=0
+          python3 .github/diagnostics/e21-2573-matched-summary.py \
+            "$RUNNER_TEMP/e21-results/matched-arrivals.log" \
+            "$RUNNER_TEMP/e21-results/matched-arrivals.jsonl" | tee "$RUNNER_TEMP/e21-results/matched-summary.txt" || summary_rc=$?
+          test "$rc" = 2
+          test "$summary_rc" = 0
+          ! grep -Eq '^(FAIL|TODO)[[:space:]]' "$E2E_RESULTS" || exit 1
+          for id in B.1 B.2; do
+            grep -qF "$(printf 'PASS\t%s\t' "$id")" "$E2E_RESULTS"
+          done
+      - name: Capture disposable cluster status and clean up
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/e21-results"
+          if command -v kubectl >/dev/null; then
+            kubectl --context kind-rokuban-e21-2573-burst -n rokuban-e2e-stores get jobs,pods,pvc -o wide \
+              >"$RUNNER_TEMP/e21-results/k8s-status.txt" 2>&1 || true
+          fi
+          if command -v kind >/dev/null; then
+            kind delete cluster --name "$E2E_CLUSTER"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e21-2573-matched-burst
+          path: ${{ runner.temp }}/e21-results
+          retention-days: 3
