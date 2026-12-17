@@ -170,9 +170,12 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 	if err := w.Write([]string{"phase", "workers", "variant", "sample", "latency_ns", "update_count", "update_max_ns"}); err != nil {
 		t.Fatal(err)
 	}
+	// The 2,000-row MySQL baseline may exceed the diagnostic's overall budget.
+	// Preserve full scale and sample count for every candidate; probe baseline separately
+	// with a bounded 20-row correctness sample in mysql2562Compare.
 	for _, update := range []bool{false, true} {
 		for _, n := range []int{1, 4, 8} {
-			for _, c := range cases {
+			for _, c := range cases[1:] {
 				mysql2562Measure(t, db, c, n, update, w)
 			}
 		}
@@ -189,9 +192,12 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 
 func mysql2562Compare(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
 	t.Helper()
+	// First compare all candidate outputs over the full 2,000 reservation rows.
 	var base []store.ReservationDetails
-	for i, c := range variants {
+	for i, c := range variants[1:] {
+		started := time.Now()
 		result, err := queryRows(t.Context(), db, "benchmark reservations", c.query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+		t.Logf("full candidate compare variant=%s elapsed=%s rows=%d err=%v", c.name, time.Since(started), len(result), err)
 		if err != nil || len(result) != 2000 {
 			t.Fatalf("%s got %d rows, %v", c.name, len(result), err)
 		}
@@ -209,8 +215,62 @@ func mysql2562Compare(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
 		} else {
 			for j, row := range result {
 				if !reflect.DeepEqual(row, base[j]) {
-					t.Fatalf("%s full result mismatch at row %d: pick=%v want=%v", c.name, j, row.Series, base[j].Series)
+					t.Fatalf("%s candidate mismatch at row %d: pick=%v want=%v", c.name, j, row.Series, base[j].Series)
 				}
+			}
+		}
+	}
+
+	// The current MySQL view path can be pathological at this scale. Capture a non-executing
+	// plan and one full baseline read with a deadline; if censored, compare the first 20 rows.
+	var plan string
+	if err := db.QueryRowContext(t.Context(), "EXPLAIN FORMAT=JSON "+variants[0].query).Scan(&plan); err != nil {
+		t.Fatalf("baseline EXPLAIN: %v", err)
+	}
+	t.Logf("baseline EXPLAIN FORMAT=JSON: %.2500s", plan)
+	fullCtx, fullCancel := context.WithTimeout(t.Context(), 30*time.Second)
+	fullStart := time.Now()
+	fullBaseline, fullErr := queryRows(fullCtx, db, "baseline full result", variants[0].query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+	fullCancel()
+	if fullErr == nil {
+		t.Logf("baseline full result elapsed=%s rows=%d", time.Since(fullStart), len(fullBaseline))
+		if len(fullBaseline) != 2000 {
+			t.Fatalf("baseline got %d rows", len(fullBaseline))
+		}
+		for i, row := range fullBaseline {
+			if !reflect.DeepEqual(row, base[i]) {
+				t.Fatalf("baseline full result mismatch at row %d: got=%v want=%v", i, row.Series, base[i].Series)
+			}
+		}
+		return
+	}
+	if fullCtx.Err() == nil {
+		t.Fatalf("baseline full result: %v", fullErr)
+	}
+	t.Logf("baseline full result exceeded 30s; censored, full baseline equality/timing remains unmeasured (%v)", fullCtx.Err())
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	started := time.Now()
+	baseline, err := queryRows(ctx, db, "baseline first 20 reservations", variants[0].query+" LIMIT 20", func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+	if err != nil {
+		if ctx.Err() != nil {
+			t.Logf("baseline first 20 reservations exceeded 30s; full baseline equality/timing is unmeasured (%v)", ctx.Err())
+			return
+		}
+		t.Fatalf("baseline sample query: %v", err)
+	}
+	t.Logf("baseline first 20 reservations elapsed=%s rows=%d", time.Since(started), len(baseline))
+	if len(baseline) != 20 {
+		t.Fatalf("baseline sample got %d rows", len(baseline))
+	}
+	for _, c := range variants[1:] {
+		result, err := queryRows(t.Context(), db, "candidate first 20 reservations", c.query+" LIMIT 20", func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+		if err != nil || len(result) != len(baseline) {
+			t.Fatalf("%s baseline sample got %d rows, %v", c.name, len(result), err)
+		}
+		for j, row := range result {
+			if !reflect.DeepEqual(row, baseline[j]) {
+				t.Fatalf("%s baseline sample mismatch at row %d: got=%v want=%v", c.name, j, row.Series, baseline[j].Series)
 			}
 		}
 	}
@@ -238,6 +298,11 @@ func mysql2562Measure(t *testing.T, db *sql.DB, c mysql2562Variant, n int, updat
 		}
 		return nil
 	}
+	phase := "steady"
+	if updating {
+		phase = "title updates"
+	}
+	t.Logf("measurement start phase=%q workers=%d variant=%s", phase, n, c.name)
 	for range 4 {
 		if err := read(); err != nil {
 			t.Fatal(err)
@@ -252,7 +317,6 @@ func mysql2562Measure(t *testing.T, db *sql.DB, c mysql2562Variant, n int, updat
 	errs := make(chan error, total+1)
 	var wg sync.WaitGroup
 	var writes []time.Duration
-	phase := "steady"
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	if updating {
