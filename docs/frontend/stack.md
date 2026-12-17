@@ -29,12 +29,15 @@
 
 デプロイ前から開いているタブが、消えたチャンクを要求して読み込みに失敗したときは、ルーターが 1 回だけ自動で再読み込みする。import のエラーを別のエラーに包み直すと、この再読み込みが働かずにエラー画面で止まる。
 
+番組リストは、画面の実装の取得と並べて、ルートの loader で最初の API を取り始める。画面の実装が届いてから取ると、遅い回線では往復が直列に重なるためである。loader は画面と同じ queryKey で取るので、画面は取り直さない。ジャンプ先の時刻付きと、広い画面のグリッドは先読みしない。
+
 <details><summary>根拠</summary>
 
 - ルートの遅延読み込みと実ブラウザの配信確認: `web/src/routes.tsx`、`web/e2e/lazy-routes.mjs`「初期要求から未訪問画面を除く」
 - リンクの hover・タッチでの先読み: `web/src/main.tsx`、`web/e2e/lazy-routes.mjs`「リンクの hover とタッチで遷移先の chunk を先に取得する」。録画一覧から録画詳細への初回の遷移は、先読みなし → ありで Desktop が 114 → 5 ms、Mobile が 501 → 366 ms だった。測ったのはクリックから見出しが DOM に入るまでの時間で、ページ内の時刻で測った各 5 回の中央値である。回線は Desktop が 10 Mbps・RTT 40 ms、Mobile が 1.6 Mbps・RTT 150 ms・CPU 4 倍とし、hover からクリックまでを 300 ms、タッチからクリックまでを 100 ms と置いた
 - 消えたチャンクの自動再読み込み: `web/e2e/lazy-routes.mjs`「消えたルート chunk は 1 回だけ自動で再読み込みして回復する」
 - 自動再読み込みの後も失敗したときの再読み込みボタン: `web/e2e/lazy-routes.mjs`「自動再読み込みの後も失敗したら再読み込みボタンで回復する」
+- 番組リストの API の先読み: `web/src/lib/programs-prefetch.ts`、`web/src/pages/programs-prefetch.integration.test.tsx`。回線と CPU を実際に絞った main との比較で、番組リストの LCP の中央値はスマホで 6852 → 6355 ms、PC で 1745 → 1609 ms だった（各 5 組）
 
 </details>
 
