@@ -303,12 +303,12 @@ async function run(config) {
 
 // comparisonLine は 1 条件の比較を 1 行にする。成果物を落とせないときに、ログだけで差を読めるようにする。
 function comparisonLine({ device, surface, pairs, delta, base, change }) {
-  // 点数と ms は整数、CLS は小数 4 桁にする。
-  const round = (value) => Math.abs(value) < 1 && value !== 0 ? Math.round(value * 10000) / 10000 : Math.round(value)
-  const median = (variant, key) => Number.isFinite(variant.stats?.[key]?.median) ? round(variant.stats[key].median) : '–'
-  const signed = (value) => Number.isFinite(value) ? (value > 0 ? '+' : '') + round(value) : '–'
+  // CLS は小数 4 桁、ほかは整数にする。
+  const round = (key, value) => key === 'cls' ? Math.round(value * 10000) / 10000 : Math.round(value)
+  const median = (variant, key) => Number.isFinite(variant.stats?.[key]?.median) ? round(key, variant.stats[key].median) : '–'
+  const signed = (key, value) => Number.isFinite(value) ? (value > 0 ? '+' : '') + round(key, value) : '–'
   const metrics = [['score', 'score'], ['fcp', 'fcpMs'], ['lcp', 'lcpMs'], ['tbt', 'tbtMs'], ['cls', 'cls'], ['bytes', 'transferredBytes']]
-    .map(([name, key]) => `${name} ${median(base, key)}->${median(change, key)} (${signed(delta?.[key]?.median)})`)
+    .map(([name, key]) => `${name} ${median(base, key)}->${median(change, key)} (${signed(key, delta?.[key]?.median)})`)
   return `compare ${device}/${surface} pairs=${pairs} ${metrics.join(' ')} benchmark ${median(base, 'benchmarkIndex')}/${median(change, 'benchmarkIndex')}`
 }
 
