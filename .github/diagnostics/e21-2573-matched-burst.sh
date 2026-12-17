@@ -5,13 +5,13 @@ if [ "$E2E_OVERLAY" != e2e-two-stores ]; then
   fail "B.1" "wrong overlay"; fail "B.2" "wrong overlay"; exit 0
 fi
 suspend_all_cronjobs || { fail "B.1" "cannot suspend CronJobs"; fail "B.2" "not run"; exit 0; }
-cronjson="$(k get cronjobs -o json)" || exit 1
-if ! python3 - "$cronjson" <<'PY'
+if ! k get cronjobs -o json | python3 -c '
 import json,sys
-items=json.loads(sys.argv[1])["items"]
-assert items and all(item["spec"].get("suspend") is True for item in items)
-PY
-then
+items=json.load(sys.stdin)["items"]
+unexpected=[item["metadata"]["name"] for item in items if item["spec"].get("suspend") is not True]
+if not items or unexpected:
+    raise SystemExit(f"expected nonempty suspended fixtures; unsuspended={unexpected!r}")
+'; then
   fail "B.1" "cannot prove CronJobs are suspended"; fail "B.2" "not run"; exit 0
 fi
 target="$E2E_STORE_B"
