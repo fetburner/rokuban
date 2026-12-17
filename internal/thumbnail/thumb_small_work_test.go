@@ -54,8 +54,8 @@ func TestSmallThumbnailWorker_PublishesFromSourceThumbnailWithoutOriginal(t *tes
 		t.Errorf("row thumbnail rel_path = %q, want %q", xs.RelPath, want)
 	}
 	assertMediaAssetCopy(t, pool, xs.ID, xs.RelPath)
-	if got := decodeJPEGFile(t, filepath.Join(mediaDir, xs.RelPath)).Bounds().Size(); got.X != 192 || got.Y != 108 {
-		t.Errorf("row thumbnail size = %dx%d, want 192x108", got.X, got.Y)
+	if got := decodeJPEGFile(t, filepath.Join(mediaDir, xs.RelPath)).Bounds().Size(); got.X != 256 || got.Y != 144 {
+		t.Errorf("row thumbnail size = %dx%d, want 256x144", got.X, got.Y)
 	}
 
 	// 同じ世代での再実行は、新しい世代を作らない（レベルトリガー）。

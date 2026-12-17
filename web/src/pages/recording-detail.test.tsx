@@ -531,7 +531,7 @@ describe('RecordingDetailPage', () => {
     expect(nextLink!.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/4/thumbnail?size=small&fixture=1')
     expect(nextLink!.querySelector('img')).toHaveAttribute(
       'srcset',
-      '/api/media/recordings/4/thumbnail?size=xsmall&fixture=1 192w, /api/media/recordings/4/thumbnail?size=small&fixture=1 672w',
+      '/api/media/recordings/4/thumbnail?size=xsmall&fixture=1 256w, /api/media/recordings/4/thumbnail?size=small&fixture=1 672w',
     )
     await user.click(nextLink!)
     expect(await screen.findByRole('heading', { name: '作品X 第2話' })).toBeInTheDocument()

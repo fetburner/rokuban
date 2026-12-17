@@ -511,6 +511,7 @@ SELECT EXISTS (
 }
 
 // ListMissingSmallThumbnailRecordings は同じコマの小さい版（thumb_sm と thumb_xs）のどちらかが無い録画をページ単位で返す。
+// kind の並び（IN）と件数（< 2）は、PostgreSQL 版の thumbnail_reconcile.sql にある unnest の配列と揃える。kind を足すときは両方を直す。
 // 選び方は pgstore の SQL（ListMissingSmallThumbnailRecordings）と同じである。本体のコピーは FS の置き場を優先して
 // 1 件選び、投入先（Store）は本体のコピーが FS ならそれ、そうでなければ原本のコピーがある FS の置き場である。
 // FS の置き場が無い構成では候補を返さない。

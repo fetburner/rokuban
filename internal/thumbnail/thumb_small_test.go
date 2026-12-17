@@ -66,7 +66,7 @@ func decodeSmallThumbnail(t *testing.T, path string) image.Image {
 	return img
 }
 
-// TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling は、縦横比を保って各版の枠（672×378 と 192×108）以内へ縮小し、
+// TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling は、縦横比を保って各版の枠（672×378 と 256×144）以内へ縮小し、
 // 余白を足さず、入力より大きくしないことを確かめる。出力の寸法そのものを見る（余白を足すと寸法が枠に揃う）。
 func TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling(t *testing.T) {
 	dir := t.TempDir()
@@ -83,8 +83,8 @@ func TestSmallThumbnail_ResizesKeepingAspectWithoutUpscaling(t *testing.T) {
 		{"4:3 HD keeps 4:3 with no padding", small, "1440x1080", 504, 378},
 		{"3:2 SD keeps 3:2 with no padding", small, "720x480", 567, 378},
 		{"small source is not upscaled", small, "160x90", 160, 90},
-		{"row variant: 16:9 full HD fills the box", xsmall, "1920x1080", 192, 108},
-		{"row variant: 4:3 HD keeps 4:3 with no padding", xsmall, "1440x1080", 144, 108},
+		{"row variant: 16:9 full HD fills the box", xsmall, "1920x1080", 256, 144},
+		{"row variant: 4:3 HD keeps 4:3 with no padding", xsmall, "1440x1080", 192, 144},
 		{"row variant: small source is not upscaled", xsmall, "160x90", 160, 90},
 	}
 	for _, tt := range tests {

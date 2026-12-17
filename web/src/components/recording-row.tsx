@@ -156,7 +156,7 @@ export function RecordingRow({
       )}
       {/*
         サムネイルは OpenAPI 外の streamer 経路。カードは API が返す `recording.media.thumbnailSmallUrl`（672×378）。
-        行は高さ 48px（幅約 86px）なので、行専用の版（192×108）と小さい版を srcset で渡し、画面の密度で選ばせる。
+        行は高さ 48px（幅約 86px）なので、行専用の版（256×144）と小さい版を srcset で渡し、画面の密度で選ばせる。
         未生成時は 404 → onError でプレースホルダ。hasThumbnail 列は持たない（M3-4）。
         ごみ箱の録画は配信側が deleted_at IS NOT NULL を 404 にする契約（docs/api.md
         §メディア配信）なので、そもそもリクエストを出さずプレースホルダ固定にする

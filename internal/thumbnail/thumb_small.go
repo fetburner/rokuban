@@ -25,7 +25,7 @@ import (
 // 枠の外へ余白を足さない。入力が枠より小さいときは拡大しない。値の根拠は docs/storage/contract.md のサムネイルの節。
 //
 //	thumb_sm: 最大 672×378。672 は、表示幅の最大（1280 幅の録画カードで約 326px）を DPR 2 で拡大せずに賄う最小の 16:9 の幅。
-//	thumb_xs: 最大 192×108。録画一覧の行（約 85px）と幅 80px の枠を DPR 2 で賄う。系列ハブ（192px）やカードには足りない。
+//	thumb_xs: 最大 256×144。録画一覧の行（約 86px）を DPR 2.97 まで、幅 80px の枠を DPR 3.2 まで、系列の一覧の行（112px）を DPR 2.28 まで賄う。
 const smallThumbnailQuality = "4"
 
 // smallThumbnailVariant は 1 種類の小さい版の作り方である。
@@ -46,7 +46,7 @@ var smallThumbnailVariants = []smallThumbnailVariant{
 	},
 	{
 		kind:       store.AssetKindThumbXSmall,
-		filter:     "scale='min(192,iw)':'min(108,ih)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1",
+		filter:     "scale='min(256,iw)':'min(144,ih)':force_original_aspect_ratio=decrease:flags=lanczos,setsar=1",
 		fileSuffix: "_xsmall",
 	},
 }

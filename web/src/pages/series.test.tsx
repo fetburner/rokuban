@@ -123,7 +123,7 @@ describe('SeriesPage', () => {
     expect(link.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/11/thumbnail?size=small&fixture=1')
     expect(link.querySelector('img')).toHaveAttribute(
       'srcset',
-      '/api/media/recordings/11/thumbnail?size=xsmall&fixture=1 192w, /api/media/recordings/11/thumbnail?size=small&fixture=1 672w',
+      '/api/media/recordings/11/thumbnail?size=xsmall&fixture=1 256w, /api/media/recordings/11/thumbnail?size=small&fixture=1 672w',
     )
   })
 

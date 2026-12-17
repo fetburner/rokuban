@@ -99,6 +99,7 @@ WHERE t.recording_id > $4::bigint
   AND t.kind = 'thumbnail'
   AND r.deleted_at IS NULL
   AND (body.store = ANY($1::text[]) OR orig.store IS NOT NULL)
+  -- 小さい版の kind の一覧。MySQL 版（mysqlstore の ListMissingSmallThumbnailRecordings）の IN の並びと件数（< 2）と揃える。
   AND EXISTS (
     SELECT 1 FROM unnest(ARRAY['thumb_sm', 'thumb_xs']::text[]) want(kind)
     WHERE NOT EXISTS (

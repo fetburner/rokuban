@@ -170,7 +170,7 @@ describe('予約一覧のシリーズ表示', () => {
     )
     expect(row.querySelector('img')).toHaveAttribute(
       'srcset',
-      '/api/media/recordings/71/thumbnail?size=xsmall&fixture=1 192w, /api/media/recordings/71/thumbnail?size=small&fixture=1 672w',
+      '/api/media/recordings/71/thumbnail?size=xsmall&fixture=1 256w, /api/media/recordings/71/thumbnail?size=small&fixture=1 672w',
     )
   })
 

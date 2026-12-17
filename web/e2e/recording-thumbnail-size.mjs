@@ -23,7 +23,7 @@ const DPR = 2
 /** 小さい版の画素幅。カードの表示幅の最大（1280 幅で約 326px）を DPR 2 で拡大せずに賄う幅。 */
 const SMALL_WIDTH = 672
 /** 行専用の版の画素幅。行の表示幅（約 86px）を DPR 2 で拡大せずに賄う幅。行は srcset で両方を渡す。 */
-const XSMALL_WIDTH = 192
+const XSMALL_WIDTH = 256
 /** 判定する表示枠。390 は phone、1280 と 1440 は DPR 2 のデスクトップ。 */
 const VIEWPORTS = [
   { name: '390', width: 390, height: 844 },
@@ -195,7 +195,7 @@ for (const viewport of VIEWPORTS) {
   const requested = thumbRequests.filter((r) => r.id !== TRASH_ID)
   log(`  サムネイル要求 ${requested.length} 件: ${[...new Set(requested.map((r) => r.query || '(無し)'))].join(', ')}`)
   if (requested.length === 0) ng.push(`① 一覧（${viewport.name}）でサムネイルを要求していない`)
-  // 行の表示幅 × DPR 2 は行専用の版（192px）で足りるので、srcset から行専用の版だけが選ばれる。
+  // 行の表示幅 × DPR 2 は行専用の版（256px）で足りるので、srcset から行専用の版だけが選ばれる。
   const notXSmall = requested.filter((r) => r.query !== '?size=xsmall')
   if (notXSmall.length > 0) ng.push(`① 一覧（${viewport.name}）の要求のうち行専用の版（?size=xsmall）でないもの ${notXSmall.length} 件`)
   checkImages(`① 一覧 ${viewport.name}`, await measure(page))

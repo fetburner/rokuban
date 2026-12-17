@@ -151,7 +151,7 @@ describe('RecordingRow', () => {
     const rowImg = row.container.querySelector('img')
     expect(rowImg).toHaveAttribute(
       'srcset',
-      '/api/media/recordings/42/thumbnail?size=xsmall&fixture=1 192w, /api/media/recordings/42/thumbnail?size=small&fixture=1 672w',
+      '/api/media/recordings/42/thumbnail?size=xsmall&fixture=1 256w, /api/media/recordings/42/thumbnail?size=small&fixture=1 672w',
     )
     expect(rowImg).toHaveAttribute('sizes', '86px')
     row.unmount()

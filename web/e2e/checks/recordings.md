@@ -40,7 +40,7 @@ E2E_URL=http://localhost:4173 node e2e/run.mjs recording-next-episode
 
 - 実行の前に `cd web && corepack pnpm build` で作り、`corepack pnpm preview --port 4173 --strictPort` で配る
 - 実行: `E2E_URL=http://localhost:4173 node e2e/run.mjs recording-thumbnail-size`
-- 画素幅の閾値: `recording-thumbnail-size.mjs` の `natural >= 表示幅 × DPR`（行専用の版は `XSMALL_WIDTH` = 192、小さい版は `SMALL_WIDTH` = 672）
+- 画素幅の閾値: `recording-thumbnail-size.mjs` の `natural >= 表示幅 × DPR`（行専用の版は `XSMALL_WIDTH` = 256、小さい版は `SMALL_WIDTH` = 672）
 
 </details>
 
