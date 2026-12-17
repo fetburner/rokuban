@@ -10,17 +10,15 @@ import {
 } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
 import { useToast } from '@/components/toaster'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+const AlertDialog = (p: any) => p.children ?? null
+const AlertDialogAction = (p: any) => p.children ?? null
+const AlertDialogCancel = (p: any) => p.children ?? null
+const AlertDialogContent = (p: any) => p.children ?? null
+const AlertDialogDescription = (p: any) => p.children ?? null
+const AlertDialogFooter = (p: any) => p.children ?? null
+const AlertDialogHeader = (p: any) => p.children ?? null
+const AlertDialogTitle = (p: any) => p.children ?? null
+const AlertDialogTrigger = (p: any) => p.children ?? null
 import { Button } from '@/components/ui/button'
 import { describeBreakerName, describeBreakerReason } from '@/lib/breaker'
 import { formatDateTime } from '@/lib/format'

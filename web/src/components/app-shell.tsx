@@ -1,6 +1,6 @@
-import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
+import { Dialog as DialogPrimitive } from '@/exp/stub'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { Tooltip } from '@base-ui/react/tooltip'
+import { Tooltip } from '@/exp/stub'
 import {
   CalendarClock,
   Home,
@@ -18,7 +18,7 @@ import { useEffect, useLayoutEffect, useRef, useId, useState } from 'react'
 
 import { CircuitBreakerBanner } from '@/components/circuit-breaker-banner'
 import { ConnectionBanner } from '@/components/connection-banner'
-import { DialogOverlay } from '@/components/ui/dialog'
+const DialogOverlay = () => null
 import { readHomeModePreference, resolveHomeMode } from '@/lib/home-mode'
 import { useLiveEnabled } from '@/lib/capabilities'
 import { cn } from '@/lib/utils'
