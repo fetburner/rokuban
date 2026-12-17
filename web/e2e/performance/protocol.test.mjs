@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import manifest from './package.json' with { type: 'json' }
 import { test } from 'vitest'
-import { cases, diagnose, FIXTURE, readSample, settings, summarize, summarizeComparison, validateFixture, validateRenderTiming, validateSettings } from './protocol.mjs'
+import { cases, diagnose, FIXTURE, readSample, settings, summarize, summarizeComparison, validateFixture, variantOrder, validateRenderTiming, validateSettings } from './protocol.mjs'
 
 test('the two Lighthouse emulations and all seven conditions are explicit', () => {
   assert.equal(cases.length, 7)
@@ -172,4 +172,12 @@ test('a comparison pairs the two trees by round and never passes or fails on the
   assert.equal(partial.conditions.find(({ device, surface }) => device === 'mobile' && surface === 'home').pairs, 2)
   assert.equal(summarizeComparison(results, { sampleCount: 3, interactionsOK: false }).verdict, 'invalid')
   assert.equal(summarizeComparison(results, { sampleCount: 3, interactionsOK: true, failed: true }).verdict, 'invalid')
+})
+
+test('each condition alternates which tree is measured first from round to round', () => {
+  for (let caseIndex = 0; caseIndex < cases.length; caseIndex++) {
+    const firsts = [1, 2, 3, 4, 5].map((iteration) => variantOrder(caseIndex, iteration)[0])
+    assert.deepEqual(firsts.slice(1).map((first, i) => first !== firsts[i]), [true, true, true, true])
+    assert.deepEqual([...variantOrder(caseIndex, 1)].sort(), ['base', 'change'])
+  }
 })

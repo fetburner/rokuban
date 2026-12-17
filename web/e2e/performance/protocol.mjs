@@ -229,6 +229,11 @@ export function summarize(results, { sampleCount, diagnostic, interactionsOK, fa
 }
 
 export const VARIANTS = Object.freeze(['base', 'change'])
+
+/** variantOrder は、ある条件のある回で先に測る側を返す。同じ条件では回ごとに入れ替わる。 */
+export function variantOrder(caseIndex, iteration) {
+  return (caseIndex + iteration) % 2 ? VARIANTS : [...VARIANTS].reverse()
+}
 const comparedMetrics = ['score', 'fcpMs', 'lcpMs', 'tbtMs', 'cls', 'transferredBytes']
 
 /**

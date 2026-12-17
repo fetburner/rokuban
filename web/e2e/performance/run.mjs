@@ -10,7 +10,7 @@ import { checkInteractions, checkUntrustedChrome, describeChrome, measureSample,
 import { command, launchEnvironment } from './environment.mjs'
 import { EPG_PROFILES, epgConditions, markdownReport, samplesCSV, summarizeEpg, conditionKey } from './epg-protocol.mjs'
 import { runEpgWindow } from './epg-window.mjs'
-import { cases, FIXTURE, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize, summarizeComparison, VARIANTS } from './protocol.mjs'
+import { cases, FIXTURE, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize, summarizeComparison, VARIANTS, variantOrder } from './protocol.mjs'
 import { chromeTLSOptions, launchTLSProxy, tlsProtocols, verifyTLSProxy } from './transport.mjs'
 import { pairStartDelay, summarizeTLSProfile } from './transport-protocol.mjs'
 
@@ -237,9 +237,10 @@ async function run(config) {
       for (let iteration = 1; iteration <= config.sampleCount; iteration++) {
         for (let index = 0; index < cases.length; index++) {
           checkInterrupt()
-          const condition = cases[(index + iteration - 1) % cases.length]
-          // 比べるときは同じ条件の 2 つを続けて測り、先に測る側を交互に入れ替える。
-          const order = !compare ? [null] : (iteration + index) % 2 ? VARIANTS : [...VARIANTS].reverse()
+          const caseIndex = (index + iteration - 1) % cases.length
+          const condition = cases[caseIndex]
+          // 比べるときは同じ条件の 2 つを続けて測り、先に測る側を回ごとに入れ替える。
+          const order = compare ? variantOrder(caseIndex, iteration) : [null]
           for (const variant of order) {
             checkInterrupt()
             const target = variant ? variants[variant] : { env, fixture: FIXTURE, out }
@@ -302,8 +303,10 @@ async function run(config) {
 
 // comparisonLine は 1 条件の比較を 1 行にする。成果物を落とせないときに、ログだけで差を読めるようにする。
 function comparisonLine({ device, surface, pairs, delta, base, change }) {
-  const median = (variant, key) => variant.stats?.[key]?.median ?? '–'
-  const signed = (value) => value == null ? '–' : (value > 0 ? '+' : '') + Math.round(value * 1000) / 1000
+  // 点数と ms は整数、CLS は小数 4 桁にする。
+  const round = (value) => Math.abs(value) < 1 && value !== 0 ? Math.round(value * 10000) / 10000 : Math.round(value)
+  const median = (variant, key) => Number.isFinite(variant.stats?.[key]?.median) ? round(variant.stats[key].median) : '–'
+  const signed = (value) => Number.isFinite(value) ? (value > 0 ? '+' : '') + round(value) : '–'
   const metrics = [['score', 'score'], ['fcp', 'fcpMs'], ['lcp', 'lcpMs'], ['tbt', 'tbtMs'], ['cls', 'cls'], ['bytes', 'transferredBytes']]
     .map(([name, key]) => `${name} ${median(base, key)}->${median(change, key)} (${signed(delta?.[key]?.median)})`)
   return `compare ${device}/${surface} pairs=${pairs} ${metrics.join(' ')} benchmark ${median(base, 'benchmarkIndex')}/${median(change, 'benchmarkIndex')}`
