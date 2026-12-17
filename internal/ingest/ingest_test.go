@@ -4077,3 +4077,84 @@ func fastIngestDependencies() ingestDependencies {
 		},
 	}
 }
+
+func TestIngestWorker_KeepsOriginalWithUnknownSavedRetentionPolicy(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SetupDB(t)
+	if pool == nil {
+		return
+	}
+
+	programID := int64(900000000000028)
+	insertProgramSnapshotAndReservation(t, pool, programID, "ドリフト予約番組")
+	setReservationBase(t, pool, programID, `{"keepOriginal":"always","encodeProfiles":["h264"]}`)
+
+	overrides, err := json.Marshal(map[string]any{
+		"keepOriginal":   "legacy_invalid",
+		"encodeProfiles": []string{"h265"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbtest.ProgramOverrides(t, pool, programID, func(p *dbtest.ProgramOverridesParams) { p.Overrides = overrides })
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			"DELETE FROM program_overrides WHERE site = $1 AND program_id = $2", "default", programID)
+	})
+
+	recordingID := dbtest.Recording(t, pool, func(fixtureParams *dbtest.RecordingParams) {
+		fixtureParams.Source, fixtureParams.NetworkID, fixtureParams.ServiceID, fixtureParams.EventID = "rule", 32736, 1024, int32(programID%100000)
+	})
+	insertTestRecordSyncForSite(t, pool, "default", recordingID, "rec-policy-unknown", programID)
+
+	tsData := makeTSData(20)
+	fake := newFullTransferFake(t, "rec-policy-unknown", tsData, "test/policy-unknown.m2ts")
+	mc := mirakc.NewClient(fake.URL(), nil)
+
+	w := &IngestWorker{
+		Publisher:     pgstoretest.Media(pool),
+		MirakcClients: singleSiteClients("", mc),
+		Mount:         storemarker.MountedStore{Name: "", Root: t.TempDir()},
+		Config:        Config{StallTimeout: 5 * time.Second},
+		Stores: Stores{
+			RecordTarget: pgstoretest.Recordings(pool),
+			Precheck:     pgstoretest.Media(pool),
+		},
+	}
+	w.CMDetectionStore = pgstoretest.Analysis(pool)
+
+	job := jobs.IngestJobArgs{Site: "default", RecordID: "rec-policy-unknown"}
+
+	w.Enqueuer = jobqfaketest.NewRecordingEnqueuer()
+	workCtx := context.Background()
+	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(workCtx, w, job), "Work() error")
+
+	keepOriginal, profiles := encodePolicyOfRecording(t, pool, recordingID)
+	if keepOriginal != "always" {
+		t.Errorf("keep_original = %q, want always (unknown saved retention policy must not block original)", keepOriginal)
+	}
+	if !slices.Equal(profiles, []string{"h265"}) {
+		t.Errorf("encode_profiles = %v, want h265", profiles)
+	}
+
+	var relPath string
+	testutil.RequireNoError(t, pool.QueryRow(workCtx, `SELECT c.rel_path
+		FROM media_asset_copies c JOIN media_assets a ON a.id = c.media_asset_id
+		WHERE a.recording_id = $1 AND a.kind = 'original'`, recordingID).Scan(&relPath), "reading committed original path")
+	body, err := os.ReadFile(filepath.Join(w.Mount.Root, filepath.FromSlash(relPath)))
+	testutil.RequireNoError(t, err, "reading committed original bytes")
+	if !bytes.Equal(body, tsData) {
+		t.Fatalf("committed original bytes differ: got %d bytes, want %d", len(body), len(tsData))
+	}
+	saved, ok := dbtest.ReadProgramOverrides(t, pool, "default", programID)
+	var decoded map[string]json.RawMessage
+	if !ok {
+		t.Fatal("program overrides disappeared")
+	}
+	testutil.RequireNoError(t, json.Unmarshal(saved.Overrides, &decoded), "decoding saved program overrides")
+	canonical, err := json.Marshal(decoded)
+	testutil.RequireNoError(t, err, "canonicalizing saved program overrides")
+	if !bytes.Equal(canonical, overrides) {
+		t.Fatalf("saved user override was rewritten: got %s, want %s", canonical, overrides)
+	}
+}
