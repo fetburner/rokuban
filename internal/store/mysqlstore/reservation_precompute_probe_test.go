@@ -38,10 +38,17 @@ func seedMySQLPrecompute(t *testing.T, db *sql.DB) {
 			"SELECT 'bench',n,32678,5168,n," + start + ",1800000,TIMESTAMP('2026-01-01 00:30:00')+INTERVAL n MINUTE,TRUE," + title + "," + key + " FROM bench_nums WHERE n<=2000 AND MOD(n,100)<>0",
 		"INSERT INTO epg_programs(site,program_id,network_id,service_id,event_id,start_at,duration_ms,end_at,is_free,name,series_key) " +
 			"SELECT 'bench',1000000+n,32678,5169,n,CURRENT_TIMESTAMP(6)+INTERVAL (1440+n) MINUTE,1800000,CURRENT_TIMESTAMP(6)+INTERVAL (1470+n) MINUTE,TRUE," + title + "," + key + " FROM bench_nums",
+		// Recordings and notifications have per-row triggers. Disable both only while
+		// constructing this disposable fixture, then restore the derived hit table set-wise
+		// and re-enable triggers before any measurement/update begins.
+		"DROP TRIGGER recordings_label_rule_sync_insert",
+		"DROP TRIGGER recordings_notify_insert",
 		"INSERT INTO recordings(source,site,network_id,service_id,event_id,service_name,channel_type,channel,title,program_start_at,program_duration_ms,status,genres,series_key) " +
 			"SELECT 'manual','bench',32678,5168,10000+n,'benchmark','GR','27'," + title + ",TIMESTAMP('2020-01-01 00:00:00')+INTERVAL n MINUTE,1800000,'finished',JSON_ARRAY()," + key + " FROM bench_nums WHERE n<=73000",
 		"INSERT INTO label_rules(`key`,value,keyword,priority,value_key) SELECT 'series',CONCAT('棚',n),CONCAT('シリーズ',LPAD(n-1,3,'0')),MOD(n,3),CONCAT('棚',n) FROM bench_nums WHERE n<=50",
 		"INSERT INTO label_rule_hits(recording_id,label_rule_id) SELECT recording_id,label_rule_id FROM label_rule_winners WHERE label_rule_id IS NOT NULL",
+		"CREATE TRIGGER recordings_label_rule_sync_insert AFTER INSERT ON recordings FOR EACH ROW BEGIN INSERT INTO label_rule_hits (recording_id, label_rule_id) SELECT w.recording_id, w.label_rule_id FROM label_rule_winners w WHERE w.recording_id = NEW.id AND w.label_rule_id IS NOT NULL; END",
+		"CREATE TRIGGER recordings_notify_insert AFTER INSERT ON recordings FOR EACH ROW INSERT INTO notifications (payload) VALUES ('recordings')",
 		"ANALYZE TABLE reservations,program_snapshots,epg_programs,label_rules,recordings",
 		"CREATE TABLE bench2562_reserved (site varchar(191) COLLATE utf8mb4_0900_bin NOT NULL, program_id bigint NOT NULL, series longtext NULL, PRIMARY KEY(site,program_id))",
 		"CREATE TABLE bench2562_epg LIKE bench2562_reserved",
