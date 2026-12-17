@@ -25,6 +25,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/mirakc"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/reservation"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/storemarker"
@@ -580,6 +581,16 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 	initialRecord, err := client.GetRecord(ctx, args.RecordID)
 	if err != nil {
 		return fmt.Errorf("getting mirakc record: %w", err)
+	}
+	// 原本の形式は供給元の content.type を権威とする。放送種別・拡張子から
+	// 推測しない（docs/recording/ingest.md「原本の形式の権威」）。未対応の形式を
+	// TS として commit すると、TS 固有の検査記録や再生方式が非 TS の原本に付く。
+	// TS 検査の対象判定が形式を見るようになる（E22-3）までは、転送を始めずに
+	// ジョブを終端し、エッジの record を残す。
+	if _, err := originalformat.FromContentType(initialRecord.Content.Type); err != nil {
+		log.Error("ingest: refusing to commit an original in an unsupported format",
+			"content_type", initialRecord.Content.Type, "err", err)
+		return errors.Join(jobq.ErrDiscard, fmt.Errorf("ingest: record %s: %w", args.RecordID, err))
 	}
 	if checkpoint.CanonicalRelPath == "" {
 		candidate, err := w.determineRelPath(args, initialRecord)

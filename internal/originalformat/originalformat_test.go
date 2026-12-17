@@ -1,0 +1,68 @@
+package originalformat
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestFromContentType(t *testing.T) {
+	tests := []struct {
+		name        string
+		contentType string
+		want        Format
+		wantErr     bool
+	}{
+		// 現行 mirakc は TS の record に video/MP2T を付ける。
+		{name: "transport stream", contentType: "video/MP2T", want: TS},
+		{name: "transport stream case and spaces", contentType: " VIDEO/mp2t ", want: TS},
+		// 空文字は形式の推測ではなく、現行 mirakc の録画契約（TS だけを書く）に基づく。
+		{name: "unspecified follows the mirakc contract", contentType: "", want: TS},
+		// MMT/TLV は未対応。TS として成功させない。
+		{name: "second format is not transport stream", contentType: "video/MMTP", wantErr: true},
+		{name: "unknown type is not transport stream", contentType: "application/x-rokuban-test-unknown", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := FromContentType(tt.contentType)
+			if tt.wantErr {
+				if !errors.Is(err, ErrUnsupported) {
+					t.Fatalf("FromContentType(%q) error = %v, want ErrUnsupported", tt.contentType, err)
+				}
+				if got.Valid() {
+					t.Fatalf("FromContentType(%q) = %q, want no valid format", tt.contentType, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("FromContentType(%q) error = %v", tt.contentType, err)
+			}
+			if got != tt.want {
+				t.Errorf("FromContentType(%q) = %q, want %q", tt.contentType, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFormatProperties(t *testing.T) {
+	if !TS.Valid() {
+		t.Error("TS.Valid() = false, want true")
+	}
+	if got := TS.Extension(); got != ".m2ts" {
+		t.Errorf("TS.Extension() = %q, want .m2ts", got)
+	}
+	if got := TS.ContentType(); got != "video/MP2T" {
+		t.Errorf("TS.ContentType() = %q, want video/MP2T", got)
+	}
+
+	var unknown Format
+	if unknown.Valid() {
+		t.Error("zero Format is valid, want invalid")
+	}
+	if got := unknown.Extension(); got != "" {
+		t.Errorf("unknown Extension() = %q, want empty", got)
+	}
+	// 未知の形式を TS の MIME で配らない。
+	if got := unknown.ContentType(); got != "application/octet-stream" {
+		t.Errorf("unknown ContentType() = %q, want application/octet-stream", got)
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fetburner/rokuban/internal/originalformat"
 )
 
 func TestSanitizeComponent(t *testing.T) {
@@ -52,7 +54,7 @@ func TestSanitizeOrEmpty(t *testing.T) {
 // 有効なテンプレートなのでテストの補助にしか使わない）。
 func mustBuild(t *testing.T, tmpl string, d Data) string {
 	t.Helper()
-	got, err := Build(tmpl, d)
+	got, err := Build(tmpl, d, originalformat.TS)
 	if err != nil {
 		t.Fatalf("Build(%q): %v", tmpl, err)
 	}
@@ -73,6 +75,31 @@ func TestDefaultTemplate_MatchesLegacyFixedFormat(t *testing.T) {
 	want := "20260724/210000_NHKニュース7_5136.m2ts"
 	if path != want {
 		t.Errorf("Build(DefaultTemplate) = %q, want %q", path, want)
+	}
+}
+
+// TestBuild_ExtensionComesFromFormat は、拡張子がテンプレートや放送種別ではなく
+// 形式から決まることを固定する。TS 以外の形式を追加したときに、この経路だけを
+// 変えればファイル名が追随する。
+func TestBuild_ExtensionComesFromFormat(t *testing.T) {
+	start := time.Date(2026, 7, 24, 21, 0, 0, 0, time.FixedZone("JST", 9*3600))
+	d := NewData("t", start, "27", 1024, "BS4K")
+
+	got, err := Build("{{.ChannelType}}/{{.Title}}", d, originalformat.TS)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if want := "BS4K/t.m2ts"; got != want {
+		t.Errorf("Build() = %q, want %q", got, want)
+	}
+}
+
+// TestBuild_RejectsUnknownFormat は、拡張子を決められない形式で contentPath を
+// 組み立てないことを固定する（拡張子の無いパスを mirakc へ渡さない）。
+func TestBuild_RejectsUnknownFormat(t *testing.T) {
+	d := NewData("t", time.Now(), "", 1, "")
+	if _, err := Build("{{.Title}}", d, ""); err == nil {
+		t.Fatal("Build() with an unknown format = nil error, want ErrUnsupported")
 	}
 }
 
@@ -203,7 +230,7 @@ func TestBuild_FieldExpansion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := Build(tt.template, d)
+			got, err := Build(tt.template, d, originalformat.TS)
 			if err != nil {
 				t.Fatalf("Build(%q): %v", tt.template, err)
 			}
@@ -220,7 +247,7 @@ func TestBuild_Hierarchy(t *testing.T) {
 	startAt := time.Date(2026, 7, 25, 5, 0, 0, 0, jst)
 	d := NewData("ニュース7", startAt, "27", 1024, "GR")
 
-	got, err := Build("{{.Year}}/{{.Month}}/{{.Title}}_{{.Hour}}{{.Min}}", d)
+	got, err := Build("{{.Year}}/{{.Month}}/{{.Title}}_{{.Hour}}{{.Min}}", d, originalformat.TS)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -237,7 +264,7 @@ func TestBuild_ExplicitFormatSlashCreatesHierarchy(t *testing.T) {
 	startAt := time.Date(2026, 7, 25, 5, 0, 0, 0, jst)
 	d := NewData("t", startAt, "27", 1024, "GR")
 
-	got, err := Build(`{{.StartAt.Format "2006/01"}}/{{.Title}}`, d)
+	got, err := Build(`{{.StartAt.Format "2006/01"}}/{{.Title}}`, d, originalformat.TS)
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

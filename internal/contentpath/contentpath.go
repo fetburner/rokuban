@@ -16,6 +16,8 @@ import (
 	"text/template"
 	"time"
 	"unicode/utf8"
+
+	"github.com/fetburner/rokuban/internal/originalformat"
 )
 
 // jst はファイル名テンプレートの日時フィールド（Data.StartAt 等）を解決する
@@ -131,16 +133,23 @@ func NewData(title string, startAt time.Time, channel string, serviceID int, cha
 }
 
 // Build はファイル名テンプレート tmpl を text/template として解釈し、d の値で
-// 展開する。拡張子はテンプレートに含めない規約なので、展開結果に常に
-// ".m2ts" を付し、最後に SanitizeContentPath を通す（Data の各フィールドは
-// NewData の時点でパス成分化済みだが、テンプレート自体に静的に ".." や
-// 絶対パスを書かれた場合の防御は最終的にここで担保する）。
+// 展開する。拡張子はテンプレートに含めない規約なので、展開結果に
+// format.Extension() を付し、最後に SanitizeContentPath を通す（Data の各
+// フィールドは NewData の時点でパス成分化済みだが、テンプレート自体に静的に
+// ".." や絶対パスを書かれた場合の防御は最終的にここで担保する）。
+//
+// 拡張子を形式から受け取るのは、放送種別やテンプレートの見た目から形式を
+// 推測しないためである。知らない形式では結果を組み立てずにエラーを返す
+// （拡張子の無い contentPath を mirakc へ渡さない）。
 //
 // テンプレートの構文エラー（Parse）・実行時エラー（Execute。未知フィールドの
 // 参照 {{.Foo}} 等、Parse だけでは検出できない）は推測せずそのまま返す。
 // 呼び出し側が判断する（api はルール作成/更新時に 400、reconciler は
 // ログに出して同期対象から外す）。
-func Build(tmpl string, d Data) (string, error) {
+func Build(tmpl string, d Data, format originalformat.Format) (string, error) {
+	if !format.Valid() {
+		return "", fmt.Errorf("building content path: %w", originalformat.ErrUnsupported)
+	}
 	t, err := template.New("filename").Parse(tmpl)
 	if err != nil {
 		return "", fmt.Errorf("parsing filename template: %w", err)
@@ -149,7 +158,7 @@ func Build(tmpl string, d Data) (string, error) {
 	if err := t.Execute(&buf, d); err != nil {
 		return "", fmt.Errorf("executing filename template: %w", err)
 	}
-	return SanitizeContentPath(buf.String() + ".m2ts"), nil
+	return SanitizeContentPath(buf.String() + format.Extension()), nil
 }
 
 // Validate はファイル名テンプレート文字列が有効かどうかを検証する。
@@ -160,7 +169,7 @@ func Build(tmpl string, d Data) (string, error) {
 // タイポを検出できない。ルール作成/更新時の 400 判定
 // （internal/api/rules.go の validateRuleInput）に使う。
 func Validate(tmpl string) error {
-	_, err := Build(tmpl, sampleData())
+	_, err := Build(tmpl, sampleData(), originalformat.TS)
 	return err
 }
 

@@ -25,11 +25,13 @@ import (
 
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/objstore"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
-// contentTypeOriginal は録画原本の Content-Type。mirakc の record stream と揃える。
-const contentTypeOriginal = "video/MP2T"
+// contentTypeOriginal は、Rokuban が原本として受け入れる形式（現在は TS）の
+// Content-Type。形式ごとの MIME は originalformat が持ち、ここで固定しない。
+var contentTypeOriginal = originalformat.TS.ContentType()
 
 // contentTypeMP4 は encoded 派生物（MP4 progressive）の Content-Type。
 const contentTypeMP4 = "video/mp4"

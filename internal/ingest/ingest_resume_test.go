@@ -449,3 +449,138 @@ FROM recording_ingest_checkpoints WHERE recording_id = $1`, recordingID).Scan(&h
 		t.Errorf("DB checkpoint rows after commit = %d, want 0", checkpointRows)
 	}
 }
+
+// TestIngestWorker_ResumesAndCommitsNonPacketAlignedBytes は、188 バイト境界に
+// 揃っていないテスト専用のバイト列でも、Range の追従・clean handoff・サイズと
+// SHA-256 の照合・原子コミットが同じ手順で成立することを固定する。
+//
+// 転送・再開・コミットはバイト列を解釈しない（docs/recording/ingest.md
+// 「原本の形式の権威」）。ここで流すバイト列は TS として妥当ではないが、
+// 供給元が content.type で video/MP2T と主張しているので ingest は受け入れる。
+// 任意のバイト列を扱えることは、第二形式を足すときに転送側を変えない根拠になる。
+func TestIngestWorker_ResumesAndCommitsNonPacketAlignedBytes(t *testing.T) {
+	t.Parallel()
+	data := make([]byte, 70001)
+	for i := range data {
+		data[i] = byte((i*37 + 11) % 251)
+	}
+	if len(data)%188 == 0 {
+		t.Fatalf("test payload is %d bytes, want a length that is not a multiple of 188", len(data))
+	}
+	contentPath := "test/non-packet-aligned.bin"
+	expectedHash := sha256Hex(data)
+	var rangeMu sync.Mutex
+	var offsets []int64
+	var deleteAttempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
+			rangeMu.Lock()
+			offsets = append(offsets, mirakctest.RangeOffset(r))
+			rangeMu.Unlock()
+			mirakctest.WriteRecordStream(&pacedIngestResponseWriter{ResponseWriter: w, chunkSize: 2 * 1024, delay: 5 * time.Millisecond}, r, data)
+		case r.Method == http.MethodHead && strings.HasSuffix(r.URL.Path, "/stream"):
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/"):
+			record := mirakc.Record{
+				Recording: mirakc.RecordInfo{Status: "finished", Options: mirakc.Options{ContentPath: strPtr(contentPath)}},
+				Content:   mirakc.ContentInfo{Path: "/recording/" + contentPath, Type: "video/MP2T", Sha256: &expectedHash},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(record)
+		case r.Method == http.MethodDelete:
+			deleteAttempts.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mirakc.RecordRemovalResult{RecordRemoved: true, ContentRemoved: true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	pool := testutil.SetupDB(t)
+	if pool == nil {
+		return
+	}
+	recordingID := dbtest.Recording(t, pool)
+	const recordID = "rec-non-packet-aligned"
+	insertTestRecordSync(t, pool, recordingID, recordID)
+	mediaDir := t.TempDir()
+	newWorker := func() *IngestWorker {
+		w := &IngestWorker{
+			Publisher:     pgstoretest.Media(pool),
+			MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
+			Config:        Config{StallTimeout: time.Second},
+			Stores: Stores{
+				RecordTarget: pgstoretest.Recordings(pool),
+				Precheck:     pgstoretest.Media(pool),
+			},
+			Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+			deps:  fastIngestDependencies(),
+		}
+		w.deps.transferSlice = 50 * time.Millisecond
+		w.CMDetectionStore = pgstoretest.Analysis(pool)
+		return w
+	}
+	worker := newWorker()
+	job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
+
+	firstErr := jobqfaketest.RunWorkerOnce(context.Background(), worker, job)
+	if _, ok := jobq.SnoozeDelay(firstErr); !ok {
+		t.Fatalf("first Work() error = %v, want slice snooze", firstErr)
+	}
+	tempPath := ingestTestTempFilePath(t, pool, mediaDir, recordingID, "default", recordID)
+	firstTemp, err := os.ReadFile(tempPath)
+	testutil.RequireNoError(t, err, "reading temp after first slice")
+	if len(firstTemp) == 0 || len(firstTemp) >= len(data) {
+		t.Fatalf("first slice temp size = %d, want a nonempty partial transfer of %d bytes", len(firstTemp), len(data))
+	}
+
+	// Resume through fresh workers to model process restarts. The checkpoint in the
+	// DB is the only thing that carries the offset between attempts.
+	completed := false
+	for attempt := 1; attempt <= 10; attempt++ {
+		worker = newWorker()
+		err := jobqfaketest.RunWorkerOnce(context.Background(), worker, job)
+		if err == nil {
+			completed = true
+			break
+		}
+		if _, ok := jobq.SnoozeDelay(err); !ok {
+			t.Fatalf("resumed Work() error = %v, want another slice snooze or completion", err)
+		}
+	}
+	if !completed {
+		t.Fatal("same job did not complete within ten resumed slices")
+	}
+
+	canonicalPath := filepath.Join(mediaDir, filepath.FromSlash(ingestTestCommittedRelPath(t, pool, recordingID)))
+	got, err := os.ReadFile(canonicalPath)
+	testutil.RequireNoError(t, err, "reading committed canonical file")
+	if !bytes.Equal(got, data) {
+		t.Fatal("committed file differs from the single source byte stream")
+	}
+	if gotHash := sha256Hex(got); gotHash != expectedHash {
+		t.Fatalf("committed SHA-256 = %s, want %s", gotHash, expectedHash)
+	}
+	var committedSize int64
+	testutil.RequireNoError(t, pool.QueryRow(context.Background(),
+		`SELECT size_bytes FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,
+		recordingID).Scan(&committedSize), "reading committed original size")
+	if committedSize != int64(len(data)) {
+		t.Fatalf("committed size = %d, want %d", committedSize, len(data))
+	}
+	assertOriginalAssetSHA256(t, pool, recordingID, data)
+
+	rangeMu.Lock()
+	gotOffsets := slices.Clone(offsets)
+	rangeMu.Unlock()
+	if len(gotOffsets) < 2 || gotOffsets[0] != 0 || gotOffsets[1] != int64(len(firstTemp)) {
+		t.Errorf("Range offsets across slice resume = %v, want first resume at %d", gotOffsets, len(firstTemp))
+	}
+	if got := deleteAttempts.Load(); got != 1 {
+		t.Errorf("DeleteRecord attempts = %d, want 1 after final commit", got)
+	}
+	assertNoIngestTempFiles(t, mediaDir)
+}
