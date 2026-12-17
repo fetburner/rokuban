@@ -20,7 +20,8 @@ variable "GITHUB_ACTIONS" {
 }
 
 # "false" のとき gha への書き出し（cache-to）だけを止める。読み取り（cache-from）は変えない。
-# 既定は書き出す。false を渡すのは ci.yml の docker ジョブの PR と、publish-sha.yml の main 以外の push（理由は各 workflow）。
+# 既定は書き出す。false を渡すのは ci.yml の docker ジョブ（常に）と、publish-sha.yml の main 以外の push（理由は各 workflow）。
+# 書き出すのは publish-sha.yml の main と release.yml のタグだけで、どちらも amd64 と arm64 を組む。
 variable "GHA_CACHE_WRITE" {
   default = "true"
 }

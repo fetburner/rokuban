@@ -173,7 +173,8 @@ async function verifySurface(page, condition) {
 }
 
 // fixture は既定でこの木の FIXTURE を使う。分岐点と比べるときは、分岐点の木が作った fixture の値を渡す。
-export async function measureSample({ env, chrome, headless, work, out, condition, iteration, fixture = FIXTURE }) {
+export async function measureSample({ env, chrome, headless, work, out, condition, iteration, fixture = FIXTURE,
+  throttlingMethod = 'simulate' }) {
   const id = `${condition.device}-${condition.surface}-${String(iteration).padStart(2, '0')}`
   const result = { ...condition, iteration }
   try {
@@ -183,7 +184,7 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
       const url = env.origin + condition.path
       const args = JSON.stringify([condition.surface, selectors, fixture, titleMarker, false])
       await page.evaluateOnNewDocument(`(${observeReadiness})(${surfaceReady}, ${args}, ${JSON.stringify(url)}, ${JSON.stringify(RENDER_MARK)})`)
-      const flags = { output: ['html', 'json'], logLevel: 'error', ...settings(condition.device) }
+      const flags = { output: ['html', 'json'], logLevel: 'error', ...settings(condition.device, throttlingMethod) }
       const lh = await lighthouse(url, flags, condition.device === 'desktop' ? desktopConfig : undefined, page)
       assert.ok(lh && Array.isArray(lh.report) && lh.report.length === 2, 'Lighthouse returned no HTML/JSON')
       for (const [ext, report] of [['html', lh.report[0]], ['json', lh.report[1]]]) {
@@ -192,7 +193,8 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
         result[ext] = filename
       }
       result.diagnosis = diagnose(lh.lhr)
-      const metrics = readSample(lh.lhr, condition, { url, scriptURL: env.bundle.scriptURL, chromeVersion: chrome.version })
+      const metrics = readSample(lh.lhr, condition, { url, scriptURL: env.bundle.scriptURL, chromeVersion: chrome.version,
+        throttlingMethod })
       const { observedNavigationStartTs, observedTraceEndTs } = lh.lhr.audits?.metrics?.details?.items?.[0] ?? {}
       const prefix = RENDER_MARK + ':'
       const marks = (lh.artifacts?.Trace?.traceEvents ?? []).filter(({ name, cat }) =>
@@ -212,7 +214,7 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
       assert.ok(lh.lhr.audits['network-requests'].details.items.some(
         ({ url: request, statusCode }) => statusCode === 200 && request.split('?')[0] === env.origin + expectedAPI),
       `Lighthouse sample did not exercise ${expectedAPI}`)
-      result.sample = { ...metrics, product }
+      result.sample = { ...metrics, readyMs: result.renderTrace.readyMs, product }
     })
   } catch (error) {
     result.error = String(error?.stack ?? error)
