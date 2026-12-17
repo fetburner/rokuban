@@ -22,9 +22,12 @@ const queryClient = new QueryClient({
   },
 })
 
-scheduleJapaneseFont(queryClient, () => import('./fonts-ja.css'))
-
 const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent' })
+
+// 最初の画面（遅延読み込みの JS を含む）を描いてから、そのデータの描画を待つ。
+scheduleJapaneseFont(queryClient, () => import('./fonts-ja.css'), {
+  screenReady: (ready) => router.subscribe('onRendered', ready),
+})
 
 declare module '@tanstack/react-router' {
   interface Register {

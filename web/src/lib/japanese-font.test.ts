@@ -148,6 +148,96 @@ describe('scheduleJapaneseFont', () => {
     expect(load).not.toHaveBeenCalled()
   })
 
+  describe('最初の画面の準備（screenReady）', () => {
+    /** screen は準備の購読と、準備ができたと知らせる関数を返す。 */
+    function screen() {
+      let listener: (() => void) | undefined
+      const unsubscribe = vi.fn(() => {
+        listener = undefined
+      })
+      return {
+        screenReady: (ready: () => void) => {
+          listener = ready
+          return unsubscribe
+        },
+        rendered: () => listener?.(),
+        unsubscribe,
+      }
+    }
+
+    it('準備ができるまでは、殻のクエリが落ち着いても時間切れでも読まない', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const { screenReady } = screen()
+      scheduleJapaneseFont(queryClient, load, { timeoutMs: 3_000, screenReady })
+      // 画面の JS を取っている間に、殻のクエリだけが落ち着く
+      await queryClient.fetchQuery({ queryKey: ['capacity'], queryFn: () => Promise.resolve(1) })
+      await frames()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(load).not.toHaveBeenCalled()
+    })
+
+    it('時間切れは準備ができてから数える', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const { screenReady, rendered } = screen()
+      scheduleJapaneseFont(queryClient, load, { timeoutMs: 3_000, screenReady })
+      await vi.advanceTimersByTimeAsync(5_000)
+      rendered()
+      // 応答は返さない。後片付けで取り消された取得の失敗は捨てる。
+      queryClient.fetchQuery({ queryKey: ['recordings'], queryFn: () => deferred<string[]>().promise }).catch(() => undefined)
+      await vi.advanceTimersByTimeAsync(2_900)
+      expect(load).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it('準備の直後に画面がクエリを始めれば、その応答の描画まで待つ', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const { screenReady, rendered } = screen()
+      scheduleJapaneseFont(queryClient, load, { screenReady })
+      await queryClient.fetchQuery({ queryKey: ['capacity'], queryFn: () => Promise.resolve(1) })
+      rendered()
+      // 画面を描いた直後のフレームで、その画面のクエリが始まる
+      await vi.advanceTimersByTimeAsync(16)
+      const response = deferred<string[]>()
+      void queryClient.fetchQuery({ queryKey: ['recordings'], queryFn: () => response.promise })
+      await frames()
+      expect(load).not.toHaveBeenCalled()
+
+      response.resolve(['録画'])
+      await frames()
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it('準備の時点で落ち着いていて、画面がクエリを始めなければ、2 フレーム後に読む', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const { screenReady, rendered } = screen()
+      scheduleJapaneseFont(queryClient, load, { screenReady })
+      await queryClient.fetchQuery({ queryKey: ['capacity'], queryFn: () => Promise.resolve(1) })
+      await frames()
+      rendered()
+      await frames()
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it('取り消すと準備の購読も外し、その後に準備ができても読まない', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const { screenReady, rendered, unsubscribe } = screen()
+      const cancel = scheduleJapaneseFont(queryClient, load, { timeoutMs: 100, screenReady })
+      cancel()
+      expect(unsubscribe).toHaveBeenCalled()
+      rendered()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(load).not.toHaveBeenCalled()
+    })
+
+    it('印があれば準備を待たずに読む', () => {
+      window.localStorage.setItem(JAPANESE_FONT_LOADED_KEY, '1')
+      const load = vi.fn(() => Promise.resolve())
+      scheduleJapaneseFont(queryClient, load, { screenReady: screen().screenReady })
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('再訪問', () => {
     it('印があれば、データを待たずに起動時にすぐ 1 回だけ読む', async () => {
       window.localStorage.setItem(JAPANESE_FONT_LOADED_KEY, '1')
