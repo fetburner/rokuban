@@ -40,9 +40,9 @@ flowchart TD
 
 <details><summary>根拠</summary>
 
-- 時間窓の幅: `pages/programs-queries.ts` の `listWindowHours`
+- 時間窓の幅: `pages/programs-list-query.ts` の `listWindowHours`
 - 次の窓の取得: `fetchNextPage()`
-- ページの形: `pages/programs-queries.ts` の `useInfiniteQuery`、`{ startMs, endMs }`（`step` のような抽象カーソルにしていない）
+- ページの形: `pages/programs-list-query.ts` の `programsListQueryOptions`、`{ startMs, endMs }`（`step` のような抽象カーソルにしていない）
 
 </details>
 

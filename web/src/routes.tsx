@@ -1,5 +1,6 @@
+import type { QueryClient } from '@tanstack/react-query'
 import {
-  createRootRoute,
+  createRootRouteWithContext,
   createRoute,
   HeadContent,
   lazyRouteComponent,
@@ -13,6 +14,7 @@ import { pageTitle } from './lib/document-title'
 import { parseHomeMode, type HomeMode } from './lib/home-mode'
 import { type LiveAudioChoice, validLiveAudio } from './lib/live'
 import { parseCanonicalSearchConditions } from './lib/program-search'
+import { prefetchProgramsList } from './lib/programs-prefetch'
 import {
   parseProgramsSearch,
   serviceIdSchema,
@@ -27,7 +29,13 @@ import {
 } from './lib/recording-search'
 import { asInteger, validValue } from './lib/url-search'
 
-const rootRoute = createRootRoute({
+/**
+ * RouterContext はルートの loader に渡す値。queryClient はアプリの起動時に渡す（`main.tsx`）。
+ * テストのルーターは渡さないことがあり、そのときは先読みをしない。
+ */
+export type RouterContext = { queryClient?: QueryClient }
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
   // 子ルートの画面名が無い場合に使う製品名の既定値。
   head: () => ({ meta: [{ title: 'Rokuban' }] }),
   component: () => (
@@ -77,6 +85,12 @@ const programsRoute = createRoute({
   }),
   // `pages/programs.tsx` の `<PageHeader title="番組">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('番組') }] }),
+  // 画面の JS の取得と並べて、番組リストの API を取り始める（`lib/programs-prefetch.ts`）。
+  // 待たずに返すので、画面の描画は先読みを待たない。リンクに触れたときの先読み（preload）では取らない。
+  loaderDeps: ({ search }) => search,
+  loader: ({ context, preload, deps }) => {
+    if (context.queryClient && !preload) prefetchProgramsList(context.queryClient, deps)
+  },
   component: lazyRouteComponent(() => import('./pages/programs'), 'ProgramsPage'),
 })
 

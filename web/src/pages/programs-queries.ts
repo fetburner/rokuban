@@ -1,22 +1,12 @@
 import { useCallback, useMemo } from 'react'
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 
-import { listPrograms, searchPrograms, type ProgramSearchRequest } from '@/api/generated'
+import { searchPrograms, type ProgramSearchRequest } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
 import { programsQueryKeyPrefix } from '@/lib/events'
 import { programIdentity, type SiteProgram } from '@/lib/all-sites-services'
 import type { UnloadedRange } from '@/lib/epg-grid'
-
-const hourMs = 3_600_000
-
-/**
- * listWindowHours は、進行方向（下スクロールでの自動読み込み・「さらに読み込む」）
- * の 1 回のスクロールステップで取得する時間窓の幅。
- *
- * API はページネーショントークンを持たず、時間窓そのものがカーソルになる。
- * 「次のページ」= 前回の end を start にした次の窓。
- */
-const listWindowHours = 6
+import { fetchPrograms, hourMs, programsListQueryOptions, type ProgramsWindow } from '@/pages/programs-list-query'
 
 /** グリッドが描く時間の幅。 */
 const gridWindowHours = 24
@@ -27,15 +17,6 @@ const gridWindowHours = 24
  * 既定の縮尺（120px/時）なら 6 時間で画面の高さを優に超える。
  */
 const gridHeadHours = 6
-
-type ProgramsWindow = { startMs: number; endMs: number }
-
-function listWindow(startMs: number, limitMs: number): ProgramsWindow {
-  return {
-    startMs,
-    endMs: Math.min(startMs + listWindowHours * hourMs, limitMs),
-  }
-}
 
 function gridWindow(originMs: number, limitMs: number): ProgramsWindow {
   return {
@@ -125,25 +106,6 @@ export function unloadedGridRanges(
   )
 }
 
-async function fetchPrograms(
-  sites: string[],
-  window: ProgramsWindow,
-  service: number[] | undefined,
-): Promise<SiteProgram[]> {
-  const responses = await Promise.all(
-    sites.map((site) =>
-      listPrograms(site, {
-        start: new Date(window.startMs).toISOString(),
-        end: new Date(window.endMs).toISOString(),
-        service,
-      }).then((res) =>
-        (unwrap(res) ?? []).map((program): SiteProgram => ({ ...program, site })),
-      ),
-    ),
-  )
-  return responses.flat()
-}
-
 /**
  * useProgramsQueries はリストの継ぎ足し窓とグリッドの固定窓を別々に取得する。
  * グリッドの窓は先頭 6 時間と残りの 2 段で取り、まだ届いていない区間を
@@ -162,14 +124,8 @@ export function useProgramsQueries({
   service?: number[]
   showGrid: boolean
 }) {
-  const initialWindow = listWindow(originMs, limitMs)
-  // サーバーが選択に応じて絞るので、queryKey にも選択（service）を入れる。入れないと
-  // 別の選択で取得した結果をそのまま再利用してしまう（日付や時間窓と同じ「結果を
-  // 左右するパラメータ」）。pageParam / ページの形は「取得した半開区間
-  // [startMs, endMs)」そのもの（`step` のような抽象的なカーソルにしない）。
   const listQuery = useInfiniteQuery({
-    queryKey: [programsQueryKeyPrefix, 'infinite', sites, originMs, limitMs, service],
-    initialPageParam: initialWindow,
+    ...programsListQueryOptions({ sites, originMs, limitMs, service }),
     // グリッド表示中はリストの窓を追いかけない（同じ時間帯を 2 つの形で同時に
     // 取りに行かない）。戻ったときはキャッシュがそのまま出る。
     enabled: !showGrid && sites.length > 0,
@@ -179,12 +135,6 @@ export function useProgramsQueries({
     // 前のリストを残したまま差し替えれば潰れない。着地時に先頭へ戻す処理は
     // `pages/programs.tsx` の `useLayoutEffect`（originMs 変化）が持つ。
     placeholderData: keepPreviousData,
-    queryFn: ({ pageParam }) => fetchPrograms(sites, pageParam, service).then((programs) => ({
-      ...pageParam,
-      programs,
-    })),
-    getNextPageParam: (lastPage) =>
-      lastPage.endMs >= limitMs ? undefined : listWindow(lastPage.endMs, limitMs),
   })
 
   const selectedGridWindow = useMemo(() => gridWindow(originMs, limitMs), [originMs, limitMs])

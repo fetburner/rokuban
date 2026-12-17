@@ -12,7 +12,7 @@ import { withChrome } from './browser.mjs'
 import { command, getResponse } from './environment.mjs'
 import { conditionKey, corpusSentences, datasetSQL, EPG_DATASETS, EPG_PROFILES, EPG_VARIANTS, epgConditions,
   epgSchedule, expectedPrograms, injectPreload, pagePath, patchWindowHours, readEpgSample, serviceIDs,
-  variedTexts } from './epg-protocol.mjs'
+  variedTexts, WINDOW_SOURCES } from './epg-protocol.mjs'
 import { pairStartDelay } from './transport-protocol.mjs'
 
 const HOUR = 3_600_000
@@ -33,15 +33,19 @@ async function buildVariants({ source, buildEnv, binary }, work) {
   const index = join(web, 'dist/index.html')
   await writeFile(index, injectPreload(await readFile(index, 'utf8')))
   binaries.preload = await goBuild('preload')
-  const queries = join(web, 'src/pages/programs-queries.ts')
-  const original = await readFile(queries, 'utf8')
+  const originals = await Promise.all(Object.entries(WINDOW_SOURCES).map(async ([path, names]) => {
+    const file = join(web, path)
+    return { file, names, text: await readFile(file, 'utf8') }
+  }))
   for (const name of ['floor', 'wide', 'oneshot']) {
     console.log('Variants: ' + name)
-    await writeFile(queries, patchWindowHours(original, EPG_VARIANTS[name]))
+    for (const { file, names, text } of originals) {
+      await writeFile(file, patchWindowHours(text, names, EPG_VARIANTS[name]))
+    }
     await command('corepack', ['pnpm', 'build'], { cwd: web, env: buildEnv, timeout: 300_000 })
     binaries[name] = await goBuild(name)
   }
-  await writeFile(queries, original)
+  for (const { file, text } of originals) await writeFile(file, text)
   return binaries
 }
 

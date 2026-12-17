@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'vitest'
 import { corpusSentences, datasetSQL, epgConditions, epgSchedule, expectedPrograms, injectPreload, judge, pagePath,
-  markdownReport, patchWindowHours, readEpgSample, samplesCSV, summarizeEpg, variedTexts } from './epg-protocol.mjs'
+  markdownReport, patchWindowHours, readEpgSample, samplesCSV, summarizeEpg, variedTexts, WINDOW_SOURCES } from './epg-protocol.mjs'
 
 const web = join(import.meta.dirname, '../..')
 
@@ -29,16 +29,19 @@ test('conditions fix the program counts and every iteration covers all of them',
   assert.notDeepEqual([first(1).variant, first(1).dataset], [first(3).variant, first(3).dataset])
 })
 
-test('variants patch exactly the three window constants of the current page source', () => {
-  const source = readFileSync(join(web, 'src/pages/programs-queries.ts'), 'utf8')
+test('variants patch exactly the three window constants of the current page sources', () => {
   const hours = { listHours: 1, gridHours: 6, gridHeadHours: 24 }
-  const patched = patchWindowHours(source, hours)
+  const sources = Object.entries(WINDOW_SOURCES).map(([path, names]) =>
+    ({ names, text: readFileSync(join(web, path), 'utf8') }))
+  const patched = sources.map(({ names, text }) => patchWindowHours(text, names, hours)).join('\n')
   assert.match(patched, /^const listWindowHours = 1$/m)
   assert.match(patched, /^const gridWindowHours = 6$/m)
   assert.match(patched, /^const gridHeadHours = 24$/m)
-  assert.throws(() => patchWindowHours('const listWindowHours = 6\nconst gridHeadHours = 6\n', hours), /gridWindowHours/)
-  assert.throws(() => patchWindowHours(source + '\nconst listWindowHours = 2\n', hours), /listWindowHours/)
-  assert.throws(() => patchWindowHours(source.replace('const gridHeadHours', 'let gridHeadHours'), hours), /gridHeadHours/)
+  const [list, grid] = sources
+  assert.throws(() => patchWindowHours('const gridHeadHours = 6\n', grid.names, hours), /gridWindowHours/)
+  assert.throws(() => patchWindowHours(list.text + '\nconst listWindowHours = 2\n', list.names, hours), /listWindowHours/)
+  assert.throws(() => patchWindowHours(grid.text.replace('const gridHeadHours', 'let gridHeadHours'), grid.names, hours),
+    /gridHeadHours/)
 })
 
 test('the injected preload requests the same program window as the page', () => {
