@@ -1021,10 +1021,11 @@ COMMENT ON VIEW public.current_inspected_originals IS '現在の内容のリビ�
 --
 
 CREATE VIEW public.current_ts_scanned_originals AS
- SELECT v.media_asset_id
-   FROM (public.current_inspected_originals v
-     JOIN public.media_asset_inspections s ON ((s.media_asset_id = v.media_asset_id)))
-  WHERE (s.inspector = 'ts'::text);
+ SELECT id AS media_asset_id
+   FROM public.media_assets a
+  WHERE ((kind = 'original'::text) AND (size_bytes = ( SELECT s.scanned_size_bytes
+           FROM public.media_asset_inspections s
+          WHERE ((s.media_asset_id = a.id) AND (s.content_revision = a.content_revision) AND (s.inspector = 'ts'::text)))));
 
 --
 -- Name: VIEW current_ts_scanned_originals; Type: COMMENT; Schema: public; Owner: -

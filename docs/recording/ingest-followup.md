@@ -161,7 +161,7 @@ cm_detect ジョブは `(recording_id, recording_duration_ms)`、cm_logo_candida
 
 ingest の commit 後に検査をヒント投入し、既定 15 分の reconcile が取りこぼしを拾う。`worker.periodic_jobs: false` では `rokuban enqueue ts-scan-reconcile` を CronJob から実行する。検査は ingest の後に原本を全量読む。追加読み出しのコストは未検証である。
 
-読み出しに失敗した検査の再投入は、上記のとおり後続の reconcile が行う。**削除条件が検査の完了を要求するので、恒久的な読み出し失敗・未対応の形式の原本は保持され続ける。** 安全側の失敗であり、解消するには原本を差し替えるか、その形式の inspector を足す。
+読み出しに失敗した検査の再投入は、上記のとおり後続の reconcile が行う。**削除条件が検査の完了を要求するので、恒久的な読み出し失敗の原本と、TS パケットを 1 つも数えられない原本（空のファイルを含む）は保持され続ける。** 安全側の失敗であり、解消するには原本を差し替える。未対応の形式は ingest が取り込まないので、この経路には来ない。
 
 <details><summary>根拠</summary>
 

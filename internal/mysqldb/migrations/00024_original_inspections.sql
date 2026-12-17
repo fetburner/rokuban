@@ -21,9 +21,13 @@ WHERE a.kind = 'original' AND a.size_bytes = (
 
 -- drop summary は TS の詳細を表示するので、TS の inspector の記録だけを現在とみなす。
 CREATE OR REPLACE VIEW current_ts_scanned_originals AS
-SELECT v.media_asset_id
-FROM current_inspected_originals v
-JOIN media_asset_inspections s ON s.media_asset_id = v.media_asset_id AND s.inspector = 'ts';
+SELECT a.id AS media_asset_id
+FROM media_assets a
+WHERE a.kind = 'original' AND a.size_bytes = (
+    SELECT s.scanned_size_bytes
+    FROM media_asset_inspections s
+    WHERE s.media_asset_id = a.id AND s.content_revision = a.content_revision AND s.inspector = 'ts'
+);
 
 -- +goose Down
 -- 旧スキーマは TS の検査しか持てないので、他の inspector の行は捨てる（再検査で戻る）。

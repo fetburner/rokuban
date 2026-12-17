@@ -348,7 +348,7 @@ thumbnail と seek tiles の公開前 staged file は `.rokuban-media-asset-` �
 
 検査の完了の判定は、候補ごとに索引を 1 回引くスカラー副問い合わせで書く。JOIN や相関 EXISTS は計画が二乗になる。
 
-検査の完了の判定は、主キー `media_asset_id` で引くスカラー副問い合わせで書く。JOIN して `s.scanned_size_bytes = a.size_bytes` と書くと、PostgreSQL は異なる表の列どうしの等号を独立と見なし、1 行に絞られると見積もる。検査済みの集合が入れ子ループの内側で Materialize され、候補 × 検査済みで二乗になる。副問い合わせなら候補ごとに索引を 1 回引くだけで済む。相関 `EXISTS` の中に等号を移しても直らない（`until_encoded` が 50% の合成データで約 2,900 ms）。集合は JOIN と同じで、検査記録の無い原本は NULL との比較で不一致になる。
+主キー `media_asset_id` で引くのは、JOIN だと計画が悪くなるからである。JOIN して `s.scanned_size_bytes = a.size_bytes` と書くと、PostgreSQL は異なる表の列どうしの等号を独立と見なし、1 行に絞られると見積もる。検査済みの集合が入れ子ループの内側で Materialize され、候補 × 検査済みで二乗になる。副問い合わせなら候補ごとに索引を 1 回引くだけで済む。相関 `EXISTS` の中に等号を移しても直らない（`until_encoded` が 50% の合成データで約 2,900 ms）。集合は JOIN と同じで、検査記録の無い原本は NULL との比較で不一致になる。
 
 各述語の測定条件、計画、結果は [削除述語の性能測定](retention/predicate-performance.md) にある。
 

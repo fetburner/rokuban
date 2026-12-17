@@ -22,10 +22,11 @@ CREATE VIEW current_inspected_originals AS
 
 -- drop summary は TS の詳細を表示するので、TS の inspector の記録だけを現在とみなす。
 CREATE OR REPLACE VIEW current_ts_scanned_originals AS
- SELECT v.media_asset_id
-   FROM current_inspected_originals v
-   JOIN media_asset_inspections s ON ((s.media_asset_id = v.media_asset_id))
-  WHERE (s.inspector = 'ts'::text);
+ SELECT id AS media_asset_id
+   FROM media_assets a
+  WHERE ((kind = 'original'::text) AND (size_bytes = ( SELECT s.scanned_size_bytes
+           FROM media_asset_inspections s
+          WHERE ((s.media_asset_id = a.id) AND (s.content_revision = a.content_revision) AND (s.inspector = 'ts'::text)))));
 
 -- 原本の削除は、現在の内容に一致する検査の完了だけを要求する。品質（ドロップ数）は
 -- 削除の条件にしない。未対応・失敗・古い結果では行が無いので、削除されない。
