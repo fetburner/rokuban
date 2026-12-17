@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fetburner/rokuban/internal/capacity"
+	"github.com/fetburner/rokuban/internal/rulequery"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -28,6 +29,11 @@ func (h *Server) PreviewCapacityOverages(ctx context.Context, req PreviewCapacit
 	if len(conditions.Sites) == 0 {
 		conditions.Sites = h.siteNames
 	}
+	//nolint:nilerr // 検証エラーは HTTP 400 のレスポンスとして返す。
+	if err := rulequery.ValidateTextMatches(conditions.TextMatches); err != nil {
+		return PreviewCapacityOverages400JSONResponse{Error: err.Error()}, nil
+	}
+
 	message, err := searchRegexError(ctx, h, conditions)
 	if err != nil {
 		return nil, err

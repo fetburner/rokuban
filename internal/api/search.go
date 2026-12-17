@@ -29,6 +29,11 @@ func (h *Server) SearchPrograms(ctx context.Context, req SearchProgramsRequestOb
 		c.Sites = h.siteNames // 条件検証で Sites が必須なので、登録済みの site を入れる
 	}
 
+	//nolint:nilerr // 検証エラーは HTTP 400 のレスポンスとして返す。
+	if err := rulequery.ValidateTextMatches(c.TextMatches); err != nil {
+		return SearchPrograms400JSONResponse{Error: err.Error()}, nil
+	}
+
 	// 検索 API でも ARE の不正パターンを 400 にする（ルール作成時と同規約）
 	msg, err := searchRegexError(ctx, h, c)
 	if err != nil {
