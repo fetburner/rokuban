@@ -1,7 +1,7 @@
-name: E20-3 MySQL candidate HTTP
+name: E20-3 MySQL candidate-only HTTP
 on:
   push:
-    branches: [dot/measure-e20-2562-mysql-http-seed-order]
+    branches: [dot/measure-e20-2562-mysql-http-candidate-only]
 permissions:
   contents: read
 jobs:
@@ -33,7 +33,7 @@ jobs:
           cache: false
       - name: Compile benchmark harness
         run: go test -c -o /tmp/e20-2562-mysql.test ./internal/store/mysqlstore
-      - name: Run real compact endpoint on one CPU
+      - name: Run candidate-only compact endpoint on one CPU
         working-directory: internal/store/mysqlstore
         env:
           GOMAXPROCS: "1"

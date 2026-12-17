@@ -159,7 +159,7 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 		}
 	}
 	assertMySQL2562Series(t, db, cases, "棚1")
-	mysql2562Compare(t, db, cases)
+	compareMySQL2562Candidates(t, db, cases)
 	for _, i := range []int{0, 1} {
 		if err := mysql2562Update(ctx, db, cases[1:], i); err != nil {
 			t.Fatal(err)
@@ -169,7 +169,7 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 			want = "未分類 ベンチマーク変更"
 		}
 		assertMySQL2562Series(t, db, cases, want)
-		mysql2562Compare(t, db, cases)
+		compareMySQL2562Candidates(t, db, cases)
 	}
 
 	newServer := func(c mysql2562Variant) *httptest.Server {
@@ -181,20 +181,12 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 		return s
 	}
 	const route = "/api/reservations/compact?grouping=series"
-	// The prior SQL parity checks deliberately exercised and canceled the slow baseline.
 	// Reset source+candidate rows so the HTTP before/after probe starts from a known state.
 	if err := mysql2562Update(ctx, db, cases[1:], 0); err != nil {
 		t.Fatal(err)
 	}
 	assertMySQL2562Series(t, db, cases, "棚1")
 
-	base := newServer(cases[0])
-	base.Client().Timeout = 30 * time.Second
-	if _, err := base.Client().Get(base.URL + route); err != nil {
-		t.Logf("current baseline compact HTTP request was censored at 30s: %v", err)
-	} else {
-		t.Log("current baseline compact HTTP request completed within 30s")
-	}
 	candidates := make([]*httptest.Server, 0, len(cases)-1)
 	for _, c := range cases[1:] {
 		candidates = append(candidates, newServer(c))
@@ -226,7 +218,7 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 			t.Fatalf("candidate %s compact HTTP body differs", cases[i+1].name)
 		}
 	}
-	t.Logf("candidate compact HTTP bodies match (%d bytes); baseline HTTP parity is bounded/unmeasured if it exceeded 30s", len(candidateBody))
+	t.Logf("candidate-only compact HTTP bodies match (%d bytes); baseline HTTP is intentionally omitted from this clean candidate run", len(candidateBody))
 	if err := waitMySQL2562Idle(t, db, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -357,22 +349,22 @@ func assertMySQL2562Series(t *testing.T, db *sql.DB, variants []mysql2562Variant
 	t.Logf("candidate cache ownership for program 1: %q", want)
 }
 
-func mysql2562Compare(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
+func compareMySQL2562Candidates(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
 	t.Helper()
-	var base []store.ReservationDetails
+	var baseline []store.ReservationDetails
 	for i, c := range variants[1:] {
 		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 		started := time.Now()
-		result, err := queryRows(ctx, db, "benchmark reservations", c.query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+		result, err := queryRows(ctx, db, "candidate-only reservation comparison", c.query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
 		cancel()
-		t.Logf("full candidate compare variant=%s elapsed=%s rows=%d err=%v", c.name, time.Since(started), len(result), err)
+		t.Logf("candidate full-result compare variant=%s elapsed=%s rows=%d err=%v", c.name, time.Since(started), len(result), err)
 		if err != nil || len(result) != 2000 {
 			t.Fatalf("%s got %d rows, %v", c.name, len(result), err)
 		}
 		if i == 0 {
-			base = result
+			baseline = result
 			var missing int
-			for _, row := range base {
+			for _, row := range baseline {
 				if row.Series == nil {
 					missing++
 				}
@@ -382,60 +374,13 @@ func mysql2562Compare(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
 			}
 		} else {
 			for j, row := range result {
-				if !reflect.DeepEqual(row, base[j]) {
-					t.Fatalf("%s candidate mismatch at row %d: got=%v want=%v", c.name, j, row.Series, base[j].Series)
+				if !reflect.DeepEqual(row, baseline[j]) {
+					t.Fatalf("%s candidate mismatch at row %d: got=%v want=%v", c.name, j, row.Series, baseline[j].Series)
 				}
 			}
 		}
 	}
-	var plan string
-	if err := db.QueryRowContext(t.Context(), "EXPLAIN FORMAT=JSON "+variants[0].query).Scan(&plan); err != nil {
-		t.Fatalf("baseline EXPLAIN: %v", err)
-	}
-	t.Logf("baseline EXPLAIN FORMAT=JSON: %.2000s", plan)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	started := time.Now()
-	baseline, err := queryRows(ctx, db, "baseline full result", variants[0].query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
-	cancel()
-	if err == nil {
-		t.Logf("baseline full result elapsed=%s rows=%d", time.Since(started), len(baseline))
-		if len(baseline) != 2000 {
-			t.Fatalf("baseline got %d rows", len(baseline))
-		}
-		for i, row := range baseline {
-			if !reflect.DeepEqual(row, base[i]) {
-				t.Fatalf("baseline full result mismatch at row %d", i)
-			}
-		}
-		return
-	}
-	t.Logf("baseline full result exceeded 30s; censored, trying first 20 rows (%v)", err)
-	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	started = time.Now()
-	baseline, err = queryRows(ctx, db, "baseline first 20 reservations", variants[0].query+" LIMIT 20", func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
-	if err != nil {
-		if ctx.Err() != nil {
-			t.Logf("baseline first 20 rows also exceeded 30s; full baseline parity unmeasured (%v)", ctx.Err())
-			return
-		}
-		t.Fatalf("baseline sample query: %v", err)
-	}
-	t.Logf("baseline first 20 rows elapsed=%s rows=%d", time.Since(started), len(baseline))
-	if len(baseline) != 20 {
-		t.Fatalf("baseline sample got %d rows", len(baseline))
-	}
-	for _, c := range variants[1:] {
-		result, err := queryRows(t.Context(), db, "candidate first 20 reservations", c.query+" LIMIT 20", func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
-		if err != nil || len(result) != len(baseline) {
-			t.Fatalf("%s sample got %d rows, %v", c.name, len(result), err)
-		}
-		for j, row := range result {
-			if !reflect.DeepEqual(row, baseline[j]) {
-				t.Fatalf("%s baseline sample mismatch at row %d", c.name, j)
-			}
-		}
-	}
+	t.Log("candidate variants are mutually equal; this is not parity against the censored current baseline")
 }
 
 func mysql2562Measure(t *testing.T, db *sql.DB, c mysql2562Variant, n int, updating bool, w *csv.Writer, read func() error) {
