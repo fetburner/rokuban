@@ -328,12 +328,15 @@ orval が生成するのは単発の `useQuery` ラッパーなので、録画�
 
 録画一覧・カードのサムネイルは小さい版を使い、先頭 6 行だけ eager にして、それ以降は lazy にする。一覧には fetchpriority を付けない。
 
-一覧の LCP は先頭の画像になるが、先頭 6 枚に high を付けた計測では改善しなかった（モバイルの中央値 3,176ms、付けない場合 3,156ms。デスクトップは 612ms 対 632ms で、いずれも実行ごとの差の内）。1 枚だけに付けた形は測っていない。6 行は決め打ちの件数で、画面の高さとの対応は未測定である。小さい版の URL は [録画 API](../../api/media/recording.md) が返す。
+行（高さ 48px、幅約 86px）は、行専用の版（`thumbnailXsmallUrl`、256×144）とカード用の版（`thumbnailSmallUrl`、672×378）を srcset で渡し、`sizes` に表示幅を書く。行専用の版で拡大せずに済むのは DPR 2.97 までで、それを超える画面ではカード用の版を選ぶ。シリーズ一覧の行（112px）は DPR 2.28 までである。カードはカード用の版だけを読む。寸法の根拠は[ストレージ契約](../../storage/contract.md)の 5.1.2 に書く。
+
+行専用の版にする前は、一覧の LCP は先頭の画像だった。今の LCP は先頭の行の題名である。行専用の版にする前に先頭 6 枚に high を付けた計測では、LCP は改善しなかった（モバイルの中央値 3,176ms、付けない場合 3,156ms。デスクトップは 612ms 対 632ms で、いずれも実行ごとの差の内）。1 枚だけに付けた形は測っていない。6 行は決め打ちの件数で、画面の高さとの対応は未測定である。小さい版の URL は [録画 API](../../api/media/recording.md) が返す。
 
 <details><summary>根拠</summary>
 
 - 先頭の件数: `pages/recordings.tsx`（index < 6 で eager）
 - 行の部品: `components/recording-row.tsx`、`eagerThumbnail` prop
+- srcset の組み立て: `lib/thumbnail-srcset.ts`、`rowThumbnailSrcSet`
 - 次に見る 1 本の high: [ホームの節](../home.md)
 
 </details>

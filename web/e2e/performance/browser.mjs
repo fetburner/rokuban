@@ -88,7 +88,13 @@ function surfaceReady(surface, selectors, fixture, marker, requireVideo) {
   if (surface === 'recordings') {
     const images = [...document.querySelectorAll('main img[src*="/thumbnail"]')]
     const title = document.querySelector('main')?.textContent.includes(marker)
-    return title && images.some((image) => imageReady(image, fixture.smallWidth, fixture.smallHeight)) &&
+    // Rows offer both sizes through srcset and the browser picks one from the display width and DPR.
+    // With srcset, naturalWidth is density-corrected (it equals the sizes width), so check the chosen URL;
+    // environment.mjs checks the byte size of both URLs once.
+    const rowImageReady = (image) => visible(image) && image.complete && image.naturalWidth > 0 &&
+      /[?&]size=x?small(&|$)/.test(image.currentSrc)
+    return title && images.some((image) => image.srcset ? rowImageReady(image)
+      : imageReady(image, fixture.smallWidth, fixture.smallHeight)) &&
       visible(document.querySelector(selectors.recordingRow))
   }
   if (surface === 'programs-grid') {

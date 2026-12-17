@@ -19,9 +19,10 @@ import (
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
-// thumbSmallFixture は本体（thumbnail）と小さい版（thumb_sm）の行を置き、ファイルは選んだ分だけ書く。
+// thumbSmallFixture は本体（thumbnail）と小さい版（thumb_sm、必要なら thumb_xs）の行を置き、ファイルは選んだ分だけ書く。
 type thumbSmallFixture struct {
 	pool        *pgxpool.Pool
+	mediaDir    string
 	recordingID int64
 	bodyBytes   []byte
 	smallBytes  []byte
@@ -34,6 +35,7 @@ func newThumbSmallFixture(t *testing.T, withSmallRow, withSmallFile bool) thumbS
 	mediaDir := t.TempDir()
 	f := thumbSmallFixture{
 		pool:       pool,
+		mediaDir:   mediaDir,
 		bodyBytes:  []byte{0xFF, 0xD8, 0xFF, 0xD9, 'B'},
 		smallBytes: []byte{0xFF, 0xD8, 0xFF, 0xD9, 'S'},
 	}
@@ -179,4 +181,66 @@ func TestRecordingThumbnailSmall_RejectsUnknownSize(t *testing.T) {
 	if headResp.StatusCode != http.StatusOK {
 		t.Fatalf("HEAD size=small status = %d, want 200", headResp.StatusCode)
 	}
+}
+
+// addXSmallRow は行専用の版（thumb_xs）の行とファイルを足し、その中身を返す。
+func (f thumbSmallFixture) addXSmallRow(t *testing.T) []byte {
+	t.Helper()
+	content := []byte{0xFF, 0xD8, 0xFF, 0xD9, 'X'}
+	rel := fmt.Sprintf("thumbnails/%d_xsmall.jpg", f.recordingID)
+	sourceGeneration := int64(0)
+	dbtest.MediaAsset(t, f.pool, f.recordingID, func(p *dbtest.MediaAssetParams) {
+		p.Kind = store.AssetKindThumbXSmall
+		p.RelPath = rel
+		p.SizeBytes = int64(len(content))
+		p.SmallSourceGeneration = &sourceGeneration
+	})
+	writeFixtureFile(t, filepath.Join(f.mediaDir, rel), content)
+	return content
+}
+
+// TestRecordingThumbnailXSmall_FallsBackInOrder は size=xsmall が thumb_xs、thumb_sm、本体の順に、
+// 最初に配信できるものを返すことを確かめる。size=small は thumb_xs を返さない。
+func TestRecordingThumbnailXSmall_FallsBackInOrder(t *testing.T) {
+	t.Run("only the body", func(t *testing.T) {
+		f := newThumbSmallFixture(t, false, false)
+		resp, body := get(t, f.url("?size=xsmall"), nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, f.bodyBytes) {
+			t.Fatalf("size=xsmall = (%d, %q), want 200 with the body thumbnail", resp.StatusCode, body)
+		}
+	})
+	t.Run("thumb_sm without thumb_xs", func(t *testing.T) {
+		f := newThumbSmallFixture(t, true, true)
+		resp, body := get(t, f.url("?size=xsmall"), nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, f.smallBytes) {
+			t.Fatalf("size=xsmall = (%d, %q), want 200 with the small thumbnail", resp.StatusCode, body)
+		}
+	})
+	t.Run("thumb_xs present", func(t *testing.T) {
+		f := newThumbSmallFixture(t, true, true)
+		xsmall := f.addXSmallRow(t)
+		resp, body := get(t, f.url("?size=xsmall"), nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, xsmall) {
+			t.Fatalf("size=xsmall = (%d, %q), want 200 with the row thumbnail", resp.StatusCode, body)
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != thumbnailContentType {
+			t.Errorf("Content-Type = %q, want %q", ct, thumbnailContentType)
+		}
+		resp, body = get(t, f.url("?size=small"), nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, f.smallBytes) {
+			t.Fatalf("size=small with thumb_xs = (%d, %q), want 200 with the small thumbnail", resp.StatusCode, body)
+		}
+	})
+	t.Run("stale thumb_xs falls back to the body", func(t *testing.T) {
+		f := newThumbSmallFixture(t, false, false)
+		f.addXSmallRow(t)
+		if _, err := f.pool.Exec(context.Background(),
+			"UPDATE media_asset_thumb_sm_sources SET source_generation = 7"); err != nil {
+			t.Fatal(err)
+		}
+		resp, body := get(t, f.url("?size=xsmall"), nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(body, f.bodyBytes) {
+			t.Fatalf("size=xsmall with a stale thumb_xs = (%d, %q), want 200 with the body thumbnail", resp.StatusCode, body)
+		}
+	})
 }

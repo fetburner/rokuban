@@ -993,27 +993,29 @@ func nonNilStrings(values []string) []string {
 	return append([]string{}, values...)
 }
 
-// GetSmallThumbnailMediaAssetForServing は配信可能な小さいサムネイルを返す。行が無い・読めるコピーが無いときは ErrNotFound。
-func (s *Media) GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64) (store.MediaAsset, error) {
+// GetSmallThumbnailMediaAssetForServing は配信可能な小さい版（kind）を返す。行が無い・読めるコピーが無いときは ErrNotFound。
+func (s *Media) GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64, kind string) (store.MediaAsset, error) {
+	if !store.IsSmallThumbnailKind(kind) {
+		return store.MediaAsset{}, fmt.Errorf("loading small thumbnail media asset: kind %q is not a small thumbnail", kind)
+	}
 	preferred, readable := s.servingSelection()
 	row, err := sqlcgen.New(s.pool).GetSmallThumbnailMediaAssetForServing(ctx, sqlcgen.GetSmallThumbnailMediaAssetForServingParams{
-		RecordingID: recordingID, PreferredStore: preferred, ReadableStores: readable,
+		RecordingID: recordingID, Kind: kind, PreferredStore: preferred, ReadableStores: readable,
 	})
 	if err != nil {
-		return store.MediaAsset{}, mediaQueryError(err, fmt.Sprintf("loading small thumbnail media asset for recording %d", recordingID))
+		return store.MediaAsset{}, mediaQueryError(err, fmt.Sprintf("loading %s media asset for recording %d", kind, recordingID))
 	}
 	return store.MediaAsset{ID: row.ID, Store: row.Store, RelPath: row.RelPath, SizeBytes: row.SizeBytes}, nil
 }
 
-// HasSmallThumbnailMediaAsset は小さいサムネイルの行があれば true を返す（コピーの状態は見ない）。
-// HasActiveSmallThumbnailForSource は同じ本体（sourceGeneration）から作った active な小さいサムネイルが、派生の置き場かステージングにあれば true を返す。
-func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error) {
+// HasActiveSmallThumbnailForSource は同じ本体（sourceGeneration）から作った active な小さい版（kind）が、派生の置き場かステージングにあれば true を返す。
+func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, kind string) (bool, error) {
 	has, err := sqlcgen.New(s.pool).HasActiveSmallThumbnailForSource(ctx, sqlcgen.HasActiveSmallThumbnailForSourceParams{
-		RecordingID: recordingID, SourceGeneration: sourceGeneration,
+		RecordingID: recordingID, SourceGeneration: sourceGeneration, Kind: kind,
 		DerivedStore: s.derivedStoreName(), StagingStores: s.derivedStagingStores(),
 	})
 	if err != nil {
-		return false, fmt.Errorf("checking active small thumbnail for recording %d: %w", recordingID, err)
+		return false, fmt.Errorf("checking active %s for recording %d: %w", kind, recordingID, err)
 	}
 	return has, nil
 }

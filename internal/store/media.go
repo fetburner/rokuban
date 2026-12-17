@@ -63,9 +63,9 @@ type MediaServing interface {
 	// GetSeekTilesMediaAssetForServing は配信可能なシークタイルを返す。対象が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「serving covers thumbnails and seek tiles」。
 	GetSeekTilesMediaAssetForServing(ctx context.Context, recordingID int64) (MediaAsset, error)
-	// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さいサムネイルを返す。
-	// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound を返す。呼び出し側は本体へ戻す。
-	GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64) (MediaAsset, error)
+	// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さい版（kind は thumb_sm か thumb_xs）を返す。
+	// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound を返す。呼び出し側は別の版へ戻す。
+	GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64, kind string) (MediaAsset, error)
 	// GetActiveOriginalMediaAsset は録画の再生が使う active な原本を返す。対象が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「media jobs read active inputs through their contract」。
 	GetActiveOriginalMediaAsset(ctx context.Context, recordingID int64) (MediaAsset, error)
@@ -301,7 +301,8 @@ type ThumbnailReconcileMedia interface {
 	ListMissingThumbnailRecordings(ctx context.Context, page MediaReconcilePage) ([]int64, error)
 	// ListMissingSeekTilesRecordings はシークタイルが無い録画をページ単位で返す。
 	ListMissingSeekTilesRecordings(ctx context.Context, page MediaReconcilePage) ([]int64, error)
-	// ListMissingSmallThumbnailRecordings は、active な本体サムネイルと同じコマの小さいサムネイルが無い録画をページ単位で返す。
+	// ListMissingSmallThumbnailRecordings は、active な本体サムネイルと同じコマの小さい版（thumb_sm と thumb_xs）の
+	// どちらかが無い録画をページ単位で返す。1 つのジョブが両方を作るので、欠けた kind は返さない。
 	ListMissingSmallThumbnailRecordings(ctx context.Context, page MediaReconcilePage) ([]SmallThumbnailCandidate, error)
 }
 
@@ -320,10 +321,10 @@ type SmallThumbnailCandidate struct {
 // SmallThumbnailMedia は small thumbnail worker が本体の世代を読み、同じコマの有無を確かめる契約である。
 type SmallThumbnailMedia interface {
 	DerivedMediaAssetGenerationReader
-	// HasActiveSmallThumbnailForSource は、同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルが
+	// HasActiveSmallThumbnailForSource は、同じ本体の世代（sourceGeneration）から作った active な小さい版（kind）が
 	// 派生の置き場（またはステージング）にあれば true を返す。投入先の置き場では判定しない。
 	// 遠隔の派生物は転送の後で FS から消えるため、投入先で判定すると作り直しが止まらなくなる。
-	HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error)
+	HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, kind string) (bool, error)
 }
 
 // SeekTilesMedia は seek tiles worker が原本と世代を読む契約である。

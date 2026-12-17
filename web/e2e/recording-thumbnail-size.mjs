@@ -1,4 +1,4 @@
-// 録画一覧・カードのサムネイルの実ブラウザ判定（小さい版の要求・loading・画素比）。
+// 録画一覧・カードのサムネイルの実ブラウザ判定（行専用の版と小さい版の要求・loading・画素比）。
 //
 // 要求される URL・loading 属性・表示画素との比は jsdom では測れないので実ブラウザで見る。
 // 画像は合成（幅・高さの属性だけを持つ SVG）で、録画の実写は使わない。
@@ -22,6 +22,8 @@ const URL_BASE = process.env.E2E_URL ?? 'http://localhost:40773'
 const DPR = 2
 /** 小さい版の画素幅。カードの表示幅の最大（1280 幅で約 326px）を DPR 2 で拡大せずに賄う幅。 */
 const SMALL_WIDTH = 672
+/** 行専用の版の画素幅。行の表示幅（約 86px）を DPR 2 で拡大せずに賄う幅。行は srcset で両方を渡す。 */
+const XSMALL_WIDTH = 256
 /** 判定する表示枠。390 は phone、1280 と 1440 は DPR 2 のデスクトップ。 */
 const VIEWPORTS = [
   { name: '390', width: 390, height: 844 },
@@ -58,7 +60,7 @@ function makeRecording(id, { trash = false } = {}) {
 const rows = Array.from({ length: 12 }, (_, i) => makeRecording(i + 1))
 const trashRows = [makeRecording(TRASH_ID, { trash: true })]
 
-/** thumbnailSvg は幅だけ決まる合成画像。小さい版 672px（672×378）・本体 1920px の寸法を再現する。 */
+/** thumbnailSvg は幅だけ決まる合成画像。行専用の版 192px・小さい版 672px・本体 1920px の寸法を再現する。 */
 function thumbnailSvg(width) {
   const height = (width * 9) / 16
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#4a6c8a"/></svg>`
@@ -74,8 +76,8 @@ async function apiHandler({ path, url, json, route }) {
   const thumb = /^\/api\/media\/recordings\/(\d+)\/thumbnail$/.exec(path)
   if (thumb) {
     thumbRequests.push({ id: Number(thumb[1]), query: url.search })
-    const small = url.searchParams.get('size') === 'small'
-    return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: thumbnailSvg(small ? SMALL_WIDTH : 1920) })
+    const width = { xsmall: XSMALL_WIDTH, small: SMALL_WIDTH }[url.searchParams.get('size')] ?? 1920
+    return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: thumbnailSvg(width) })
   }
   if (path === '/api/recordings') return json(url.searchParams.get('trash') === 'true' ? trashRows : rows)
   return json([])
@@ -131,20 +133,33 @@ function settle(page) {
     .catch(() => ng.push('画面内のサムネイルが読み込み完了しない'))
 }
 
-/** measure は一覧のサムネイル画像の属性と寸法を DOM 順に返す。 */
+/**
+ * measure は一覧のサムネイル画像の属性と寸法を DOM 順に返す。
+ * srcset の画像の naturalWidth は密度で割った値（sizes の幅）になるので、選ばれた URL（currentSrc）を
+ * srcset なしで読み直して画素幅を測る。読み直しはキャッシュから返る。
+ */
 function measure(page) {
   return page.evaluate(() =>
-    [...document.querySelectorAll('img[src*="/thumbnail"]')].map((img) => {
-      const r = img.getBoundingClientRect()
-      return {
-        loading: img.getAttribute('loading'),
-        fetchPriority: img.getAttribute('fetchpriority'),
-        width: r.width,
-        inView: r.top >= 0 && r.top < innerHeight,
-        natural: img.naturalWidth,
-        complete: img.complete,
-      }
-    }),
+    Promise.all(
+      [...document.querySelectorAll('img[src*="/thumbnail"]')].map(async (img) => {
+        const r = img.getBoundingClientRect()
+        let natural = img.naturalWidth
+        if (img.srcset && img.complete && img.currentSrc) {
+          const probe = new Image()
+          probe.src = img.currentSrc
+          await probe.decode().catch(() => {})
+          natural = probe.naturalWidth
+        }
+        return {
+          loading: img.getAttribute('loading'),
+          fetchPriority: img.getAttribute('fetchpriority'),
+          width: r.width,
+          inView: r.top >= 0 && r.top < innerHeight,
+          natural,
+          complete: img.complete,
+        }
+      }),
+    ),
   )
 }
 
@@ -180,8 +195,9 @@ for (const viewport of VIEWPORTS) {
   const requested = thumbRequests.filter((r) => r.id !== TRASH_ID)
   log(`  サムネイル要求 ${requested.length} 件: ${[...new Set(requested.map((r) => r.query || '(無し)'))].join(', ')}`)
   if (requested.length === 0) ng.push(`① 一覧（${viewport.name}）でサムネイルを要求していない`)
-  const notSmall = requested.filter((r) => r.query !== '?size=small')
-  if (notSmall.length > 0) ng.push(`① 一覧（${viewport.name}）の要求のうち小さい版（?size=small）でないもの ${notSmall.length} 件`)
+  // 行の表示幅 × DPR 2 は行専用の版（256px）で足りるので、srcset から行専用の版だけが選ばれる。
+  const notXSmall = requested.filter((r) => r.query !== '?size=xsmall')
+  if (notXSmall.length > 0) ng.push(`① 一覧（${viewport.name}）の要求のうち行専用の版（?size=xsmall）でないもの ${notXSmall.length} 件`)
   checkImages(`① 一覧 ${viewport.name}`, await measure(page))
   await context.close()
 }
@@ -201,6 +217,9 @@ log('\n=== ② ごみ箱: 要求を出さない（プレースホルダー固定
 for (const viewport of VIEWPORTS) {
   log(`\n=== ③ カード表示: 要求 URL・loading・画素幅（${viewport.name}px）（表示幅が大きい形） ===`)
   const { context, page } = await open('', 'サムネイル判定 1', viewport)
+  // リスト表示で出た行専用の版の要求は数えない。カードに切り替えた後の要求だけを見る。
+  await settle(page)
+  thumbRequests.length = 0
   await page.getByRole('button', { name: 'カード表示', exact: true }).click()
   await page.getByTestId('recording-card').first().waitFor({ timeout: 15000 })
   await settle(page)

@@ -74,6 +74,7 @@ function shelf(value: string | null, overrides: Partial<RecordingShelf> = {}): R
     representativeId: 71,
     thumbnailUrl: '/api/media/recordings/71/thumbnail?fixture=1',
     thumbnailSmallUrl: '/api/media/recordings/71/thumbnail?size=small&fixture=1',
+    thumbnailXsmallUrl: '/api/media/recordings/71/thumbnail?size=xsmall&fixture=1',
     ...overrides,
   }
 }
@@ -166,6 +167,10 @@ describe('予約一覧のシリーズ表示', () => {
     const row = await screen.findByTestId('reservation-series-row')
     await waitFor(() =>
       expect(row.querySelector('img')).toHaveAttribute('src', '/api/media/recordings/71/thumbnail?size=small&fixture=1'),
+    )
+    expect(row.querySelector('img')).toHaveAttribute(
+      'srcset',
+      '/api/media/recordings/71/thumbnail?size=xsmall&fixture=1 256w, /api/media/recordings/71/thumbnail?size=small&fixture=1 672w',
     )
   })
 

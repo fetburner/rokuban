@@ -153,7 +153,8 @@ WHERE o.recording_id > sqlc.arg('after_recording_id')::bigint
 ORDER BY o.recording_id
 LIMIT sqlc.arg('row_limit');
 
--- thumb_sm が無い（または本体の現行の世代と同じコマでない）録画を返す。候補は読める本体サムネイルを持つ録画。
+-- 小さい版の thumb_sm と thumb_xs のどちらかが無い（または本体の現行の世代と同じコマでない）録画を返す。
+-- 候補は読める本体サムネイルを持つ録画。1 つのジョブが両方を作るので、どちらが欠けても同じ候補になる。
 -- 本体のコピーは FS の置き場を優先して 1 件選び、入力の置き場（input_store）と rel_path にする。
 -- 投入先（store）は、本体のコピーが FS ならその置き場、そうでなければ原本のコピーがある FS の置き場である。
 -- どちらも無い録画は候補にしない（FS の置き場が無い構成では小さいサムネイルを作らない）。
@@ -186,16 +187,20 @@ WHERE t.recording_id > sqlc.arg('after_recording_id')::bigint
   AND t.kind = 'thumbnail'
   AND r.deleted_at IS NULL
   AND (body.store = ANY(sqlc.arg('fs_stores')::text[]) OR orig.store IS NOT NULL)
-  AND NOT EXISTS (
-    SELECT 1 FROM media_assets s
-    JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
-    WHERE s.recording_id = t.recording_id
-      AND s.kind = 'thumb_sm'
-      AND src.source_generation = t.derived_generation
-      AND EXISTS (
-          SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
-          WHERE copy.store = sqlc.arg('derived_store')::text OR copy.store = ANY(sqlc.narg('staging_stores')::text[])
-      )
+  -- 小さい版の kind の一覧。MySQL 版（mysqlstore の ListMissingSmallThumbnailRecordings）の IN の並びと件数（< 2）と揃える。
+  AND EXISTS (
+    SELECT 1 FROM unnest(ARRAY['thumb_sm', 'thumb_xs']::text[]) want(kind)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM media_assets s
+      JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
+      WHERE s.recording_id = t.recording_id
+        AND s.kind = want.kind
+        AND src.source_generation = t.derived_generation
+        AND EXISTS (
+            SELECT 1 FROM active_media_asset_copies(s.id, NULL) copy
+            WHERE copy.store = sqlc.arg('derived_store')::text OR copy.store = ANY(sqlc.narg('staging_stores')::text[])
+        )
+    )
   )
 ORDER BY t.recording_id
 LIMIT sqlc.arg('row_limit');

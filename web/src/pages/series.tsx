@@ -36,6 +36,7 @@ import {
 import { loadRecordingView, saveRecordingView, type RecordingView } from '@/lib/recording-view'
 import { buildShelfRows, sortShelfRows, type ShelfRow, type ShelfSort } from '@/lib/shelves'
 import { seriesLabelRules } from '@/lib/series'
+import { rowThumbnailSrcSet } from '@/lib/thumbnail-srcset'
 import { cn } from '@/lib/utils'
 import { useSearchShortcut } from '@/lib/use-search-shortcut'
 
@@ -339,7 +340,11 @@ function SeriesThumbnail({ row, view }: { row: ShelfRow; view: RecordingView }) 
         <span aria-hidden className="block size-full bg-muted" />
       ) : (
         <img
+          // 行とカードで別の要素にする。srcset を外しただけでは、行で選んだ小さな画像が残る。
+          key={view === 'card' ? 'card' : 'row'}
           src={row.thumbnailSmallUrl}
+          srcSet={view === 'card' ? undefined : rowThumbnailSrcSet(row)}
+          sizes={view === 'card' ? undefined : '112px'}
           alt=""
           loading="lazy"
           className="size-full object-cover"

@@ -32,3 +32,6 @@
 /.claude/worktrees/
 
 /.cache/
+
+# ローカルで go test を走らせた redis-server が作業ディレクトリに書く RDB スナップショット。
+/dump.rdb

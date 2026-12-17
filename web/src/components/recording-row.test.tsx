@@ -145,6 +145,24 @@ describe('RecordingRow', () => {
     expect(container.querySelector('img')).toBeNull()
   })
 
+  it('行は行専用の版と小さい版を srcset で渡し、カードは小さい版だけを読む', async () => {
+    const row = renderInRouter(<RecordingRow recording={recording} {...base} />, { path: '/recordings' })
+    await screen.findByText('共有する録画')
+    const rowImg = row.container.querySelector('img')
+    expect(rowImg).toHaveAttribute(
+      'srcset',
+      '/api/media/recordings/42/thumbnail?size=xsmall&fixture=1 256w, /api/media/recordings/42/thumbnail?size=small&fixture=1 672w',
+    )
+    expect(rowImg).toHaveAttribute('sizes', '86px')
+    row.unmount()
+
+    const card = renderInRouter(<RecordingRow recording={recording} {...base} view="card" />, { path: '/recordings' })
+    await screen.findByText('共有する録画')
+    const cardImg = card.container.querySelector('img')
+    expect(cardImg).toHaveAttribute('src', '/api/media/recordings/42/thumbnail?size=small&fixture=1')
+    expect(cardImg).not.toHaveAttribute('srcset')
+  })
+
   it('eagerThumbnail を立てた行だけ画像を eager で読み、既定は lazy', async () => {
     const eager = renderInRouter(<RecordingRow recording={recording} {...base} eagerThumbnail />, {
       path: '/recordings',

@@ -232,6 +232,7 @@ async function apiHandler({ path: apiPath, url, json, route }) {
       representativeId: rows.at(-1).id,
       thumbnailUrl: `/api/media/recordings/${rows.at(-1).id}/thumbnail`,
       thumbnailSmallUrl: `/api/media/recordings/${rows.at(-1).id}/thumbnail?size=small`,
+      thumbnailXsmallUrl: `/api/media/recordings/${rows.at(-1).id}/thumbnail?size=xsmall`,
     })))
   }
   const recordingMatch = /^\/api\/recordings\/(\d+)$/.exec(apiPath)

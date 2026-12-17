@@ -454,11 +454,14 @@ func assetKeepRangesTx(ctx context.Context, tx *sql.Tx, assetID int64) ([]chapte
 	return ranges, nil
 }
 
-// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さいサムネイルを返す。
-// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound（呼び出し側は本体へ戻す）。
-func (s *Media) GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64) (store.MediaAsset, error) {
+// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さい版（kind）を返す。
+// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound（呼び出し側は別の版へ戻す）。
+func (s *Media) GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64, kind string) (store.MediaAsset, error) {
+	if !store.IsSmallThumbnailKind(kind) {
+		return store.MediaAsset{}, fmt.Errorf("loading small thumbnail media asset: kind %q is not a small thumbnail", kind)
+	}
 	preferred, readable := s.servingSelection()
-	return queryServingAsset(ctx, s.db, fmt.Sprintf("loading small thumbnail media asset for recording %d", recordingID),
+	return queryServingAsset(ctx, s.db, fmt.Sprintf("loading %s media asset for recording %d", kind, recordingID),
 		`SELECT a.id, c.rel_path, a.size_bytes, c.store
 FROM media_assets a
 JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = a.id
@@ -468,7 +471,7 @@ JOIN recordings r ON r.id = a.recording_id
 WHERE a.recording_id = ?
   AND a.kind = ?
   AND src.source_generation = b.derived_generation
-  AND r.deleted_at IS NULL`, s.readableCall(readable, preferred, recordingID, "thumb_sm")...)
+  AND r.deleted_at IS NULL`, s.readableCall(readable, preferred, recordingID, kind)...)
 }
 
 // smallThumbnailPresentCond は、同じ本体の世代の小さいサムネイルが派生の置き場かステージングに active にあるかの述語である。
@@ -478,27 +481,27 @@ func (s *Media) smallThumbnailPresentCond() (string, []any) {
 	return cond, args
 }
 
-// HasActiveSmallThumbnailForSource は同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルが、
+// HasActiveSmallThumbnailForSource は同じ本体の世代（sourceGeneration）から作った active な小さい版（kind）が、
 // 派生の置き場かステージングにあれば true を返す。
-func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64) (bool, error) {
+func (s *Media) HasActiveSmallThumbnailForSource(ctx context.Context, recordingID, sourceGeneration int64, kind string) (bool, error) {
 	cond, condArgs := s.smallThumbnailPresentCond()
-	args := append([]any{recordingID, sourceGeneration}, condArgs...)
+	args := append([]any{recordingID, kind, sourceGeneration}, condArgs...)
 	var found int
 	err := s.db.QueryRowContext(ctx, hasActiveSmallThumbnailForSourceSQL(cond), args...).Scan(&found)
 	if err != nil {
-		return false, fmt.Errorf("checking active small thumbnail for recording %d: %w", recordingID, err)
+		return false, fmt.Errorf("checking active %s for recording %d: %w", kind, recordingID, err)
 	}
 	return found == 1, nil
 }
 
 // hasActiveSmallThumbnailForSourceSQL は、cond（copy.store の述語）で置き場を絞った存在の検査の文である。
-// 引数は recording_id, source_generation, cond の引数。
+// 引数は recording_id, kind, source_generation, cond の引数。
 func hasActiveSmallThumbnailForSourceSQL(cond string) string {
 	return `
 SELECT EXISTS (
     SELECT 1 FROM media_assets asset
     JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = asset.id
-    WHERE asset.recording_id = ? AND asset.kind = 'thumb_sm' AND src.source_generation = ?
+    WHERE asset.recording_id = ? AND asset.kind = ? AND src.source_generation = ?
       AND EXISTS (
           SELECT 1 FROM media_asset_copies copy
           WHERE copy.media_asset_id = asset.id AND copy.state = 'active' AND copy.generation = asset.derived_generation
@@ -507,7 +510,8 @@ SELECT EXISTS (
 )`
 }
 
-// ListMissingSmallThumbnailRecordings は同じコマの小さいサムネイルが無い録画をページ単位で返す。
+// ListMissingSmallThumbnailRecordings は同じコマの小さい版（thumb_sm と thumb_xs）のどちらかが無い録画をページ単位で返す。
+// kind の並び（IN）と件数（< 2）は、PostgreSQL 版の thumbnail_reconcile.sql にある unnest の配列と揃える。kind を足すときは両方を直す。
 // 選び方は pgstore の SQL（ListMissingSmallThumbnailRecordings）と同じである。本体のコピーは FS の置き場を優先して
 // 1 件選び、投入先（Store）は本体のコピーが FS ならそれ、そうでなければ原本のコピーがある FS の置き場である。
 // FS の置き場が無い構成では候補を返さない。
@@ -560,16 +564,16 @@ FROM (
       AND r.deleted_at IS NULL
 ) x
 WHERE x.target IS NOT NULL
-  AND NOT EXISTS (
-      SELECT 1 FROM media_assets s
+  AND (
+      SELECT COUNT(DISTINCT s.kind) FROM media_assets s
       JOIN media_asset_thumb_sm_sources src ON src.media_asset_id = s.id
-      WHERE s.recording_id = x.recording_id AND s.kind = 'thumb_sm' AND src.source_generation = x.gen
+      WHERE s.recording_id = x.recording_id AND s.kind IN ('thumb_sm', 'thumb_xs') AND src.source_generation = x.gen
         AND EXISTS (
             SELECT 1 FROM media_asset_copies sc
             WHERE sc.media_asset_id = s.id AND sc.state = 'active' AND sc.generation = s.derived_generation
               AND `+smallCond+`
         )
-  )
+  ) < 2
 ORDER BY x.recording_id
 LIMIT ?`, args...)
 	if err != nil {

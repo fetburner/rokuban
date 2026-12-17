@@ -10,12 +10,17 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 )
 
-// RunSmallThumbnail は小さいサムネイル（thumb_sm）の公開・候補・配信の契約を実行する。
+// RunSmallThumbnail は小さい版（thumb_sm と thumb_xs）の公開・候補・配信の契約を実行する。
 // 同じ世代の本体（derived_generation）から作った小さい版だけが対応する。本体が作り直されて世代が進むと、
-// 古い小さい版は配信されず（本体へ戻す）、候補に戻る。
+// 古い小さい版は配信されず（本体へ戻す）、候補に戻る。候補は両方の kind が揃うまで残る。
 func RunSmallThumbnail(t *testing.T, newFixture NewMediaFixture) {
 	t.Helper()
-	t.Run("small thumbnail publication removes its candidate and serves", func(t *testing.T) { runSmallThumbnailPublication(t, newFixture) })
+	t.Run("small thumbnail publication removes its candidate only when both kinds are published and serves each kind", func(t *testing.T) {
+		runSmallThumbnailPublication(t, newFixture)
+	})
+	t.Run("small thumbnail publication and serving reject kinds that are not small thumbnails", func(t *testing.T) {
+		runSmallThumbnailRejectsOtherKinds(t, newFixture)
+	})
 	t.Run("small thumbnail publication refuses a source generation that is not the active body", func(t *testing.T) { runSmallThumbnailSourceMismatch(t, newFixture) })
 	t.Run("small thumbnail publication refuses while the same source generation has an active small thumbnail", func(t *testing.T) { runSmallThumbnailSameSource(t, newFixture) })
 	t.Run("remade body makes the old small thumbnail a candidate and stops serving it", func(t *testing.T) { runSmallThumbnailRemadeBody(t, newFixture) })
@@ -58,15 +63,33 @@ func publishSmallThumbBody(t *testing.T, f MediaFixture, id, originalID int64, r
 	}
 }
 
-// publishSmallThumb は小さいサムネイルを公開し、publish の呼び出し回数と結果を返す。
+// publishSmallThumb は thumb_sm を公開し、publish の呼び出し回数と結果を返す。
 // sourceGeneration は縮小元にした本体の世代、generation は小さい版自身の世代である。
 func publishSmallThumb(f MediaFixture, id int64, relPath string, sha []byte, sourceGeneration, generation int64) (bool, int, error) {
+	return publishSmallThumbKind(f, store.AssetKindThumbSmall, id, relPath, sha, sourceGeneration, generation)
+}
+
+// publishSmallThumbKind は kind の小さい版を公開し、publish の呼び出し回数と結果を返す。
+func publishSmallThumbKind(f MediaFixture, kind string, id int64, relPath string, sha []byte, sourceGeneration, generation int64) (bool, int, error) {
 	calls := 0
 	published, err := f.Publisher.PublishSmallThumbnail(context.Background(), store.SmallThumbnailPublishInput{
-		RecordingID: id, RelPath: relPath, SizeBytes: 320, DerivedGeneration: generation,
+		RecordingID: id, Kind: kind, RelPath: relPath, SizeBytes: 320, DerivedGeneration: generation,
 		SHA256: sha, SourceGeneration: sourceGeneration, PendingCopy: false,
 	}, func() error { calls++; return nil })
 	return published, calls, err
+}
+
+// publishXSmallThumb は thumb_xs を公開し、成功しなければ検査を止める。thumb_sm と揃えて候補を消すときに使う。
+func publishXSmallThumb(t *testing.T, f MediaFixture, id int64, relPath string, sourceGeneration, generation int64) {
+	t.Helper()
+	if published, calls, err := publishSmallThumbKind(f, store.AssetKindThumbXSmall, id, relPath, smallThumbSHA(0x31), sourceGeneration, generation); err != nil || !published || calls != 1 {
+		t.Fatalf("publishing thumb_xs %q = (%v, %v) with %d calls, want (true, nil) and one call", relPath, published, err, calls)
+	}
+}
+
+// servedSmallThumb は thumb_sm の配信行を引く。
+func servedSmallThumb(f MediaFixture, id int64) (store.MediaAsset, error) {
+	return f.Serving.GetSmallThumbnailMediaAssetForServing(context.Background(), id, store.AssetKindThumbSmall)
 }
 
 // smallThumbCandidate は録画 id が小さいサムネイルの候補に出ていればその行を返す。
@@ -113,21 +136,53 @@ func runSmallThumbnailPublication(t *testing.T, newFixture NewMediaFixture) {
 	if err != nil || !published || calls != 1 {
 		t.Fatalf("PublishSmallThumbnail = (%v, %v) with %d publish calls, want (true, nil) and one call", published, err, calls)
 	}
+	// thumb_xs がまだ無いので、同じ録画は候補に残る（1 つのジョブが欠けた方だけを作る）。
+	if cand, ok := smallThumbCandidate(t, f, id); !ok || cand.SourceGeneration != 0 {
+		t.Fatalf("candidate with only thumb_sm = %+v (found %v), want the body at generation 0", cand, ok)
+	}
+	if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id, store.AssetKindThumbXSmall); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("serving thumb_xs before its publication error = %v, want ErrNotFound", err)
+	}
+	xsmallPath := fmt.Sprintf("thumbnails/%d_xs.jpg", id)
+	publishXSmallThumb(t, f, id, xsmallPath, 0, 0)
 	if _, ok := smallThumbCandidate(t, f, id); ok {
-		t.Fatalf("recording %d is still a small thumbnail candidate after publication", id)
+		t.Fatalf("recording %d is still a small thumbnail candidate after both kinds are published", id)
 	}
-	asset, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id)
-	if err != nil {
-		t.Fatalf("GetSmallThumbnailMediaAssetForServing after publication: %v", err)
+	for kind, want := range map[string]string{store.AssetKindThumbSmall: smallPath, store.AssetKindThumbXSmall: xsmallPath} {
+		asset, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id, kind)
+		if err != nil {
+			t.Fatalf("GetSmallThumbnailMediaAssetForServing(%s) after publication: %v", kind, err)
+		}
+		if asset.RelPath != want {
+			t.Fatalf("serving %s rel_path = %q, want %q", kind, asset.RelPath, want)
+		}
 	}
-	if asset.RelPath != smallPath {
-		t.Fatalf("serving rel_path = %q, want %q", asset.RelPath, smallPath)
+}
+
+// runSmallThumbnailRejectsOtherKinds は、小さい版でない kind の公開と配信をエラーにし、行を書かないことを確かめる。
+func runSmallThumbnailRejectsOtherKinds(t *testing.T, newFixture NewMediaFixture) {
+	f := newFixture(t)
+	ctx := context.Background()
+	id := f.NewRecording(t)
+	original := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
+	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
+
+	for _, kind := range []string{"", store.AssetKindThumbnail, store.AssetKindSeekTiles} {
+		published, calls, err := publishSmallThumbKind(f, kind, id, fmt.Sprintf("thumbnails/%d_other.jpg", id), smallThumbSHA(0x21), 0, 0)
+		if err == nil || published || calls != 0 {
+			t.Fatalf("PublishSmallThumbnail with kind %q = (%v, %v) with %d calls, want an error, false and none", kind, published, err, calls)
+		}
+		if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id, kind); err == nil || errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("serving kind %q error = %v, want an error other than ErrNotFound", kind, err)
+		}
+	}
+	if cand, ok := smallThumbCandidate(t, f, id); !ok || cand.SourceGeneration != 0 {
+		t.Fatalf("candidate after refused kinds = %+v (found %v), want the body at generation 0", cand, ok)
 	}
 }
 
 func runSmallThumbnailSourceMismatch(t *testing.T, newFixture NewMediaFixture) {
 	f := newFixture(t)
-	ctx := context.Background()
 	id := f.NewRecording(t)
 	original := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
@@ -137,7 +192,7 @@ func runSmallThumbnailSourceMismatch(t *testing.T, newFixture NewMediaFixture) {
 	if err != nil || published || calls != 0 {
 		t.Fatalf("PublishSmallThumbnail with a non-active source generation = (%v, %v) with %d publish calls, want (false, nil) and none", published, err, calls)
 	}
-	if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id); !errors.Is(err, store.ErrNotFound) {
+	if _, err := servedSmallThumb(f, id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("serving after a refused source error = %v, want ErrNotFound", err)
 	}
 	if cand, ok := smallThumbCandidate(t, f, id); !ok || cand.SourceGeneration != 0 {
@@ -147,7 +202,6 @@ func runSmallThumbnailSourceMismatch(t *testing.T, newFixture NewMediaFixture) {
 
 func runSmallThumbnailSameSource(t *testing.T, newFixture NewMediaFixture) {
 	f := newFixture(t)
-	ctx := context.Background()
 	id := f.NewRecording(t)
 	original := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
@@ -160,10 +214,12 @@ func runSmallThumbnailSameSource(t *testing.T, newFixture NewMediaFixture) {
 	if err != nil || published || calls != 0 {
 		t.Fatalf("second PublishSmallThumbnail with the same source generation = (%v, %v) with %d calls, want (false, nil) and none", published, err, calls)
 	}
-	asset, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id)
+	asset, err := servedSmallThumb(f, id)
 	if err != nil || asset.RelPath != firstPath {
 		t.Fatalf("serving after a refused duplicate = (%q, %v), want %q", asset.RelPath, err, firstPath)
 	}
+	// kind ごとに判定するので、同じ世代の thumb_sm があっても thumb_xs は公開できる。
+	publishXSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_xs.jpg", id), 0, 0)
 }
 
 func runSmallThumbnailRemadeBody(t *testing.T, newFixture NewMediaFixture) {
@@ -176,6 +232,10 @@ func runSmallThumbnailRemadeBody(t *testing.T, newFixture NewMediaFixture) {
 	oldSmallPath := fmt.Sprintf("thumbnails/%d_sm.jpg", id)
 	if published, calls, err := publishSmallThumb(f, id, oldSmallPath, smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
 		t.Fatalf("publishing small thumbnail of generation 0 = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
+	}
+	publishXSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_xs.jpg", id), 0, 0)
+	if _, ok := smallThumbCandidate(t, f, id); ok {
+		t.Fatalf("recording %d is a candidate while both kinds match the body", id)
 	}
 
 	// 本体を作り直すと世代が 1 に進む。古い小さい版（世代 0 から作った）は配信されず、候補に戻る。
@@ -191,8 +251,10 @@ func runSmallThumbnailRemadeBody(t *testing.T, newFixture NewMediaFixture) {
 	if !ok || cand.SourceGeneration != 1 {
 		t.Fatalf("candidate after remake = %+v (found %v), want the active body at generation 1", cand, ok)
 	}
-	if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("serving the old small thumbnail after remake error = %v, want ErrNotFound (fall back to the body)", err)
+	for _, kind := range []string{store.AssetKindThumbSmall, store.AssetKindThumbXSmall} {
+		if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id, kind); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("serving the old %s after remake error = %v, want ErrNotFound (fall back to the body)", kind, err)
+		}
 	}
 	// 世代 0 から作った小さい版は、今の本体（世代 1）とは一致しないので公開されない。
 	if published, calls, err := publishSmallThumb(f, id, fmt.Sprintf("thumbnails/%d_sm_stale.jpg", id), smallThumbSHA(0x23), 0, 1); err != nil || published || calls != 0 {
@@ -203,10 +265,11 @@ func runSmallThumbnailRemadeBody(t *testing.T, newFixture NewMediaFixture) {
 	if published, calls, err := publishSmallThumb(f, id, newSmallPath, smallThumbSHA(0x22), 1, 1); err != nil || !published || calls != 1 {
 		t.Fatalf("publishing small thumbnail of generation 1 = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
 	}
+	publishXSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_xs_new.jpg", id), 1, 1)
 	if _, ok := smallThumbCandidate(t, f, id); ok {
 		t.Fatalf("recording %d is still a candidate after the new small thumbnail", id)
 	}
-	served, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id)
+	served, err := servedSmallThumb(f, id)
 	if err != nil || served.RelPath != newSmallPath {
 		t.Fatalf("serving after the new small thumbnail = (%q, %v), want %q", served.RelPath, err, newSmallPath)
 	}
@@ -232,7 +295,6 @@ func runSmallThumbnailTrashedCandidate(t *testing.T, newFixture NewMediaFixture)
 
 func runSmallThumbnailTrashedServing(t *testing.T, newFixture NewMediaFixture) {
 	f := newFixture(t)
-	ctx := context.Background()
 	id := f.NewRecording(t)
 	original := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
@@ -240,31 +302,30 @@ func runSmallThumbnailTrashedServing(t *testing.T, newFixture NewMediaFixture) {
 		t.Fatalf("PublishSmallThumbnail before trashing = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
 	}
 	f.SetRecordingTrashed(t, id)
-	if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id); !errors.Is(err, store.ErrNotFound) {
+	if _, err := servedSmallThumb(f, id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("serving a trashed recording's small thumbnail error = %v, want ErrNotFound", err)
 	}
 }
 
 func runSmallThumbnailServingRows(t *testing.T, newFixture NewMediaFixture) {
 	f := newFixture(t)
-	ctx := context.Background()
 	id := f.NewRecording(t)
 	original := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
 
-	if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id); !errors.Is(err, store.ErrNotFound) {
+	if _, err := servedSmallThumb(f, id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("serving without a small thumbnail row error = %v, want ErrNotFound", err)
 	}
 
 	if published, calls, err := publishSmallThumb(f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
 		t.Fatalf("PublishSmallThumbnail = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
 	}
-	asset, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id)
+	asset, err := servedSmallThumb(f, id)
 	if err != nil {
 		t.Fatalf("serving with a readable copy: %v", err)
 	}
 	f.SetCopyState(t, f.CopyID(t, asset.ID), "deleting")
-	if _, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id); !errors.Is(err, store.ErrNotFound) {
+	if _, err := servedSmallThumb(f, id); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("serving with no readable copy error = %v, want ErrNotFound", err)
 	}
 }
@@ -330,28 +391,30 @@ func runSmallThumbnailPresentOnlyOnDerived(t *testing.T, newFixture NewMediaFixt
 	body := f.NewAsset(t, id, "thumbnail", nil, bodyPath, "active")
 	f.AddCopy(t, body, "remote", bodyPath)
 
-	smallPath := fmt.Sprintf("thumbnails/%d_sm.jpg", id)
 	publisher := f.PublisherInStores(policy)
-	if published, err := publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
-		RecordingID: id, RelPath: smallPath, SizeBytes: 320, DerivedGeneration: 0,
-		SHA256: smallThumbSHA(0x21), SourceGeneration: 0, PendingCopy: false,
-	}, func() error { return nil }); err != nil || !published {
-		t.Fatalf("first PublishSmallThumbnail = (%v, %v), want (true, nil)", published, err)
+	for _, kind := range []string{store.AssetKindThumbSmall, store.AssetKindThumbXSmall} {
+		relPath := fmt.Sprintf("thumbnails/%d_%s.jpg", id, kind)
+		if published, err := publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
+			RecordingID: id, Kind: kind, RelPath: relPath, SizeBytes: 320, DerivedGeneration: 0,
+			SHA256: smallThumbSHA(0x21), SourceGeneration: 0, PendingCopy: false,
+		}, func() error { return nil }); err != nil || !published {
+			t.Fatalf("first PublishSmallThumbnail(%s) = (%v, %v), want (true, nil)", kind, published, err)
+		}
+		// 小さい版を S3 の派生の置き場にだけ active にする（投入先の FS のコピーは転送で消えた状態）。
+		row, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id, kind)
+		if err != nil {
+			t.Fatalf("serving %s row after the first publication: %v", kind, err)
+		}
+		f.DeleteCopy(t, f.CopyID(t, row.ID))
+		f.AddCopy(t, row.ID, "remote", relPath)
 	}
-	// 小さい版を S3 の派生の置き場にだけ active にする（投入先の FS のコピーは転送で消えた状態）。
-	row, err := f.Serving.GetSmallThumbnailMediaAssetForServing(ctx, id)
-	if err != nil {
-		t.Fatalf("serving row after the first publication: %v", err)
-	}
-	f.DeleteCopy(t, f.CopyID(t, row.ID))
-	f.AddCopy(t, row.ID, "remote", smallPath)
 
 	if cand, ok := smallThumbCandidateIn(t, f.ReconcileInStores(policy), id); ok {
 		t.Fatalf("candidate = %+v, want none while the same generation is active on the derived store", cand)
 	}
 	calls := 0
 	published, err := publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
-		RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d_sm_again.jpg", id), SizeBytes: 320, DerivedGeneration: 1,
+		RecordingID: id, Kind: store.AssetKindThumbSmall, RelPath: fmt.Sprintf("thumbnails/%d_sm_again.jpg", id), SizeBytes: 320, DerivedGeneration: 1,
 		SHA256: smallThumbSHA(0x22), SourceGeneration: 0, PendingCopy: false,
 	}, func() error { calls++; return nil })
 	if err != nil || published || calls != 0 {

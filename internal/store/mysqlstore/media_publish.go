@@ -979,12 +979,15 @@ func scanStrings(rows *sql.Rows) ([]string, error) {
 	return out, rows.Err()
 }
 
-// PublishSmallThumbnail は録画・本体サムネイル・小さいサムネイルの状態を再確認して公開する。
-// 本体が active でその SHA-256 が入力と一致するときだけ公開し、同じ本体の小さいサムネイルが active なら公開しない。
+// PublishSmallThumbnail は録画・本体サムネイル・小さい版（in.Kind）の状態を再確認して公開する。
+// 本体が active でその世代が入力と一致するときだけ公開し、同じ本体の同じ kind の小さい版が active なら公開しない。
 // 同じ録画のごみ箱移動・完全削除と直列化し、ごみ箱か削除済みの録画は公開しない。
 func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbnailPublishInput, publish func() error) (bool, error) {
 	if publish == nil {
 		return false, errors.New("publishing small thumbnail: publisher is nil")
+	}
+	if !store.IsSmallThumbnailKind(in.Kind) {
+		return false, fmt.Errorf("publishing small thumbnail: kind %q is not a small thumbnail", in.Kind)
 	}
 	published := false
 	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
@@ -1010,19 +1013,19 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 			// 本体が無い、または作り直されて入力と違う世代（別のコマ）。
 			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
 		}
-		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceGeneration)
+		ok, err := s.hasActiveSmallThumbnailForSourceTx(ctx, tx, in.RecordingID, in.SourceGeneration, in.Kind)
 		if err != nil {
 			return err
 		}
 		if ok {
 			return pendingCopyMissingIfAbsent(ctx, tx, s.storeName, in.PendingCopy, in.RelPath)
 		}
-		assetID, stale, err := upsertSmallThumbnailMediaAsset(ctx, tx, now, in.RecordingID, in.SizeBytes, in.DerivedGeneration, in.SHA256)
+		assetID, stale, err := upsertSmallThumbnailMediaAsset(ctx, tx, now, in.RecordingID, in.Kind, in.SizeBytes, in.DerivedGeneration, in.SHA256)
 		if err != nil {
 			return err
 		}
 		if stale {
-			return staleDerivedError("thumb_sm")
+			return staleDerivedError(in.Kind)
 		}
 		if err := upsertSmallThumbnailSource(ctx, tx, assetID, in.SourceGeneration); err != nil {
 			return err
@@ -1065,11 +1068,11 @@ LIMIT 1`, args...).Scan(&generation)
 	return generation, true, nil
 }
 
-// hasActiveSmallThumbnailForSourceTx は同じ本体の世代（sourceGeneration）から作った active な小さいサムネイルが、
+// hasActiveSmallThumbnailForSourceTx は同じ本体の世代（sourceGeneration）から作った active な小さい版（kind）が、
 // 派生の置き場かステージングにあれば true を返す。
-func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID, sourceGeneration int64) (bool, error) {
+func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.Tx, recordingID, sourceGeneration int64, kind string) (bool, error) {
 	cond, condArgs := s.smallThumbnailPresentCond()
-	args := append([]any{recordingID, sourceGeneration}, condArgs...)
+	args := append([]any{recordingID, kind, sourceGeneration}, condArgs...)
 	var found int
 	err := tx.QueryRowContext(ctx, hasActiveSmallThumbnailForSourceSQL(cond), args...).Scan(&found)
 	if err != nil {
@@ -1078,10 +1081,9 @@ func (s *Media) hasActiveSmallThumbnailForSourceTx(ctx context.Context, tx *sql.
 	return found == 1, nil
 }
 
-// upsertSmallThumbnailMediaAsset は thumb_sm の論理行を書く。世代が古ければ書かずに stale を返す。
+// upsertSmallThumbnailMediaAsset は小さい版（kind は thumb_sm か thumb_xs）の論理行を書く。世代が古ければ書かずに stale を返す。
 // 元の本体の世代は upsertSmallThumbnailSource が同じ tx で書く。
-func upsertSmallThumbnailMediaAsset(ctx context.Context, tx *sql.Tx, now time.Time, recordingID, sizeBytes, generation int64, sha []byte) (int64, bool, error) {
-	const kind = "thumb_sm"
+func upsertSmallThumbnailMediaAsset(ctx context.Context, tx *sql.Tx, now time.Time, recordingID int64, kind string, sizeBytes, generation int64, sha []byte) (int64, bool, error) {
 	var id, current int64
 	err := tx.QueryRowContext(ctx, `
 SELECT id, derived_generation FROM media_assets
@@ -1113,7 +1115,7 @@ WHERE id = ?`, sizeBytes, generation, nullBytes(sha), now, id); err != nil {
 	return id, false, nil
 }
 
-// upsertSmallThumbnailSource は thumb_sm が作られた元の本体の世代を書く。論理行の id は同じままなので、上書きは世代だけ差し替える。
+// upsertSmallThumbnailSource は小さい版が作られた元の本体の世代を書く。論理行の id は同じままなので、上書きは世代だけ差し替える。
 func upsertSmallThumbnailSource(ctx context.Context, tx *sql.Tx, assetID, sourceGeneration int64) error {
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO media_asset_thumb_sm_sources (media_asset_id, source_generation) VALUES (?, ?) AS incoming

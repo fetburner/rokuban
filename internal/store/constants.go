@@ -25,4 +25,11 @@ const (
 	AssetKindSeekTiles = "seek_tiles"
 	// AssetKindThumbSmall は一覧・カード用の小さいサムネイル。本体サムネイルと同じコマを縮小したもの。
 	AssetKindThumbSmall = "thumb_sm"
+	// AssetKindThumbXSmall は一覧の行用の、さらに小さいサムネイル。thumb_sm と同じジョブが同じコマから作る。
+	AssetKindThumbXSmall = "thumb_xs"
 )
+
+// IsSmallThumbnailKind は kind が本体サムネイルを縮小した小さい版（thumb_sm か thumb_xs）なら true を返す。
+func IsSmallThumbnailKind(kind string) bool {
+	return kind == AssetKindThumbSmall || kind == AssetKindThumbXSmall
+}

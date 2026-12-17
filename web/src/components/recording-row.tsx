@@ -8,6 +8,7 @@ import { useCopyLink } from '@/lib/use-copy-link'
 import { useMoveRecordingToTrash } from '@/lib/use-recording-trash'
 import { formatBytes, formatDateTime, formatDuration } from '@/lib/format'
 import { programTitle } from '@/lib/program-labels'
+import { rowThumbnailSrcSet } from '@/lib/thumbnail-srcset'
 import { sourceLabels } from '@/lib/recording-search'
 import type { RecordingView } from '@/lib/recording-view'
 import {
@@ -19,6 +20,9 @@ import {
 } from '@/components/ui/context-menu'
 import { useMediaQuery } from '@/lib/use-media-query'
 import { cn } from '@/lib/utils'
+
+/** ROW_THUMBNAIL_SIZES は行のサムネイルの表示幅（高さ 48px の 16:9 で約 86px）。 */
+const ROW_THUMBNAIL_SIZES = '86px'
 
 /** RecordingRowView は録画一覧とシリーズページで共有する表示形式。`card` はサムネイルを大きく並べる。 */
 export type RecordingRowView = RecordingView
@@ -151,7 +155,8 @@ export function RecordingRow({
         />
       )}
       {/*
-        サムネイルは OpenAPI 外の streamer 経路。一覧・カードは API が返す `recording.media.thumbnailSmallUrl`（672×378）。
+        サムネイルは OpenAPI 外の streamer 経路。カードは API が返す `recording.media.thumbnailSmallUrl`（672×378）。
+        行は高さ 48px（幅約 86px）なので、行専用の版（256×144）と小さい版を srcset で渡し、画面の密度で選ばせる。
         未生成時は 404 → onError でプレースホルダ。hasThumbnail 列は持たない（M3-4）。
         ごみ箱の録画は配信側が deleted_at IS NOT NULL を 404 にする契約（docs/api.md
         §メディア配信）なので、そもそもリクエストを出さずプレースホルダ固定にする
@@ -165,7 +170,11 @@ export function RecordingRow({
       >
         {!trash && !thumbFailed ? (
           <img
+            // 行とカードで別の要素にする。srcset を外しただけでは、行で選んだ小さな画像が残る。
+            key={card ? 'card' : 'row'}
             src={recording.media.thumbnailSmallUrl}
+            srcSet={card ? undefined : rowThumbnailSrcSet(recording.media)}
+            sizes={card ? undefined : ROW_THUMBNAIL_SIZES}
             alt=""
             className="size-full object-cover"
             loading={eagerThumbnail ? 'eager' : 'lazy'}

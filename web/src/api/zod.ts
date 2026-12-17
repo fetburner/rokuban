@@ -1274,6 +1274,7 @@ export const ListRecordingsResponseItem = zod.object({
   "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。\n'),
   "thumbnailUrl": zod.string(),
   "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
+  "thumbnailXsmallUrl": zod.string().describe('一覧の行用の最小のサムネイルの URL（`thumbnailUrl` に `?size=xsmall` を付けた形、192×108 以内）。\n行専用の版が無い録画では、streamer が小さい版、それも無ければ本体を返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({
   "profile": zod.string(),
@@ -1432,7 +1433,8 @@ export const ListRecordingShelvesResponseItem = zod.object({
   "latestStartAt": zod.iso.datetime({"offset":true}).describe('シリーズ内で最も新しい録画の番組開始時刻。常に UTC。'),
   "representativeId": zod.int().describe('代表の録画の id。棚から録画一覧・番組ハブへ渡す起点。'),
   "thumbnailUrl": zod.string().describe('代表の録画のサムネイルの URL（`Recording.media.thumbnailUrl` と同じ形）。クライアントは組み立てない。'),
-  "thumbnailSmallUrl": zod.string().describe('代表の録画の小さいサムネイルの URL（`Recording.media.thumbnailSmallUrl` と同じ形）。クライアントは組み立てない。')
+  "thumbnailSmallUrl": zod.string().describe('代表の録画の小さいサムネイルの URL（`Recording.media.thumbnailSmallUrl` と同じ形）。クライアントは組み立てない。'),
+  "thumbnailXsmallUrl": zod.string().describe('代表の録画の行用の最小のサムネイルの URL（`Recording.media.thumbnailXsmallUrl` と同じ形）。クライアントは組み立てない。')
 })
 export const ListRecordingShelvesResponse = zod.array(ListRecordingShelvesResponseItem)
 
@@ -1452,6 +1454,7 @@ export const ListContinueWatchingResponseItem = zod.object({
   "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。\n'),
   "thumbnailUrl": zod.string(),
   "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
+  "thumbnailXsmallUrl": zod.string().describe('一覧の行用の最小のサムネイルの URL（`thumbnailUrl` に `?size=xsmall` を付けた形、192×108 以内）。\n行専用の版が無い録画では、streamer が小さい版、それも無ければ本体を返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({
   "profile": zod.string(),
@@ -1602,6 +1605,7 @@ export const GetRecordingResponse = zod.object({
   "playbackUrl": zod.string().optional().describe('原本の放送 TS を返す URL。Range に対応し `video/MP2T` を返す。録画中は ingest temp を返すため、読み取れる長さは伸びる。\n原本も進捗行も無い録画、ごみ箱・完全削除・置き換え済みの録画、取り消し・失敗で終わった録画（record_sync が canceled / failed）では省略する。\n'),
   "thumbnailUrl": zod.string(),
   "thumbnailSmallUrl": zod.string().describe('一覧・カード用の小さいサムネイルの URL（`thumbnailUrl` に `?size=small` を付けた形）。\n小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。\n'),
+  "thumbnailXsmallUrl": zod.string().describe('一覧の行用の最小のサムネイルの URL（`thumbnailUrl` に `?size=xsmall` を付けた形、192×108 以内）。\n行専用の版が無い録画では、streamer が小さい版、それも無ければ本体を返す。クライアントは組み立てない。\n'),
   "seekTilesUrl": zod.string(),
   "encoded": zod.array(zod.object({
   "profile": zod.string(),

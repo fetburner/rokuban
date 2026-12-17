@@ -5,6 +5,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CapacityOverage, RecordingShelf, ReservationListItem } from '@/api/generated'
 import { ReservationContextMenu } from '@/components/reservation-context-menu'
 import { RecordingThumbnail } from '@/components/recording-thumbnail'
+import { rowThumbnailSrcSet } from '@/lib/thumbnail-srcset'
 import { ReservationOrigin,ReservationVerdictBadge } from '@/components/reservation-row-parts'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { programTitle } from '@/lib/program-labels'
@@ -187,6 +188,8 @@ function DesktopShelfBox({ series, shelf }: { series: string; shelf?: RecordingS
       <RecordingThumbnail
         key={shelf.representativeId}
         src={shelf.thumbnailSmallUrl}
+        srcSet={rowThumbnailSrcSet(shelf)}
+        sizes="80px"
         className="w-20"
       />
       <span className="min-w-0">

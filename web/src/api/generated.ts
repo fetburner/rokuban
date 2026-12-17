@@ -568,6 +568,11 @@ export interface RecordingMedia {
      * 小さい版の行が無い録画では、streamer が本体のサムネイルを返す。クライアントは組み立てない。
      */
   thumbnailSmallUrl: string;
+  /**
+     * 一覧の行用の最小のサムネイルの URL（`thumbnailUrl` に `?size=xsmall` を付けた形、192×108 以内）。
+     * 行専用の版が無い録画では、streamer が小さい版、それも無ければ本体を返す。クライアントは組み立てない。
+     */
+  thumbnailXsmallUrl: string;
   seekTilesUrl: string;
   /** 再生できる encoded のプロファイルごとの URL（`encodedAssets` と同じ順）。 */
   encoded: RecordingEncodedMedia[];
@@ -1453,6 +1458,8 @@ export interface RecordingShelf {
   thumbnailUrl: string;
   /** 代表の録画の小さいサムネイルの URL（`Recording.media.thumbnailSmallUrl` と同じ形）。クライアントは組み立てない。 */
   thumbnailSmallUrl: string;
+  /** 代表の録画の行用の最小のサムネイルの URL（`Recording.media.thumbnailXsmallUrl` と同じ形）。クライアントは組み立てない。 */
+  thumbnailXsmallUrl: string;
 }
 
 export type RuleInputChannelTypesItem = typeof RuleInputChannelTypesItem[keyof typeof RuleInputChannelTypesItem];

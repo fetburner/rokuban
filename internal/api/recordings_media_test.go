@@ -35,6 +35,12 @@ func TestRecordingMediaURLsUseTheStoreHoldingTheOriginal(t *testing.T) {
 	if want := fmt.Sprintf("/api/media/recordings/%d/thumbnail", moved); detail.Media.ThumbnailUrl != want {
 		t.Errorf("thumbnailUrl = %q, want %q", detail.Media.ThumbnailUrl, want)
 	}
+	if want := fmt.Sprintf("/api/media/recordings/%d/thumbnail?size=small", moved); detail.Media.ThumbnailSmallUrl != want {
+		t.Errorf("thumbnailSmallUrl = %q, want %q", detail.Media.ThumbnailSmallUrl, want)
+	}
+	if want := fmt.Sprintf("/api/media/recordings/%d/thumbnail?size=xsmall", moved); detail.Media.ThumbnailXsmallUrl != want {
+		t.Errorf("thumbnailXsmallUrl = %q, want %q", detail.Media.ThumbnailXsmallUrl, want)
+	}
 	if want := fmt.Sprintf("/api/media/recordings/%d/seek-tiles", moved); detail.Media.SeekTilesUrl != want {
 		t.Errorf("seekTilesUrl = %q, want %q", detail.Media.SeekTilesUrl, want)
 	}

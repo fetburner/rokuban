@@ -28,7 +28,7 @@ type MediaAssetParams struct {
 	Profile   *string
 	RelPath   string
 	SizeBytes int64
-	// SmallSourceGeneration は thumb_sm の縮小元の本体の世代を、衛星表 media_asset_thumb_sm_sources に書く。
+	// SmallSourceGeneration は小さい版（thumb_sm と thumb_xs）の縮小元の本体の世代を、衛星表 media_asset_thumb_sm_sources に書く。
 	// nil なら書かない（そのとき thumb_sm は配信されない）。
 	SmallSourceGeneration *int64
 }
