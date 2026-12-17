@@ -35,6 +35,7 @@ export function ProgramsListView({
   latestWindowIsEmpty,
   conditionsAreActive,
   hasConditionMatches,
+  conditionPending,
   now,
   onVisibleDayChange,
 }: {
@@ -50,6 +51,8 @@ export function ProgramsListView({
   latestWindowIsEmpty: boolean
   conditionsAreActive: boolean
   hasConditionMatches: boolean
+  /** 条件の一致集合を初めて取っている間。窓が空かどうかがまだ決まらない。 */
+  conditionPending: boolean
   now: number
   onVisibleDayChange?: (dayOffset: number) => void
 }) {
@@ -60,8 +63,12 @@ export function ProgramsListView({
   // sentinelRef.current がまだ null で、以後組み立て直されず自動読み込みが永遠に
   // 発火しない。番兵が DOM にあるかどうかを明示的な依存にして、描画されたタイミングで
   // 確実に組み立て直す。
+  //
+  // 条件の一致集合を待つ間は、全番組を出したまま番兵を置かない。置くと、一致しない
+  // 窓でも番兵が見えて次の窓を取り、空窓で手動に切り替える導線を飛ばしてしまう。
+  // 一覧の取得が一致集合より先に終わる（先読みのある）ときに起きる。
   const sentinelMounted =
-    !query.isPending && !latestWindowIsEmpty && programs.length > 0
+    !query.isPending && !latestWindowIsEmpty && programs.length > 0 && !conditionPending
   const autoLoadAvailable = domLayoutMeasurable()
   // 自動読み込みの失敗は `query.isFetchNextPageError` で見る。起点・上限・絞り込みは
   // queryKey に入っているので、窓が変われば別クエリになり前の窓の失敗を引き継がない

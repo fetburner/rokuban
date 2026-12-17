@@ -677,6 +677,7 @@ export function ProgramsPage() {
           latestWindowIsEmpty={latestWindowIsEmpty}
           conditionsAreActive={search.cond !== undefined}
           hasConditionMatches={matchedProgramIds !== undefined}
+          conditionPending={conditionPending}
           now={nowMs}
           onVisibleDayChange={setVisibleDay}
         />
