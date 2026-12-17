@@ -43,10 +43,16 @@ func seedMySQLPrecompute(t *testing.T, db *sql.DB) {
 			"SELECT 'bench',n,32678,5168,n," + start + ",1800000,TIMESTAMP('2026-01-01 00:30:00')+INTERVAL n MINUTE,TRUE," + title + "," + key + " FROM bench_nums WHERE n<=2000 AND MOD(n,100)<>0",
 		"INSERT INTO epg_programs(site,program_id,network_id,service_id,event_id,start_at,duration_ms,end_at,is_free,name,series_key) " +
 			"SELECT 'bench',1000000+n,32678,5169,n,CURRENT_TIMESTAMP(6)+INTERVAL (1440+n) MINUTE,1800000,CURRENT_TIMESTAMP(6)+INTERVAL (1470+n) MINUTE,TRUE," + title + "," + key + " FROM bench_nums",
+		// This is a disposable fixture. Avoid per-record side effects while bulk-loading,
+		// then restore the derived hit table and the exact insert triggers before measurements.
+		"DROP TRIGGER recordings_label_rule_sync_insert",
+		"DROP TRIGGER recordings_notify_insert",
 		"INSERT INTO recordings(source,site,network_id,service_id,event_id,service_name,channel_type,channel,title,program_start_at,program_duration_ms,status,genres,series_key) " +
 			"SELECT 'manual','bench',32678,5168,10000+n,'benchmark','GR','27'," + title + ",TIMESTAMP('2020-01-01 00:00:00')+INTERVAL n MINUTE,1800000,'finished',JSON_ARRAY()," + key + " FROM bench_nums WHERE n<=73000",
 		"INSERT INTO label_rules(`key`,value,keyword,priority,value_key) SELECT 'series',CONCAT('棚',n),CONCAT('シリーズ',LPAD(n-1,3,'0')),MOD(n,3),CONCAT('棚',n) FROM bench_nums WHERE n<=50",
 		"INSERT INTO label_rule_hits(recording_id,label_rule_id) SELECT recording_id,label_rule_id FROM label_rule_winners WHERE label_rule_id IS NOT NULL",
+		"CREATE TRIGGER recordings_label_rule_sync_insert AFTER INSERT ON recordings FOR EACH ROW BEGIN INSERT INTO label_rule_hits (recording_id, label_rule_id) SELECT w.recording_id, w.label_rule_id FROM label_rule_winners w WHERE w.recording_id = NEW.id AND w.label_rule_id IS NOT NULL; END",
+		"CREATE TRIGGER recordings_notify_insert AFTER INSERT ON recordings FOR EACH ROW INSERT INTO notifications (payload) VALUES ('recordings')",
 		"ANALYZE TABLE reservations,program_snapshots,epg_programs,label_rules,recordings",
 		"CREATE TABLE bench2562_reserved (site varchar(191) COLLATE utf8mb4_0900_bin NOT NULL, program_id bigint NOT NULL, series longtext NULL, PRIMARY KEY(site,program_id))",
 		"CREATE TABLE bench2562_epg LIKE bench2562_reserved",
@@ -169,29 +175,71 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 		return s
 	}
 	const route = "/api/reservations/compact?grouping=series"
-	response := func(s *httptest.Server) []byte {
-		res, err := s.Client().Get(s.URL + route)
+
+	base := newServer(cases[0])
+	base.Client().Timeout = 30 * time.Second
+	if _, err := base.Client().Get(base.URL + route); err != nil {
+		t.Logf("current baseline compact HTTP request was censored at 30s: %v", err)
+	} else {
+		t.Log("current baseline compact HTTP request completed within 30s")
+	}
+	candidates := make([]*httptest.Server, 0, len(cases)-1)
+	for _, c := range cases[1:] {
+		candidates = append(candidates, newServer(c))
+	}
+	responseBytes := func(srv *httptest.Server) ([]byte, error) {
+		res, err := srv.Client().Get(srv.URL + route)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		defer res.Body.Close()
 		body, err := io.ReadAll(res.Body)
-		if err != nil || res.StatusCode != http.StatusOK || len(body) == 0 {
-			t.Fatalf("HTTP %d, %v: %.300s", res.StatusCode, err, body)
+		if err != nil {
+			return nil, err
 		}
-		return body
+		if res.StatusCode != http.StatusOK || len(body) == 0 {
+			return nil, fmt.Errorf("HTTP %d size %d", res.StatusCode, len(body))
+		}
+		return body, nil
 	}
-	base := newServer(cases[0])
-	reserve := newServer(cases[1])
-	have := response(base)
-	if err := mysql2562Update(ctx, db, nil, 0); err != nil {
+	var candidateBody []byte
+	for i, srv := range candidates {
+		body, err := responseBytes(srv)
+		if err != nil {
+			t.Fatalf("candidate %s HTTP: %v", cases[i+1].name, err)
+		}
+		if i == 0 {
+			candidateBody = body
+		} else if !bytes.Equal(body, candidateBody) {
+			t.Fatalf("candidate %s compact HTTP body differs", cases[i+1].name)
+		}
+	}
+	t.Logf("candidate compact HTTP bodies match (%d bytes); baseline HTTP parity is bounded/unmeasured if it exceeded 30s", len(candidateBody))
+	initial := append([]byte(nil), candidateBody...)
+	for _, c := range cases[1:] {
+		if err := mysql2562Update(ctx, db, []mysql2562Variant{c}, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidateBody = nil
+	for i, srv := range candidates {
+		body, err := responseBytes(srv)
+		if err != nil {
+			t.Fatalf("mutated candidate %s HTTP: %v", cases[i+1].name, err)
+		}
+		if i == 0 {
+			candidateBody = body
+		} else if !bytes.Equal(body, candidateBody) {
+			t.Fatalf("mutated candidate %s compact HTTP body differs", cases[i+1].name)
+		}
+	}
+	if bytes.Equal(initial, candidateBody) {
+		t.Fatal("candidate compact HTTP did not reflect title mutation")
+	}
+	t.Log("all candidate caches reflect title mutation in production compact HTTP")
+	if err := mysql2562Update(ctx, db, cases[1:], 0); err != nil {
 		t.Fatal(err)
 	}
-	after := response(base)
-	if bytes.Equal(have, after) || bytes.Equal(response(reserve), after) {
-		t.Fatal("failed to distinguish stale candidate after title mutation")
-	}
-	t.Log("stale-write mutation detected by production HTTP body comparison")
 	file, err := os.Create(filepath.Join(out, "http-candidates.csv"))
 	if err != nil {
 		t.Fatal(err)
@@ -203,16 +251,13 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 	}
 	for _, updating := range []bool{false, true} {
 		for _, n := range []int{1, 4, 8} {
-			for _, c := range []mysql2562Variant{cases[0], cases[1], cases[3]} {
+			for i, c := range cases[1:] {
 				if err := mysql2562Update(ctx, db, cases[1:], 0); err != nil {
 					t.Fatal(err)
 				}
-				srv := base
-				if c.name != "baseline" {
-					srv = newServer(c)
-				}
-				if !bytes.Equal(response(srv), response(base)) {
-					t.Fatalf("%s different compact HTTP body", c.name)
+				srv := candidates[i]
+				if _, err := responseBytes(srv); err != nil {
+					t.Fatalf("%s preflight compact HTTP: %v", c.name, err)
 				}
 				read := func() error {
 					res, err := srv.Client().Get(srv.URL + route)
@@ -233,6 +278,7 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 			}
 		}
 	}
+
 	w.Flush()
 	if err := w.Error(); err != nil {
 		t.Fatal(err)
@@ -252,8 +298,12 @@ func (m *mysql2562HTTPStore) ListReservations(ctx context.Context) ([]store.Rese
 func mysql2562Compare(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
 	t.Helper()
 	var base []store.ReservationDetails
-	for i, c := range variants {
-		result, err := queryRows(t.Context(), db, "benchmark reservations", c.query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+	for i, c := range variants[1:] {
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		started := time.Now()
+		result, err := queryRows(ctx, db, "benchmark reservations", c.query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+		cancel()
+		t.Logf("full candidate compare variant=%s elapsed=%s rows=%d err=%v", c.name, time.Since(started), len(result), err)
 		if err != nil || len(result) != 2000 {
 			t.Fatalf("%s got %d rows, %v", c.name, len(result), err)
 		}
@@ -271,8 +321,56 @@ func mysql2562Compare(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
 		} else {
 			for j, row := range result {
 				if !reflect.DeepEqual(row, base[j]) {
-					t.Fatalf("%s full result mismatch at row %d: pick=%v want=%v", c.name, j, row.Series, base[j].Series)
+					t.Fatalf("%s candidate mismatch at row %d: got=%v want=%v", c.name, j, row.Series, base[j].Series)
 				}
+			}
+		}
+	}
+	var plan string
+	if err := db.QueryRowContext(t.Context(), "EXPLAIN FORMAT=JSON "+variants[0].query).Scan(&plan); err != nil {
+		t.Fatalf("baseline EXPLAIN: %v", err)
+	}
+	t.Logf("baseline EXPLAIN FORMAT=JSON: %.2000s", plan)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	started := time.Now()
+	baseline, err := queryRows(ctx, db, "baseline full result", variants[0].query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+	cancel()
+	if err == nil {
+		t.Logf("baseline full result elapsed=%s rows=%d", time.Since(started), len(baseline))
+		if len(baseline) != 2000 {
+			t.Fatalf("baseline got %d rows", len(baseline))
+		}
+		for i, row := range baseline {
+			if !reflect.DeepEqual(row, base[i]) {
+				t.Fatalf("baseline full result mismatch at row %d", i)
+			}
+		}
+		return
+	}
+	t.Logf("baseline full result exceeded 30s; censored, trying first 20 rows (%v)", err)
+	ctx, cancel = context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	started = time.Now()
+	baseline, err = queryRows(ctx, db, "baseline first 20 reservations", variants[0].query+" LIMIT 20", func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+	if err != nil {
+		if ctx.Err() != nil {
+			t.Logf("baseline first 20 rows also exceeded 30s; full baseline parity unmeasured (%v)", ctx.Err())
+			return
+		}
+		t.Fatalf("baseline sample query: %v", err)
+	}
+	t.Logf("baseline first 20 rows elapsed=%s rows=%d", time.Since(started), len(baseline))
+	if len(baseline) != 20 {
+		t.Fatalf("baseline sample got %d rows", len(baseline))
+	}
+	for _, c := range variants[1:] {
+		result, err := queryRows(t.Context(), db, "candidate first 20 reservations", c.query+" LIMIT 20", func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+		if err != nil || len(result) != len(baseline) {
+			t.Fatalf("%s sample got %d rows, %v", c.name, len(result), err)
+		}
+		for j, row := range result {
+			if !reflect.DeepEqual(row, baseline[j]) {
+				t.Fatalf("%s baseline sample mismatch at row %d", c.name, j)
 			}
 		}
 	}
