@@ -158,11 +158,17 @@ func TestMySQLReservationPrecomputeProbe(t *testing.T) {
 			}
 		}
 	}
+	assertMySQL2562Series(t, db, cases, "棚1")
 	mysql2562Compare(t, db, cases)
 	for _, i := range []int{0, 1} {
 		if err := mysql2562Update(ctx, db, cases[1:], i); err != nil {
 			t.Fatal(err)
 		}
+		want := "棚1"
+		if i == 1 {
+			want = "未分類 ベンチマーク変更"
+		}
+		assertMySQL2562Series(t, db, cases, want)
 		mysql2562Compare(t, db, cases)
 	}
 
@@ -293,6 +299,29 @@ type mysql2562HTTPStore struct {
 
 func (m *mysql2562HTTPStore) ListReservations(ctx context.Context) ([]store.ReservationDetails, error) {
 	return queryRows(ctx, m.db, "benchmark candidate", m.query, func(rows *sql.Rows) (store.ReservationDetails, error) { return scanReservationDetails(rows) })
+}
+
+func assertMySQL2562Series(t *testing.T, db *sql.DB, variants []mysql2562Variant, want string) {
+	t.Helper()
+	for _, c := range variants[1:] {
+		var query string
+		switch c.name {
+		case "reserved":
+			query = "SELECT series FROM bench2562_reserved WHERE site='bench' AND program_id=1"
+		case "epg":
+			query = "SELECT series FROM bench2562_epg WHERE site='bench' AND program_id=1"
+		case "generation":
+			query = "SELECT series FROM bench2562_generation WHERE generation=(SELECT generation FROM bench2562_active WHERE singleton) AND site='bench' AND program_id=1"
+		}
+		var got string
+		if err := db.QueryRowContext(t.Context(), query).Scan(&got); err != nil {
+			t.Fatalf("read %s cache ownership: %v", c.name, err)
+		}
+		if got != want {
+			t.Fatalf("%s cache series ownership got %q want %q", c.name, got, want)
+		}
+	}
+	t.Logf("candidate cache ownership for program 1: %q", want)
 }
 
 func mysql2562Compare(t *testing.T, db *sql.DB, variants []mysql2562Variant) {
@@ -462,8 +491,8 @@ func mysql2562Update(ctx context.Context, db *sql.DB, variants []mysql2562Varian
 		return err
 	}
 	defer tx.Rollback()
-	title := []string{"シリーズ003 第1回", "非分類 新規"}[i%2]
-	key := []string{"シリーズ003", "非分類 新規"}[i%2]
+	title := []string{"シリーズ000 第1回", "未分類 ベンチマーク変更"}[i%2]
+	key := []string{"シリーズ000", "未分類 ベンチマーク変更"}[i%2]
 	if _, err := tx.ExecContext(ctx, "UPDATE epg_programs SET name=?,series_key=? WHERE site='bench' AND program_id=1", title, key); err != nil {
 		return err
 	}
