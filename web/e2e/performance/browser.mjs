@@ -172,7 +172,8 @@ async function verifySurface(page, condition) {
   }, condition.surface, { heroImage, heroVideo, gridCell, programRow })
 }
 
-export async function measureSample({ env, chrome, headless, work, out, condition, iteration }) {
+// fixture は既定でこの木の FIXTURE を使う。分岐点と比べるときは、分岐点の木が作った fixture の値を渡す。
+export async function measureSample({ env, chrome, headless, work, out, condition, iteration, fixture = FIXTURE }) {
   const id = `${condition.device}-${condition.surface}-${String(iteration).padStart(2, '0')}`
   const result = { ...condition, iteration }
   try {
@@ -180,7 +181,7 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
       const pageErrors = []
       page.on('pageerror', (error) => pageErrors.push(error.message))
       const url = env.origin + condition.path
-      const args = JSON.stringify([condition.surface, selectors, FIXTURE, titleMarker, false])
+      const args = JSON.stringify([condition.surface, selectors, fixture, titleMarker, false])
       await page.evaluateOnNewDocument(`(${observeReadiness})(${surfaceReady}, ${args}, ${JSON.stringify(url)}, ${JSON.stringify(RENDER_MARK)})`)
       const flags = { output: ['html', 'json'], logLevel: 'error', ...settings(condition.device) }
       const lh = await lighthouse(url, flags, condition.device === 'desktop' ? desktopConfig : undefined, page)

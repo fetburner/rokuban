@@ -227,3 +227,42 @@ export function summarize(results, { sampleCount, diagnostic, interactionsOK, fa
       conditions.every(({ meetsBudget }) => meetsBudget) ? 'pass' : 'below-target'
   return { verdict, targetMedian: TARGET, sampleCount, interactionsOK, conditions }
 }
+
+export const VARIANTS = Object.freeze(['base', 'change'])
+const comparedMetrics = ['score', 'fcpMs', 'lcpMs', 'tbtMs', 'cls', 'transferredBytes']
+
+/**
+ * summarizeComparison は同じ実行機で交互に測った分岐点（base）と枝（change）を、条件ごとにまとめる。
+ * 実行機ごとの差を消すため、同じ回で続けて測った 2 つの差（change − base）の中央値も出す。合否は出さない。
+ */
+export function summarizeComparison(results, { sampleCount, interactionsOK, failed = false }) {
+  const conditions = cases.map((condition) => {
+    const mine = results.filter((result) => result.device === condition.device && result.surface === condition.surface)
+    const variants = Object.fromEntries(VARIANTS.map((variant) => {
+      const expected = mine.filter((result) => result.variant === variant)
+      const valid = expected.filter((result) => result.sample)
+      const complete = expected.length === sampleCount && valid.length === sampleCount &&
+        new Set(expected.map((result) => result.iteration)).size === sampleCount
+      const stats = valid.length ? Object.fromEntries(comparedMetrics.map((key) => [
+        key, statistics(valid.map(({ sample }) => sample[key])),
+      ])) : null
+      const benchmarks = valid.map(({ sample }) => sample.benchmarkIndex)
+      if (stats && benchmarks.every(Number.isFinite)) stats.benchmarkIndex = statistics(benchmarks)
+      return [variant, { complete, stats, samples: expected }]
+    }))
+    const pairs = []
+    for (let iteration = 1; iteration <= sampleCount; iteration++) {
+      const [base, change] = VARIANTS.map((variant) =>
+        mine.find((result) => result.variant === variant && result.iteration === iteration)?.sample)
+      if (base && change) {
+        pairs.push(Object.fromEntries(comparedMetrics.map((key) => [key, change[key] - base[key]])))
+      }
+    }
+    const delta = pairs.length ? Object.fromEntries(comparedMetrics.map((key) => [
+      key, statistics(pairs.map((pair) => pair[key])),
+    ])) : null
+    return { ...condition, complete: VARIANTS.every((variant) => variants[variant].complete), pairs: pairs.length, delta, ...variants }
+  })
+  const verdict = failed || !interactionsOK || !conditions.every(({ complete }) => complete) ? 'invalid' : 'comparison'
+  return { verdict, sampleCount, interactionsOK, conditions }
+}
