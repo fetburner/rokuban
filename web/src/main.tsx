@@ -22,7 +22,8 @@ const queryClient = new QueryClient({
   },
 })
 
-scheduleJapaneseFont(queryClient, () => import('./fonts-ja.css'))
+// 実験: 和文 webfont を読まない上限を測る
+void scheduleJapaneseFont
 
 const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent' })
 
