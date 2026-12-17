@@ -17,6 +17,10 @@ func TestFromContentType(t *testing.T) {
 		{name: "transport stream case and spaces", contentType: " VIDEO/mp2t ", want: TS},
 		// 空文字は形式の推測ではなく、現行 mirakc の録画契約（TS だけを書く）に基づく。
 		{name: "unspecified follows the mirakc contract", contentType: "", want: TS},
+		{name: "parameters are ignored", contentType: "video/MP2T; foo=bar", want: TS},
+		{name: "case and spaces are ignored", contentType: " Video/mp2t ;foo=bar", want: TS},
+		{name: "malformed value is unsupported", contentType: "video/MP2T; ;;=", wantErr: true},
+		{name: "not a media type is unsupported", contentType: "ts", wantErr: true},
 		// MMT/TLV は未対応。TS として成功させない。
 		{name: "second format is not transport stream", contentType: "video/MMTP", wantErr: true},
 		{name: "unknown type is not transport stream", contentType: "application/x-rokuban-test-unknown", wantErr: true},

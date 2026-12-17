@@ -1,8 +1,10 @@
 // Package originalformat は録画原本のコンテナ形式と、その権威を置く。
 //
 // 形式の権威は供給元の record が返す MIME（mirakc の content.type）である。
-// 放送種別（GR / BS / CS）・サービスの種別・ファイル名の拡張子から形式を推測しない。
-// 推測を許すと、同じ放送種別で別の形式を返す供給元や、別の種別で同じ形式を返す
+// ingest（供給元から取り込む経路）は、放送種別（GR / BS / CS）・サービスの種別・
+// ファイル名の拡張子から形式を推測しない。供給元 record の無い復旧走査（rescue）と、
+// 配信時の MIME 決定（streamer）だけは、例外として拡張子（.ts / .m2ts）で TS と
+// 判断する。ingest で推測を許すと、同じ放送種別で別の形式を返す供給元や、別の種別で同じ形式を返す
 // 供給元を誤って扱う。
 //
 // 形式は ingest が record を最初に観測した時点で確定する。Rokuban が扱えない
@@ -13,6 +15,7 @@ package originalformat
 import (
 	"errors"
 	"fmt"
+	"mime"
 	"strings"
 )
 
@@ -28,8 +31,9 @@ const (
 	TS Format = "ts"
 )
 
-// contentTypeTS は mirakc が TS の record に付ける MIME である。
-const contentTypeTS = "video/MP2T"
+// ContentTypeTS は mirakc が TS の record に付ける MIME であり、TS の原本を
+// 配信するときの MIME でもある。
+const ContentTypeTS = "video/MP2T"
 
 // Valid は f が Rokuban の知っている形式かを返す。
 func (f Format) Valid() bool {
@@ -52,7 +56,7 @@ func (f Format) Extension() string {
 func (f Format) ContentType() string {
 	switch f {
 	case TS:
-		return contentTypeTS
+		return ContentTypeTS
 	default:
 		return "application/octet-stream"
 	}
@@ -60,16 +64,24 @@ func (f Format) ContentType() string {
 
 // FromContentType は供給元が返した MIME から Format を解決する。
 //
+// MIME のパラメータは無視し、メディアタイプだけを大文字小文字を無視して比べる。
+// パースできない値は ErrUnsupported とする。
 // 空文字は「供給元が形式を返さない」を表す。現行 mirakc の録画契約は
 // TS だけを書くことなので、契約に基づいて TS とする（拡張子や放送種別からの
 // 推測ではない）。空でない未知の値は ErrUnsupported を返し、TS として
 // 成功させない。
 func FromContentType(contentType string) (Format, error) {
-	normalized := strings.ToLower(strings.TrimSpace(contentType))
-	switch normalized {
-	case "", strings.ToLower(contentTypeTS):
+	trimmed := strings.TrimSpace(contentType)
+	if trimmed == "" {
 		return TS, nil
-	default:
-		return "", fmt.Errorf("%w: content type %q", ErrUnsupported, contentType)
 	}
+	// MIME のパラメータ（; foo=bar）は形式の判定に使わない。
+	mediaType, _, err := mime.ParseMediaType(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("%w: content type %q: %w", ErrUnsupported, contentType, err)
+	}
+	if strings.EqualFold(mediaType, ContentTypeTS) {
+		return TS, nil
+	}
+	return "", fmt.Errorf("%w: content type %q", ErrUnsupported, contentType)
 }

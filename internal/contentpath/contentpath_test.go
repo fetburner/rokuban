@@ -1,6 +1,7 @@
 package contentpath
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -98,8 +99,9 @@ func TestBuild_ExtensionComesFromFormat(t *testing.T) {
 // 組み立てないことを固定する（拡張子の無いパスを mirakc へ渡さない）。
 func TestBuild_RejectsUnknownFormat(t *testing.T) {
 	d := NewData("t", time.Now(), "", 1, "")
-	if _, err := Build("{{.Title}}", d, ""); err == nil {
-		t.Fatal("Build() with an unknown format = nil error, want ErrUnsupported")
+	_, err := Build("{{.Title}}", d, "")
+	if !errors.Is(err, originalformat.ErrUnsupported) {
+		t.Fatalf("Build() with an unknown format error = %v, want ErrUnsupported", err)
 	}
 }
 

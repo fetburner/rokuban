@@ -328,6 +328,7 @@ flowchart TD
   J[ingest ジョブの 1 回の試行] --> Q{結末}
   Q -- 転送して commit、または原本が既にコミット済み --> S[success]
   Q -- attempt を消費した失敗 --> F[failure。再試行のたびに +1]
+  Q -- 未対応の原本の形式で終端 --> F2[failure。record_sweep の再投入のたびに +1]
   Q -- 利用者が止めた録画の取り消し・失敗 --> C[canceled]
   Q -- SHA-256 待ち --> N1[数えない。同じジョブを snooze する]
   Q -- soft stop による中断 --> N2[数えない。次のプロセスが再開して結末を 1 回数える]
@@ -336,6 +337,15 @@ flowchart TD
 `failure` と他の 2 値では、失敗率の分母が違う。`failure` は attempt を消費した試行なので、River の再試行で毎回 +1 される。`success` と `canceled` は、ジョブごとに 1 回である。
 
 `success` は、転送して commit した場合と、原本が既にコミット済みだった場合である。`failure` は、attempt を消費した試行である。中断を含まない分だけ意味が狭く、**録画中の rolling update はここに乗らない。** `canceled` は、取り消し・失敗した録画（利用者が止めた録画）である。`failure` に混ぜない。混ぜると、失敗率に取消が積まれて本物の失敗が埋もれる。
+
+未対応の原本の形式で終端したジョブも、結果は既定の `failure` のまま数える。ジョブは `jobq.ErrDiscard` で終端するが、discarded は未完了のジョブ（`pendingJobStates`）に含まれないため、record_sweep が 5 分ごとに再投入する。1 件の未対応 record につき、`failure` の +1 とエラーログが無期限に続く。record はエッジに残り、`rokuban_uningested_records` にも数えられ続ける。見分ける手がかりは、ログの `ingest: refusing to commit an original in an unsupported format` である。
+
+<details><summary>根拠</summary>
+
+- discard の結果: `internal/ingest/ingest.go` の `ingestResolvedRecord`（`result` を変えずに `jobq.ErrDiscard` を返す）
+- 再投入の対象: `internal/jobq/riveradapter/adapter.go` の `pendingJobStates`（discarded を含まない）
+
+</details>
 
 #### 結果に数えないもの
 
@@ -365,7 +375,7 @@ SHA-256 待ちは、同じ River job を snooze し、結果の 3 値と duratio
 
 未 ingest record 総量は、`finished` として観測済みで、まだコミットされていない record の量である。エッジのリングバッファの中身そのものではない。回線断のあいだに始まった録画や、録画中だったぶんは含まれない（[アラート設計](alerts.md)「エッジディスク残量」）。ingest のバイト数と所要時間は、転送パフォーマンスの監視に使う。
 
-ジョブは諦めず再試行し続ける。max attempts で dead-letter にすると、record が宙に浮くためである。長時間の転送失敗でエッジのリングバッファが溜まり続けるのが、エッジに到達できている間の主な運用リスクであり、このメトリクスで可視化する。到達できていない間（回線断）は、このメトリクスでは見えない。上の「エッジのリングバッファの中身そのものではない」を読む。
+ジョブは諦めず再試行し続ける。max attempts で dead-letter にすると、record が宙に浮くためである。ただし未対応の原本の形式は例外で、ジョブは終端する。record_sweep が再投入するので、未取り込みの総量には残り続け、エッジのディスクも占め続ける（上の「結果の 3 値の数え方」）。長時間の転送失敗でエッジのリングバッファが溜まり続けるのが、エッジに到達できている間の主な運用リスクであり、このメトリクスで可視化する。到達できていない間（回線断）は、このメトリクスでは見えない。上の「エッジのリングバッファの中身そのものではない」を読む。
 
 ### encode reconcile
 

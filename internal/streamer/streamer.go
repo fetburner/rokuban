@@ -31,7 +31,7 @@ import (
 
 // contentTypeOriginal は、Rokuban が原本として受け入れる形式（現在は TS）の
 // Content-Type。形式ごとの MIME は originalformat が持ち、ここで固定しない。
-var contentTypeOriginal = originalformat.TS.ContentType()
+const contentTypeOriginal = originalformat.ContentTypeTS
 
 // contentTypeMP4 は encoded 派生物（MP4 progressive）の Content-Type。
 const contentTypeMP4 = "video/mp4"

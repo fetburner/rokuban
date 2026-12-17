@@ -27,6 +27,7 @@ import (
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/mirakc/mirakctest"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
@@ -582,5 +583,97 @@ func TestIngestWorker_ResumesAndCommitsNonPacketAlignedBytes(t *testing.T) {
 	if got := deleteAttempts.Load(); got != 1 {
 		t.Errorf("DeleteRecord attempts = %d, want 1 after final commit", got)
 	}
+	assertNoIngestTempFiles(t, mediaDir)
+}
+
+// 形式の判定は rel_path を予約する前の試行でだけ行う。最初の試行で受け入れた
+// ジョブは、再開した試行で content.type が未対応に変わっても discard されず完了する。
+func TestIngestWorker_ResumedAttemptDoesNotRejudgeOriginalFormat(t *testing.T) {
+	t.Parallel()
+	data := make([]byte, 70001)
+	for i := range data {
+		data[i] = byte((i*37 + 11) % 251)
+	}
+	contentPath := "test/format-not-rejudged.bin"
+	expectedHash := sha256Hex(data)
+	var recordGets atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
+			mirakctest.WriteRecordStream(&pacedIngestResponseWriter{ResponseWriter: w, chunkSize: 2 * 1024, delay: 5 * time.Millisecond}, r, data)
+		case r.Method == http.MethodHead && strings.HasSuffix(r.URL.Path, "/stream"):
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/"):
+			contentType := "video/MMTP"
+			if recordGets.Add(1) == 1 {
+				contentType = "video/MP2T"
+			}
+			record := mirakc.Record{
+				Recording: mirakc.RecordInfo{Status: "finished", Options: mirakc.Options{ContentPath: strPtr(contentPath)}},
+				Content:   mirakc.ContentInfo{Path: "/recording/" + contentPath, Type: contentType, Sha256: &expectedHash},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(record)
+		case r.Method == http.MethodDelete:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mirakc.RecordRemovalResult{RecordRemoved: true, ContentRemoved: true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	pool := testutil.SetupDB(t)
+	if pool == nil {
+		return
+	}
+	recordingID := dbtest.Recording(t, pool)
+	const recordID = "rec-format-not-rejudged"
+	insertTestRecordSync(t, pool, recordingID, recordID)
+	mediaDir := t.TempDir()
+	newWorker := func() *IngestWorker {
+		w := &IngestWorker{
+			Publisher:     pgstoretest.Media(pool),
+			MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
+			Config:        Config{StallTimeout: time.Second},
+			Stores: Stores{
+				RecordTarget: pgstoretest.Recordings(pool),
+				Precheck:     pgstoretest.Media(pool),
+			},
+			Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+			deps:  fastIngestDependencies(),
+		}
+		w.deps.transferSlice = 50 * time.Millisecond
+		w.CMDetectionStore = pgstoretest.Analysis(pool)
+		return w
+	}
+	job := jobs.IngestJobArgs{Site: "default", RecordID: recordID}
+
+	firstErr := jobqfaketest.RunWorkerOnce(context.Background(), newWorker(), job)
+	if _, ok := jobq.SnoozeDelay(firstErr); !ok {
+		t.Fatalf("first Work() error = %v, want slice snooze", firstErr)
+	}
+	completed := false
+	for attempt := 1; attempt <= 10; attempt++ {
+		err := jobqfaketest.RunWorkerOnce(context.Background(), newWorker(), job)
+		if errors.Is(err, jobq.ErrDiscard) || errors.Is(err, originalformat.ErrUnsupported) {
+			t.Fatalf("resumed Work() error = %v, want no format re-judgement after rel_path reservation", err)
+		}
+		if err == nil {
+			completed = true
+			break
+		}
+		if _, ok := jobq.SnoozeDelay(err); !ok {
+			t.Fatalf("resumed Work() error = %v, want another slice snooze or completion", err)
+		}
+	}
+	if !completed {
+		t.Fatal("same job did not complete within ten resumed slices")
+	}
+	if recordGets.Load() < 2 {
+		t.Fatalf("GetRecord calls = %d, want the fake to have served an unsupported type on a resumed attempt", recordGets.Load())
+	}
+	assertOriginalAssetSHA256(t, pool, recordingID, data)
 	assertNoIngestTempFiles(t, mediaDir)
 }
