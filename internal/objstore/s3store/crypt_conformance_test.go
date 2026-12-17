@@ -26,6 +26,7 @@ import (
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/objstore/contracttest"
 	"github.com/fetburner/rokuban/internal/objstore/cryptstore"
+	"github.com/fetburner/rokuban/internal/originalformat"
 )
 
 // cryptBucket は鍵の初期化を検査できるよう、他の適合テストと独立した bucket を作る。
@@ -190,7 +191,7 @@ func TestS3CryptRcloneRoundTrip(t *testing.T) {
 func rcloneContentPath(t *testing.T, title string, start time.Time) string {
 	t.Helper()
 	data := contentpath.NewData(title, start, "27", 5168, "GR")
-	key, err := contentpath.Build("{{.Year}}/{{.Month}}/{{.Day}}/{{.Title}}_{{.Hour}}{{.Min}}", data)
+	key, err := contentpath.Build("{{.Year}}/{{.Month}}/{{.Day}}/{{.Title}}_{{.Hour}}{{.Min}}", data, originalformat.TS)
 	if err != nil {
 		t.Fatal(err)
 	}

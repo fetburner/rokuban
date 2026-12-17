@@ -28,9 +28,15 @@ export const localStorageMark: JapaneseFontMark = {
 }
 
 export interface ScheduleJapaneseFontOptions {
-  /** データの描画を待つ最長の時間。どの画面でも、呼び出しからこの時間が経てば読む。 */
+  /** データの描画を待つ最長の時間。最初の画面の準備ができてから（screenReady が無ければ呼び出しから）数える。 */
   timeoutMs?: number
   mark?: JapaneseFontMark
+  /**
+   * 最初の画面の準備ができたら ready を呼ぶ購読。戻り値は購読の解除。渡すと、それまでは待ちも時間切れも
+   * 始めない。画面の JS の取得中はクエリが動いていないので、殻のクエリだけで「落ち着いた」とみなしたり、
+   * 遅い回線で JS の取得だけで時間切れになったりするのを防ぐ。
+   */
+  screenReady?: (ready: () => void) => () => void
 }
 
 /**
@@ -38,9 +44,9 @@ export interface ScheduleJapaneseFontOptions {
  * 和文の字種チャンクは 1 画面で 20〜30 個、約 0.5〜0.7 MB あり、先に取るとモバイル回線で API と画像の
  * 帯域を奪う。
  *
- * 取得中のクエリが無く、どれかが応答を持った状態が 2 フレーム続いたら読む。応答を描いた直後に
- * 次のクエリ（前の応答に依存するクエリ）が始まる画面では、その応答まで待つ。
- * 呼び出しから timeoutMs（既定 3 秒）が経ったら、データの有無によらず読む。タイマーは全画面で動くので、
+ * 最初の画面の準備ができた後（screenReady）、取得中のクエリが無く、どれかが応答を持った状態が
+ * 2 フレーム続いたら読む。応答を描いた直後に次のクエリ（前の応答に依存するクエリ）が始まる画面では、
+ * その応答まで待つ。準備ができてから timeoutMs（既定 3 秒）が経ったら、データの有無によらず読む。
  * データの描画を待つのは最長でこの時間である。実回線で API の応答がこれを超えると、帯域を取り合う。
  *
  * 読み込みが一度成功した端末には印を付け、次回からは待たずにすぐ読む（キャッシュ済みなら、
@@ -49,13 +55,16 @@ export interface ScheduleJapaneseFontOptions {
 export function scheduleJapaneseFont(
   queryClient: QueryClient,
   load: () => Promise<unknown>,
-  { timeoutMs = 3_000, mark = localStorageMark }: ScheduleJapaneseFontOptions = {},
+  { timeoutMs = 3_000, mark = localStorageMark, screenReady }: ScheduleJapaneseFontOptions = {},
 ): () => void {
   const cache = queryClient.getQueryCache()
   let frame = 0
   let timer: number | undefined
   let unsubscribe: (() => void) | undefined
+  let unsubscribeScreen: (() => void) | undefined
   const stop = () => {
+    unsubscribeScreen?.()
+    unsubscribeScreen = undefined
     unsubscribe?.()
     unsubscribe = undefined
     window.clearTimeout(timer)
@@ -80,7 +89,19 @@ export function scheduleJapaneseFont(
       })
     })
   }
-  unsubscribe = cache.subscribe(check)
-  timer = window.setTimeout(start, timeoutMs)
+  let waiting = false
+  const wait = () => {
+    if (waiting) return
+    waiting = true
+    unsubscribeScreen?.()
+    unsubscribeScreen = undefined
+    unsubscribe = cache.subscribe(check)
+    timer = window.setTimeout(start, timeoutMs)
+    // 準備ができた時点で落ち着いていれば、それ以上キャッシュが変わらなくても読めるようにする。
+    // 画面が描いた直後にクエリを始めるなら、2 フレームの間に取得中になり、その応答まで待つ。
+    check()
+  }
+  if (screenReady) unsubscribeScreen = screenReady(wait)
+  else wait()
   return stop
 }

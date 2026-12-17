@@ -36,6 +36,7 @@ import (
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/mirakc/mirakctest"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/reservation"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
@@ -411,6 +412,87 @@ func TestIngestWorker_CapturesSHA256OnlyAfterFinished(t *testing.T) {
 	if got, want := rangeRequests.Load(), int32(3); got != want {
 		t.Errorf("Range requests = %d, want %d (recording catch-up, finished catch-up, final Range)", got, want)
 	}
+}
+
+// TestIngestWorker_RefusesUnsupportedOriginalFormatBeforeTransfer は、供給元が
+// 未対応の content.type を返した record を TS として成功させないことを固定する。
+//
+// 転送を始めず、原本を commit せず、エッジの record も消さない。TS 固有の
+// 検査記録や再生方式が非 TS の原本に付くより、record をエッジに残して
+// 取り込まない方が安全である（docs/recording/ingest.md「原本の形式の権威」）。
+func TestIngestWorker_RefusesUnsupportedOriginalFormatBeforeTransfer(t *testing.T) {
+	t.Parallel()
+	var streamRequests atomic.Int32
+	var deletes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/stream"):
+			streamRequests.Add(1)
+			http.Error(w, "must not transfer an unsupported original", http.StatusInternalServerError)
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/records/"):
+			record := mirakc.Record{
+				Recording: mirakc.RecordInfo{Status: "finished", Options: mirakc.Options{ContentPath: strPtr("test/mmttlv.mmt")}},
+				Content:   mirakc.ContentInfo{Path: "/recording/test/mmttlv.mmt", Type: "video/MMTP"},
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(record)
+		case r.Method == http.MethodDelete:
+			deletes.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(mirakc.RecordRemovalResult{RecordRemoved: true, ContentRemoved: true})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	pool := testutil.SetupDB(t)
+	if pool == nil {
+		return
+	}
+	recordingID := dbtest.Recording(t, pool)
+	const recordID = "rec-unsupported-format"
+	insertTestRecordSync(t, pool, recordingID, recordID)
+	mediaDir := t.TempDir()
+	w := &IngestWorker{
+		Publisher:     pgstoretest.Media(pool),
+		MirakcClients: singleSiteClients("", mirakc.NewClient(srv.URL, nil)),
+		Config:        Config{StallTimeout: time.Second},
+		Stores: Stores{
+			RecordTarget: pgstoretest.Recordings(pool),
+			Precheck:     pgstoretest.Media(pool),
+		},
+		Mount: storemarker.MountedStore{Name: "", Root: mediaDir},
+	}
+
+	err := jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.IngestJobArgs{Site: "default", RecordID: recordID})
+	if !errors.Is(err, jobq.ErrDiscard) {
+		t.Fatalf("Work() error = %v, want jobq.ErrDiscard (unsupported formats must not be retried as TS)", err)
+	}
+	if !errors.Is(err, originalformat.ErrUnsupported) {
+		t.Fatalf("Work() error = %v, want originalformat.ErrUnsupported", err)
+	}
+	if got := streamRequests.Load(); got != 0 {
+		t.Errorf("record stream requests = %d, want 0 (must decide before transferring)", got)
+	}
+	if got := deletes.Load(); got != 0 {
+		t.Errorf("DELETE requests = %d, want 0 (edge record must be kept)", got)
+	}
+	var assetRows int
+	testutil.RequireNoError(t, pool.QueryRow(context.Background(),
+		"SELECT count(*) FROM media_assets WHERE recording_id = $1 AND kind = 'original'", recordingID,
+	).Scan(&assetRows), "counting media_assets")
+	if assetRows != 0 {
+		t.Errorf("media_assets rows = %d, want 0 (unsupported format must not be committed)", assetRows)
+	}
+	var progressRows int
+	testutil.RequireNoError(t, pool.QueryRow(context.Background(),
+		"SELECT count(*) FROM recording_ingest_progress WHERE recording_id = $1", recordingID,
+	).Scan(&progressRows), "counting recording_ingest_progress")
+	if progressRows != 0 {
+		t.Errorf("recording_ingest_progress rows = %d, want 0", progressRows)
+	}
+	assertNoIngestTempFiles(t, mediaDir)
 }
 
 func TestIngestWorker_MidTransferDisconnect(t *testing.T) {
@@ -2704,7 +2786,9 @@ func newFullTransferFake(t *testing.T, recordID string, tsData []byte, contentPa
 			Status: "finished", EndTime: &endTime,
 			Options: mirakc.Options{ContentPath: contentPathPtr},
 		},
-		Content: mirakc.ContentInfo{Path: "/recording/" + contentPath, Sha256: &contentSHA256},
+		// 現行 mirakc は TS の record に content.type を付ける。空文字でも契約に
+		// 基づいて TS として扱うが、通常の経路は明示された値を通す。
+		Content: mirakc.ContentInfo{Path: "/recording/" + contentPath, Type: "video/MP2T", Sha256: &contentSHA256},
 	}, tsData)
 }
 

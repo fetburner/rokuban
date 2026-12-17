@@ -25,6 +25,7 @@ import (
 	"github.com/fetburner/rokuban/internal/contentpath"
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/mirakc"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/reservation"
 	"github.com/fetburner/rokuban/internal/schedulesync"
 	"github.com/fetburner/rokuban/internal/store"
@@ -606,7 +607,9 @@ func buildContentPath(snap reservation.SyncProgramSnapshot, template string) (st
 	serviceID := int(snap.ServiceID)
 	data := contentpath.NewData(snap.Title, snap.StartAt, snap.Channel, serviceID, snap.ChannelType)
 
-	path, err := contentpath.Build(template, data)
+	// 形式は供給元（現行 mirakc）の録画契約として TS を明示する。放送種別や
+	// テンプレートから形式を推測しない（docs/recording/ingest.md「原本の形式の権威」）。
+	path, err := contentpath.Build(template, data, originalformat.TS)
 	if err != nil {
 		return "", fmt.Errorf("expanding filename template: %w", err)
 	}

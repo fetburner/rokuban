@@ -128,6 +128,8 @@ describe('Noto Sans JP の導入', () => {
     // 呼び出しの書き方（引数の並びや改行）には依存せず、呼び出しと動的 import が別々にあることを見る
     expect(mainTsx).toMatch(/scheduleJapaneseFont\(/)
     expect(mainTsx).toMatch(/import\(\s*['"]\.\/fonts-ja\.css['"]\s*\)/)
+    // 待ちは最初の画面を描いてから始める。画面の JS の取得中に時間切れで読むと、API と帯域を取り合う
+    expect(mainTsx).toMatch(/screenReady:[^\n]*router\.subscribe\(\s*['"]onRendered['"]/)
   })
 
   it('--font-sans が Geist Variable → Noto Sans JP Variable の順で並ぶ', () => {
