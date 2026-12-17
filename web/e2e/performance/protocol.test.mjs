@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import manifest from './package.json' with { type: 'json' }
 import { test } from 'vitest'
-import { cases, diagnose, FIXTURE, readSample, settings, summarize, validateFixture, validateRenderTiming, validateSettings } from './protocol.mjs'
+import { cases, diagnose, FIXTURE, readSample, settings, summarize, summarizeComparison, validateFixture, variantOrder, validateRenderTiming, validateSettings } from './protocol.mjs'
 
 test('the two Lighthouse emulations and all seven conditions are explicit', () => {
   assert.equal(cases.length, 7)
@@ -146,4 +146,38 @@ test('the diagnosis names the metric scores, the LCP element and the largest sav
     byType: [['Document', 1, 2], ['Font', 1, 20]],
     largest: [['noto-1.woff2', 'Font', 20, 400, 'High'], ['http://127.0.0.1/', 'Document', 2, 0, 'VeryHigh']],
   })
+})
+
+test('a comparison pairs the two trees by round and never passes or fails on the target', () => {
+  const sample = (score, lcpMs, benchmarkIndex) => ({ score, fcpMs: 1000, lcpMs, tbtMs: 100, cls: 0.01, transferredBytes: 500, benchmarkIndex })
+  const results = cases.flatMap((condition) => [1, 2, 3].flatMap((iteration) => [
+    // 回ごとに実行機の速さが揺れても、同じ回の差は 2 点と 200 ms のまま残る。
+    { ...condition, iteration, variant: 'base', sample: sample(70 + iteration * 5, 4000 - iteration * 300, 3000) },
+    { ...condition, iteration, variant: 'change', sample: sample(72 + iteration * 5, 3800 - iteration * 300, 3010) },
+  ]))
+  const summary = summarizeComparison(results, { sampleCount: 3, interactionsOK: true })
+  assert.equal(summary.verdict, 'comparison')
+  const [first] = summary.conditions
+  assert.equal(first.pairs, 3)
+  assert.deepEqual(first.delta.score, { min: 2, median: 2, max: 2 })
+  assert.deepEqual(first.delta.lcpMs, { min: -200, median: -200, max: -200 })
+  assert.deepEqual(first.base.stats.score, { min: 75, median: 80, max: 85 })
+  assert.deepEqual(first.change.stats.benchmarkIndex, { min: 3010, median: 3010, max: 3010 })
+
+  // 片方が失敗した回は差に入れず、比較全体を無効にする。
+  const broken = results.map((result) => result.variant === 'change' && result.iteration === 2 && result.surface === 'home' && result.device === 'mobile'
+    ? { ...result, sample: undefined, error: 'Error: boom' } : result)
+  const partial = summarizeComparison(broken, { sampleCount: 3, interactionsOK: true })
+  assert.equal(partial.verdict, 'invalid')
+  assert.equal(partial.conditions.find(({ device, surface }) => device === 'mobile' && surface === 'home').pairs, 2)
+  assert.equal(summarizeComparison(results, { sampleCount: 3, interactionsOK: false }).verdict, 'invalid')
+  assert.equal(summarizeComparison(results, { sampleCount: 3, interactionsOK: true, failed: true }).verdict, 'invalid')
+})
+
+test('each condition alternates which tree is measured first from round to round', () => {
+  for (let caseIndex = 0; caseIndex < cases.length; caseIndex++) {
+    const firsts = [1, 2, 3, 4, 5].map((iteration) => variantOrder(caseIndex, iteration)[0])
+    assert.deepEqual(firsts.slice(1).map((first, i) => first !== firsts[i]), [true, true, true, true])
+    assert.deepEqual([...variantOrder(caseIndex, 1)].sort(), ['base', 'change'])
+  }
 })

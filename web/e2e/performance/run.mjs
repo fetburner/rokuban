@@ -3,14 +3,14 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { availableParallelism, cpus, platform, release, tmpdir, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { checkInteractions, checkUntrustedChrome, describeChrome, measureSample, measureTLSPrograms,
   preflightChrome, TLS_MOBILE_SETTINGS } from './browser.mjs'
 import { command, launchEnvironment } from './environment.mjs'
 import { EPG_PROFILES, epgConditions, markdownReport, samplesCSV, summarizeEpg, conditionKey } from './epg-protocol.mjs'
 import { runEpgWindow } from './epg-window.mjs'
-import { cases, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize } from './protocol.mjs'
+import { cases, FIXTURE, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize, summarizeComparison, VARIANTS, variantOrder } from './protocol.mjs'
 import { chromeTLSOptions, launchTLSProxy, tlsProtocols, verifyTLSProxy } from './transport.mjs'
 import { pairStartDelay, summarizeTLSProfile } from './transport-protocol.mjs'
 
@@ -28,6 +28,8 @@ const help = `Usage: npm run measure -- --chrome /path/to/GoogleChrome --chrome-
   --tls-pair                  mobile transport diagnostic (H1 vs H2, no Lighthouse score); combine with --fixture-only for wire preflight
   --epg-window                EPG fetch window / prefetch comparison of the program list and grid (no Lighthouse score)
   --only SUBSTRING            with --epg-window --diagnostic, run only conditions whose key contains SUBSTRING
+  --base DIRECTORY            also build the clean source tree in DIRECTORY (e.g. a worktree of the merge base) and
+                              alternate it with this tree on every condition and round (comparison, no pass/fail)
   --help                      display this text
 
 Environment: PG_BIN_DIR optionally selects the PostgreSQL 17 executables.
@@ -46,6 +48,7 @@ function options() {
     'tls-pair': { type: 'boolean' },
     'epg-window': { type: 'boolean' },
     only: { type: 'string' },
+    base: { type: 'string' },
     help: { type: 'boolean' },
   } })
   if (values.help) return null
@@ -55,6 +58,7 @@ function options() {
   assert.ok(Number.isSafeInteger(sampleCount) && sampleCount >= (diagnostic ? 1 : MIN_SAMPLES), 'invalid --samples')
   assert.ok(!(values['epg-window'] && (values['tls-pair'] || values['fixture-only'])), '--epg-window runs on its own')
   assert.ok(!values.only || (values['epg-window'] && values.diagnostic), '--only needs --epg-window --diagnostic')
+  assert.ok(!(values.base && (values['tls-pair'] || values['epg-window'])), '--base compares the seven Lighthouse conditions only')
   if (!values['fixture-only']) {
     assert.ok(values.chrome, '--chrome is required')
     if (!diagnostic) {
@@ -67,7 +71,8 @@ function options() {
 async function run(config) {
   const tlsPair = Boolean(config['tls-pair'])
   const epgWindow = Boolean(config['epg-window'])
-  const kind = tlsPair ? 'transport' : epgWindow ? 'epg-window' : 'lighthouse'
+  const compare = Boolean(config.base)
+  const kind = tlsPair ? 'transport' : epgWindow ? 'epg-window' : compare ? 'lighthouse-compare' : 'lighthouse'
   const out = config.out ? resolve(config.out) : await mkdtemp(join(tmpdir(), `rokuban-${kind}-report-`))
   if (config.out) await mkdir(out, { mode: 0o700 })
   console.log(`Reports (kept): ${out}`)
@@ -119,6 +124,8 @@ async function run(config) {
   async function report() {
     const total = epgWindow ? epgSummary() : tlsPair ? summarizeTLSProfile(requested, { sampleCount: config.sampleCount,
       fixtureOnly: config['fixture-only'], preflight: transportPreflight, chromeTrustChecked, fatal }) :
+      compare ? summarizeComparison(requested, { sampleCount: config.sampleCount,
+        interactionsOK: Boolean(interactions), failed: Boolean(fatal) }) :
       summarize(requested, { sampleCount: config.sampleCount,
         diagnostic: config.diagnostic, interactionsOK: Boolean(interactions), failed: Boolean(fatal) })
     await writeFile(join(out, 'summary.json'), JSON.stringify({ ...meta, ...total, interactions, fatal }, null, 2) + '\n')
@@ -138,6 +145,13 @@ async function run(config) {
     meta.commit = commit
     assert.equal(await command('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root }), '',
       'use a clean, committed source tree (the app build is from git archive HEAD)')
+    let baseRoot
+    if (compare) {
+      baseRoot = resolve(config.base)
+      meta.baseCommit = await command('git', ['rev-parse', 'HEAD'], { cwd: baseRoot })
+      assert.equal(await command('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: baseRoot }), '',
+        'use a clean, committed base tree (its app build is from git archive HEAD)')
+    }
     let chrome
     if (!config['fixture-only']) {
       chrome = await describeChrome(resolve(config.chrome), config['chrome-version'], config.diagnostic)
@@ -152,9 +166,31 @@ async function run(config) {
       assert.ok(meta.runningChrome.media.h264, 'Chrome cannot decode the fixture H.264 video')
     }
     checkInterrupt()
-    const env = await launchEnvironment({ root, work, out, commit, cleanups })
-    meta.environment = { versions: env.versions, anchor: env.anchor, postgresLocale: env.locale, counts: env.counts, api: env.api,
-      assets: env.assets, bundle: env.bundle }
+    const describe = (env) => ({ versions: env.versions, anchor: env.anchor, postgresLocale: env.locale, counts: env.counts,
+      api: env.api, assets: env.assets, bundle: env.bundle })
+    // 比べるときは、分岐点の木の環境づくり（ビルド、マイグレーション、seed、fixture の検査）を分岐点の木のコードで行う。
+    // スキーマや fixture が枝で変わっても、それぞれが自分の版で正しく立つ。計測の手順は両方ともこの木のものを使う。
+    const variants = {}
+    if (compare) {
+      const harness = join(baseRoot, 'web/e2e/performance')
+      const [{ launchEnvironment: launchBase }, { FIXTURE: baseFixture }] = await Promise.all(
+        ['environment.mjs', 'protocol.mjs'].map((file) => import(pathToFileURL(join(harness, file)).href)))
+      for (const variant of VARIANTS) {
+        await mkdir(join(out, variant), { mode: 0o700 })
+        await mkdir(join(work, variant), { mode: 0o700 })
+      }
+      console.log(`Variant base: ${meta.baseCommit}`)
+      const baseEnv = await launchBase({ root: baseRoot, work: join(work, 'base'), out: join(out, 'base'),
+        commit: meta.baseCommit, cleanups })
+      checkInterrupt()
+      console.log(`Variant change: ${commit}`)
+      const changeEnv = await launchEnvironment({ root, work: join(work, 'change'), out: join(out, 'change'), commit, cleanups })
+      variants.base = { env: baseEnv, fixture: baseFixture, out: join(out, 'base') }
+      variants.change = { env: changeEnv, fixture: FIXTURE, out: join(out, 'change') }
+      meta.environment = { base: describe(baseEnv), change: describe(changeEnv) }
+    }
+    const env = compare ? variants.change.env : await launchEnvironment({ root, work, out, commit, cleanups })
+    if (!compare) meta.environment = describe(env)
     if (tlsPair) {
       const proxy = await launchTLSProxy({ origin: env.origin, work, cleanups })
       meta.transport = { proxy: 'Node loopback TLS to production Go HTTP/1.1', origin: proxy.origin,
@@ -201,23 +237,35 @@ async function run(config) {
       for (let iteration = 1; iteration <= config.sampleCount; iteration++) {
         for (let index = 0; index < cases.length; index++) {
           checkInterrupt()
-          const condition = cases[(index + iteration - 1) % cases.length]
-          const result = await measureSample({ env, chrome, headless: Boolean(config.headless), work, out, condition, iteration })
-          requested.push(result)
-          console.log(`${condition.device}/${condition.surface} ${iteration}/${config.sampleCount}: ${result.sample?.score ?? 'INVALID'}` +
-            (result.diagnosis ? ' ' + Object.entries(result.diagnosis.metricScores).map(([key, { ms, score }]) => `${key}=${ms}(${score})`).join(' ') : '') +
-            (result.sample?.benchmarkIndex ? ` benchmark=${result.sample.benchmarkIndex}` : ''))
-          // 成果物は手元に落とせないことがあるので、各条件の 1 回目は原因の手がかりもログに出す。
-          if (iteration === 1 && result.diagnosis) {
-            const causes = Object.fromEntries(Object.entries(result.diagnosis).filter(([key]) => key !== 'metricScores'))
-            console.log(`diagnosis ${condition.device}/${condition.surface} ${JSON.stringify(causes)}`)
+          const caseIndex = (index + iteration - 1) % cases.length
+          const condition = cases[caseIndex]
+          // 比べるときは同じ条件の 2 つを続けて測り、先に測る側を回ごとに入れ替える。
+          const order = compare ? variantOrder(caseIndex, iteration) : [null]
+          for (const variant of order) {
+            checkInterrupt()
+            const target = variant ? variants[variant] : { env, fixture: FIXTURE, out }
+            const result = await measureSample({ env: target.env, fixture: target.fixture, chrome,
+              headless: Boolean(config.headless), work, out: target.out, condition, iteration })
+            if (variant) result.variant = variant
+            requested.push(result)
+            const label = (variant ? variant + ' ' : '') + `${condition.device}/${condition.surface}`
+            console.log(`${label} ${iteration}/${config.sampleCount}: ${result.sample?.score ?? 'INVALID'}` +
+              (result.diagnosis ? ' ' + Object.entries(result.diagnosis.metricScores).map(([key, { ms, score }]) => `${key}=${ms}(${score})`).join(' ') : '') +
+              (result.sample?.benchmarkIndex ? ` benchmark=${result.sample.benchmarkIndex}` : ''))
+            // 成果物は手元に落とせないことがあるので、各条件の 1 回目は原因の手がかりもログに出す。
+            if (iteration === 1 && result.diagnosis) {
+              const causes = Object.fromEntries(Object.entries(result.diagnosis).filter(([key]) => key !== 'metricScores'))
+              console.log(`diagnosis ${label} ${JSON.stringify(causes)}`)
+            }
+            if (result.error) console.error(result.error)
+            await report()
           }
-          if (result.error) console.error(result.error)
-          await report()
         }
       }
       checkInterrupt()
-      interactions = await checkInteractions({ env, chrome, headless: Boolean(config.headless), work, out })
+      // 操作の確認は枝の側だけで行う。分岐点の側は main で確認済みである。
+      interactions = await checkInteractions({ env, chrome, headless: Boolean(config.headless), work,
+        out: compare ? variants.change.out : out })
     }
   } catch (error) {
     fatal = String(error?.stack ?? error)
@@ -237,13 +285,31 @@ async function run(config) {
   if (epgWindow && process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, markdownReport(total, serverTiming))
   }
+  if (compare) {
+    for (const condition of total.conditions) console.log(comparisonLine(condition))
+  }
   console.log(`Verdict: ${total.verdict}; ${join(out, 'summary.json')}`)
+  if (compare) {
+    if (fatal || (!config['fixture-only'] && total.verdict !== 'comparison')) process.exitCode = 1
+    return
+  }
   if (epgWindow) {
     if (total.verdict !== 'epg-window-diagnostic') process.exitCode = 1
     return
   }
   if (tlsPair ? !['transport-diagnostic', 'transport-fixture-only'].includes(total.verdict) :
     fatal || requested.some((r) => !r.sample) || !['pass', 'diagnostic'].includes(total.verdict)) process.exitCode = 1
+}
+
+// comparisonLine は 1 条件の比較を 1 行にする。成果物を落とせないときに、ログだけで差を読めるようにする。
+function comparisonLine({ device, surface, pairs, delta, base, change }) {
+  // CLS は小数 4 桁、ほかは整数にする。
+  const round = (key, value) => key === 'cls' ? Math.round(value * 10000) / 10000 : Math.round(value)
+  const median = (variant, key) => Number.isFinite(variant.stats?.[key]?.median) ? round(key, variant.stats[key].median) : '–'
+  const signed = (key, value) => Number.isFinite(value) ? (value > 0 ? '+' : '') + round(key, value) : '–'
+  const metrics = [['score', 'score'], ['fcp', 'fcpMs'], ['lcp', 'lcpMs'], ['tbt', 'tbtMs'], ['cls', 'cls'], ['bytes', 'transferredBytes']]
+    .map(([name, key]) => `${name} ${median(base, key)}->${median(change, key)} (${signed(key, delta?.[key]?.median)})`)
+  return `compare ${device}/${surface} pairs=${pairs} ${metrics.join(' ')} benchmark ${median(base, 'benchmarkIndex')}/${median(change, 'benchmarkIndex')}`
 }
 
 try {

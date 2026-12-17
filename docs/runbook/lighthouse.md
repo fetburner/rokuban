@@ -49,9 +49,30 @@ Ubuntu 24.04 ランナーでは、固定した通常版の Chrome for Testing �
 
 GitHub Actions の実行機は、回ごとに違う機種に割り当てられる。TBT は観測した処理時間を CPU の倍率で伸ばした推計なので、実行機の速さで大きく変わる。番組リストに関わる変更の無い main の 4 回では、モバイル番組リストの TBT 中央値が AWS の実行機で 141 ms、Azure の実行機で 196 ms から 350 ms だった。点数は 78 から 86 まで動いた。1 回の実行の中の 5 標本は、どれも揃っていた。
 
-このため、別々の実行の点数や TBT の差を、そのまま変更の効果としない。ログの先頭の `Host CPU:` は実行機の CPU の型番である。各標本の行の `benchmark=` と `summary.json` の `benchmarkIndex` は、Lighthouse が測った CPU の速さである。別々の実行を比べるときは、この 2 つが近いことを先に確かめる。近くなければ、その差は変更の効果と区別できない。
+このため、別々の実行の点数や TBT の差を、そのまま変更の効果としない。ログの先頭の `Host CPU:` は実行機の CPU の型番である。各標本の行の `benchmark=` と `summary.json` の `benchmarkIndex` は、Lighthouse が測った CPU の速さである。別々の実行を比べるときは、この 2 つが近いことを先に確かめる。近くなければ、その差は変更の効果と区別できない。変更の効果を確かめるときは、次の節のとおり同じ実行機で main と交互に測る。
 
 比較には、実行機、各ツールの版、Chrome の起動方法、同じハーネスを揃える。実行条件とコミットは `summary.json` に残る。Lighthouse は `web/e2e/performance/package.json` で固定した版だけを使い、レポートの版が異なる標本は無効にする。`--headless` は通常版 Chrome 自体の画面なし起動であり、Chrome Headless Shell ではない。画面付きの結果と混ぜない。
+
+### 7 条件を main と同じ実行機で比べる
+
+変更の効果は、main との分岐点とこの枝を、同じ実行機で交互に測って確かめる。実行機の速さの差は、同じ回に続けて測った 2 つの差から消える。
+
+GitHub Actions の入力で `lighthouse-compare` を選ぶ。この枝と main の分岐点を別の作業ツリーに取り出し、`--base` でハーネスに渡す。分岐点の環境は、分岐点の木の `environment.mjs` が作る。ビルド、マイグレーション、seed、fixture の検査は、それぞれの木の版で行う。このため、スキーマや fixture を変える枝でも比べられる。2 つの環境は別々の PostgreSQL と作業場所を持ち、計測の間はどちらも動かしておく。
+
+計測の手順は、両方ともこの枝の `browser.mjs` と `protocol.mjs` を使う。画面の準備ができたかの判定だけは、それぞれの木の fixture の値で行う。各回の各条件で 2 つを続けて測り、先に測る側を同じ条件の中で回ごとに入れ替える。操作の確認は枝の側だけで行う。
+
+ローカルでは、次のように分岐点を取り出してから測る。測り終えたら `git worktree remove /tmp/lighthouse-base` で作業ツリーを消す。
+
+```sh
+git fetch origin main
+git worktree add --detach /tmp/lighthouse-base "$(git merge-base origin/main HEAD)"
+npm --prefix web/e2e/performance run measure -- --chrome "$CHROME_BINARY" \
+  --chrome-version "$CHROME_VERSION" --base /tmp/lighthouse-base
+```
+
+結果は合否を出さず、全標本が揃えば `comparison`、欠けがあれば `invalid` とする。`summary.json` の各条件には、2 つの最低・中央値・最高と、同じ回の差（枝 − 分岐点）の中央値が入る。標準出力の各標本の行は `base` か `change` で始まり、最後の `compare` の行に条件ごとの差が出る。ジョブの概要の表も、点数・LCP・TBT の差の中央値を示す。
+
+アプリが同じ 2 つの木を比べた実行では、7 条件とも点数の差の中央値が 0 だった。LCP の差の中央値は 60 ms 以内だった。一方、デスクトップの番組リストの LCP の中央値は 1,168 ms と 894 ms に分かれた。標本が 2 つの値に割れるためで、同じ回の差では 3 ms だった。このため、効果は 2 つの中央値の差ではなく、同じ回の差の中央値で読む。
 
 ### 番組リストの TLS 通信を比較する
 
