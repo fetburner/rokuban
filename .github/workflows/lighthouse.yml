@@ -10,6 +10,7 @@ on:
         options:
           - lighthouse
           - lighthouse-compare
+          - lighthouse-compare-devtools
           - tls-transport
           - epg-window
           - home-timeline
@@ -108,11 +109,13 @@ jobs:
 
       # Builds the merge base with main and this ref, each with its own migrations, seed and fixture,
       # then alternates them on every condition and round so that runner speed cancels out of the difference.
+      # lighthouse-compare-devtools lets Chrome actually throttle network and CPU, so the times are observed wall clock.
       - name: Compare the seven conditions between main and this ref
-        if: ${{ inputs.profile == 'lighthouse-compare' }}
+        if: ${{ startsWith(inputs.profile, 'lighthouse-compare') }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          THROTTLING: ${{ inputs.profile == 'lighthouse-compare-devtools' && 'devtools' || 'simulate' }}
         run: |
           reports="$RUNNER_TEMP/lighthouse-compare-reports"
           base="$RUNNER_TEMP/lighthouse-compare-base"
@@ -122,7 +125,7 @@ jobs:
           set +e
           xvfb-run -a -s '-screen 0 1600x1200x24' npm --prefix web/e2e/performance run measure -- \
             --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5 --out "$reports" --base "$base" \
-            2>&1 | tee "$RUNNER_TEMP/lighthouse-console.log"
+            --throttling "$THROTTLING" 2>&1 | tee "$RUNNER_TEMP/lighthouse-console.log"
           statuses=("${PIPESTATUS[@]}")
           set -e
 
@@ -131,27 +134,27 @@ jobs:
           table=
           if [[ -f "$summary" ]] &&
              parsed_verdict=$(jq -er '.verdict | strings' "$summary") &&
-             parsed_table=$(jq -er '.conditions[] | "| \(.device) | \(.surface) | \(.pairs) | \(.base.stats.score.median // "–") | \(.change.stats.score.median // "–") | \(.delta.score.median // "–") | \(.delta.lcpMs.median // "–") | \(.delta.tbtMs.median // "–") | \(.base.stats.benchmarkIndex.median // "–") / \(.change.stats.benchmarkIndex.median // "–") |"' "$summary"); then
+             parsed_table=$(jq -er '.conditions[] | "| \(.device) | \(.surface) | \(.pairs) | \(.base.stats.score.median // "–") | \(.change.stats.score.median // "–") | \(.delta.score.median // "–") | \(.delta.lcpMs.median // "–") | \(.delta.tbtMs.median // "–") | \(.delta.readyMs.median // "–") | \(.base.stats.benchmarkIndex.median // "–") / \(.change.stats.benchmarkIndex.median // "–") |"' "$summary"); then
             verdict=$parsed_verdict
             table=$parsed_table
           fi
           {
-            printf '## Lighthouse comparison: %s\n\n' "$verdict"
+            printf '## Lighthouse comparison (%s throttling): %s\n\n' "$THROTTLING" "$verdict"
             printf 'Base %s, change %s. Runner exit: %d; log exit: %d. Deltas are medians of change minus base within each round.\n\n' \
               "$(git -C "$base" rev-parse --short HEAD)" "$(git rev-parse --short HEAD)" "${statuses[0]}" "${statuses[1]}"
             if [[ -n "$table" ]]; then
-              printf '| Device | Surface | Pairs | Base median | Change median | Score delta | LCP delta (ms) | TBT delta (ms) | Benchmark index (base / change) |\n'
-              printf '| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
+              printf '| Device | Surface | Pairs | Base median | Change median | Score delta | LCP delta (ms) | TBT delta (ms) | Ready delta (ms) | Benchmark index (base / change) |\n'
+              printf '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
               printf '%s\n' "$table"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           [[ "${statuses[0]}:${statuses[1]}:$verdict" == 0:0:comparison ]]
 
       - name: Upload Lighthouse comparison evidence
-        if: ${{ always() && inputs.profile == 'lighthouse-compare' }}
+        if: ${{ always() && startsWith(inputs.profile, 'lighthouse-compare') }}
         uses: actions/upload-artifact@v7
         with:
-          name: lighthouse-compare-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/lighthouse-compare-reports/
             ${{ runner.temp }}/lighthouse-runner.txt

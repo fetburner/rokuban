@@ -10,7 +10,8 @@ import { checkInteractions, checkUntrustedChrome, describeChrome, measureSample,
 import { command, launchEnvironment } from './environment.mjs'
 import { EPG_PROFILES, epgConditions, markdownReport, samplesCSV, summarizeEpg, conditionKey } from './epg-protocol.mjs'
 import { runEpgWindow } from './epg-window.mjs'
-import { cases, FIXTURE, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize, summarizeComparison, VARIANTS, variantOrder } from './protocol.mjs'
+import { cases, FIXTURE, LIGHTHOUSE_VERSION, MIN_SAMPLES, summarize, summarizeComparison, THROTTLING_METHODS, VARIANTS,
+  variantOrder } from './protocol.mjs'
 import { chromeTLSOptions, launchTLSProxy, tlsProtocols, verifyTLSProxy } from './transport.mjs'
 import { pairStartDelay, summarizeTLSProfile } from './transport-protocol.mjs'
 
@@ -30,6 +31,8 @@ const help = `Usage: npm run measure -- --chrome /path/to/GoogleChrome --chrome-
   --only SUBSTRING            with --epg-window --diagnostic, run only conditions whose key contains SUBSTRING
   --base DIRECTORY            also build the clean source tree in DIRECTORY (e.g. a worktree of the merge base) and
                               alternate it with this tree on every condition and round (comparison, no pass/fail)
+  --throttling METHOD         simulate (default, Lantern estimate) or devtools (Chrome actually throttles network and CPU;
+                              observed wall clock); devtools needs --base or --diagnostic
   --help                      display this text
 
 Environment: PG_BIN_DIR optionally selects the PostgreSQL 17 executables.
@@ -49,6 +52,7 @@ function options() {
     'epg-window': { type: 'boolean' },
     only: { type: 'string' },
     base: { type: 'string' },
+    throttling: { type: 'string', default: 'simulate' },
     help: { type: 'boolean' },
   } })
   if (values.help) return null
@@ -59,6 +63,10 @@ function options() {
   assert.ok(!(values['epg-window'] && (values['tls-pair'] || values['fixture-only'])), '--epg-window runs on its own')
   assert.ok(!values.only || (values['epg-window'] && values.diagnostic), '--only needs --epg-window --diagnostic')
   assert.ok(!(values.base && (values['tls-pair'] || values['epg-window'])), '--base compares the seven Lighthouse conditions only')
+  assert.ok(THROTTLING_METHODS.includes(values.throttling), 'invalid --throttling')
+  // 合否は Lantern の推計で出す。実スロットルは比べるときと診断にだけ使う。
+  assert.ok(values.throttling === 'simulate' || ((values.base || values.diagnostic) &&
+    !(values['tls-pair'] || values['epg-window'] || values['fixture-only'])), '--throttling devtools needs --base or --diagnostic')
   if (!values['fixture-only']) {
     assert.ok(values.chrome, '--chrome is required')
     if (!diagnostic) {
@@ -78,6 +86,8 @@ async function run(config) {
   console.log(`Reports (kept): ${out}`)
   // 実行機の CPU はログにも出す。成果物を落とせないときに、別の実行と比べられるかを確かめるため。
   console.log(`Host CPU: ${cpus()[0]?.model ?? 'unknown'} x ${cpus().length}`)
+  const throttlingMethod = config.throttling
+  if (!tlsPair && !epgWindow) console.log(`Throttling: ${throttlingMethod}`)
   const meta = {
     startedAt: new Date().toISOString(),
     node: process.version,
@@ -89,7 +99,10 @@ async function run(config) {
       browserCache: tlsPair || epgWindow ? 'fresh profile and CDP cache disabled for each sample' : 'fresh profile for each cold Lighthouse navigation',
       databaseAndFiles: 'same seeded cluster and files; warmed with production preflight requests; no cache purge',
       application: 'Go embedded production web build + real PostgreSQL API, notifier SSE, local FS streamer',
-      lighthouseCPUAndNetwork: tlsPair || epgWindow ? undefined : 'simulated, not actual wall clock; no worker or competing perf tasks',
+      lighthouseCPUAndNetwork: tlsPair || epgWindow ? undefined : throttlingMethod === 'devtools'
+        ? 'DevTools throttling: Chrome actually slows network and CPU; observed wall clock; no worker or competing perf tasks'
+        : 'simulated, not actual wall clock; no worker or competing perf tasks',
+      lighthouseThrottlingMethod: tlsPair || epgWindow ? undefined : throttlingMethod,
       epgWindowCDP: epgWindow ? EPG_PROFILES : undefined,
       transportCDP: tlsPair ? TLS_MOBILE_SETTINGS : undefined,
       transportLatency: tlsPair ? 'CDP per-request latency from request sent to response headers; ' +
@@ -125,7 +138,7 @@ async function run(config) {
     const total = epgWindow ? epgSummary() : tlsPair ? summarizeTLSProfile(requested, { sampleCount: config.sampleCount,
       fixtureOnly: config['fixture-only'], preflight: transportPreflight, chromeTrustChecked, fatal }) :
       compare ? summarizeComparison(requested, { sampleCount: config.sampleCount,
-        interactionsOK: Boolean(interactions), failed: Boolean(fatal) }) :
+        interactionsOK: Boolean(interactions), failed: Boolean(fatal), throttlingMethod }) :
       summarize(requested, { sampleCount: config.sampleCount,
         diagnostic: config.diagnostic, interactionsOK: Boolean(interactions), failed: Boolean(fatal) })
     await writeFile(join(out, 'summary.json'), JSON.stringify({ ...meta, ...total, interactions, fatal }, null, 2) + '\n')
@@ -245,7 +258,7 @@ async function run(config) {
             checkInterrupt()
             const target = variant ? variants[variant] : { env, fixture: FIXTURE, out }
             const result = await measureSample({ env: target.env, fixture: target.fixture, chrome,
-              headless: Boolean(config.headless), work, out: target.out, condition, iteration })
+              headless: Boolean(config.headless), work, out: target.out, condition, iteration, throttlingMethod })
             if (variant) result.variant = variant
             requested.push(result)
             const label = (variant ? variant + ' ' : '') + `${condition.device}/${condition.surface}`
@@ -307,7 +320,8 @@ function comparisonLine({ device, surface, pairs, delta, base, change }) {
   const round = (key, value) => key === 'cls' ? Math.round(value * 10000) / 10000 : Math.round(value)
   const median = (variant, key) => Number.isFinite(variant.stats?.[key]?.median) ? round(key, variant.stats[key].median) : '–'
   const signed = (key, value) => Number.isFinite(value) ? (value > 0 ? '+' : '') + round(key, value) : '–'
-  const metrics = [['score', 'score'], ['fcp', 'fcpMs'], ['lcp', 'lcpMs'], ['tbt', 'tbtMs'], ['cls', 'cls'], ['bytes', 'transferredBytes']]
+  const metrics = [['score', 'score'], ['fcp', 'fcpMs'], ['lcp', 'lcpMs'], ['tbt', 'tbtMs'], ['cls', 'cls'],
+    ['bytes', 'transferredBytes'], ['ready', 'readyMs']]
     .map(([name, key]) => `${name} ${median(base, key)}->${median(change, key)} (${signed(key, delta?.[key]?.median)})`)
   return `compare ${device}/${surface} pairs=${pairs} ${metrics.join(' ')} benchmark ${median(base, 'benchmarkIndex')}/${median(change, 'benchmarkIndex')}`
 }

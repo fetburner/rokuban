@@ -22,21 +22,35 @@ export const cases = [
   { device: 'desktop', surface: 'programs-grid', path: '/programs?view=grid' },
 ]
 
-export function settings(device) {
+export const THROTTLING_METHODS = Object.freeze(['simulate', 'devtools'])
+// Lighthouse 13 が DevTools の実スロットルに当てる補正。RTT は 3.75 倍、帯域は 0.9 倍にする（mobileSlow4G と同じ）。
+const DEVTOOLS_RTT_FACTOR = 3.75
+const DEVTOOLS_THROUGHPUT_FACTOR = 0.9
+
+/**
+ * settings は Lighthouse の設定を返す。既定の simulate は Lantern の推計で、合否はこれで出す。
+ * devtools は回線と CPU を Chrome で実際に絞り、観測した時間をそのまま使う。比較の診断にだけ使う。
+ */
+export function settings(device, throttlingMethod = 'simulate') {
   assert.ok(device === 'mobile' || device === 'desktop', 'unknown device')
+  assert.ok(THROTTLING_METHODS.includes(throttlingMethod), 'unknown throttling method')
   const mobile = device === 'mobile'
+  const devtools = throttlingMethod === 'devtools'
+  const rttMs = mobile ? 150 : 40
+  // Same values as Lighthouse 13's standard mobileSlow4G / desktopDense4G (comparable with stock Lighthouse).
+  const throughputKbps = mobile ? 1638.4 : 10240
   return {
     formFactor: device,
-    throttlingMethod: 'simulate',
+    throttlingMethod,
     throttling: {
-      rttMs: mobile ? 150 : 40,
-      // Same values as Lighthouse 13's standard mobileSlow4G / desktopDense4G (comparable with stock Lighthouse).
-      throughputKbps: mobile ? 1638.4 : 10240,
+      rttMs,
+      throughputKbps,
       cpuSlowdownMultiplier: mobile ? 4 : 1,
-      // DevTools throttling fields: explicitly unused for Lantern simulation.
-      requestLatencyMs: 0,
-      downloadThroughputKbps: 0,
-      uploadThroughputKbps: 0,
+      // DevTools throttling fields: unused (0) for Lantern simulation. Upload uses mobileSlow4G's 750 Kbps on mobile;
+      // desktopDense4G has no DevTools values, so desktop applies the same factors to its RTT and symmetric throughput.
+      requestLatencyMs: devtools ? rttMs * DEVTOOLS_RTT_FACTOR : 0,
+      downloadThroughputKbps: devtools ? throughputKbps * DEVTOOLS_THROUGHPUT_FACTOR : 0,
+      uploadThroughputKbps: devtools ? (mobile ? 750 : throughputKbps) * DEVTOOLS_THROUGHPUT_FACTOR : 0,
     },
     screenEmulation: {
       mobile, width: mobile ? 412 : 1350, height: mobile ? 823 : 940,
@@ -53,8 +67,8 @@ export function validateFixture(actual) {
   }
 }
 
-export function validateSettings(actual, device) {
-  for (const [key, expected] of Object.entries(settings(device))) {
+export function validateSettings(actual, device, throttlingMethod = 'simulate') {
+  for (const [key, expected] of Object.entries(settings(device, throttlingMethod))) {
     if (expected && typeof expected === 'object' && !Array.isArray(expected)) {
       for (const [name, value] of Object.entries(expected)) {
         assert.equal(actual?.[key]?.[name], value, `Lighthouse configSettings.${key}.${name}`)
@@ -86,13 +100,13 @@ export function validAsset(requests, url) {
   return requests.some((request) => request.url === url && request.statusCode === 200)
 }
 
-export function readSample(lhr, condition, { url, scriptURL, chromeVersion }) {
+export function readSample(lhr, condition, { url, scriptURL, chromeVersion, throttlingMethod = 'simulate' }) {
   assert.equal(lhr.lighthouseVersion, LIGHTHOUSE_VERSION, 'unexpected Lighthouse version')
   assert.match(lhr.environment?.hostUserAgent ?? '', new RegExp(`(?:Headless)?Chrome/${chromeVersion.split('.')[0]}\\.`), 'Lighthouse host user agent does not match Chrome major version')
   assert.ok(!lhr.runtimeError, lhr.runtimeError?.message)
   assert.equal(lhr.requestedUrl, url, 'unexpected requested URL')
   assert.equal(lhr.finalDisplayedUrl, url, 'unexpected final URL')
-  validateSettings(lhr.configSettings, condition.device)
+  validateSettings(lhr.configSettings, condition.device, throttlingMethod)
 
   const rawScore = lhr.categories?.performance?.score
   assert.ok(Number.isFinite(rawScore) && rawScore >= 0 && rawScore <= 1, 'missing/invalid performance score')
@@ -234,13 +248,14 @@ export const VARIANTS = Object.freeze(['base', 'change'])
 export function variantOrder(caseIndex, iteration) {
   return (caseIndex + iteration) % 2 ? VARIANTS : [...VARIANTS].reverse()
 }
-const comparedMetrics = ['score', 'fcpMs', 'lcpMs', 'tbtMs', 'cls', 'transferredBytes']
+// readyMs は fixture の内容が画面に揃うまでの観測時間。devtools では回線と CPU を絞った実時間になる。
+const comparedMetrics = ['score', 'fcpMs', 'lcpMs', 'tbtMs', 'cls', 'transferredBytes', 'readyMs']
 
 /**
  * summarizeComparison は同じ実行機で交互に測った分岐点（base）と枝（change）を、条件ごとにまとめる。
  * 実行機ごとの差を消すため、同じ回で続けて測った 2 つの差（change − base）の中央値も出す。合否は出さない。
  */
-export function summarizeComparison(results, { sampleCount, interactionsOK, failed = false }) {
+export function summarizeComparison(results, { sampleCount, interactionsOK, failed = false, throttlingMethod = 'simulate' }) {
   const conditions = cases.map((condition) => {
     const mine = results.filter((result) => result.device === condition.device && result.surface === condition.surface)
     const variants = Object.fromEntries(VARIANTS.map((variant) => {
@@ -269,5 +284,5 @@ export function summarizeComparison(results, { sampleCount, interactionsOK, fail
     return { ...condition, complete: VARIANTS.every((variant) => variants[variant].complete), pairs: pairs.length, delta, ...variants }
   })
   const verdict = failed || !interactionsOK || !conditions.every(({ complete }) => complete) ? 'invalid' : 'comparison'
-  return { verdict, sampleCount, interactionsOK, conditions }
+  return { verdict, throttlingMethod, sampleCount, interactionsOK, conditions }
 }
