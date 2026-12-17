@@ -207,14 +207,18 @@ function observePrograms(documentURL, surface) {
     const button = document.querySelectorAll('[role="group"][aria-label="日付"] button')[1]
     const midnight = new Date()
     midnight.setHours(24, 0, 0, 0)
-    const find = () => evidence.parses.slice(from)
-      .find((p) => Date.parse(new URL(p.url).searchParams.get('start')) === midnight.getTime())
+    const startOf = (p) => Date.parse(new URL(p.url).searchParams.get('start'))
+    // The grid fetches the day in two steps: the head starts at midnight and the rest
+    // follows. Programs on screen may come from either, so accept any response of the day.
+    const dayParses = () => evidence.parses.slice(from).filter((p) => startOf(p) >= midnight.getTime())
+    const find = () => dayParses().find((p) => startOf(p) === midnight.getTime())
     const start = performance.now()
+    evidence.jumpState = () => ({ before: before.split(',').length, visible: visibleIds(),
+      parses: evidence.parses.slice(from).map((p) => ({ url: p.url, count: p.value.length })) })
     button.click()
     whenStable((ids, key) => {
-      const parse = find()
-      if (!parse || key === before) return false
-      const known = new Set(parse.value.map((program) => 'default:' + program.programId))
+      if (!find() || key === before) return false
+      const known = new Set(dayParses().flatMap((p) => p.value.map((program) => 'default:' + program.programId)))
       return ids.every((id) => known.has(id))
     }, (state) => { evidence.jump = { ms: state.readyMs - start, ids: state.ids, url: find().url, clickedAt: start } })
   }
@@ -266,7 +270,13 @@ async function measureEpgSample({ chrome, headless, work, origin, condition }) {
     await page.waitForNetworkIdle({ idleTime: 500, concurrency: 1, timeout: READY_TIMEOUT })
     await page.evaluate(() => document.fonts.ready.then(() => {}))
     await page.evaluate(() => window.__epg.startJump())
-    await page.waitForFunction(() => window.__epg.jump)
+    await page.waitForFunction(() => window.__epg.jump).catch(async (error) => {
+      // Name what the page showed, so a jump that never settles can be told apart from a slow one.
+      const state = await page.evaluate(() => window.__epg.jumpState()).catch(() => null)
+      const visible = state?.visible ?? []
+      throw new Error(error.message + '; jump state: ' + JSON.stringify({ before: state?.before,
+        visible: visible.length, visibleSample: visible.slice(0, 3), parses: state?.parses }))
+    })
     const jump = await page.evaluate(() => {
       const { ms, ids, url, clickedAt } = window.__epg.jump
       const parse = window.__epg.parses.find((p) => p.url === url && p.start >= clickedAt)
