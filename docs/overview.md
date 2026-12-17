@@ -337,7 +337,7 @@ cache mount の中身を actions/cache で出し入れする案（buildkit-cache
 
 手元で `docker buildx bake` を回すときも、ソースを変えるたびに本体のパッケージをすべてコンパイルし直す。本体のコンパイル結果は bind への書き込みとして捨てられ、次のビルドに残らないためである。
 
-書き出す側を publish と release に寄せたのは、同じ scope の manifest が後から書いた側だけ残るため。CI の docker ジョブ（amd64 だけ）も書いていたころは、CI の書き出しの直後に始まった publish が arm64 の依存の layer と apt を作り直していた（2026-12-16〜17 の main 18 本中 2 本、#2409）。
+書き出す側を publish と release に寄せたのは、同じ scope の manifest が後から書いた側だけ残るため。CI の docker ジョブが bake するのは amd64 だけで、CI も書いていたころは、その直後に始まった publish が arm64 の依存の layer と apt を作り直していた（2026-12-16〜17 の main 18 本中 2 本）。
 
 <details><summary>根拠</summary>
 
