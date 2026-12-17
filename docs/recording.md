@@ -38,7 +38,7 @@ flowchart LR
 | §3.2 | 番組終了後の GC（ruler の 1 パス内 `runGC`） | [recording/ruler.md](recording/ruler.md) |
 | §3.3 | watcher（SSE 購読・状態反映） | [recording/watcher.md](recording/watcher.md) |
 | §4 | 予約モデル（`program_intents` と `program_overrides`） | [recording/reservation-model.md](recording/reservation-model.md) |
-| §5（冒頭）§5.1 §5.2 | ingest パイプライン: 転送方式と TS 統計の解析ジョブ | [recording/ingest.md](recording/ingest.md) |
+| §5（冒頭）§5.1 §5.2 | ingest パイプライン: 転送方式、原本の形式、TS 統計の解析ジョブ | [recording/ingest.md](recording/ingest.md) |
 | §5.3 | ingest のリトライ設計（3 層） | [recording/ingest-retry.md](recording/ingest-retry.md) |
 | §5.4 §5.5 §5.6 | ingest の負荷分担・完了後のフロー・進捗表示 | [recording/ingest-followup.md](recording/ingest-followup.md) |
 | §6 | B-CAS 復号の責務境界 | [recording/bcas.md](recording/bcas.md) |
@@ -52,7 +52,7 @@ flowchart LR
 - §3.2 のサーキットブレーカー: ラッチ、全損ガード、再開 API
 - §3.3: 3 段構え、record 処理の冪等性、品質メタデータ、開始遅延検出器
 - §4: base / overrides 分離、jsonb を許す条件、detached のライフサイクル、manual 予約との統一
-- §5 §6: 転送方式、非同期 TS 統計解析、リトライ 3 層、worker、B-CAS
+- §5 §6: 転送方式、原本の形式、非同期 TS 統計解析、リトライ 3 層、worker、B-CAS
 
 読む順の目安は次の通り。
 

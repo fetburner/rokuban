@@ -6,7 +6,7 @@ mirakc に渡す録画の contentPath は、ユーザーが書いたテンプレ
 
 Rokuban が保存する原本のパスは `sites/{site}/{uuid}/{basename}` で、テンプレートのディレクトリ部分は残らない。basename だけを使うのは、録画ごとに再利用されないパスにするためで、理由は [storage/contract.md](../storage/contract.md) の「rel_path の名前空間」にある。
 
-記法は Go の標準のテンプレート記法である。展開するのは reconciler で、テンプレートは拡張子を含まない前提で、展開結果の末尾には常に拡張子を付す。このテンプレートは予約オプションの 1 つで、[reservation-model.md](reservation-model.md) §4.2 の一覧表にある。
+記法は Go の標準のテンプレート記法である。展開するのは reconciler で、テンプレートは拡張子を含まない前提で、展開結果の末尾には原本の形式が持つ拡張子を付す。このテンプレートは予約オプションの 1 つで、[reservation-model.md](reservation-model.md) §4.2 の一覧表にある。
 
 既定のテンプレートは、見た目が日付ディレクトリの下に「時刻_タイトル_サービスID」を置く形と同じである。既定も他のテンプレートと同じく JST で解決する。そのため、サーバーのタイムゾーンが JST 以外の環境では既定のパスが変わる。
 
@@ -17,7 +17,8 @@ Go の標準のテンプレート記法を採る理由は、ルール作成・�
 - 記法: [`text/template`](https://pkg.go.dev/text/template)
 - 展開と呼び出し元: `internal/contentpath` パッケージ。`internal/reconciler` の `buildContentPath` から呼ばれる
 - 予約オプション名: `filenameTemplate`
-- 拡張子: `.m2ts`
+- 拡張子: `internal/originalformat` の `Format.Extension`（TS は `.m2ts`）
+- 形式: `internal/originalformat.TS`（現行 mirakc の録画契約。放送種別や拡張子から推測しない）
 - 既定: `DefaultTemplate`（`YYYYMMDD/HHMMSS_タイトル_サービスID.m2ts`）
 - 検証: `internal/api/rules.go` の `validateRuleInput` が `internal/contentpath.Validate` を呼ぶ
 
@@ -67,7 +68,7 @@ mirakc 内部 ID は `%CHID%` 相当、EPGStation の番組 ID は `%ID%` 相当
 
 `Title` / `Channel` / `ChannelType` は、`internal/contentpath.NewData` の時点で `sanitizeComponent` を通し、1 つのパス成分に収まる文字列にする。ただし空文字は空文字のままである。
 
-展開結果は最後に必ず `internal/contentpath.SanitizeContentPath` を通す。そのため、テンプレート自体に `..` や絶対パスが書かれていても、パストラバーサルや意図しない絶対パスにはならない。拡張子はテンプレートに含めず、常に `.m2ts` を付す。時刻は必ず JST で解決し、サーバーのタイムゾーン設定には依存させない。
+展開結果は最後に必ず `internal/contentpath.SanitizeContentPath` を通す。そのため、テンプレート自体に `..` や絶対パスが書かれていても、パストラバーサルや意図しない絶対パスにはならない。拡張子はテンプレートに含めず、原本の形式から付す（TS は `.m2ts`）。形式は放送種別やテンプレートの見た目から推測せず、供給元の契約として reconciler が明示する（[ingest.md](ingest.md)「原本の形式の権威」）。時刻は必ず JST で解決し、サーバーのタイムゾーン設定には依存させない。
 
 ##### ルール作成時の検証
 
@@ -96,4 +97,3 @@ mirakc 内部 ID は `%CHID%` 相当、EPGStation の番組 ID は `%ID%` 相当
 | `%SID%` | `{{.ServiceID}}` |
 | `%TYPE%` | `{{.ChannelType}}` |
 | `%CHNAME%` / `%CHID%` / `%ID%` | 未対応 |
-

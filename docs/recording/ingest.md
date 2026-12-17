@@ -76,6 +76,45 @@ offset > 0 では本文が先頭から始まる。そのまま追記すると先
 
 </details>
 
+#### 原本の形式の権威
+
+原本の形式は、供給元の record が返す MIME を権威とする。ingest は放送種別、サービスの種別、ファイル名の拡張子、site の設定から形式を推測しない。
+
+供給元の record が無い復旧走査（rescue）だけは例外で、拡張子（`.ts` / `.m2ts`）で原本とみなす。
+
+形式は、ingest が record を最初に観測した時点で、供給元が返す `content.type`（MIME）で確定する（`GET /api/recording/records/{id}`）。同じ放送種別で別の形式を返す供給元も、別の種別で同じ形式を返す供給元もあるため、放送種別などからの推測は当てにならない。MIME のパラメータ（`; foo=bar`）は無視し、メディアタイプを大文字小文字を無視して比べる。
+
+判定は、rel_path を予約する前の試行でだけ行う。形式は DB に保存しないが、rel_path が予約済みのチェックポイントがあることは、最初の観測で受け入れ済みであることを表す。再開した試行では判定し直さない。転送の途中で形式は変わらないものとして扱う。
+
+| `content.type` | 扱い |
+|---|---|
+| `video/MP2T` | TS として受け入れる |
+| 空 | 現行 mirakc の録画契約（TS だけを書く）に基づき TS として受け入れる。拡張子や放送種別からの推測ではない |
+| それ以外 | 未対応。転送を始めず、原本を commit せず、エッジの record も消さずにジョブを終端する（`jobq.ErrDiscard`） |
+
+未対応の形式を TS として成功させると、TS 固有の検査記録が非 TS の原本に付き、削除条件（§5.2）と再生方式の選択が誤る。TS の検査と再生方式が形式を見るようになるまでは、安全な拒否を選ぶ。拒否した record はエッジに残るので、録画そのものは失われない。代わりに、エッジのディスクを圧迫し続けるリスクがある。record_sweep が取り込みを再投入し、同じ判定で毎回終端するため、record は未取り込みのまま残る。未取り込みの総量とエッジのディスク残量で見える（[監視](../operations/monitoring.md)「ingest」）。形式ごとの扱い（原本保持など）は、形式を永続化する側のタスクで決める。
+
+転送・再開・チェックポイント・世代照合・サイズ検証・原子コミットは、バイト列の形に依存しない。テスト専用の非 188 バイト境界のバイト列でも、Range の追従・clean handoff・サイズと SHA-256 の照合・commit が同じ手順で成立する。
+
+TS の拡張子は `.m2ts`、配信の MIME は `video/MP2T` である。原本の配信は形式によらず TS の MIME を固定で返すが、ingest が TS しか受け入れないので正しい。拡張子はファイル名テンプレートに含めず、形式が持つ値を reconciler が付す（[contentpath.md](contentpath.md)）。Rokuban が原本として受け入れる形式は現在 TS だけなので、既存資産のパス・URL・サイズ・バイト列は変わらない。
+
+形式を DB に保存するかは、それを読む側（TS 検査の対象判定、再生方式の選択）と同じ PR で決める（不変条件 11）。いまは保存しない。形式を足すときに、旧資産のパスや URL を変えない。
+
+<details><summary>根拠</summary>
+
+- 形式の権威: `mirakc.ContentInfo.Type`（`content.type`）
+- 形式の解決: `internal/originalformat` の `FromContentType`
+- 未対応の拒否: `internal/ingest/ingest.go` の `originalformat.FromContentType` と `jobq.ErrDiscard`（rel_path の予約前だけ）
+- 例外の拡張子判断: `internal/catalog/rescue_scan.go` の `rescueAssetKind`
+- 原本配信の MIME: `internal/streamer/streamer.go` の `lookupAsset`（`contentTypeOriginal`）
+- 再開した試行で判定し直さない回帰テスト: `TestIngestWorker_ResumedAttemptDoesNotRejudgeOriginalFormat`
+- 拡張子: `internal/originalformat` の `Format.Extension`（TS は `.m2ts`）
+- MIME: `internal/originalformat` の `Format.ContentType`（TS は `video/MP2T`）
+- 非 188 境界の回帰テスト: `TestIngestWorker_ResumesAndCommitsNonPacketAlignedBytes`
+- 未対応形式の回帰テスト: `TestIngestWorker_RefusesUnsupportedOriginalFormatBeforeTransfer`
+
+</details>
+
 ### 5.2 TS 統計の解析ジョブ
 
 原本の TS 統計は、コミット後の解析ジョブがファイルから読んで採る。ingest 自身は TS のバイト列を解釈しない。
