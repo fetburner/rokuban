@@ -127,12 +127,6 @@ func explainLabelRuleTriggerSelect(t *testing.T, ctx context.Context, f *recordi
 	return totalMs, maxRows, tree
 }
 
-// explainLabelRuleTriggerPlan は、トリガーの中の SELECT の計画だけを EXPLAIN FORMAT=TREE で返す。
-func explainLabelRuleTriggerPlan(t *testing.T, ctx context.Context, f *recordingIndexFixture, insertTrigger string, id int64, title string) string {
-	t.Helper()
-	return explainTriggerSelect(t, ctx, f, "EXPLAIN FORMAT=TREE ", insertTrigger, id, title)
-}
-
 // explainTriggerSelect は、トリガーの中の SELECT の NEW.id と NEW.title をユーザー変数に置き換え、
 // prefix（EXPLAIN の種類）を付けて実行した結果を返す。
 func explainTriggerSelect(t *testing.T, ctx context.Context, f *recordingIndexFixture, prefix, insertTrigger string, id int64, title string) string {
@@ -162,7 +156,7 @@ func explainTriggerSelect(t *testing.T, ctx context.Context, f *recordingIndexFi
 // TestLabelRuleTrigger_MySQLInsertBenchmark は、ラベル規則の数と履歴の件数を変えて、
 // 今のトリガー（新しいタイトル 1 件に対して label_rules を引く）と 00025 より前のトリガー
 // （当たりのビューを ID で絞って読む）で、録画 1 件の INSERT とタイトルを変える UPDATE の時間を
-// 同じ DB で交互に測る。トリガーの中の SELECT の実行計画も出す。判定はせず、
+// 同じ DB で交互に測る。今のトリガーの中の SELECT の実行計画も出す。判定はせず、
 // どちらのトリガーでも当たりがビューの勝者と一致することだけを確かめる。
 func TestLabelRuleTrigger_MySQLInsertBenchmark(t *testing.T) {
 	if os.Getenv(labelRuleTriggerBenchEnv) != "1" {
@@ -203,20 +197,19 @@ func TestLabelRuleTrigger_MySQLInsertBenchmark(t *testing.T) {
 						}
 					}
 					useLabelRuleTriggers(t, f.db, defs)
+					// 計画は今のトリガーの SELECT だけを見る。ビューの SELECT は、トリガーの外で動かすと
+					// 主キーで 1 行に決まって「Impossible WHERE」と畳まれ、トリガーの中の読み方を表さない。
 					var totalMs, maxRows float64
 					var tree string
-					if variant == "current" || labelRules == 0 {
+					if variant == "current" {
 						totalMs, maxRows, tree = explainLabelRuleTriggerSelect(t, ctx, f, defs[0], rows[len(rows)/2].id, "分布 1")
-					} else {
-						// ビューの SELECT の EXPLAIN ANALYZE は INSERT 1 件と同じだけかかるので、計画だけを見る。
-						tree = explainLabelRuleTriggerPlan(t, ctx, f, defs[0], rows[len(rows)/2].id, "分布 1")
 					}
 					insert := measureTriggeredInsert(t, ctx, f, n)
 					update := measureTriggeredUpdate(t, ctx, f, labelRules, round, n)
 					round++
 					t.Logf("label_rules=%d %s: insert median=%v update median=%v (of %d); trigger SELECT explain=%.3fms max rows=%g",
 						labelRules, variant, insert.Round(10*time.Microsecond), update.Round(10*time.Microsecond), n, totalMs, maxRows)
-					if !planned[fmt.Sprint(labelRules, variant)] {
+					if variant == "current" && !planned[fmt.Sprint(labelRules, variant)] {
 						planned[fmt.Sprint(labelRules, variant)] = true
 						planned[variant] = true
 						t.Logf("label_rules=%d %s: trigger SELECT plan\n%s", labelRules, variant, tree)
