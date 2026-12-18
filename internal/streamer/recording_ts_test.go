@@ -657,6 +657,7 @@ func TestRecordingTSOriginalSizeMismatchIsLoggedAndServed(t *testing.T) {
 // 再生に対応しないとき、入力を引かずに 404 を返すことを固定する。TS の MIME で未対応の形式を
 // 配らないためである。
 // 壊し方: Serve の Playback の判定を外すと、第二形式でも 200 と TS の MIME が返って落ちる。
+// Committed 側の Content-Type を ContentTypeTS 以外にしても落ちる。
 func TestRecordingTSRefusesFormatWithoutBroadcastTSPlayback(t *testing.T) {
 	root := t.TempDir()
 	writeRecordingTSRootFile(t, root, recordingTSOriginalRel, []byte("second format bytes"))
@@ -684,7 +685,11 @@ func TestRecordingTSRefusesFormatWithoutBroadcastTSPlayback(t *testing.T) {
 			if rec.Code != tc.wantCode {
 				t.Fatalf("status = %d, want %d", rec.Code, tc.wantCode)
 			}
-			if tc.wantCode != http.StatusOK {
+			if tc.wantCode == http.StatusOK {
+				if got := rec.Header().Get("Content-Type"); got != originalformat.ContentTypeTS {
+					t.Errorf("Content-Type = %q, want %q", got, originalformat.ContentTypeTS)
+				}
+			} else {
 				if got := rec.Header().Get("Content-Type"); got == originalformat.ContentTypeTS {
 					t.Errorf("Content-Type = %q for an unsupported format", got)
 				}

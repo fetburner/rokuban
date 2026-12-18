@@ -61,6 +61,9 @@ func TestFormatProperties(t *testing.T) {
 	if got := TS.Playback(); got != PlaybackBroadcastTS {
 		t.Errorf("TS.Playback() = %q, want %q", got, PlaybackBroadcastTS)
 	}
+	if got := TS.CMDetectInput(); got != CMDetectInputBroadcastTS {
+		t.Errorf("TS.CMDetectInput() = %q, want %q", got, CMDetectInputBroadcastTS)
+	}
 	// ingest が受け入れる形式（FromContentType が解決する形式）だけがコミットされる。
 	if got, err := FromContentType(""); err != nil || got != Committed {
 		t.Errorf("FromContentType(\"\") = %q, %v; want Committed (%q)", got, err, Committed)
@@ -86,5 +89,12 @@ func TestFormatProperties(t *testing.T) {
 	}
 	if got := Format("x-rokuban-test-second").Playback(); got != PlaybackNone {
 		t.Errorf("second format Playback() = %q, want PlaybackNone", got)
+	}
+	// 未知の形式を放送 TS として CM 検出のツールへ渡さない。
+	if got := unknown.CMDetectInput(); got != CMDetectInputNone {
+		t.Errorf("unknown CMDetectInput() = %q, want CMDetectInputNone", got)
+	}
+	if got := Format("x-rokuban-test-second").CMDetectInput(); got != CMDetectInputNone {
+		t.Errorf("second format CMDetectInput() = %q, want CMDetectInputNone", got)
 	}
 }

@@ -75,6 +75,29 @@ func cmFailureStage(err error) *string {
 	return &stage
 }
 
+// cmFailureState は、失敗した試行の状態（retrying / failed）と、再試行しても進まない
+// 終端の失敗かを返す。終端の失敗は、試行回数が残っていても failed にし、ジョブも
+// 成功として終える（再投入させない）。終端の失敗は、adopt（人の判断待ち）と
+// 形式未対応（ErrUnsupported）の 2 つである。
+func cmFailureState(err error, attemptCount int32) (state string, terminal bool) {
+	state = "retrying"
+	if attemptCount >= cmDetectMaxTries {
+		state = "failed"
+	}
+	if stage := cmFailureStage(err); stage != nil && *stage == "adopt" {
+		// A station with a taught area but no adopted logo is waiting for a
+		// human decision. Retrying this recording cannot make progress and
+		// would keep producing the same attempt until the candidate is adopted.
+		return "failed", true
+	}
+	if errors.Is(err, originalformat.ErrUnsupported) {
+		// 形式は試行ごとに変わらない。CM 検出のツールが読めない形式は、
+		// 再試行しても同じ失敗を繰り返す。
+		return "failed", true
+	}
+	return state, false
+}
+
 // CMDetectWorker はコミット済みの原本を解析し、CM 区間を保存する。
 type CMDetectWorker struct {
 	Enqueuer       jobq.Enqueuer
@@ -130,19 +153,9 @@ func (w *CMDetectWorker) Work(ctx context.Context, args jobs.CMDetectJobArgs) er
 			}
 			return err
 		}
-		state := "retrying"
-		if attempt.AttemptCount >= cmDetectMaxTries {
-			state = "failed"
-		}
+		state, terminal := cmFailureState(err, attempt.AttemptCount)
 		message := err.Error()
 		stage := cmFailureStage(err)
-		terminalAdoptionWait := stage != nil && *stage == "adopt"
-		if terminalAdoptionWait {
-			// A station with a taught area but no adopted logo is waiting for a
-			// human decision. Retrying this recording cannot make progress and
-			// would keep producing the same attempt until the candidate is adopted.
-			state = "failed"
-		}
 		failureCtx, failureCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer failureCancel()
 		marked, markErr := w.DetectionStore.FailAttempt(failureCtx, attempt, state, stage, message)
@@ -153,7 +166,7 @@ func (w *CMDetectWorker) Work(ctx context.Context, args jobs.CMDetectJobArgs) er
 		if !marked {
 			return nil
 		}
-		if terminalAdoptionWait {
+		if terminal {
 			return nil
 		}
 		return fmt.Errorf("CM detection for recording %d: %w", args.RecordingID, err)

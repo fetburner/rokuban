@@ -104,7 +104,7 @@ TS の拡張子は `.m2ts`、配信の MIME は `video/MP2T` である。拡張�
 |---|---|---|
 | 原本の配信 | MIME（`ContentType`） | `application/octet-stream` で配る |
 | 録画 API の `media.playbackUrl` と、その配信 | ブラウザの再生方式（`Playback`）。放送 TS の再生だけが URL を持つ | URL を返さず、配信も 404。web は encoded か再生なしに落ちる |
-| CM 検出の入力 | ツールが読む形式か。TS は `input.ts` という名前の symlink で渡す | 入力を作らず、準備の段で失敗する |
+| CM 検出の入力 | ツールが読む入力の種類（`CMDetectInput`）。放送 TS の入力だけが、`input.ts` という名前の symlink で渡される | 入力を作らず、準備の段（stage は `setup`）で失敗する。形式は試行ごとに変わらないので、再試行せず `failed` で終端する |
 
 エンコード・サムネイル・コマの生成は、入力の形式を FFmpeg に判定させ、`-i` の前に `-f` を付けない。FFmpeg が読める形式なら、形式を足してもこれらのジョブは変わらない。
 
@@ -114,17 +114,21 @@ TS の拡張子は `.m2ts`、配信の MIME は `video/MP2T` である。拡張�
 
 - 形式の権威: `mirakc.ContentInfo.Type`（`content.type`）
 - 形式の解決: `internal/originalformat` の `FromContentType`
-- 未対応の拒否: `internal/ingest/ingest.go` の `originalformat.FromContentType` と `jobq.ErrDiscard`（rel_path の予約前だけ）
+- 未対応の拒否: `internal/ingest/ingest.go` の `resolveCommittableFormat`・`checkCommittable`（`Committed` と一致しない形式を拒否する）と `jobq.ErrDiscard`（rel_path の予約前だけ）
 - 例外の拡張子判断: `internal/catalog/rescue_scan.go` の `rescueAssetKind`
 - 原本配信の MIME: `internal/streamer/streamer.go` の `lookupAsset`（`originalformat.Committed.ContentType`）
 - 読む側が使う形式: `internal/originalformat` の `Committed`
 - 再生方式: `internal/originalformat` の `Format.Playback`
 - 再生方式で URL を決める: `internal/api/recordings_media_urls.go` の `recordingPlaybackURL`
 - 再生方式で配信を断る: `internal/streamer/recording_ts.go` の `RecordingTS.Serve`
+- CM 検出の入力の種類: `internal/originalformat` の `Format.CMDetectInput`
 - CM 検出の入力: `internal/cmdetect/cm_input.go` の `linkCMInput`
+- CM 検出で形式未対応を再試行しない: `internal/cmdetect/cm_detect.go` の `cmFailureState`
 - 再生方式の回帰テスト（API）: `TestRecordingPlaybackURLFollowsFormatPlayback`
 - 再生方式の回帰テスト（配信）: `TestRecordingTSRefusesFormatWithoutBroadcastTSPlayback`
 - CM 検出の入力の回帰テスト: `TestLinkCMInput`
+- CM 検出の終端の回帰テスト: `TestCMFailureState`
+- 受け入れる形式が `Committed` と一致する回帰テスト: `TestResolveCommittableFormat`
 - エンコードが形式に依存しない回帰テスト: `TestBuildFFmpegArgs_InputFormatIsProbed`
 - 再開した試行で判定し直さない回帰テスト: `TestIngestWorker_ResumedAttemptDoesNotRejudgeOriginalFormat`
 - 拡張子: `internal/originalformat` の `Format.Extension`（TS は `.m2ts`）

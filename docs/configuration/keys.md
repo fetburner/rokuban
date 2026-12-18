@@ -267,5 +267,5 @@ CM 区間の検出は既定で無効で、有効にすると取り込み時に�
 
 worker 起動時に、`cm_detect.binary_dir` の 3 コマンドと ffprobe（原本の実尺を読む）と固定ルール `/usr/local/share/rokuban/cm_detect/JL_標準.txt` を検査する。これらは `Dockerfile.full` にだけ含まれ、公式イメージには含まれないため、JLSE 対応には full イメージを使う。
 
-`cm_detect` キューは同時実行数 1 で動く。検出が完了するか 3 回失敗するまで、`until_encoded` の原本は削除対象にしない。
+`cm_detect` キューは同時実行数 1 で動く。検出が完了するか 3 回失敗する（形式未対応は 1 回で失敗とする）まで、`until_encoded` の原本は削除対象にしない。
 

@@ -37,13 +37,13 @@ const ContentTypeTS = "video/MP2T"
 
 // Committed は、Rokuban が原本としてコミットする形式である。ingest の temp も同じ形式である。
 //
-// 形式は DB に保存しない。ingest は FromContentType が TS と解決した record だけを
-// 取り込み、それ以外は rel_path を予約する前に拒否する。だから、コミット済みの原本と
-// 取り込み中の temp は全て TS である。原本の形式を読む側（配信の MIME、ブラウザの
-// 再生方式、CM 検出の入力）は、形式を自分で仮定せずにこの値を読み、形式ごとの違いは
-// Format のメソッドで引く。第二の形式を受け入れるときは、形式を永続化し、読む側が
-// この値の代わりに資産ごとの形式を受け取るように差し替える（docs/recording/ingest.md
-// 「原本の形式の権威」）。
+// 形式は DB に保存しない。ingest は FromContentType が解決した形式がこの値と
+// 一致する record だけを取り込み、それ以外は rel_path を予約する前に拒否する。
+// だから、コミット済みの原本と取り込み中の temp は全て TS である。原本の形式を
+// 読む側（配信の MIME、ブラウザの再生方式、CM 検出の入力）は、形式を自分で
+// 仮定せずにこの値を読み、形式ごとの違いは Format のメソッドで引く。第二の形式を受け入れる
+// ときは、形式を永続化し、読む側がこの値の代わりに資産ごとの形式を受け取るように
+// 差し替える（docs/recording/ingest.md「原本の形式の権威」）。
 const Committed = TS
 
 // Playback は、原本または取り込み中の temp をブラウザで直接再生する方式である。
@@ -56,6 +56,17 @@ const (
 	// PlaybackBroadcastTS は、放送 TS をそのまま配り、ブラウザ側の TS 再生
 	// （web/src/lib/use-ts-session.ts）で demux する方式である（#2438）。
 	PlaybackBroadcastTS Playback = "broadcast-ts"
+)
+
+// CMDetectInput は、CM 検出のツール（JLSE・logoframe）が原本を読む入力の種類である。
+// 派生物（encoded）は入力にしないので、ここでは扱わない。
+type CMDetectInput string
+
+const (
+	// CMDetectInputNone は、ツールが読めないことを表す。
+	CMDetectInputNone CMDetectInput = ""
+	// CMDetectInputBroadcastTS は、放送 TS として読ませる入力である。
+	CMDetectInputBroadcastTS CMDetectInput = "broadcast-ts"
 )
 
 // Valid は f が Rokuban の知っている形式かを返す。
@@ -93,6 +104,17 @@ func (f Format) Playback() Playback {
 		return PlaybackBroadcastTS
 	default:
 		return PlaybackNone
+	}
+}
+
+// CMDetectInput は、f を CM 検出のツールへ渡すときの入力の種類を返す。
+// 知らない形式は CMDetectInputNone とし、放送 TS として渡さない。
+func (f Format) CMDetectInput() CMDetectInput {
+	switch f {
+	case TS:
+		return CMDetectInputBroadcastTS
+	default:
+		return CMDetectInputNone
 	}
 }
 

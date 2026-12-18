@@ -469,7 +469,7 @@ CM 検出とロゴ候補解析は、録画の実尺から締切を決める。�
 
 ### CM 検出の試行回数
 
-CM 検出の試行回数は、試行表の回数で数える。失敗と締切超過は試行になり、停止時のキャンセルは回数に入れない。
+CM 検出の試行回数は、試行表の回数で数える。失敗と締切超過は試行になり、停止時のキャンセルは回数に入れない。試行ごとに変わらない失敗（形式未対応。stage は `setup`）は、回数が残っていても `failed` で終え、再投入しない。
 
 プロセス死は、次の開始時に running 行を進めて数える。停止時のキャンセルは、過去の失敗が無い最初の試行なら行を消し、失敗後の試行なら回数を戻して `retrying` にする。`failed` の後に新しいロゴや枠で再び desired になったら、予算は 1 からやり直す。結果の保存は開始時の回数を照合するため、古い試行は後から結果を確定できない。
 
@@ -483,7 +483,8 @@ worker の書き込み（失敗の記録・キャンセル・結果の保存）�
 - 世代の列と現在の試行の view: `recording_cm_attempts.policy_generation`、`current_cm_attempts`
 - 世代の進み方: `TestCMDetectionGenerationAdvancesOnlyOnRealTransitions`
 - 古い世代の worker が新しい行に触れないこと: `TestCMDetectionOldGenerationWorkerCannotMarkOrCancelNewAttempt`
-- 戻した後の状態: `retrying`、上限到達後の状態は `failed`
+- 戻した後の状態: `retrying`、上限到達後の状態は `failed`（試行ごとに変わらない失敗は上限前でも `failed`）
+- 上限前に終端する失敗: `internal/cmdetect/cm_detect.go` の `cmFailureState`、`TestCMFailureState`
 - 停止時のキャンセルが回数に入らず、締切超過が数えられること: `TestCMDetectDeadlineCountsAndCancellationDoesNotCount`
 - 失敗後に新しいロゴや枠で desired になると予算が 1 からやり直されること: `TestCMDetectionNewDesireAfterFailedStartsNewBudget`
 
