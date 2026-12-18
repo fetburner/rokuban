@@ -156,8 +156,9 @@ func loadRecordingIndexRows(t *testing.T, rows []recordingIndexRow) *recordingIn
 }
 
 // labelRuleInsertTrigger は、録画の INSERT ごとにラベル規則の当たりを作り直すトリガーである。
-// 当たりを求めるビューを読むので、1 件の INSERT が履歴の件数に比例して遅くなる（CI の MySQL 9.7 で
-// 履歴 17,631 件のとき 1 件 35 ms）。分布の行はラベル規則が無いので当たりを作らない。
+// 分布の行はラベル規則が無いので当たりを作らない。00025 より前のトリガーは 1 件の INSERT が
+// 履歴の件数に比例して遅かったので外して入れていた。今のトリガーは 1 件 0.4 ms 程度だが、
+// 測る対象ではないので外したままにする。
 const labelRuleInsertTrigger = "recordings_label_rule_sync_insert"
 
 // withoutLabelRuleInsertTrigger は、ラベル規則の INSERT トリガーを外して fn を実行し、同じ定義で付け直す。

@@ -111,3 +111,106 @@ func TestLabelRuleValueKeyFollowsValue(t *testing.T) {
 		t.Fatal("Create(value without a series key) succeeded, want error")
 	}
 }
+
+// assertLabelRuleHitsMatchWinners は、全録画の当たりが当たりのビュー label_rule_winners と一致することを確かめる。
+// ビューは全件の再評価が読む勝者の定義で、トリガーはこれと同じ勝者を 1 件ずつ書く。
+func assertLabelRuleHitsMatchWinners(t *testing.T, db *sql.DB, wantHits int) {
+	t.Helper()
+	ctx := t.Context()
+	rows, err := db.QueryContext(ctx, `
+SELECT w.recording_id, w.label_rule_id, h.label_rule_id
+FROM label_rule_winners w
+LEFT JOIN label_rule_hits h ON h.recording_id = w.recording_id
+WHERE NOT (h.label_rule_id <=> w.label_rule_id)`)
+	if err != nil {
+		t.Fatalf("comparing label rule hits with the winners view: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var recordingID int64
+		var winner, hit sql.NullInt64
+		if err := rows.Scan(&recordingID, &winner, &hit); err != nil {
+			t.Fatalf("scanning mismatch: %v", err)
+		}
+		t.Errorf("recording %d: hit %v, want the view's winner %v", recordingID, hit, winner)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("reading mismatches: %v", err)
+	}
+	var hits int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM label_rule_hits`).Scan(&hits); err != nil {
+		t.Fatalf("counting label rule hits: %v", err)
+	}
+	if hits != wantHits {
+		t.Fatalf("label rule hits = %d, want %d", hits, wantHits)
+	}
+}
+
+// TestLabelRuleTriggersMatchWinnersView は、録画の INSERT と UPDATE のトリガーが書く当たりが、
+// 全件の再評価が読むビューの勝者と同じになることを確かめる。トリガーはビューを通さずに
+// 同じ照合の式を新しいタイトル 1 件に当てるので、優先度・同じ優先度での ID 順・
+// LIKE の特殊文字・全角の正規化のどれかがずれると、ここで不一致になる。
+func TestLabelRuleTriggersMatchWinnersView(t *testing.T) {
+	t.Parallel()
+	db := mysqltest.SetupDB(t)
+	ctx := t.Context()
+	labelRules := NewLabelRules(db)
+	create := func(value, keyword string, priority int32) int64 {
+		t.Helper()
+		rule, err := labelRules.Create(ctx, "series", value, keyword, priority)
+		if err != nil {
+			t.Fatalf("Create(%q) error = %v", keyword, err)
+		}
+		return rule.ID
+	}
+	broad := create("作品A", "作品A", 0)
+	episode := create("作品A 第", "作品A 第", 5)
+	news := create("ニュース", "ニュース", 3)
+	create("ニュース速報", "ニュース速報", 3) // news と同じ優先度で ID が後なので勝たない。
+	percent := create("五割", "50%", 0)
+	underscore := create("下線", "a_b", 0)
+	bang := create("感嘆", "x!y", 0)
+
+	titles := map[string]int64{
+		"作品A 第1話":  episode,
+		"作品Ａ 第２話":  episode,
+		"作品a 総集編":  broad,
+		"ニュース速報 夜": news,
+		"50% 増量":   percent,
+		"500 増量":   0,
+		"a_b の話":   underscore,
+		"axb の話":   0,
+		"x!y の話":   bang,
+		"xy の話":    0,
+		"無関係":      0,
+	}
+	ids := map[string]int64{}
+	wantHits := 0
+	for title, want := range titles {
+		ids[title] = seedLabelRuleRecording(t, db, title)
+		if want != 0 {
+			wantHits++
+			if got, exists := readLabelRuleHit(t, db, ids[title]); !exists || got != want {
+				t.Errorf("hit for %q after insert = (%d, %t), want rule %d", title, got, exists, want)
+			}
+		}
+	}
+	assertLabelRuleHitsMatchWinners(t, db, wantHits)
+
+	// タイトルを変えると当たりが付け替わり、タイトル以外の変更では変わらない。
+	execFixture(t, db, `UPDATE recordings SET title = '作品A 第3話' WHERE id = ?`, ids["無関係"])
+	execFixture(t, db, `UPDATE recordings SET title = '無関係' WHERE id = ?`, ids["50% 増量"])
+	execFixture(t, db, `UPDATE recordings SET title = 'ａ＿ｂ' WHERE id = ?`, ids["axb の話"])
+	execFixture(t, db, `UPDATE recordings SET status = 'finished' WHERE id = ?`, ids["作品a 総集編"])
+	if got, exists := readLabelRuleHit(t, db, ids["無関係"]); !exists || got != episode {
+		t.Errorf("hit after retitling to a match = (%d, %t), want rule %d", got, exists, episode)
+	}
+	if _, exists := readLabelRuleHit(t, db, ids["50% 増量"]); exists {
+		t.Error("hit remains after the title stopped matching")
+	}
+	// 全角の下線は半角に写らないので、a_b には当たらない。
+	if _, exists := readLabelRuleHit(t, db, ids["axb の話"]); exists {
+		t.Error("full-width underscore matched the a_b rule")
+	}
+	assertLabelRuleHitsMatchWinners(t, db, wantHits)
+}
