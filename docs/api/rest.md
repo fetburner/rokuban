@@ -438,6 +438,7 @@ REST の録画一覧と単体取得は、ストアの全取得グループを読
 - 測定: `internal/api/recording_query_scan_bench_test.go` の `TestRecordingQuery_ScanVolumeBenchmark` の `timeline_*_http`
 - 一覧の項目との一致と省略の契約: `internal/api/recordings_timeline_test.go`
 - 時間軸のキーの無効化: `web/src/lib/events.ts` の `recordingTimelineQueryKeyPrefix`
+- DB を再起動した直後: 時間軸は中央値で 1 本 7 ms 以内だった。再取得との差の 4〜7 割は、新しい接続の初回の準備だった（[冷えたキャッシュでのホームの録画取得](../data/recording-cold-cache.md)）
 
 </details>
 

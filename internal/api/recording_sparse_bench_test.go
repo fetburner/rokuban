@@ -321,6 +321,11 @@ func explainRecordingsScan(t *testing.T, ctx context.Context, db rowQuerier, sql
 	if len(plans) != 1 {
 		t.Fatalf("EXPLAIN returned %d plans, want 1", len(plans))
 	}
+	return recordingsScanOfPlan(plans[0].Plan)
+}
+
+// recordingsScanOfPlan は、EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) の計画の木から recordings の走査ノードを足し合わせる。
+func recordingsScanOfPlan(plan map[string]any) sparseRecordingsScan {
 	var scan sparseRecordingsScan
 	var nodes []string
 	var walk func(node map[string]any)
@@ -350,7 +355,7 @@ func explainRecordingsScan(t *testing.T, ctx context.Context, db rowQuerier, sql
 			}
 		}
 	}
-	walk(plans[0].Plan)
+	walk(plan)
 	scan.nodes = strings.Join(nodes, ", ")
 	return scan
 }
