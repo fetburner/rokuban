@@ -625,7 +625,7 @@ func TestRecordingQuery_MySQLStatusIndexBenchmark(t *testing.T) {
 			}
 			counts := map[string]int{}
 			for _, row := range rows {
-				if !row.deleted && !(row.status == "failed" && row.superseded) {
+				if !row.deleted && (row.status != "failed" || !row.superseded) {
 					counts[row.status]++
 				}
 			}
