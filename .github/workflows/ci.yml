@@ -596,7 +596,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_mysql_contract == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -646,11 +646,6 @@ jobs:
         run: |
           read -r -a pkgs <<< "$MYSQL_CONTRACT_PACKAGES"
           go test -race -count=1 "${pkgs[@]}"
-      # 一時的な測定の step。状態別の索引の比較を CI の MySQL で測り終えたら、この PR の中で外す。
-      - name: Measure MySQL status index (temporary)
-        env:
-          ROKUBAN_BENCH_MYSQL_INDEX: "1"
-        run: go test -count=1 -v -timeout 15m -run '^TestRecordingQuery_MySQLStatusIndexBenchmark$' ./internal/store/mysqlstore/
       - name: Save go mysql build cache
         if: github.event_name == 'push' && steps.mysql-go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
