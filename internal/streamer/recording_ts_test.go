@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore"
 	"github.com/fetburner/rokuban/internal/testutil"
@@ -649,5 +650,53 @@ func TestRecordingTSOriginalSizeMismatchIsLoggedAndServed(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "file size differs from the committed size") {
 		t.Errorf("log output = %q, want the size-mismatch WARN", logs.String())
+	}
+}
+
+// TestRecordingTSRefusesFormatWithoutBroadcastTSPlayback は、入力の形式がブラウザの放送 TS
+// 再生に対応しないとき、入力を引かずに 404 を返すことを固定する。TS の MIME で未対応の形式を
+// 配らないためである。
+// 壊し方: Serve の Playback の判定を外すと、第二形式でも 200 と TS の MIME が返って落ちる。
+// Committed 側の Content-Type を ContentTypeTS 以外にしても落ちる。
+func TestRecordingTSRefusesFormatWithoutBroadcastTSPlayback(t *testing.T) {
+	root := t.TempDir()
+	writeRecordingTSRootFile(t, root, recordingTSOriginalRel, []byte("second format bytes"))
+	media := &recordingTSTargetStore{lookup: func(context.Context, int64, int) (store.RecordingPlaybackInput, error) {
+		return store.RecordingPlaybackInput{
+			Kind: store.RecordingPlaybackInputOriginal, ID: 101, RelPath: recordingTSOriginalRel,
+			StoreName: dbtest.StoreName, SizeBytes: int64(len("second format bytes")), IngestGeneration: 1,
+		}, nil
+	}}
+	for _, tc := range []struct {
+		format   originalformat.Format
+		wantCode int
+	}{
+		{format: originalformat.Committed, wantCode: http.StatusOK},
+		{format: "x-rokuban-test-second", wantCode: http.StatusNotFound},
+	} {
+		t.Run(string(tc.format), func(t *testing.T) {
+			media.calls = 0
+			h := NewRecordingTS(map[string]RecordingTSMount{dbtest.StoreName: {Media: media, Root: root}})
+			h.format = tc.format
+			router := chi.NewRouter()
+			h.Mount(router)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, recordingTSURL(dbtest.StoreName, 7, "v1"), nil))
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.wantCode)
+			}
+			if tc.wantCode == http.StatusOK {
+				if got := rec.Header().Get("Content-Type"); got != originalformat.ContentTypeTS {
+					t.Errorf("Content-Type = %q, want %q", got, originalformat.ContentTypeTS)
+				}
+			} else {
+				if got := rec.Header().Get("Content-Type"); got == originalformat.ContentTypeTS {
+					t.Errorf("Content-Type = %q for an unsupported format", got)
+				}
+				if media.calls != 0 {
+					t.Errorf("looked up the input %d times for an unsupported format", media.calls)
+				}
+			}
+		})
 	}
 }

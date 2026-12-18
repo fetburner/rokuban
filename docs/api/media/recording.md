@@ -87,6 +87,8 @@ SSE と同じ理由で、バイナリ配信に生成クライアントを使う�
 
 録画 API の `media.playbackUrl` は、原本の放送 TS をそのまま返す URL である。配信自体は OpenAPI に載せず、URL を返す応答の JSON だけを契約にする。API は DB の行だけから URL を組み、ファイルの存在は検査しない。api ロールはファイルに触れず、コミットは DB の行だからである。
 
+`media.playbackUrl` を返すのは、入力の形式をブラウザで放送 TS として再生できるときだけである。web は `playbackUrl` があれば放送 TS のプレイヤーを作るので、そうでない形式に URL を返すと TS として demux させてしまう。そうでない形式では URL を省略し、下の経路も 404 を返す。いま原本として受け入れる形式は TS だけなので、この条件で URL が省略されることはない（[ingest.md](../../recording/ingest.md)「原本の形式の権威」）。
+
 ```text
 GET  /api/media/stores/{store}/recordings/{id}/ts/v{gen}
 HEAD /api/media/stores/{store}/recordings/{id}/ts/v{gen}

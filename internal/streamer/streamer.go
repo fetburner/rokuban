@@ -29,10 +29,6 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 )
 
-// contentTypeOriginal は、Rokuban が原本として受け入れる形式（現在は TS）の
-// Content-Type。形式ごとの MIME は originalformat が持ち、ここで固定しない。
-const contentTypeOriginal = originalformat.ContentTypeTS
-
 // contentTypeMP4 は encoded 派生物（MP4 progressive）の Content-Type。
 const contentTypeMP4 = "video/mp4"
 
@@ -610,11 +606,12 @@ func (s *Streamer) lookupAsset(r *http.Request, recordingID int64, profile strin
 		if err != nil {
 			return serveAsset{}, err
 		}
+		// 原本の MIME は形式が持つ。形式は DB に保存しないので、ingest がコミットする形式を読む。
 		return serveAsset{
 			relPath:            row.RelPath,
 			store:              row.Store,
 			sizeBytes:          row.SizeBytes,
-			contentType:        contentTypeOriginal,
+			contentType:        originalformat.Committed.ContentType(),
 			contentDisposition: attachmentDisposition(row.RelPath),
 		}, nil
 	}
@@ -661,7 +658,7 @@ func contentTypeForPath(relPath string) string {
 	case ".mkv":
 		return "video/x-matroska"
 	case ".ts", ".m2ts":
-		return contentTypeOriginal
+		return originalformat.ContentTypeTS
 	default:
 		return "application/octet-stream"
 	}

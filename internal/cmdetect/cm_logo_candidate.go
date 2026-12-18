@@ -14,6 +14,7 @@ import (
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/mediaexec"
 	"github.com/fetburner/rokuban/internal/mediapath"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -103,9 +104,9 @@ func (w *CMLogoCandidateWorker) analyze(
 		}
 	}()
 
-	inputPath := filepath.Join(jobDir, "input.ts")
-	if err := os.Symlink(original, inputPath); err != nil {
-		return cmFailure("setup", fmt.Errorf("linking original into scratch: %w", err))
+	inputPath, err := linkCMInput(jobDir, original, originalformat.Committed)
+	if err != nil {
+		return cmFailure("setup", err)
 	}
 	geometry, err := probeVideoGeometry(ctx, mediaexec.CommandOutput, w.FFprobe, inputPath)
 	if err != nil {

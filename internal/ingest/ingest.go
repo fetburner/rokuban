@@ -557,6 +557,30 @@ func (w *IngestWorker) Work(ctx context.Context, args jobs.IngestJobArgs) (err e
 	return nil
 }
 
+// resolveCommittableFormat は供給元の MIME から形式を解決し、Rokuban が原本として
+// コミットできる形式（originalformat.Committed）だけを返す。
+func resolveCommittableFormat(contentType string) (originalformat.Format, error) {
+	format, err := originalformat.FromContentType(contentType)
+	if err != nil {
+		return "", err
+	}
+	if err := checkCommittable(format); err != nil {
+		return "", err
+	}
+	return format, nil
+}
+
+// checkCommittable は format が originalformat.Committed と一致することを確かめる。
+// 読む側は形式を DB から読まず Committed を前提にするので、一致しない形式を
+// 取り込むと、原本が TS として扱われてしまう。
+func checkCommittable(format originalformat.Format) error {
+	if format != originalformat.Committed {
+		return fmt.Errorf("%w: format %q is not the committed format %q",
+			originalformat.ErrUnsupported, format, originalformat.Committed)
+	}
+	return nil
+}
+
 //nolint:funlen,gocognit // writer lease, generation handoff, transfer, hash verification, and publication share one cleanup boundary.
 func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.Client, args jobs.IngestJobArgs, recordingID int64, expectedBytes *int64, log *slog.Logger, result *string) error {
 	owner := uuid.New()
@@ -585,15 +609,17 @@ func (w *IngestWorker) ingestResolvedRecord(ctx context.Context, client *mirakc.
 	// 原本の形式は供給元の content.type を権威とする。放送種別・拡張子から
 	// 推測しない（docs/recording/ingest.md「原本の形式の権威」）。未対応の形式を
 	// TS として commit すると、TS 固有の検査記録や再生方式が非 TS の原本に付く。
-	// TS 検査の対象判定が形式を見るようになる（E22-3）までは、転送を始めずに
-	// ジョブを終端し、エッジの record を残す。
+	// 形式を DB に保存するまでは、読む側が originalformat.Committed を前提にする。
+	// そのため Committed 以外の形式は、転送を始めずにジョブを終端して安全に拒否し、
+	// エッジの record を残す。第二形式を受け入れるときは、形式を永続化して
+	// Committed を差し替える。
 	//
 	// 判定は rel_path を予約する前の試行でだけ行う。形式は DB に保存しないが、
 	// rel_path が予約済みのチェックポイントがあることは、最初の観測で受け入れ済み
 	// であることを表す。再開した試行で判定し直すと、checkpoint・temp・進捗行を
 	// 残したまま終端し、「取り込み中」のまま止まる。
 	if checkpoint.CanonicalRelPath == "" {
-		if _, err := originalformat.FromContentType(initialRecord.Content.Type); err != nil {
+		if _, err := resolveCommittableFormat(initialRecord.Content.Type); err != nil {
 			log.Error("ingest: refusing to commit an original in an unsupported format",
 				"content_type", initialRecord.Content.Type, "err", err)
 			return errors.Join(jobq.ErrDiscard, fmt.Errorf("ingest: record %s: %w", args.RecordID, err))

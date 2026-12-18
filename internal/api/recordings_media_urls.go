@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -52,12 +53,21 @@ func recordingMediaURLs(r store.RecordingQueryRow, encodedProfiles []string) Rec
 		ThumbnailXsmallUrl: thumbnailXSmallURL(r.ID),
 		SeekTilesUrl:       fmt.Sprintf("/api/media/recordings/%d/seek-tiles", r.ID),
 		Encoded:            encoded,
-		PlaybackUrl:        recordingTSPlaybackURL(r),
+		PlaybackUrl:        recordingPlaybackURL(r, originalformat.Committed),
 	}
 }
 
-// recordingTSPlaybackURL は DB 行が選んだ原本か ingest temp の世代付き URL を返す。
-func recordingTSPlaybackURL(r store.RecordingQueryRow) *string {
+// recordingPlaybackURL は DB 行が選んだ原本か ingest temp を、その形式の再生方式で配る URL を返す。
+// format は再生入力の形式である。形式は DB に保存しないので、呼び出し側は ingest が
+// コミットする形式（originalformat.Committed）を渡す。
+//
+// web は playbackUrl があれば放送 TS のプレイヤーを作る（web/src/lib/recording-playback-source.ts）。
+// そのため、ブラウザで放送 TS として再生できない形式には URL を返さない。web は encoded か
+// 再生なしに落ちる。未対応の形式を TS のプレイヤーや TS の MIME で処理させないためである。
+func recordingPlaybackURL(r store.RecordingQueryRow, format originalformat.Format) *string {
+	if format.Playback() != originalformat.PlaybackBroadcastTS {
+		return nil
+	}
 	storeName, generation, ok := recordingPlaybackInput(r)
 	if !ok {
 		return nil

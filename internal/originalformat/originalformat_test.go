@@ -58,6 +58,19 @@ func TestFormatProperties(t *testing.T) {
 	if got := TS.ContentType(); got != "video/MP2T" {
 		t.Errorf("TS.ContentType() = %q, want video/MP2T", got)
 	}
+	if got := TS.Playback(); got != PlaybackBroadcastTS {
+		t.Errorf("TS.Playback() = %q, want %q", got, PlaybackBroadcastTS)
+	}
+	if got := TS.CMDetectInput(); got != CMDetectInputBroadcastTS {
+		t.Errorf("TS.CMDetectInput() = %q, want %q", got, CMDetectInputBroadcastTS)
+	}
+	// ingest が受け入れる形式（FromContentType が解決する形式）だけがコミットされる。
+	if got, err := FromContentType(""); err != nil || got != Committed {
+		t.Errorf("FromContentType(\"\") = %q, %v; want Committed (%q)", got, err, Committed)
+	}
+	if !Committed.Valid() {
+		t.Errorf("Committed (%q) is not valid", Committed)
+	}
 
 	var unknown Format
 	if unknown.Valid() {
@@ -69,5 +82,19 @@ func TestFormatProperties(t *testing.T) {
 	// 未知の形式を TS の MIME で配らない。
 	if got := unknown.ContentType(); got != "application/octet-stream" {
 		t.Errorf("unknown ContentType() = %q, want application/octet-stream", got)
+	}
+	// 未知の形式を TS のプレイヤーへ渡さない。
+	if got := unknown.Playback(); got != PlaybackNone {
+		t.Errorf("unknown Playback() = %q, want PlaybackNone", got)
+	}
+	if got := Format("x-rokuban-test-second").Playback(); got != PlaybackNone {
+		t.Errorf("second format Playback() = %q, want PlaybackNone", got)
+	}
+	// 未知の形式を放送 TS として CM 検出のツールへ渡さない。
+	if got := unknown.CMDetectInput(); got != CMDetectInputNone {
+		t.Errorf("unknown CMDetectInput() = %q, want CMDetectInputNone", got)
+	}
+	if got := Format("x-rokuban-test-second").CMDetectInput(); got != CMDetectInputNone {
+		t.Errorf("second format CMDetectInput() = %q, want CMDetectInputNone", got)
 	}
 }

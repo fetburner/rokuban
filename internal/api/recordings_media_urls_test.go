@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
+	"github.com/fetburner/rokuban/internal/originalformat"
+	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -117,5 +119,30 @@ func TestRecordingsPlaybackURL(t *testing.T) {
 				t.Errorf("list contains recording=%t, hidden=%t", found, hidden)
 			}
 		})
+	}
+}
+
+// TestRecordingPlaybackURLFollowsFormatPlayback は、再生入力の形式がブラウザの放送 TS 再生に
+// 対応しないとき playbackUrl を返さないことを固定する。web は playbackUrl があれば TS の
+// プレイヤーを作るので、未対応の形式で URL を返すと TS として demux させてしまう。
+// 壊し方: recordingPlaybackURL の Playback の判定を外すと、第二形式の行で URL が返って落ちる。
+func TestRecordingPlaybackURLFollowsFormatPlayback(t *testing.T) {
+	storeName := "local"
+	generation := int64(37)
+	row := store.RecordingQueryRow{
+		RecordingBase:   store.RecordingBase{ID: 42},
+		RecordingMedia:  &store.RecordingMedia{PlaybackStore: &storeName, PlaybackGeneration: &generation},
+		RecordingIngest: &store.RecordingIngest{},
+	}
+
+	got := recordingPlaybackURL(row, originalformat.Committed)
+	want := "/api/media/stores/local/recordings/42/ts/v37"
+	if got == nil || *got != want {
+		t.Fatalf("committed format playbackUrl=%v, want %q", got, want)
+	}
+	for _, format := range []originalformat.Format{"", "x-rokuban-test-second"} {
+		if got := recordingPlaybackURL(row, format); got != nil {
+			t.Errorf("format %q playbackUrl=%q, want nil", format, *got)
+		}
 	}
 }

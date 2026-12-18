@@ -4242,3 +4242,30 @@ func TestIngestWorker_KeepsOriginalWithUnknownSavedRetentionPolicy(t *testing.T)
 		t.Fatalf("saved user override was rewritten: got %s, want %s", canonical, overrides)
 	}
 }
+
+// TestResolveCommittableFormat は、ingest が受け入れる形式が originalformat.Committed と
+// 一致することを固定する。読む側は形式を DB から読まず Committed を前提にするので、
+// FromContentType が第二形式を返すようになっても、Committed 以外は ErrUnsupported で拒否する。
+// 壊し方: checkCommittable の Committed との比較を外すと、第二形式が通って落ちる。
+func TestResolveCommittableFormat(t *testing.T) {
+	for _, contentType := range []string{"", "video/MP2T", "video/mp2t; foo=bar"} {
+		got, err := resolveCommittableFormat(contentType)
+		if err != nil || got != originalformat.Committed {
+			t.Errorf("resolveCommittableFormat(%q) = %q, %v; want Committed (%q)", contentType, got, err, originalformat.Committed)
+		}
+	}
+	for _, contentType := range []string{"video/mp4", "not a mime/;"} {
+		if got, err := resolveCommittableFormat(contentType); !errors.Is(err, originalformat.ErrUnsupported) {
+			t.Errorf("resolveCommittableFormat(%q) = %q, %v; want ErrUnsupported", contentType, got, err)
+		}
+	}
+
+	// FromContentType が第二形式を返す将来を、架空の形式で再現する。
+	second := originalformat.Format("x-rokuban-test-second")
+	if err := checkCommittable(second); !errors.Is(err, originalformat.ErrUnsupported) {
+		t.Errorf("checkCommittable(%q) = %v, want ErrUnsupported", second, err)
+	}
+	if err := checkCommittable(originalformat.TS); err != nil {
+		t.Errorf("checkCommittable(TS) = %v, want nil", err)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/fetburner/rokuban/internal/mediapath"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -42,13 +43,17 @@ type RecordingTSMount struct {
 // RecordingTS は録画の入力を変換せずに Range 対応で返す。
 //
 // 置き場ごとの RecordingTSMount を持ち、URL の store で選ぶ。
+// ブラウザの放送 TS 再生（originalformat.PlaybackBroadcastTS）のための経路で、
+// 入力の形式がその再生方式でなければ配らない。
 type RecordingTS struct {
 	mounts map[string]RecordingTSMount
+	// format は入力の形式である。形式は DB に保存しないので、ingest がコミットする形式を持つ。
+	format originalformat.Format
 }
 
 // NewRecordingTS は置き場名から RecordingTSMount への対応で RecordingTS を作る。
 func NewRecordingTS(mounts map[string]RecordingTSMount) *RecordingTS {
-	return &RecordingTS{mounts: mounts}
+	return &RecordingTS{mounts: mounts, format: originalformat.Committed}
 }
 
 // Mount は GET と HEAD の世代付き TS ルートを登録する。
@@ -62,6 +67,12 @@ func (h *RecordingTS) Mount(r chi.Router) {
 //
 // temp は commit の後に unlink されて名前を失うので、開けなかったときだけ 1 回引き直す。
 func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
+	if h.format.Playback() != originalformat.PlaybackBroadcastTS {
+		// 放送 TS として再生できない形式を TS の MIME で配らない。API もこの形式には
+		// playbackUrl を返さない。
+		http.NotFound(w, r)
+		return
+	}
 	storeName := chi.URLParam(r, "store")
 	mount, ok := h.mounts[storeName]
 	if !ok {
@@ -124,7 +135,7 @@ func (h *RecordingTS) Serve(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("streamer: closing recording TS", "recording_id", recordingID, "generation", generation, "err", err)
 		}
 	}()
-	w.Header().Set("Content-Type", contentTypeOriginal)
+	w.Header().Set("Content-Type", originalformat.ContentTypeTS)
 	// 本体を返す応答は nginx に先読みさせない。X-Accel-Redirect に委ねないため proxy を通る。
 	w.Header().Set("X-Accel-Buffering", "no")
 	if target.Kind == store.RecordingPlaybackInputTemp {

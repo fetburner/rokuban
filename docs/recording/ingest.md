@@ -92,21 +92,46 @@ offset > 0 では本文が先頭から始まる。そのまま追記すると先
 | 空 | 現行 mirakc の録画契約（TS だけを書く）に基づき TS として受け入れる。拡張子や放送種別からの推測ではない |
 | それ以外 | 未対応。転送を始めず、原本を commit せず、エッジの record も消さずにジョブを終端する（`jobq.ErrDiscard`） |
 
-未対応の形式を TS として成功させると、TS 固有の検査記録が非 TS の原本に付き、削除条件（§5.2）と再生方式の選択が誤る。TS の検査と再生方式が形式を見るようになるまでは、安全な拒否を選ぶ。拒否した record はエッジに残るので、録画そのものは失われない。代わりに、エッジのディスクを圧迫し続けるリスクがある。record_sweep が取り込みを再投入し、同じ判定で毎回終端するため、record は未取り込みのまま残る。未取り込みの総量とエッジのディスク残量で見える（[監視](../operations/monitoring.md)「ingest」）。形式ごとの扱い（原本保持など）は、形式を永続化する側のタスクで決める。
+未対応の形式を TS として成功させると、TS 固有の検査記録が非 TS の原本に付き、削除条件（§5.2）と再生方式の選択が誤る。形式を DB に保存するまでは、安全な拒否を選ぶ。拒否した record はエッジに残るので、録画そのものは失われない。代わりに、エッジのディスクを圧迫し続けるリスクがある。record_sweep が取り込みを再投入し、同じ判定で毎回終端するため、record は未取り込みのまま残る。未取り込みの総量とエッジのディスク残量で見える（[監視](../operations/monitoring.md)「ingest」）。形式ごとの扱い（原本保持など）は、形式を永続化する側のタスクで決める。
 
 転送・再開・チェックポイント・世代照合・サイズ検証・原子コミットは、バイト列の形に依存しない。テスト専用の非 188 バイト境界のバイト列でも、Range の追従・clean handoff・サイズと SHA-256 の照合・commit が同じ手順で成立する。
 
-TS の拡張子は `.m2ts`、配信の MIME は `video/MP2T` である。原本の配信は形式によらず TS の MIME を固定で返すが、ingest が TS しか受け入れないので正しい。拡張子はファイル名テンプレートに含めず、形式が持つ値を reconciler が付す（[contentpath.md](contentpath.md)）。Rokuban が原本として受け入れる形式は現在 TS だけなので、既存資産のパス・URL・サイズ・バイト列は変わらない。
+TS の拡張子は `.m2ts`、配信の MIME は `video/MP2T` である。拡張子はファイル名テンプレートに含めず、形式が持つ値を reconciler が付す（[contentpath.md](contentpath.md)）。Rokuban が原本として受け入れる形式は現在 TS だけなので、既存資産のパス・URL・サイズ・バイト列は変わらない。
 
-形式を DB に保存するかは、それを読む側（TS 検査の対象判定、再生方式の選択）と同じ PR で決める（不変条件 11）。いまは保存しない。形式を足すときに、旧資産のパスや URL を変えない。
+原本の形式を読む側は、形式を自分で仮定しない。形式ごとの違いは `originalformat.Format` のメソッドで引く。
+
+| 読む側 | 形式から引くもの | 形式が対応しないとき |
+|---|---|---|
+| 原本の配信 | MIME（`ContentType`） | `application/octet-stream` で配る |
+| 録画 API の `media.playbackUrl` と、その配信 | ブラウザの再生方式（`Playback`）。放送 TS の再生だけが URL を持つ | URL を返さず、配信も 404。web は encoded か再生なしに落ちる |
+| CM 検出の入力 | ツールが読む入力の種類（`CMDetectInput`）。放送 TS の入力だけが、`input.ts` という名前の symlink で渡される | 入力を作らず、準備の段（stage は `setup`）で失敗する。形式は試行ごとに変わらないので、再試行せず `failed` で終端する |
+
+エンコード・サムネイル・コマの生成は、入力の形式を FFmpeg に判定させ、`-i` の前に `-f` を付けない。FFmpeg が読める形式なら、形式を足してもこれらのジョブは変わらない。
+
+形式は DB に保存しない（不変条件 11）。読む側は、ingest がコミットする形式（`originalformat.Committed`、現在は TS）を読む。コミットされる原本と取り込み中の temp は、ingest の判定で全て TS だからである。検査の対象判定（§5.2）と再生方式の選択はどちらも形式を見る形にしたが、どちらにも TS 以外の値を書く者がいない。そのため、値が 1 種類しかない列を先に足さない。第二の形式を受け入れるときに形式を永続化し、読む側が `Committed` の代わりに資産ごとの形式を受け取るように差し替える。その変更が触る場所は `Committed` の参照で数えられる。形式を足すときに、旧資産のパスや URL を変えない。
 
 <details><summary>根拠</summary>
 
 - 形式の権威: `mirakc.ContentInfo.Type`（`content.type`）
 - 形式の解決: `internal/originalformat` の `FromContentType`
-- 未対応の拒否: `internal/ingest/ingest.go` の `originalformat.FromContentType` と `jobq.ErrDiscard`（rel_path の予約前だけ）
+- 未対応の拒否: `internal/ingest/ingest.go` の `resolveCommittableFormat`・`checkCommittable`
+- 拒否する形式: `Committed` と一致しない形式
+- 拒否したジョブの扱い: `jobq.ErrDiscard`（rel_path の予約前だけ）
 - 例外の拡張子判断: `internal/catalog/rescue_scan.go` の `rescueAssetKind`
-- 原本配信の MIME: `internal/streamer/streamer.go` の `lookupAsset`（`contentTypeOriginal`）
+- 原本配信の MIME: `internal/streamer/streamer.go` の `lookupAsset`（`originalformat.Committed.ContentType`）
+- 読む側が使う形式: `internal/originalformat` の `Committed`
+- 再生方式: `internal/originalformat` の `Format.Playback`
+- 再生方式で URL を決める: `internal/api/recordings_media_urls.go` の `recordingPlaybackURL`
+- 再生方式で配信を断る: `internal/streamer/recording_ts.go` の `RecordingTS.Serve`
+- CM 検出の入力の種類: `internal/originalformat` の `Format.CMDetectInput`
+- CM 検出の入力: `internal/cmdetect/cm_input.go` の `linkCMInput`
+- CM 検出で形式未対応を再試行しない: `internal/cmdetect/cm_detect.go` の `cmFailureState`
+- 再生方式の回帰テスト（API）: `TestRecordingPlaybackURLFollowsFormatPlayback`
+- 再生方式の回帰テスト（配信）: `TestRecordingTSRefusesFormatWithoutBroadcastTSPlayback`
+- CM 検出の入力の回帰テスト: `TestLinkCMInput`
+- CM 検出の終端の回帰テスト: `TestCMFailureState`
+- 受け入れる形式が `Committed` と一致する回帰テスト: `TestResolveCommittableFormat`
+- エンコードが形式に依存しない回帰テスト: `TestBuildFFmpegArgs_InputFormatIsProbed`
 - 再開した試行で判定し直さない回帰テスト: `TestIngestWorker_ResumedAttemptDoesNotRejudgeOriginalFormat`
 - 拡張子: `internal/originalformat` の `Format.Extension`（TS は `.m2ts`）
 - MIME: `internal/originalformat` の `Format.ContentType`（TS は `video/MP2T`）

@@ -215,8 +215,8 @@ func TestRecordingFile_FullContent(t *testing.T) {
 	if !bytes.Equal(body, f.content) {
 		t.Errorf("body length = %d, want %d", len(body), len(f.content))
 	}
-	if ct := resp.Header.Get("Content-Type"); ct != contentTypeOriginal {
-		t.Errorf("Content-Type = %q, want %q", ct, contentTypeOriginal)
+	if ct := resp.Header.Get("Content-Type"); ct != "video/MP2T" {
+		t.Errorf("Content-Type = %q, want video/MP2T", ct)
 	}
 	if cd := resp.Header.Get("Content-Disposition"); cd != "attachment; filename=recording.m2ts" {
 		t.Errorf("Content-Disposition = %q, want the basename as attachment", cd)
@@ -484,8 +484,8 @@ func TestRecordingFile_AccelRedirect(t *testing.T) {
 	if len(body) != 0 {
 		t.Errorf("body = %d bytes, want 0（バイト転送は nginx の担当）", len(body))
 	}
-	if ct := resp.Header.Get("Content-Type"); ct != contentTypeOriginal {
-		t.Errorf("Content-Type = %q, want %q", ct, contentTypeOriginal)
+	if ct := resp.Header.Get("Content-Type"); ct != "video/MP2T" {
+		t.Errorf("Content-Type = %q, want video/MP2T", ct)
 	}
 	got := resp.Header.Get("X-Accel-Redirect")
 	if got == "" {
