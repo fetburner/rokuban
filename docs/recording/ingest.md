@@ -118,9 +118,12 @@ TS の拡張子は `.m2ts`、配信の MIME は `video/MP2T` である。拡張�
 - 例外の拡張子判断: `internal/catalog/rescue_scan.go` の `rescueAssetKind`
 - 原本配信の MIME: `internal/streamer/streamer.go` の `lookupAsset`（`originalformat.Committed.ContentType`）
 - 読む側が使う形式: `internal/originalformat` の `Committed`
-- 再生方式: `internal/originalformat` の `Format.Playback`、`internal/api/recordings_media_urls.go` の `recordingPlaybackURL`、`internal/streamer/recording_ts.go` の `RecordingTS.Serve`
+- 再生方式: `internal/originalformat` の `Format.Playback`
+- 再生方式で URL を決める: `internal/api/recordings_media_urls.go` の `recordingPlaybackURL`
+- 再生方式で配信を断る: `internal/streamer/recording_ts.go` の `RecordingTS.Serve`
 - CM 検出の入力: `internal/cmdetect/cm_input.go` の `linkCMInput`
-- 再生方式の回帰テスト: `TestRecordingPlaybackURLFollowsFormatPlayback`、`TestRecordingTSRefusesFormatWithoutBroadcastTSPlayback`
+- 再生方式の回帰テスト（API）: `TestRecordingPlaybackURLFollowsFormatPlayback`
+- 再生方式の回帰テスト（配信）: `TestRecordingTSRefusesFormatWithoutBroadcastTSPlayback`
 - CM 検出の入力の回帰テスト: `TestLinkCMInput`
 - エンコードが形式に依存しない回帰テスト: `TestBuildFFmpegArgs_InputFormatIsProbed`
 - 再開した試行で判定し直さない回帰テスト: `TestIngestWorker_ResumedAttemptDoesNotRejudgeOriginalFormat`
