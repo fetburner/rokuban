@@ -90,7 +90,11 @@ const programsRoute = createRoute({
   // 待たずに返すので、画面の描画は先読みを待たない。
   // ルートに入るとき（cause が enter）だけ取る。画面の中で `cond` や `view` を変えても loader は
   // 動くが、そこで取ると staleTime を過ぎた読み込み済みの窓を全部取り直してしまう。
-  // リンクに触れたときの先読み（preload）でも取らない。
+  // リンクに触れたときの preload そのものでは取らない。
+  // ただし preload 済みのルートは、既定では 30 秒の間 loader を呼び直さない。ホバーしてから
+  // クリックで入ると、cause が enter の loader が呼ばれず、番組リストの API を先読みしない。
+  // `preloadStaleTime: 0` で、preload 済みでも入るときには loader を呼び直す。
+  preloadStaleTime: 0,
   loaderDeps: ({ search }) => search,
   loader: ({ context, cause, deps }) => {
     if (context.queryClient && cause === 'enter') prefetchProgramsList(context.queryClient, deps)
@@ -293,9 +297,13 @@ const recordingsRoute = createRoute({
   // 外れても画面が自分で取るだけである。
   // ルートに入るとき（cause が enter）だけ取る。画面の中でタブや検索を変えても loader は動くが、
   // そこで取ると staleTime を過ぎた読み込み済みのページを全部取り直してしまう。
-  // リンクに触れたときの先読み（preload）でも取らない。
+  // リンクに触れたときの preload そのものでは取らない。
+  // ただし preload 済みのルートは、既定では 30 秒の間 loader を呼び直さない。ホバーしてから
+  // クリックで入ると、cause が enter の loader が呼ばれず、一覧を先読みしない。
+  // `preloadStaleTime: 0` で、preload 済みでも入るときには loader を呼び直す。
   // ルールで絞るときは、チップがルール名を出すのでルール一覧も取る。一覧だけ先に届くと、
   // チップが「ルール #N」から名前へ遅れて替わる。
+  preloadStaleTime: 0,
   loaderDeps: ({ search }) => search,
   loader: ({ context, cause, deps }) => {
     if (context.queryClient && cause === 'enter') {
