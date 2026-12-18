@@ -80,10 +80,22 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
     status: 'finished',
     limit: DROP_WARNING_SCAN_LIMIT,
   })
-  const failedQuery = useListRecordings({
-    status: 'failed',
-    limit: FAILED_RECORDING_SCAN_LIMIT,
-  })
+  // 警告用の失敗は 7 日の窓の下限を from に渡し、失敗が少なくても古い履歴まで探させない。
+  // 下限は時頭へ過去側に切り下げ、同じ 1 時間の中ではクエリキーを変えない。丸めた分だけ
+  // 窓より古い失敗も返るので、警告に出すかは下で startAt と実時刻で厳密に決める。
+  // 時頭を越えてキーが進んでも、前の応答から警告を作り続ける（keepPreviousData）。
+  // 測定: home.test.tsx「ホーム: 失敗警告の取得に 7 日前の下限を渡す」。
+  const failedWarningFrom = new Date(
+    dayOrigin(0, nowMs - FAILED_RECORDING_WARNING_WINDOW_MS).getTime(),
+  ).toISOString()
+  const failedQuery = useListRecordings(
+    {
+      status: 'failed',
+      from: failedWarningFrom,
+      limit: FAILED_RECORDING_SCAN_LIMIT,
+    },
+    { query: { placeholderData: keepPreviousData } },
+  )
 
   // 管理専用のクエリ購読も同じフックに置き、モードに応じて取得だけを切り替える。
   // 録画中は from / to を付けない。API の from / to は番組の開始時刻の範囲なので、
