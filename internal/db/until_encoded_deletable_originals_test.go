@@ -36,8 +36,8 @@ func seedUntilEncodedComplete(t *testing.T, pool *pgxpool.Pool) untilEncodedFixt
 	f.thumbID = dbtest.MediaAsset(t, pool, f.recordingID, func(p *dbtest.MediaAssetParams) { p.Kind = "thumbnail" })
 	f.tilesID = dbtest.MediaAsset(t, pool, f.recordingID, func(p *dbtest.MediaAssetParams) { p.Kind = "seek_tiles" })
 	testutil.MustExec(t, pool, "marking original as scanned", `
-		INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes)
-		SELECT id, size_bytes FROM media_assets WHERE id = $1`, f.originalID)
+		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+		SELECT id, 'ts', size_bytes FROM media_assets WHERE id = $1`, f.originalID)
 	testutil.MustExec(t, pool, "setting processing policy", `
 		INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles, cm_detect)
 		VALUES ($1, 'until_encoded', $2, false)`, f.recordingID, []string{profile})
@@ -110,13 +110,21 @@ func TestUntilEncodedDeletableOriginals(t *testing.T) {
 				`UPDATE recording_processing_policy SET encode_profiles = '{}' WHERE recording_id = $1`, f.recordingID)
 			removeMediaAsset(t, pool, f.encodedID)
 		}},
-		{name: "missing TS scan marker does not qualify", mutate: func(t *testing.T, pool *pgxpool.Pool, f untilEncodedFixture) {
-			testutil.MustExec(t, pool, "removing TS scan marker",
-				`DELETE FROM media_asset_ts_scans WHERE media_asset_id = $1`, f.originalID)
+		{name: "missing inspection does not qualify", mutate: func(t *testing.T, pool *pgxpool.Pool, f untilEncodedFixture) {
+			testutil.MustExec(t, pool, "removing inspection marker",
+				`DELETE FROM media_asset_inspections WHERE media_asset_id = $1`, f.originalID)
 		}},
-		{name: "TS scan of a different size does not qualify", mutate: func(t *testing.T, pool *pgxpool.Pool, f untilEncodedFixture) {
-			testutil.MustExec(t, pool, "making TS scan marker stale",
-				`UPDATE media_asset_ts_scans SET scanned_size_bytes = scanned_size_bytes - 1 WHERE media_asset_id = $1`, f.originalID)
+		{name: "inspection of a different size does not qualify", mutate: func(t *testing.T, pool *pgxpool.Pool, f untilEncodedFixture) {
+			testutil.MustExec(t, pool, "making inspection marker stale",
+				`UPDATE media_asset_inspections SET scanned_size_bytes = scanned_size_bytes - 1 WHERE media_asset_id = $1`, f.originalID)
+		}},
+		{name: "inspection of an old content revision does not qualify", mutate: func(t *testing.T, pool *pgxpool.Pool, f untilEncodedFixture) {
+			testutil.MustExec(t, pool, "making inspection revision stale",
+				`UPDATE media_asset_inspections SET content_revision = content_revision + 1 WHERE media_asset_id = $1`, f.originalID)
+		}},
+		{name: "inspection by another format qualifies", want: true, mutate: func(t *testing.T, pool *pgxpool.Pool, f untilEncodedFixture) {
+			testutil.MustExec(t, pool, "relabeling the inspector",
+				`UPDATE media_asset_inspections SET inspector = 'test-second-format' WHERE media_asset_id = $1`, f.originalID)
 		}},
 		{name: "pending cut rebuild does not qualify", mutate: func(t *testing.T, pool *pgxpool.Pool, f untilEncodedFixture) {
 			testutil.MustExec(t, pool, "requesting cut rebuild",

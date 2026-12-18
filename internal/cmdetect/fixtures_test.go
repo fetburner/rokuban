@@ -48,8 +48,8 @@ func seedMediaAsset(t *testing.T, pool *pgxpool.Pool, mediaDir string, recording
 func markOriginalTSScanComplete(t *testing.T, pool *pgxpool.Pool, assetID int64) {
 	t.Helper()
 	testutil.MustExec(t, pool, "marking original as scanned", `
-		INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes)
-		SELECT id, size_bytes FROM media_assets WHERE id = $1 AND kind = 'original'
+		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+		SELECT id, 'ts', size_bytes FROM media_assets WHERE id = $1 AND kind = 'original'
 		ON CONFLICT (media_asset_id) DO NOTHING`, assetID)
 }
 

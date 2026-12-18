@@ -98,7 +98,7 @@ type mediaStores interface {
 	store.MediaReconcile
 	store.IngestPrecheck
 	store.MediaDelete
-	store.TSScan
+	store.TSInspection
 	store.StorageObservation
 	store.StorageTransfer
 	store.TransferBacklogReader

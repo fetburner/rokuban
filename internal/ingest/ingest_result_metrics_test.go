@@ -360,7 +360,7 @@ func TestIngestWorker_FollowupEnqueueFailuresAreLoggedAndIgnored(t *testing.T) {
 	for _, want := range []string{
 		"encode_reconcile: failed to enqueue targeted pass",
 		"ingest: failed to enqueue thumbnail reconcile",
-		"ingest: failed to enqueue TS scan",
+		"ingest: failed to enqueue original inspection",
 	} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("logs do not contain %q: %s", want, logs.String())

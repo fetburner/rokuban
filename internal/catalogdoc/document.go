@@ -304,7 +304,7 @@ type DropPosition struct {
 	ElapsedMs    *int64 `json:"elapsedMs,omitempty"`
 }
 
-// MediaAssetTSScan は media_asset_ts_scans の 1 行。
+// MediaAssetTSScan は TS の検査の完了（media_asset_inspections の inspector = "ts"）の 1 行。
 type MediaAssetTSScan struct {
 	MediaAssetID     int64 `json:"mediaAssetId"`
 	ScannedSizeBytes int64 `json:"scannedSizeBytes"`

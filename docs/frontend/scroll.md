@@ -40,9 +40,9 @@ flowchart TD
 
 <details><summary>根拠</summary>
 
-- 時間窓の幅: `pages/programs-queries.ts` の `listWindowHours`
+- 時間窓の幅: `pages/programs-list-query.ts` の `listWindowHours`
 - 次の窓の取得: `fetchNextPage()`
-- ページの形: `pages/programs-queries.ts` の `useInfiniteQuery`、`{ startMs, endMs }`（`step` のような抽象カーソルにしていない）
+- ページの形: `pages/programs-list-query.ts` の `programsListQueryOptions`、`{ startMs, endMs }`（`step` のような抽象カーソルにしていない）
 
 </details>
 
@@ -52,9 +52,12 @@ flowchart TD
 
 窓の境界に重なる番組の重複だけだった場合も、表示行の追加とは数えない。連続する空窓ではこのボタンを残す。後続の取得が失敗したときは、既存の「続きの取得に失敗しました」と同じボタンでその窓を再試行する。最終窓ではボタンを出さない。この判定は番組ページ固有で、録画一覧の自動読み込みの意味は変えない。
 
+条件で絞るときは、一致集合を初めて取っている間も番兵を置かない。その間は窓が空かどうかが決まらず、全番組を出しているためである。一覧が一致集合より先に届くと、一致しない窓でも次の窓を取り、空窓の導線を飛ばしてしまう。
+
 <details><summary>根拠</summary>
 
 - 次の窓があるか: `hasNextPage`（最終窓は `hasNextPage === false`）
+- 一致集合を待つ間の番兵: `pages/programs-list-view.tsx` の `conditionPending`、`web/e2e/programs-condition-lens.mjs` の ④
 
 </details>
 

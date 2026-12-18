@@ -7,6 +7,7 @@ import (
 	"github.com/fetburner/rokuban/internal/config"
 	"github.com/fetburner/rokuban/internal/encode"
 	"github.com/fetburner/rokuban/internal/ingest"
+	"github.com/fetburner/rokuban/internal/inspection"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/mediapublish"
@@ -30,7 +31,7 @@ import (
 // 束ねても触る箇所が減らないので、ここに平たく置く。
 // worker パッケージ内のワーカー（EpgSync・TunerSync など）は対象外とする。ドメインが worker そのものなので、
 // 値を運ぶだけの段が無い。
-// ts scan は契約が 1 つずつだが、置き場に束ねない契約と束ねた契約を型で区別するために束ねている。
+// 原本の検査は、置き場に束ねない選択と束ねた TS 詳細の契約を tsscan.Stores で運ぶ。
 type RegistrationConfig struct {
 	// Enqueuer は後続ジョブの投入に使う。worker と queue adapter の構築順の循環は
 	// jobq.Deferred を渡して切る。
@@ -87,11 +88,10 @@ type RegistrationConfig struct {
 	// StoreWorkerConfig.DeleteReconcile.StorageTransfer と build 内で取り違えないよう、置き場に束ねないことを名前で示す。
 	UnscopedStorageTransfer store.StorageTransfer
 	StorageTransferPolicy   config.StorageConfig
-	// UnscopedTSScan は置き場に束ねない TS scan reconcile の永続化契約。
-	// StoreWorkerConfig.TSScan（tsscan.ScanStores）を直接代入すると型が合わずコンパイルが落ちる。ただし両者の
-	// 基底型は同じなので、tsscan.ScanStores(...) のような型変換では通る。取り違えを実際に検出するのは
-	// TestNewWorkersTSScanUsesStoreScopedMedia である。
-	UnscopedTSScan tsscan.ReconcileStores
+	// UnscopedTSScan は置き場に束ねない原本検査 reconcile の永続化契約。
+	// StoreWorkerConfig.TSScan と取り違えないよう、束ねないことを名前で示す。
+	// 取り違えを実際に検出するのは TestNewWorkersTSScanUsesStoreScopedMedia である。
+	UnscopedTSScan tsscan.Stores
 	// StoreWorkers は、このプロセスがマウントした置き場ごとの設定で、--stores の順に並ぶ。
 	// 先頭は、ingest が規則で置き場を選べなかったときの書き込み先になる（名前順ではない）。
 	// 名前の一意性は構成の根（cmd）で storemarker.NewMountSet が保証する。空なら、置き場で修飾した
@@ -159,7 +159,7 @@ type StoreWorkerConfig struct {
 	Encode encode.Stores
 	// DeleteReconcile は、この置き場の削除 reconcile の永続化契約（派生物の独立削除パスを含む）。
 	DeleteReconcile    store.DeleteReconcileStores
-	TSScan             tsscan.ScanStores
+	TSScan             tsscan.Stores
 	StorageObservation store.StorageObservation
 	// CMStationStore は局単位のロゴ状態と候補解析の永続化契約。
 	CMStationStore store.CMStation
@@ -293,7 +293,7 @@ func NewWorkers(deps *RegistrationConfig) *jobq.Registry {
 		ObjectStores: deps.StorageObjects,
 		ScratchDir:   deps.ScratchDir,
 	})
-	jobq.Register(workers, &tsscan.ReconcileWorker{ReconcileStores: deps.UnscopedTSScan, Enqueuer: deps.Enqueuer, Locator: deps.OriginalLocator, Markers: deps.LoopMarkers})
+	jobq.Register(workers, &inspection.ReconcileWorker{Catalog: deps.UnscopedTSScan.Media, Enqueuer: deps.Enqueuer, Locator: deps.OriginalLocator, Markers: deps.LoopMarkers})
 	return workers
 }
 
@@ -407,8 +407,13 @@ func registerStoreRoutedWorkers(workers *jobq.Registry, deps *RegistrationConfig
 			ScratchDir: deps.ScratchDir,
 		}
 	}))
-	jobq.Register[tsscan.ScanArgs](workers, newStoreRoute("ts_scan", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[tsscan.ScanArgs] {
-		return &tsscan.ScanWorker{ScanStores: s.TSScan, MediaDir: s.Mount.Root}
+	jobq.Register[inspection.ScanArgs](workers, newStoreRoute("ts_scan", deps.StoreWorkers, func(s *StoreWorkerConfig) jobq.Worker[inspection.ScanArgs] {
+		return &inspection.ScanWorker[tsscan.Details]{
+			Catalog:   s.TSScan.Media,
+			Inspector: tsscan.Inspector{},
+			Committer: tsscan.Committer{Media: s.TSScan.Media},
+			MediaDir:  s.Mount.Root,
+		}
 	}))
 }
 

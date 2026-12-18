@@ -81,8 +81,8 @@ WHERE media_asset_id = ?`, state, state, assetID)
 			mediaDeleteAsset(t, db, recordingID, store.AssetKindThumbnail, nil, bound)
 			mediaDeleteAsset(t, db, recordingID, store.AssetKindSeekTiles, nil, bound)
 			execFixture(t, db, `
-INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes)
-SELECT id, size_bytes FROM media_assets WHERE id = ?`, originalID)
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+SELECT id, 'ts', size_bytes FROM media_assets WHERE id = ?`, originalID)
 			execFixture(t, db, `
 INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles, cm_detect)
 VALUES (?, 'until_encoded', JSON_ARRAY('h264'), FALSE)`, recordingID)

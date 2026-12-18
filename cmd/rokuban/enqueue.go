@@ -10,9 +10,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/fetburner/rokuban/internal/config"
+	"github.com/fetburner/rokuban/internal/inspection"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
-	"github.com/fetburner/rokuban/internal/tsscan"
 )
 
 // enqueueJob は `rokuban enqueue <name>` 1 件の定義。
@@ -102,7 +102,7 @@ var enqueueJobs = map[string]enqueueJob{
 	},
 	"ts-scan-reconcile": {
 		RequiresSite: false,
-		NewArgs:      func(string) jobq.Args { return tsscan.ReconcileArgs{} },
+		NewArgs:      func(string) jobq.Args { return inspection.ReconcileArgs{} },
 	},
 	"cm-detect-reconcile": {
 		// CM detection shares storage and recording state across sites. Kubernetes

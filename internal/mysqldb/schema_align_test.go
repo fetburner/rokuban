@@ -29,6 +29,17 @@ VALUES ('manual', 'test', 1, 1, 1, 'svc', 'GR', 'ch', 't', '2030-01-01 00:00:00.
 	return id
 }
 
+// insertAlignRecording は event_id を変えた録画を 1 件入れる。同じ録画に original は 1 つしか持てない。
+func insertAlignRecording(ctx context.Context, db *sql.DB, eventID int64) (int64, error) {
+	res, err := db.ExecContext(ctx, `
+INSERT INTO recordings (source, site, network_id, service_id, event_id, service_name, channel_type, channel, title, program_start_at, program_duration_ms, status)
+VALUES ('manual', 'test', 1, 1, ?, 'svc', 'GR', 'ch', 't', '2030-01-01 00:00:00.000000', 1000, 'finished')`, eventID)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
 // seedAlignTransferCopy は pending の転送コピーを 1 件入れて copy_id を返す。
 func seedAlignTransferCopy(t *testing.T, db *sql.DB) int64 {
 	t.Helper()
@@ -146,5 +157,73 @@ func TestMigration00021RoundTrip(t *testing.T) {
 	}
 	if err := insertAlignTransferObject(db, copyID); !mysqldb.IsUniqueViolation(err) {
 		t.Fatalf("duplicate insert after Up error = %v, want unique violation", err)
+	}
+}
+
+// TestMigration00024KeepsTSCompletions は、00023 の TS 計測記録が 00024 で
+// inspector = 'ts' の検査の完了として残り、現在のサイズに一致する行だけが
+// 削除可否の述語 current_inspected_originals に現れることを固定する。
+// 版を名指しするのは、後続の migration が増えても 00024 を検査し続けるためである。
+func TestMigration00024KeepsTSCompletions(t *testing.T) {
+	db := mysqltest.SetupMigratedDB(t)
+	ctx := context.Background()
+	provider, err := goose.NewProvider(goose.DialectMySQL, db, os.DirFS("migrations"))
+	if err != nil {
+		t.Fatalf("creating goose provider: %v", err)
+	}
+	if _, err := provider.DownTo(ctx, 23); err != nil {
+		t.Fatalf("DownTo(23): %v", err)
+	}
+	insertAsset := func(size int64) int64 {
+		recordingID, err := insertAlignRecording(ctx, db, size)
+		if err != nil {
+			t.Fatalf("seeding recording: %v", err)
+		}
+		res, err := db.ExecContext(ctx, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', ?)`, recordingID, size)
+		if err != nil {
+			t.Fatalf("seeding media asset: %v", err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			t.Fatalf("reading media asset ID: %v", err)
+		}
+		return id
+	}
+	currentID, staleSizeID := insertAsset(100), insertAsset(200)
+	for id, scanned := range map[int64]int64{currentID: 100, staleSizeID: 199} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes) VALUES (?, ?)`, id, scanned); err != nil {
+			t.Fatalf("seeding 00023 TS scan record: %v", err)
+		}
+	}
+	if err := mysqldb.MigrateUp(ctx, db); err != nil {
+		t.Fatalf("MigrateUp after DownTo(23): %v", err)
+	}
+	for _, id := range []int64{currentID, staleSizeID} {
+		var inspector string
+		if err := db.QueryRowContext(ctx, `SELECT inspector FROM media_asset_inspections WHERE media_asset_id = ?`, id).Scan(&inspector); err != nil || inspector != "ts" {
+			t.Fatalf("inspector for asset %d = %q, err %v, want ts", id, inspector, err)
+		}
+	}
+	for _, view := range []string{"current_inspected_originals", "current_ts_scanned_originals"} {
+		rows, err := db.QueryContext(ctx, `SELECT media_asset_id FROM `+view+` ORDER BY media_asset_id`)
+		if err != nil {
+			t.Fatalf("querying %s: %v", view, err)
+		}
+		var got []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, id)
+		}
+		_ = rows.Close()
+		if len(got) != 1 || got[0] != currentID {
+			t.Errorf("%s = %v, want only [%d]", view, got, currentID)
+		}
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'media_asset_ts_scans'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("media_asset_ts_scans exists after 00024 (count %d, err %v), want gone", n, err)
 	}
 }

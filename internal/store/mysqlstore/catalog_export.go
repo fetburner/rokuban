@@ -400,12 +400,13 @@ func exportDropPositions(ctx context.Context, q rowQuerier) ([]catalogdoc.DropPo
 		})
 }
 
-// exportMediaAssetTSScans は現在の内容のリビジョンと一致する計測だけを読む（Postgres 版の JOIN と同じ）。
+// exportMediaAssetTSScans は現在の内容のリビジョンと一致する TS の完了だけを読む（Postgres 版の JOIN と同じ）。
 func exportMediaAssetTSScans(ctx context.Context, q rowQuerier) ([]catalogdoc.MediaAssetTSScan, error) {
 	return queryRows(ctx, q, "media_asset_ts_scans", `
  SELECT s.media_asset_id, s.scanned_size_bytes
- FROM media_asset_ts_scans s
+ FROM media_asset_inspections s
  JOIN media_assets a ON a.id = s.media_asset_id AND a.content_revision = s.content_revision
+ WHERE s.inspector = 'ts'
  ORDER BY s.media_asset_id`,
 		func(rows *sql.Rows) (catalogdoc.MediaAssetTSScan, error) {
 			var s catalogdoc.MediaAssetTSScan

@@ -385,6 +385,43 @@ describe('ProgramsPage の表示形式', () => {
     expect(await screen.findByText(laterMatch.name)).toBeInTheDocument()
   })
 
+  it('条件の一致集合を待つ間は番兵を置かず、届いた後に空窓なら手動に切り替える', async () => {
+    const first = { ...soon, genres: [7] }
+    const second = { ...alsoSoon, genres: [7] }
+    const laterMatch = { ...program(109804, 1024, 8, '後の時間窓にある一致番組'), genres: [7] }
+    const match: ProgramSearchMatch = {
+      site: 'default',
+      programId: laterMatch.programId,
+      networkId: laterMatch.networkId,
+      serviceId: laterMatch.serviceId,
+      startAt: laterMatch.startAt,
+      durationMs: laterMatch.durationMs,
+      name: laterMatch.name,
+      isFree: true,
+    }
+    let respond: (matches: ProgramSearchMatch[]) => void = () => {}
+    const pendingSearch = new Promise<ProgramSearchMatch[]>((resolve) => {
+      respond = resolve
+    })
+    stubApi({
+      ...programsRoutes,
+      ...programRoutes([first, second, laterMatch]),
+      'POST /api/programs/search': searchRoute(() => pendingSearch),
+    })
+    await renderPage(`/programs?cond=${encodeURIComponent(JSON.stringify({ genres: [7] }))}`)
+
+    // 一覧が先に届き、一致集合はまだ。全番組を出したまま、次の窓を取りに行かない。
+    expect(await screen.findByText(first.name)).toBeInTheDocument()
+    expect(screen.queryByTestId('program-list-sentinel')).not.toBeInTheDocument()
+
+    respond([match])
+    expect(
+      await screen.findByText('この時間帯に条件に一致する番組がありません'),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('program-list-sentinel')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '次の時間帯を見る' })).toBeInTheDocument()
+  })
+
   it('番組リストの録画中番組から対応する録画詳細を開ける', async () => {
     const { calls } = stubApi({
       ...programsRoutes,

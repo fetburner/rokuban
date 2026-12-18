@@ -23,12 +23,12 @@ func runTSScanInPlaceInvalidation(t *testing.T, newStore NewTSScanStore) {
 		t.Fatal(err)
 	}
 	id := result.AssetIDs[0]
-	source, err := f.Store.GetActiveOriginalForTSScan(ctx, result.RecordingID)
+	source, err := f.Store.GetActiveOriginalForInspection(ctx, result.RecordingID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := f.Store.ReplaceScan(ctx, source, 188, nil, nil); err != nil || !applied {
-		t.Fatalf("initial ReplaceScan = %v, %v, want applied", applied, err)
+	if applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 188, nil, nil); err != nil || !applied {
+		t.Fatalf("initial CommitTSInspection = %v, %v, want applied", applied, err)
 	}
 	assertCurrentTSScanMarker(t, f, result.RecordingID, 188)
 	if _, err := f.InPlace.RegisterInPlace(ctx, input); err != nil {
@@ -71,7 +71,7 @@ func runTSScanInPlaceReplacementInFlight(t *testing.T, newStore NewTSScanStore) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			source, err := f.Store.GetActiveOriginalForTSScan(ctx, result.RecordingID)
+			source, err := f.Store.GetActiveOriginalForInspection(ctx, result.RecordingID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,19 +89,19 @@ func runTSScanInPlaceReplacementInFlight(t *testing.T, newStore NewTSScanStore) 
 			if replaced.AssetIDs[0] != source.ID {
 				t.Fatal("replacement did not update original")
 			}
-			applied, err := f.Store.ReplaceScan(ctx, source, 188, []store.RecordingDropStat{{Pid: 256, Packets: 1}}, nil)
+			applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 188, []store.RecordingDropStat{{Pid: 256, Packets: 1}}, nil)
 			if err != nil || applied {
-				t.Fatalf("stale ReplaceScan = %v, %v, want false, nil", applied, err)
+				t.Fatalf("stale CommitTSInspection = %v, %v, want false, nil", applied, err)
 			}
 			if got := readTSScanSnapshot(t, f, result.RecordingID); len(got.Stats) != 0 || got.ScannedSizeBytes != -1 {
 				t.Fatalf("stale scan wrote %d stats and marker %d, want none", len(got.Stats), got.ScannedSizeBytes)
 			}
-			fresh, err := f.Store.GetActiveOriginalForTSScan(ctx, result.RecordingID)
+			fresh, err := f.Store.GetActiveOriginalForInspection(ctx, result.RecordingID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if applied, err := f.Store.ReplaceScan(ctx, fresh, 188, nil, nil); err != nil || !applied {
-				t.Fatalf("fresh ReplaceScan = %v, %v, want applied", applied, err)
+			if applied, err := f.Store.CommitTSInspection(ctx, fresh, tsInspector, 188, nil, nil); err != nil || !applied {
+				t.Fatalf("fresh CommitTSInspection = %v, %v, want applied", applied, err)
 			}
 			assertCurrentTSScanMarker(t, f, result.RecordingID, 188)
 		})
@@ -113,7 +113,7 @@ func runTSScanCatalogRestoreInFlight(t *testing.T, newStore NewTSScanStore) {
 	f := newStore(t)
 	ctx := context.Background()
 	recordingID, _ := f.NewOriginal(t, 6, false)
-	source, err := f.Store.GetActiveOriginalForTSScan(ctx, recordingID)
+	source, err := f.Store.GetActiveOriginalForInspection(ctx, recordingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,19 +124,19 @@ func runTSScanCatalogRestoreInFlight(t *testing.T, newStore NewTSScanStore) {
 	if _, err := f.Catalog.Restore(ctx, document, store.RestoreOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	applied, err := f.Store.ReplaceScan(ctx, source, 6, []store.RecordingDropStat{{Pid: 256, Packets: 1}}, nil)
+	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, []store.RecordingDropStat{{Pid: 256, Packets: 1}}, nil)
 	if err != nil || applied {
-		t.Fatalf("ReplaceScan after catalog restore = %v, %v, want false, nil", applied, err)
+		t.Fatalf("CommitTSInspection after catalog restore = %v, %v, want false, nil", applied, err)
 	}
 	if got := readTSScanSnapshot(t, f, recordingID); len(got.Stats) != 0 || got.ScannedSizeBytes != -1 {
 		t.Fatalf("scan after catalog restore wrote %d stats and marker %d, want none", len(got.Stats), got.ScannedSizeBytes)
 	}
-	fresh, err := f.Store.GetActiveOriginalForTSScan(ctx, recordingID)
+	fresh, err := f.Store.GetActiveOriginalForInspection(ctx, recordingID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := f.Store.ReplaceScan(ctx, fresh, 6, nil, nil); err != nil || !applied {
-		t.Fatalf("fresh ReplaceScan after catalog restore = %v, %v, want applied", applied, err)
+	if applied, err := f.Store.CommitTSInspection(ctx, fresh, tsInspector, 6, nil, nil); err != nil || !applied {
+		t.Fatalf("fresh CommitTSInspection after catalog restore = %v, %v, want applied", applied, err)
 	}
 }
 
@@ -151,7 +151,7 @@ func runTSScanStaleRevisionMarkers(t *testing.T, newStore NewTSScanStore) {
 		t.Fatal(err)
 	}
 	id := result.AssetIDs[0]
-	oldSource, err := f.Store.GetActiveOriginalForTSScan(ctx, result.RecordingID)
+	oldSource, err := f.Store.GetActiveOriginalForInspection(ctx, result.RecordingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func runTSScanStaleRevisionMarkers(t *testing.T, newStore NewTSScanStore) {
 	if _, err := f.InPlace.RegisterInPlace(ctx, input); err != nil {
 		t.Fatal(err)
 	}
-	current, err := f.Store.GetActiveOriginalForTSScan(ctx, result.RecordingID)
+	current, err := f.Store.GetActiveOriginalForInspection(ctx, result.RecordingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,15 +173,15 @@ func runTSScanStaleRevisionMarkers(t *testing.T, newStore NewTSScanStore) {
 	if got := readTSScanSnapshot(t, f, result.RecordingID).ScannedSizeBytes; got != -1 {
 		t.Fatalf("Catalog.Export.MediaAssetTSScans with a marker of an old revision and matching size = %d, want none", got)
 	}
-	if asset, err := f.Store.GetActiveOriginalForTSScan(ctx, result.RecordingID); err != nil || asset.ID != id {
-		t.Fatalf("GetActiveOriginalForTSScan with a marker of an old revision = %+v, %v, want asset %d", asset, err, id)
+	if asset, err := f.Store.GetActiveOriginalForInspection(ctx, result.RecordingID); err != nil || asset.ID != id {
+		t.Fatalf("GetActiveOriginalForInspection with a marker of an old revision = %+v, %v, want asset %d", asset, err, id)
 	}
 
 	f.SetScanMarker(t, id, 187, current.ContentRevision)
 	if got := readTSScanSnapshot(t, f, result.RecordingID).ScannedSizeBytes; got != 187 {
 		t.Fatalf("Catalog.Export.MediaAssetTSScans with a current-revision marker of a stale size = %d, want 187", got)
 	}
-	if asset, err := f.Store.GetActiveOriginalForTSScan(ctx, result.RecordingID); err != nil || asset.ID != id {
-		t.Fatalf("GetActiveOriginalForTSScan with a current-revision marker of a stale size = %+v, %v, want asset %d", asset, err, id)
+	if asset, err := f.Store.GetActiveOriginalForInspection(ctx, result.RecordingID); err != nil || asset.ID != id {
+		t.Fatalf("GetActiveOriginalForInspection with a current-revision marker of a stale size = %+v, %v, want asset %d", asset, err, id)
 	}
 }

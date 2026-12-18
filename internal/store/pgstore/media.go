@@ -169,7 +169,7 @@ var (
 	_ store.IngestPrecheck                    = (*Media)(nil)
 	_ store.MediaDelete                       = (*Media)(nil)
 	_ store.MediaReader                       = (*Media)(nil)
-	_ store.TSScan                            = (*Media)(nil)
+	_ store.TSInspection                      = (*Media)(nil)
 	_ store.StorageObservation                = (*Media)(nil)
 )
 

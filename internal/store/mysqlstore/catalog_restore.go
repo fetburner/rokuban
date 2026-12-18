@@ -19,7 +19,7 @@ import (
 // 順序: 再評価の名前付きロック → rules（+ 子）→ rule_import_keys → label_rules →
 // program_snapshots → program_intents / program_overrides → recordings → recording_purge_requests →
 // recording_watched → recording_processing_policy → media_assets と物理コピー → チャプター所有 2 表 →
-// drop_stats → drop_positions → media_asset_ts_scans → 分類ルールの全件再評価 → ruler 入力の版の更新。
+// drop_stats → drop_positions → media_asset_inspections（TS の完了）→ 分類ルールの全件再評価 → ruler 入力の版の更新。
 // 全部 1 トランザクションで、途中失敗なら何も残さない。
 //
 // ID の採番は、明示 ID の挿入で AUTO_INCREMENT が最大値 + 1 以上に進むことに任せる（検査: TestCatalogRestoreAdvancesAutoIncrement）。
@@ -589,7 +589,7 @@ func applyDropPositions(ctx context.Context, tx *sql.Tx, positions []catalogdoc.
 	return nil
 }
 
-// applyMediaAssetTSScans は media_asset_ts_scans を復元し、件数を res.MediaAssetTSScans に書く。
+// applyMediaAssetTSScans は TS の検査の完了を復元し、件数を res.MediaAssetTSScans に書く。
 // 計測の内容のリビジョンは、復元後の media_assets の値を写す（Postgres 版の INSERT ... SELECT と同じ）。
 // media_assets の行が無い計測は書かない。
 func applyMediaAssetTSScans(ctx context.Context, tx *sql.Tx, scans []catalogdoc.MediaAssetTSScan, res *store.RestoreResult) error {
@@ -603,8 +603,8 @@ func applyMediaAssetTSScans(ctx context.Context, tx *sql.Tx, scans []catalogdoc.
 			return fmt.Errorf("reading content revision of asset %d: %w", s.MediaAssetID, err)
 		}
 		if _, err := tx.ExecContext(ctx, `
- INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes, content_revision) VALUES (?, ?, ?) AS new
- ON DUPLICATE KEY UPDATE scanned_size_bytes = new.scanned_size_bytes, content_revision = new.content_revision`,
+ INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision) VALUES (?, 'ts', ?, ?) AS new
+ ON DUPLICATE KEY UPDATE inspector = new.inspector, scanned_size_bytes = new.scanned_size_bytes, content_revision = new.content_revision`,
 			s.MediaAssetID, s.ScannedSizeBytes, revision); err != nil {
 			return fmt.Errorf("upserting media_asset_ts_scan asset=%d: %w", s.MediaAssetID, err)
 		}

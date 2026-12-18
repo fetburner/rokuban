@@ -143,8 +143,8 @@ RETURNING id`, assetID, storeName, fmt.Sprintf("sites/%s/store-contract/current/
 				newAsset(t, recordingID, store.AssetKindThumbnail, nil)
 				newAsset(t, recordingID, store.AssetKindSeekTiles, nil)
 				if _, err := pool.Exec(context.Background(), `
-INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes)
-SELECT id, size_bytes FROM media_assets WHERE id = $1`, originalID); err != nil {
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+SELECT id, 'ts', size_bytes FROM media_assets WHERE id = $1`, originalID); err != nil {
 					t.Fatalf("seeding original TS scan marker: %v", err)
 				}
 				if _, err := pool.Exec(context.Background(), `

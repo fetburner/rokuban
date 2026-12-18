@@ -67,7 +67,7 @@ func TestListRecordingTimeline_MatchesListFields(t *testing.T) {
 		p.Title, p.ProgramStartAt, p.Status, p.EventID = "未計測", base.Add(-time.Hour), "finished", 802
 	})
 	unmeasuredAsset := seedIngested(t, pool, unmeasured, 2000, map[int32][4]int64{0x100: {800, 1, 0, 0}})
-	if _, err := pool.Exec(ctx, `DELETE FROM media_asset_ts_scans WHERE media_asset_id = $1`, unmeasuredAsset); err != nil {
+	if _, err := pool.Exec(ctx, `DELETE FROM media_asset_inspections WHERE media_asset_id = $1`, unmeasuredAsset); err != nil {
 		t.Fatalf("deleting TS scan marker: %v", err)
 	}
 	dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {

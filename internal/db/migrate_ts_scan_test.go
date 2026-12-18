@@ -104,7 +104,7 @@ func TestTSScanMigrationBackfillsOnlyOriginalsWithDropStats(t *testing.T) {
 	}
 	rows, err := pool.Query(ctx, `
 		SELECT media_asset_id, scanned_size_bytes
-		FROM media_asset_ts_scans ORDER BY media_asset_id`)
+		FROM media_asset_inspections WHERE inspector = 'ts' ORDER BY media_asset_id`)
 	if err != nil {
 		t.Fatalf("querying backfilled scan records: %v", err)
 	}
@@ -197,8 +197,8 @@ func TestUntilEncodedMigrationBackfillsMissingOriginalScanMarkers(t *testing.T) 
 	}
 	rows, err := pool.Query(ctx, `
 		SELECT media_asset_id, scanned_size_bytes
-		FROM media_asset_ts_scans
-		WHERE media_asset_id = ANY($1::bigint[])
+		FROM media_asset_inspections
+		WHERE inspector = 'ts' AND media_asset_id = ANY($1::bigint[])
 		ORDER BY media_asset_id`, []int64{missingMarkerID, noStatsID, withExistingMarkerID, encodedID})
 	if err != nil {
 		t.Fatalf("querying scan markers after migration: %v", err)
@@ -252,4 +252,110 @@ INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, sta
 SELECT id, 'migration-test', rel_path, COALESCE(derived_generation, 0), state, created_at, deleted_at
 FROM media_assets`)
 	return err
+}
+
+// TestOriginalInspectionsMigrationKeepsTSCompletions は、00083 の TS 計測記録が
+// 00084 で inspector = 'ts' の検査の完了として残り、現在の内容に一致する行だけが
+// 削除可否の述語に現れることを固定する。サイズや内容のリビジョンが古い行は現れない。
+func TestOriginalInspectionsMigrationKeepsTSCompletions(t *testing.T) {
+	ctx := context.Background()
+	dbURL := testDatabaseURL(t)
+	if err := MigrateUp(ctx, dbURL); err != nil {
+		t.Fatalf("migrating to latest before setup: %v", err)
+	}
+	migrateDownTo(t, dbURL, 83)
+	t.Cleanup(func() {
+		if err := MigrateUp(context.Background(), dbURL); err != nil {
+			t.Errorf("restoring latest schema: %v", err)
+		}
+	})
+
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("opening test database: %v", err)
+	}
+	defer pool.Close()
+
+	original := func(eventID int32, size int64) int64 {
+		t.Helper()
+		recordingID := dbtest.Recording(t, pool, func(params *dbtest.RecordingParams) {
+			params.NetworkID = 32736
+			params.ServiceID = 1024
+			params.EventID = eventID
+			params.ServiceName = "migration test"
+			params.Title = "migration test"
+		})
+		return dbtest.MediaAsset(t, pool, recordingID, func(params *dbtest.MediaAssetParams) {
+			params.RelPath = fmt.Sprintf("inspection-migration/%d", eventID)
+			params.SizeBytes = size
+		})
+	}
+	currentID := original(24001, 100)
+	staleSizeID := original(24002, 200)
+	staleRevisionID := original(24003, 300)
+	for _, row := range []struct {
+		id   int64
+		size int64
+	}{{currentID, 100}, {staleSizeID, 199}, {staleRevisionID, 300}} {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO media_asset_ts_scans (media_asset_id, scanned_size_bytes) VALUES ($1, $2)`,
+			row.id, row.size); err != nil {
+			t.Fatalf("inserting 00083 TS scan record for asset %d: %v", row.id, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE media_assets SET content_revision = content_revision + 1 WHERE id = $1`, staleRevisionID); err != nil {
+		t.Fatalf("bumping content revision: %v", err)
+	}
+
+	if err := MigrateUp(ctx, dbURL); err != nil {
+		t.Fatalf("applying 00084: %v", err)
+	}
+
+	inspectors := map[int64]string{}
+	rows, err := pool.Query(ctx, `SELECT media_asset_id, inspector FROM media_asset_inspections WHERE media_asset_id = ANY($1::bigint[])`,
+		[]int64{currentID, staleSizeID, staleRevisionID})
+	if err != nil {
+		t.Fatalf("querying inspections: %v", err)
+	}
+	for rows.Next() {
+		var id int64
+		var inspector string
+		if err := rows.Scan(&id, &inspector); err != nil {
+			t.Fatal(err)
+		}
+		inspectors[id] = inspector
+	}
+	rows.Close()
+	want := map[int64]string{currentID: "ts", staleSizeID: "ts", staleRevisionID: "ts"}
+	if !reflect.DeepEqual(inspectors, want) {
+		t.Fatalf("inspections after migration = %v, want %v", inspectors, want)
+	}
+
+	for _, view := range []string{"current_inspected_originals", "current_ts_scanned_originals"} {
+		var got []int64
+		viewRows, err := pool.Query(ctx, `SELECT media_asset_id FROM `+view+` WHERE media_asset_id = ANY($1::bigint[]) ORDER BY media_asset_id`,
+			[]int64{currentID, staleSizeID, staleRevisionID})
+		if err != nil {
+			t.Fatalf("querying %s: %v", view, err)
+		}
+		for viewRows.Next() {
+			var id int64
+			if err := viewRows.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, id)
+		}
+		viewRows.Close()
+		if !reflect.DeepEqual(got, []int64{currentID}) {
+			t.Errorf("%s = %v, want only the current completion [%d]", view, got, currentID)
+		}
+	}
+
+	var oldName *string
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('media_asset_ts_scans')::text`).Scan(&oldName); err != nil {
+		t.Fatal(err)
+	}
+	if oldName != nil {
+		t.Errorf("media_asset_ts_scans still exists after migration: %s", *oldName)
+	}
 }

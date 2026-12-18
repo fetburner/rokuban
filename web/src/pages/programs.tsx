@@ -55,6 +55,7 @@ import { cn } from '@/lib/utils'
 import { loadProgramsView, saveProgramsView, type ProgramsView } from '@/lib/programs-view-storage'
 import { ProgramsListView } from '@/pages/programs-list-view'
 import { useProgramsConditionQuery, useProgramsQueries } from '@/pages/programs-queries'
+import { programsListRange } from '@/pages/programs-list-query'
 import { ProgramGridView } from '@/pages/program-grid-view'
 
 /**
@@ -104,12 +105,12 @@ export function ProgramsPage() {
     })
   }
   const at = search.at
-  const atDayOffset = at === undefined ? undefined : dayOffsetForMs(at, nowMs, selectableDays)
   // ジャンプ先は URL だけから導く。`at` と `day` が矛盾するときは `at` の日を優先する
   // （日付ストリップで `at` の日と別の日を選ぶと、`selectDay` が `at` を消す）。
   // `at` の日を offset で選ぶので、`at` が今日（URL では `day` を省く日）でも
-  // 優先順位が崩れない。`??` は offset 0（今日）を残す。
-  const dayOffset = atDayOffset ?? programsDayOffset(search.day, nowMs)
+  // 優先順位が崩れない。起点と上限は先読み（`lib/programs-prefetch.ts`）と共有する。
+  const { dayOffset, originMs, limitMs } = programsListRange(search, nowMs)
+  const atDayOffset = at === undefined ? undefined : dayOffsetForMs(at, nowMs, selectableDays)
   const selectedDay = programsDayForOffset(dayOffset, nowMs)
   // visibleDay は暦日で保存し、URL のジャンプ先（`day` と `at`）に結び付ける。戻る・
   // 進むなどでジャンプ先が変わったら、前の観測を使わずジャンプ先を出す（新しい日の行が
@@ -200,13 +201,8 @@ export function ProgramsPage() {
   const selectedServiceIds = useMemo(() => new Set(search.service ?? []), [search.service])
   const reservations = useListReservationSchedule()
 
-  // 起点はジャンプ先（URL の `day` と `at`）から決める。queryKey に入るので、日付を変えると
-  // ページが積み直され、キャッシュ済みのページが古い窓のまま再利用されることもない。
-  const originMs = dayOrigin(dayOffset, nowMs).getTime()
-  // 上限はどの選択でも共通の「EPG のローリングウィンドウの終端」
-  // （8 日先の 0 時）。日付を選んでも 24 時で打ち切らない —— 連続フィードなので、
-  // 選んだ日から先もそのまま読み続けられる。
-  const limitMs = dayOrigin(selectableDays, nowMs).getTime()
+  // 起点はジャンプ先から決める。queryKey に入るので、日付を変えるとページが積み直され、
+  // キャッシュ済みのページが古い窓のまま再利用されることもない。
   // 下限は「now を時で切り捨てた時刻」。放送済み番組の閲覧は今回のスコープ外
   // なので、それより前の窓は取りに行かない。`filterProgramsFromListStart` の
   // 「今日は絞り込まない」判定に使う。
@@ -677,6 +673,7 @@ export function ProgramsPage() {
           latestWindowIsEmpty={latestWindowIsEmpty}
           conditionsAreActive={search.cond !== undefined}
           hasConditionMatches={matchedProgramIds !== undefined}
+          conditionPending={conditionPending}
           now={nowMs}
           onVisibleDayChange={setVisibleDay}
         />

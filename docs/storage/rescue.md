@@ -13,7 +13,7 @@
 <details><summary>根拠</summary>
 
 - 保護対象の表: `media_assets`（メディア資産）
-- 保護対象のテーブル: `recordings` / `drop_stats` / `drop_positions` / `media_asset_ts_scans`
+- 保護対象のテーブル: `recordings` / `drop_stats` / `drop_positions` / `media_asset_inspections`
 
 </details>
 
@@ -56,9 +56,9 @@ TS 計測記録は、原本ごとに TS 計測時のサイズを記録する。�
 
 <details><summary>根拠</summary>
 
-- 書き込み順: `recordings → media_assets → チャプターの所有 2 表 → drop_stats → drop_positions → media_asset_ts_scans`
+- 書き込み順: `recordings → media_assets → チャプターの所有 2 表 → drop_stats → drop_positions → media_asset_inspections`
 - 2 回目の受け方: `ON CONFLICT DO NOTHING`
-- 計測時のサイズの記録: `media_asset_ts_scans`
+- 検査の完了と計測時のサイズの記録: `media_asset_inspections`
 - 古いリビジョンの計測記録の除外: `TestCatalogExportExcludesStaleContentScan`
 
 </details>

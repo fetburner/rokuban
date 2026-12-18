@@ -305,7 +305,7 @@ func startNotifier(t *testing.T, pool *pgxpool.Pool) (*EventHub, *httptest.Serve
 	return hub, srv
 }
 
-// seedIngested は録画に原本 media_asset を付け、契約 ReplaceScan で計測（PID 別 drop stats）を書く。
+// seedIngested は録画に原本 media_asset を付け、契約 CommitTSInspection で計測（PID 別 drop stats）を書く。
 // 計測サイズは原本サイズと同じにする。stats が nil・空でもよい。
 func seedIngested(t *testing.T, pool *pgxpool.Pool, recordingID, size int64, stats map[int32][4]int64) {
 	t.Helper()
@@ -314,7 +314,7 @@ func seedIngested(t *testing.T, pool *pgxpool.Pool, recordingID, size int64, sta
 		fixtureParams.SizeBytes = size
 	})
 	media := pgstoretest.Media(pool)
-	source, err := media.GetActiveOriginalForTSScan(t.Context(), recordingID)
+	source, err := media.GetActiveOriginalForInspection(t.Context(), recordingID)
 	if err != nil {
 		t.Fatalf("reading original for TS scan of recording %d: %v", recordingID, err)
 	}
@@ -322,9 +322,9 @@ func seedIngested(t *testing.T, pool *pgxpool.Pool, recordingID, size int64, sta
 	for pid, s := range stats {
 		statRows = append(statRows, store.RecordingDropStat{Pid: pid, Packets: s[0], Drops: s[1], Errors: s[2], Scrambled: s[3]})
 	}
-	written, err := media.ReplaceScan(t.Context(), source, size, statRows, nil)
+	written, err := media.CommitTSInspection(t.Context(), source, "ts", size, statRows, nil)
 	if err != nil || !written {
-		t.Fatalf("ReplaceScan for recording %d: written=%v err=%v", recordingID, written, err)
+		t.Fatalf("CommitTSInspection for recording %d: written=%v err=%v", recordingID, written, err)
 	}
 }
 
