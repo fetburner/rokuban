@@ -467,6 +467,7 @@ REST の録画一覧と単体取得は、ストアの全取得グループを読
 - 状態の更新: 73,000 件の表で、録画中から完了への 1 行ずつの更新 2,000 回を索引の有無で 3 回ずつ交互に測った。1 回の WAL は約 390 バイトから約 1,310 バイトに、時間は 0.12〜0.14 ms から 0.15〜0.17 ms に増えた
 - 検査: `internal/api/recording_sparse_bench_test.go` の `TestRecordingQuery_SparseStatusScanBenchmark`。読んだ行数に全件走査の測定用テストと同じ上限を当て、同じ文を部分索引を落としたトランザクションで測って上限を超えることも毎回確かめる。環境変数は `ROKUBAN_BENCH_DATABASE_URL` で、渡した DB を TRUNCATE する
 - 再現: 上の環境変数に移行済みの専用 DB を渡し、`go test ./internal/api/ -run TestRecordingQuery_SparseStatusScanBenchmark -v`
+- 分布を変えた測定: 履歴 100 万件と失敗率 0〜1% でも読む行は変わらなかった（[状態別の録画検索の測定](../data/recording-status-benchmark.md)）
 
 </details>
 
