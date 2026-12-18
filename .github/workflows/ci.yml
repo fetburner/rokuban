@@ -646,6 +646,11 @@ jobs:
         run: |
           read -r -a pkgs <<< "$MYSQL_CONTRACT_PACKAGES"
           go test -race -count=1 "${pkgs[@]}"
+      # 一時的な測定の step。ラベル規則のトリガーを CI の MySQL で測り終えたら、この PR の中で外す。
+      - name: Measure MySQL label rule trigger (temporary)
+        env:
+          ROKUBAN_BENCH_MYSQL_LABEL_TRIGGER: "1"
+        run: go test -count=1 -v -timeout 8m -run '^TestLabelRuleTrigger_MySQLInsertBenchmark$' ./internal/store/mysqlstore/
       - name: Save go mysql build cache
         if: github.event_name == 'push' && steps.mysql-go-cache.outputs.cache-hit != 'true'
         continue-on-error: true

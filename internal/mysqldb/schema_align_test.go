@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,5 +226,59 @@ func TestMigration00024KeepsTSCompletions(t *testing.T) {
 	var n int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'media_asset_ts_scans'`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("media_asset_ts_scans exists after 00024 (count %d, err %v), want gone", n, err)
+	}
+}
+
+// TestMigration00025RewritesLabelRuleTriggers は、00025 の戻しと当て直しでラベル規則の
+// トリガーが入れ替わり、どちらの形でも録画の INSERT が当たりを書くことを固定する。
+// 版を名指しするのは、後続の migration が増えても 00025 を検査し続けるためである。
+func TestMigration00025RewritesLabelRuleTriggers(t *testing.T) {
+	db := mysqltest.SetupMigratedDB(t)
+	ctx := context.Background()
+	provider, err := goose.NewProvider(goose.DialectMySQL, db, os.DirFS("migrations"))
+	if err != nil {
+		t.Fatalf("creating goose provider: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO label_rules (`key`, value, keyword, priority, value_key) VALUES ('series', 't', 't', 0, 't')"); err != nil {
+		t.Fatalf("seeding label rule: %v", err)
+	}
+	readsView := func() bool {
+		t.Helper()
+		var statement string
+		if err := db.QueryRowContext(ctx, `SELECT ACTION_STATEMENT FROM information_schema.triggers
+WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = 'recordings_label_rule_sync_insert'`).Scan(&statement); err != nil {
+			t.Fatalf("reading the label rule insert trigger: %v", err)
+		}
+		return strings.Contains(statement, "label_rule_winners")
+	}
+	eventID := int64(2500)
+	assertHit := func(stage string) {
+		t.Helper()
+		eventID++
+		recordingID, err := insertAlignRecording(ctx, db, eventID)
+		if err != nil {
+			t.Fatalf("%s: inserting recording: %v", stage, err)
+		}
+		var n int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM label_rule_hits WHERE recording_id = ?`, recordingID).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("%s: label rule hits for the new recording = %d (err %v), want 1", stage, n, err)
+		}
+	}
+	if readsView() {
+		t.Fatal("after 00025 the insert trigger still reads label_rule_winners")
+	}
+	assertHit("after 00025")
+	if _, err := provider.DownTo(ctx, 24); err != nil {
+		t.Fatalf("DownTo(24): %v", err)
+	}
+	if !readsView() {
+		t.Fatal("after DownTo(24) the insert trigger does not read label_rule_winners")
+	}
+	assertHit("after DownTo(24)")
+	if err := mysqldb.MigrateUp(ctx, db); err != nil {
+		t.Fatalf("MigrateUp after DownTo(24): %v", err)
+	}
+	if readsView() {
+		t.Fatal("after MigrateUp the insert trigger reads label_rule_winners")
 	}
 }
