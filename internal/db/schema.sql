@@ -2544,6 +2544,12 @@ CREATE INDEX recordings_deleted_at_idx ON public.recordings USING btree (deleted
 CREATE INDEX recordings_description_trgm ON public.recordings USING gin (public.normalize_search_text(description) public.gin_trgm_ops);
 
 --
+-- Name: recordings_failed_program_start_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX recordings_failed_program_start_at_id_idx ON public.recordings USING btree (program_start_at DESC, id DESC) WHERE ((status = 'failed'::text) AND (deleted_at IS NULL) AND (superseded_at IS NULL));
+
+--
 -- Name: recordings_genre_lv1_gin; Type: INDEX; Schema: public; Owner: -
 --
 
