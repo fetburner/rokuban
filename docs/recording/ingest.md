@@ -114,7 +114,9 @@ TS の拡張子は `.m2ts`、配信の MIME は `video/MP2T` である。拡張�
 
 - 形式の権威: `mirakc.ContentInfo.Type`（`content.type`）
 - 形式の解決: `internal/originalformat` の `FromContentType`
-- 未対応の拒否: `internal/ingest/ingest.go` の `resolveCommittableFormat`・`checkCommittable`（`Committed` と一致しない形式を拒否する）と `jobq.ErrDiscard`（rel_path の予約前だけ）
+- 未対応の拒否: `internal/ingest/ingest.go` の `resolveCommittableFormat`・`checkCommittable`
+- 拒否する形式: `Committed` と一致しない形式
+- 拒否したジョブの扱い: `jobq.ErrDiscard`（rel_path の予約前だけ）
 - 例外の拡張子判断: `internal/catalog/rescue_scan.go` の `rescueAssetKind`
 - 原本配信の MIME: `internal/streamer/streamer.go` の `lookupAsset`（`originalformat.Committed.ContentType`）
 - 読む側が使う形式: `internal/originalformat` の `Committed`
