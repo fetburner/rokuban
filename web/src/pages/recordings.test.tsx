@@ -566,6 +566,13 @@ function listRequests(fetchMock: ReturnType<typeof vi.fn>): URL[] {
   return recordingsRequests(fetchMock).filter((url) => url.searchParams.get('limit') === '50')
 }
 
+function rulesRequests(fetchMock: ReturnType<typeof vi.fn>): number {
+  return fetchMock.mock.calls.filter((call) => {
+    const url = new URL(String(call[0]), 'http://localhost')
+    return url.pathname === '/api/rules' && (call[1]?.method ?? 'GET') === 'GET'
+  }).length
+}
+
 describe('RecordingsPage 最初のページの先読み', () => {
   it('画面を描く前に一覧を取り始め、画面は同じ結果を使って取り直さない', async () => {
     const server = createFakeRecordingsServer({ library: [sampleRecording()] })
@@ -594,6 +601,21 @@ describe('RecordingsPage 最初のページの先読み', () => {
     expect(await screen.findByText('捨てた録画')).toBeInTheDocument()
     await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
     expect(listRequests(server.fetchMock)).toHaveLength(1)
+  })
+
+  it('ルールで絞るときはルール一覧も先読みし、チップは最初からルール名で出る', async () => {
+    const server = createFakeRecordingsServer({
+      library: [sampleRecording({ ruleId: 8 })],
+      rules: [sampleRule({ id: 8, name: '先読みのルール' })],
+    })
+    const page = await renderPrefetchedPage('/recordings?ruleId=8')
+
+    await waitFor(() => expect(rulesRequests(server.fetchMock)).toBe(1))
+    page.render()
+    expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'ルール: 先読みのルール' })).toBeInTheDocument()
+    await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
+    expect(rulesRequests(server.fetchMock)).toBe(1)
   })
 
   it('画面の中で検索を変えても、loader からは取り直さない', async () => {

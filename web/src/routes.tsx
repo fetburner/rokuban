@@ -8,7 +8,7 @@ import {
   redirect,
 } from '@tanstack/react-router'
 
-import type { ProgramSearchRequest } from './api/generated'
+import { getListRulesQueryOptions, type ProgramSearchRequest } from './api/generated'
 import { AppShell } from './components/app-shell'
 import { pageTitle } from './lib/document-title'
 import { parseHomeMode, type HomeMode } from './lib/home-mode'
@@ -294,10 +294,13 @@ const recordingsRoute = createRoute({
   // ルートに入るとき（cause が enter）だけ取る。画面の中でタブや検索を変えても loader は動くが、
   // そこで取ると staleTime を過ぎた読み込み済みのページを全部取り直してしまう。
   // リンクに触れたときの先読み（preload）でも取らない。
+  // ルールで絞るときは、チップがルール名を出すのでルール一覧も取る。一覧だけ先に届くと、
+  // チップが「ルール #N」から名前へ遅れて替わる。
   loaderDeps: ({ search }) => search,
   loader: ({ context, cause, deps }) => {
     if (context.queryClient && cause === 'enter') {
       void context.queryClient.prefetchInfiniteQuery(recordingsListQueryOptions(recordingsListParams(deps)))
+      if (deps.ruleId !== undefined) void context.queryClient.prefetchQuery(getListRulesQueryOptions())
     }
   },
   component: lazyRouteComponent(() => import('./pages/recordings'), 'RecordingsPage'),

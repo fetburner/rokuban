@@ -375,9 +375,14 @@ ruleList = [
 ]
 await page.goto(URL_BASE + '/recordings?ruleId=8', { waitUntil: 'domcontentloaded' })
 await page.getByText('ルール由来の録画').waitFor({ timeout: 15000 })
-if ((await page.getByRole('button', { name: 'ルール: 同名ルール (#8)' }).count()) !== 1) {
-  ng.push('⑥ 同名ルールのチップが「ルール: 同名ルール (#8)」で出ない')
-}
+// 一覧とルール一覧はどちらも先読みされ、届く順は決まらない。ルール一覧が後なら、チップは
+// 「ルール #8」から名前へ替わるので、替わるのを待つ。
+await page
+  .getByRole('button', { name: 'ルール: 同名ルール (#8)' })
+  .waitFor({ timeout: 15000 })
+  .catch(() => {
+    ng.push('⑥ 同名ルールのチップが「ルール: 同名ルール (#8)」で出ない')
+  })
 await page.getByRole('button', { name: /絞り込み/ }).click()
 const duplicatePanel = page.getByRole('dialog', { name: '絞り込み' })
 await duplicatePanel.waitFor({ timeout: 15000 })
