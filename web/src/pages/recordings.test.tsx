@@ -19,6 +19,7 @@ import {
 } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
 import { DropStatsTable } from '@/components/drop-stats-table'
+import { recordingsPageSize } from '@/pages/recordings-list-query'
 import { createLoadedAppRouter } from '@/test/app-router'
 
 /**
@@ -528,6 +529,123 @@ describe('RecordingsPage タブ', () => {
     await screen.findByText('マッチする録画')
 
     expect(router.state.location.search).toMatchObject({ q: 'マッチ' })
+  })
+})
+
+/**
+ * renderPrefetchedPage は本番（`main.tsx`）と同じく queryClient を context に渡したルーターで開く。
+ * ルートの loader が最初のページを先読みし、画面は同じキャッシュを使う形を確かめる。
+ */
+async function renderPrefetchedPage(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+  const router = await createLoadedAppRouter([path], { context: { queryClient } })
+  return {
+    queryClient,
+    router,
+    render: () =>
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <RouterProvider router={router as never} />
+          </ToastProvider>
+        </QueryClientProvider>,
+      ),
+  }
+}
+
+/**
+ * listRequests は一覧の本体（1 ページ `recordingsPageSize` 件）の GET だけを返す。殻の部品が別の条件
+ * （`status=finished&limit=20`）で録画を取るので、件数で取り直しを見るときはそれを除く。
+ */
+function listRequests(fetchMock: ReturnType<typeof vi.fn>): URL[] {
+  return recordingsRequests(fetchMock).filter((url) => url.searchParams.get('limit') === String(recordingsPageSize))
+}
+
+function rulesRequests(fetchMock: ReturnType<typeof vi.fn>): number {
+  return fetchMock.mock.calls.filter((call) => {
+    const url = new URL(String(call[0]), 'http://localhost')
+    return url.pathname === '/api/rules' && (call[1]?.method ?? 'GET') === 'GET'
+  }).length
+}
+
+describe('RecordingsPage 最初のページの先読み', () => {
+  it('画面を描く前に一覧を取り始め、画面は同じ結果を使って取り直さない', async () => {
+    const server = createFakeRecordingsServer({ library: [sampleRecording()] })
+    const page = await renderPrefetchedPage('/recordings')
+
+    await waitFor(() => expect(listRequests(server.fetchMock)).toHaveLength(1))
+
+    page.render()
+    expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
+    await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
+    expect(listRequests(server.fetchMock)).toHaveLength(1)
+  })
+
+  it('検索条件とごみ箱のタブも画面と同じ条件で先読みする', async () => {
+    const server = createFakeRecordingsServer({
+      trash: [sampleRecording({ id: 2, title: '捨てた録画', deletedAt: '2026-01-02T00:00:00Z' })],
+    })
+    const page = await renderPrefetchedPage('/recordings?tab=trash&q=' + encodeURIComponent('捨て'))
+
+    await waitFor(() => expect(listRequests(server.fetchMock)).toHaveLength(1))
+    const [prefetched] = listRequests(server.fetchMock)
+    expect(prefetched?.searchParams.get('trash')).toBe('true')
+    expect(prefetched?.searchParams.get('q')).toBe('捨て')
+
+    page.render()
+    expect(await screen.findByText('捨てた録画')).toBeInTheDocument()
+    await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
+    expect(listRequests(server.fetchMock)).toHaveLength(1)
+  })
+
+  it('ルールで絞るときはルール一覧も先読みし、一覧が出たときにはチップがルール名で出る', async () => {
+    const server = createFakeRecordingsServer({
+      library: [sampleRecording({ ruleId: 8 })],
+      rules: [sampleRule({ id: 8, name: '先読みのルール' })],
+    })
+    const page = await renderPrefetchedPage('/recordings?ruleId=8')
+
+    await waitFor(() => expect(rulesRequests(server.fetchMock)).toBe(1))
+    page.render()
+    expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'ルール: 先読みのルール' })).toBeInTheDocument()
+    await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
+    expect(rulesRequests(server.fetchMock)).toBe(1)
+  })
+
+  it('画面の中で検索を変えても、loader からは取り直さない', async () => {
+    createFakeRecordingsServer({ library: [sampleRecording()] })
+    const page = await renderPrefetchedPage('/recordings')
+    page.render()
+    expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
+
+    const prefetch = vi.spyOn(page.queryClient, 'prefetchInfiniteQuery')
+    await act(() => page.router.navigate({ to: '/recordings', search: { q: 'ライブラリ' } }))
+    await waitFor(() => expect(page.router.state.status).toBe('idle'))
+    expect(prefetch).not.toHaveBeenCalled()
+  })
+
+  it('ホバーの先読み（preload）では一覧を取らない', async () => {
+    const server = createFakeRecordingsServer({ library: [sampleRecording()] })
+    const page = await renderPrefetchedPage('/')
+    server.fetchMock.mockClear()
+
+    await page.router.preloadRoute({ to: '/recordings' })
+    expect(listRequests(server.fetchMock)).toHaveLength(0)
+  })
+
+  it('ホバーで preload した後にクリックで入っても、一覧を先読みする', async () => {
+    const server = createFakeRecordingsServer({ library: [sampleRecording()] })
+    const page = await renderPrefetchedPage('/')
+    server.fetchMock.mockClear()
+
+    await page.router.preloadRoute({ to: '/recordings' })
+    expect(listRequests(server.fetchMock)).toHaveLength(0)
+    const prefetch = vi.spyOn(page.queryClient, 'prefetchInfiniteQuery')
+    await act(() => page.router.navigate({ to: '/recordings' }))
+
+    expect(prefetch).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(listRequests(server.fetchMock)).toHaveLength(1))
   })
 })
 

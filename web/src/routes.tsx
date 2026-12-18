@@ -8,7 +8,7 @@ import {
   redirect,
 } from '@tanstack/react-router'
 
-import type { ProgramSearchRequest } from './api/generated'
+import { getListRulesQueryOptions, type ProgramSearchRequest } from './api/generated'
 import { AppShell } from './components/app-shell'
 import { pageTitle } from './lib/document-title'
 import { parseHomeMode, type HomeMode } from './lib/home-mode'
@@ -28,6 +28,7 @@ import {
   type RecordingsPageSearch,
 } from './lib/recording-search'
 import { asInteger, validValue } from './lib/url-search'
+import { recordingsListParams, recordingsListQueryOptions } from './pages/recordings-list-query'
 
 /**
  * RouterContext はルートの loader に渡す値。queryClient はアプリの起動時に渡す（`main.tsx`）。
@@ -89,7 +90,11 @@ const programsRoute = createRoute({
   // 待たずに返すので、画面の描画は先読みを待たない。
   // ルートに入るとき（cause が enter）だけ取る。画面の中で `cond` や `view` を変えても loader は
   // 動くが、そこで取ると staleTime を過ぎた読み込み済みの窓を全部取り直してしまう。
-  // リンクに触れたときの先読み（preload）でも取らない。
+  // リンクに触れたときの preload そのものでは取らない。
+  // ただし preload 済みのルートは、既定では 30 秒の間 loader を呼び直さない。ホバーしてから
+  // クリックで入ると、cause が enter の loader が呼ばれず、番組リストの API を先読みしない。
+  // `preloadStaleTime: 0` で、preload 済みでも入るときには loader を呼び直す。
+  preloadStaleTime: 0,
   loaderDeps: ({ search }) => search,
   loader: ({ context, cause, deps }) => {
     if (context.queryClient && cause === 'enter') prefetchProgramsList(context.queryClient, deps)
@@ -286,6 +291,26 @@ const recordingsRoute = createRoute({
     parseRecordingsSearch(search),
   // `pages/recordings.tsx` の `<PageHeader title="録画">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('録画') }] }),
+  // 画面の JS（遅延読み込みで約 27 ファイル）の取得と並べて、最初のページの API を取り始める。
+  // 遅い回線では、JS を取り終えてから API を出すと往復が直列に重なる。画面は同じ queryKey の
+  // キャッシュを使うので、二重には取らない。待たずに返すので、画面の表示は先読みを待たない。
+  // 外れても画面が自分で取るだけである。
+  // ルートに入るとき（cause が enter）だけ取る。画面の中でタブや検索を変えても loader は動くが、
+  // そこで取ると staleTime を過ぎた読み込み済みのページを全部取り直してしまう。
+  // リンクに触れたときの preload そのものでは取らない。
+  // ただし preload 済みのルートは、既定では 30 秒の間 loader を呼び直さない。ホバーしてから
+  // クリックで入ると、cause が enter の loader が呼ばれず、一覧を先読みしない。
+  // `preloadStaleTime: 0` で、preload 済みでも入るときには loader を呼び直す。
+  // ルールで絞るときは、チップがルール名を出すのでルール一覧も取る。一覧だけ先に届くと、
+  // チップが「ルール #N」から名前へ遅れて替わる。
+  preloadStaleTime: 0,
+  loaderDeps: ({ search }) => search,
+  loader: ({ context, cause, deps }) => {
+    if (context.queryClient && cause === 'enter') {
+      void context.queryClient.prefetchInfiniteQuery(recordingsListQueryOptions(recordingsListParams(deps)))
+      if (deps.ruleId !== undefined) void context.queryClient.prefetchQuery(getListRulesQueryOptions())
+    }
+  },
   component: lazyRouteComponent(() => import('./pages/recordings'), 'RecordingsPage'),
 })
 
