@@ -1,12 +1,15 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { InfiniteQueryObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { ToastProvider } from '@/components/toaster'
+import { dayOrigin } from '@/lib/day-offset'
+import { programsSelectableDays } from '@/lib/programs-search'
+import { programsListQueryOptions } from '@/pages/programs-list-query'
 import { routeTree } from '@/routes'
 import { type ApiCall, stubApi } from '@/test/api-stub'
-import { pinnedNow, programsRoutes, stubMatchMedia, viewKey } from '@/test/programs-page'
+import { origin, pinnedNow, programsRoutes, stubMatchMedia, viewKey } from '@/test/programs-page'
 
 /**
  * 番組リストの API をルートの loader で先に取り始める配線を、本物の routeTree で確かめる。
@@ -90,22 +93,69 @@ describe('番組リストの API の先読み', () => {
     expect(countGets(calls, programsPath)).toBe(1)
   })
 
-  it('ジャンプ先の時刻付きでは先読みせず、画面が自分で取る', async () => {
+  it('ジャンプ先の時刻付きでは番組を先読みせず、窓に依らない API だけ先読みする', async () => {
     const { calls } = stubApi(programsRoutes)
     const loaded = await loadRouter(`/programs?at=${pinnedNow.getTime()}`)
 
-    expect(countGets(calls, '/api/sites')).toBe(0)
+    await waitFor(() => expect(countGets(calls, '/api/reservations/schedule')).toBe(1))
+    expect(countGets(calls, '/api/sites')).toBe(1)
+    expect(countGets(calls, programsPath)).toBe(0)
+
     renderRouter(loaded)
     await waitFor(() => expect(countGets(calls, programsPath)).toBeGreaterThan(0))
+    await waitFor(() => expect(loaded.queryClient.isFetching()).toBe(0))
+    expect(countGets(calls, '/api/sites')).toBe(1)
+    expect(countGets(calls, '/api/reservations/schedule')).toBe(1)
   })
 
-  it('広い画面でグリッドを選んでいると番組リストは先読みしない', async () => {
+  it('広い画面でグリッドを選んでいると番組リストは先読みせず、窓に依らない API だけ先読みする', async () => {
     stubMatchMedia(true)
     localStorage.setItem(viewKey, 'grid')
     const { calls } = stubApi(programsRoutes)
-    await loadRouter('/programs')
+    const loaded = await loadRouter('/programs')
 
-    expect(countGets(calls, '/api/sites')).toBe(0)
+    await waitFor(() => expect(countGets(calls, '/api/reservations/schedule')).toBe(1))
+    expect(countGets(calls, '/api/sites')).toBe(1)
     expect(countGets(calls, programsPath)).toBe(0)
+
+    renderRouter(loaded)
+    await waitFor(() =>
+      expect(screen.getByRole('group', { name: '日付' })).toBeInTheDocument(),
+    )
+    await waitFor(() => expect(loaded.queryClient.isFetching()).toBe(0))
+    expect(countGets(calls, '/api/sites')).toBe(1)
+    expect(countGets(calls, '/api/reservations/schedule')).toBe(1)
+  })
+
+  it('画面内で条件だけ変えても、読み込み済みの窓を取り直さない', async () => {
+    const { calls } = stubApi(programsRoutes)
+    const loaded = await loadRouter('/programs')
+    renderRouter(loaded)
+    expect(await screen.findByText('ニュース7')).toBeInTheDocument()
+
+    // リストの窓を 3 つ積む。
+    const observer = new InfiniteQueryObserver(
+      loaded.queryClient,
+      programsListQueryOptions({
+        sites: ['default'],
+        originMs: origin,
+        limitMs: dayOrigin(programsSelectableDays, pinnedNow.getTime()).getTime(),
+      }),
+    )
+    await act(async () => {
+      await observer.fetchNextPage()
+      await observer.fetchNextPage()
+    })
+    await waitFor(() => expect(loaded.queryClient.isFetching()).toBe(0))
+    const before = countGets(calls, programsPath)
+    expect(before).toBeGreaterThanOrEqual(3)
+
+    // staleTime（30 秒）を過ぎてから、条件だけ変える。
+    vi.setSystemTime(pinnedNow.getTime() + 31_000)
+    await act(async () => {
+      await loaded.router.navigate({ to: '/programs', search: { view: 'list' } })
+    })
+    await waitFor(() => expect(loaded.queryClient.isFetching()).toBe(0))
+    expect(countGets(calls, programsPath)).toBe(before)
   })
 })

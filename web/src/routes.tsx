@@ -86,10 +86,13 @@ const programsRoute = createRoute({
   // `pages/programs.tsx` の `<PageHeader title="番組">` と同じ表記。
   head: () => ({ meta: [{ title: pageTitle('番組') }] }),
   // 画面の JS の取得と並べて、番組リストの API を取り始める（`lib/programs-prefetch.ts`）。
-  // 待たずに返すので、画面の描画は先読みを待たない。リンクに触れたときの先読み（preload）では取らない。
+  // 待たずに返すので、画面の描画は先読みを待たない。
+  // ルートに入るとき（cause が enter）だけ取る。画面の中で `cond` や `view` を変えても loader は
+  // 動くが、そこで取ると staleTime を過ぎた読み込み済みの窓を全部取り直してしまう。
+  // リンクに触れたときの先読み（preload）でも取らない。
   loaderDeps: ({ search }) => search,
-  loader: ({ context, preload, deps }) => {
-    if (context.queryClient && !preload) prefetchProgramsList(context.queryClient, deps)
+  loader: ({ context, cause, deps }) => {
+    if (context.queryClient && cause === 'enter') prefetchProgramsList(context.queryClient, deps)
   },
   component: lazyRouteComponent(() => import('./pages/programs'), 'ProgramsPage'),
 })
