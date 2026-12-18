@@ -2562,6 +2562,12 @@ CREATE INDEX recordings_network_id_service_id_event_id_idx ON public.recordings 
 CREATE INDEX recordings_program_start_at_id_idx ON public.recordings USING btree (program_start_at DESC, id DESC);
 
 --
+-- Name: recordings_recording_program_start_at_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX recordings_recording_program_start_at_id_idx ON public.recordings USING btree (program_start_at DESC, id DESC) WHERE ((status = 'recording'::text) AND (deleted_at IS NULL));
+
+--
 -- Name: recordings_rule_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 

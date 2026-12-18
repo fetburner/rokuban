@@ -362,7 +362,7 @@ func logRecordingGroupsComparison(t *testing.T, ctx context.Context, pool *pgxpo
 }
 
 // explainDBTime は文を EXPLAIN (ANALYZE, FORMAT JSON) し、計画時間と実行時間の和を返す。
-func explainDBTime(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string, args []any) time.Duration {
+func explainDBTime(t *testing.T, ctx context.Context, db rowQuerier, sql string, args []any) time.Duration {
 	t.Helper()
 	params := make([]any, 0, len(args)+1)
 	params = append(params, pgx.QueryExecModeExec)
@@ -373,7 +373,7 @@ func explainDBTime(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql st
 		params = append(params, arg)
 	}
 	var raw []byte
-	if err := pool.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sql, params...).Scan(&raw); err != nil {
+	if err := db.QueryRow(ctx, "EXPLAIN (ANALYZE, FORMAT JSON) "+sql, params...).Scan(&raw); err != nil {
 		t.Fatalf("EXPLAIN: %v", err)
 	}
 	var plans []struct {
