@@ -114,7 +114,7 @@ func TestRecordingQuery_SparseStatusScanBenchmark(t *testing.T) {
 
 					// 検査が退行を捕まえられることの確認。部分索引を落とした計画は上限を超えなければならない。
 					// DROP INDEX はトランザクションの中で行い、測ったあと巻き戻す。
-					unindexed := explainWithoutSparseRecordingIndex(t, ctx, pool, sent[0].sql, sent[0].args)
+					unindexed := explainWithoutIndex(t, ctx, pool, sparseRecordingIndex, sent[0].sql, sent[0].args, want)
 					t.Logf("%s (history %d, recording %d) without %s: %s",
 						path.name, history, recording, sparseRecordingIndex, unindexed)
 					if unindexed.rowsRead <= rowsLimit {
@@ -210,25 +210,56 @@ type rowQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// explainWithoutSparseRecordingIndex は、部分索引をトランザクションの中で落としてから文を EXPLAIN し、巻き戻す。
-// 部分索引が無い計画が履歴の全体を読むことを毎回確かめ、seed が退行を再現できていることを保証する。
-func explainWithoutSparseRecordingIndex(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string, args []any) sparseRecordingsScan {
+// explainWithoutIndex は、索引をトランザクションの中で落としてから文を実行・EXPLAIN し、巻き戻す。
+// 索引が無い計画でも同じ ID を同じ順に返すことと、索引が無い計画が読む量を確かめ、seed が退行を
+// 再現できていることを保証する。
+func explainWithoutIndex(t *testing.T, ctx context.Context, pool *pgxpool.Pool, index, sql string, args []any, want []int64) sparseRecordingsScan {
 	t.Helper()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("beginning the transaction without %s: %v", sparseRecordingIndex, err)
+		t.Fatalf("beginning the transaction without %s: %v", index, err)
 	}
 	defer func() {
 		if err := tx.Rollback(ctx); err != nil {
-			t.Fatalf("rolling back the transaction without %s: %v", sparseRecordingIndex, err)
+			t.Fatalf("rolling back the transaction without %s: %v", index, err)
 		}
 	}()
-	if _, err := tx.Exec(ctx, "DROP INDEX "+sparseRecordingIndex); err != nil {
-		t.Fatalf("dropping %s: %v", sparseRecordingIndex, err)
+	if _, err := tx.Exec(ctx, "DROP INDEX "+index); err != nil {
+		t.Fatalf("dropping %s: %v", index, err)
+	}
+	if got := queryRecordingIDs(t, ctx, tx, sql, args); !slices.Equal(got, want) {
+		t.Fatalf("without %s the statement returned %v, want %v", index, got, want)
 	}
 	scan := explainRecordingsScan(t, ctx, tx, sql, args)
 	scan.dbTime = medianDBTime(t, ctx, tx, sql, args)
 	return scan
+}
+
+// queryRecordingIDs は、録画の一覧の文を実行し、先頭の列（録画の ID）を返された順に集める。
+func queryRecordingIDs(t *testing.T, ctx context.Context, tx pgx.Tx, sql string, args []any) []int64 {
+	t.Helper()
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		t.Fatalf("running the statement: %v", err)
+	}
+	ids, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (int64, error) {
+		values, err := row.Values()
+		if err != nil {
+			return 0, err
+		}
+		id, ok := values[0].(int64)
+		if !ok {
+			return 0, fmt.Errorf("the first column is %T, want int64", values[0])
+		}
+		return id, nil
+	})
+	if err != nil {
+		t.Fatalf("collecting the rows: %v", err)
+	}
+	if ids == nil {
+		ids = []int64{}
+	}
+	return ids
 }
 
 // medianDBTime は EXPLAIN (ANALYZE) の計画時間 + 実行時間を 11 回測った中央値を返す。判定には使わない。
@@ -250,7 +281,7 @@ type sparseRecordingsScan struct {
 	hitBlocks       int64
 	readBlocks      int64
 	nodes           string
-	// dbTime は部分索引を落とした計画でだけ測る。索引のある計画の時間は呼び出し側が出す。
+	// dbTime は、測った呼び出し側が入れたときだけ出す。
 	dbTime time.Duration
 }
 
