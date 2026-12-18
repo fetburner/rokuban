@@ -469,6 +469,7 @@ REST の録画一覧と単体取得は、ストアの全取得グループを読
 - 検査: `internal/api/recording_sparse_bench_test.go` の `TestRecordingQuery_SparseStatusScanBenchmark`。読んだ行数に全件走査の測定用テストと同じ上限を当て、同じ文を部分索引を落としたトランザクションで測って上限を超えることも毎回確かめる。環境変数は `ROKUBAN_BENCH_DATABASE_URL` で、渡した DB を TRUNCATE する
 - 再現: 上の環境変数に移行済みの専用 DB を渡し、`go test ./internal/api/ -run TestRecordingQuery_SparseStatusScanBenchmark -v`
 - 分布を変えた測定: 履歴 100 万件と失敗率 0〜1% でも読む行は変わらなかった（[状態別の録画検索の測定](../data/recording-status-benchmark.md)）
+- MySQL: 状態別の索引を足さなくても、ルールを指定しない検索は返す行の数に近い行しか読まなかった（[MySQL の状態別の録画検索と索引](../data/mysql-recording-status-index.md)）
 
 </details>
 
