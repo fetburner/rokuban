@@ -125,7 +125,7 @@ WHERE NOT (h.label_rule_id <=> w.label_rule_id)`)
 	if err != nil {
 		t.Fatalf("comparing label rule hits with the winners view: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var recordingID int64
 		var winner, hit sql.NullInt64
