@@ -1076,3 +1076,33 @@ func TestDerivedFSStorePublishesRealEncodeAndThumbnail(t *testing.T) {
 		t.Errorf("encoded Range body = %x, want %x", rangeBody, encodedBytes[:10])
 	}
 }
+
+// TestBuildFFmpegArgs_InputFormatIsProbed は、エンコードの引数が原本の形式に依存しないことを
+// 固定する。入力の形式は FFmpeg が中身から判定し、-i より前に -f を付けない。原本の形式を
+// 足しても、FFmpeg が読める形式ならエンコードのジョブを変えずに済むためである。
+// 壊し方: BuildFFmpegArgs が入力の拡張子から -f mpegts を付けると、両方の行で落ちる。
+func TestBuildFFmpegArgs_InputFormatIsProbed(t *testing.T) {
+	t.Parallel()
+	profile := config.EncodeProfile{
+		Name:       "h264",
+		Container:  "mp4",
+		VideoCodec: "libx264",
+		AudioCodec: "aac",
+		Subtitles:  "webvtt",
+	}
+	ts := BuildFFmpegArgs(profile, "/in.m2ts", "/out.mp4", true, nil)
+	second := BuildFFmpegArgs(profile, "/in.second", "/out.mp4", true, nil)
+	for name, args := range map[string][]string{"ts": ts, "second": second} {
+		input := slices.Index(args, "-i")
+		if input < 0 {
+			t.Fatalf("%s: missing -i", name)
+		}
+		if slices.Contains(args[:input], "-f") {
+			t.Errorf("%s: input options %q force a demuxer", name, args[:input])
+		}
+	}
+	second[slices.Index(second, "-i")+1] = "/in.m2ts"
+	if !slices.Equal(ts, second) {
+		t.Errorf("args depend on the input name:\nts:     %q\nsecond: %q", ts, second)
+	}
+}

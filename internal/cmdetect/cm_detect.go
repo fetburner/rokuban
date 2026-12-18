@@ -22,6 +22,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mediaexec"
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/metrics"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -183,9 +184,9 @@ func (w *CMDetectWorker) detect(
 		}
 	}()
 
-	inputPath := filepath.Join(jobDir, "input.ts")
-	if err := os.Symlink(original, inputPath); err != nil {
-		return cmFailure("setup", fmt.Errorf("linking original into scratch: %w", err))
+	inputPath, err := linkCMInput(jobDir, original, originalformat.Committed)
+	if err != nil {
+		return cmFailure("setup", err)
 	}
 	channel := fmt.Sprintf("n%d-s%d", item.Station.NetworkID, item.Station.ServiceID)
 	// 枠は「次のロゴを作る」意図であり、既存ロゴの検出には使わない。
