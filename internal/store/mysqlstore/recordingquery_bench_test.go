@@ -148,9 +148,31 @@ func loadRecordingIndexRows(t *testing.T, rows []recordingIndexRow) *recordingIn
 		}
 		f.ruleIDs = append(f.ruleIDs, id)
 	}
-	insertRecordingIndexRows(t, ctx, db, f.ruleIDs, rows)
+	withoutLabelRuleInsertTrigger(t, ctx, db, func() {
+		insertRecordingIndexRows(t, ctx, db, f.ruleIDs, rows)
+	})
 	analyzeRecordings(t, db)
 	return f
+}
+
+// labelRuleInsertTrigger は、録画の INSERT ごとにラベル規則の当たりを作り直すトリガーである。
+// 当たりを求めるビューを読むので、1 件の INSERT が履歴の件数に比例して遅くなる（CI の MySQL 9.7 で
+// 履歴 17,631 件のとき 1 件 35 ms）。分布の行はラベル規則が無いので当たりを作らない。
+const labelRuleInsertTrigger = "recordings_label_rule_sync_insert"
+
+// withoutLabelRuleInsertTrigger は、ラベル規則の INSERT トリガーを外して fn を実行し、同じ定義で付け直す。
+// 使い捨ての DB でだけ使う。fn の後は、本番と同じトリガーの揃った DB に戻る。
+func withoutLabelRuleInsertTrigger(t *testing.T, ctx context.Context, db *sql.DB, fn func()) {
+	t.Helper()
+	var name, sqlMode, statement, charset, collation, dbCollation string
+	var created sql.NullTime
+	if err := db.QueryRowContext(ctx, "SHOW CREATE TRIGGER "+labelRuleInsertTrigger).Scan(
+		&name, &sqlMode, &statement, &charset, &collation, &dbCollation, &created); err != nil {
+		t.Fatalf("reading the label rule insert trigger: %v", err)
+	}
+	execFixture(t, db, "DROP TRIGGER "+labelRuleInsertTrigger)
+	fn()
+	execFixture(t, db, statement)
 }
 
 // insertRecordingIndexRows は rows を ID を明示して 500 件ずつ入れる。
@@ -561,6 +583,7 @@ ORDER BY index_name`)
 
 // measureRecordingWrites は、録画中の録画を batch 件入れ、完了に変え、消す時間を trials 回測り、
 // 各操作の中央値を返す。入れる録画の ID と開始時刻は分布より後にし、分布の行には触れない。
+// INSERT はラベル規則のトリガーを外して測る（索引の保守の差を、件数に比例するトリガーの時間に埋もれさせない）。
 func measureRecordingWrites(t *testing.T, ctx context.Context, f *recordingIndexFixture, batch, trials int) (insert, update, remove time.Duration) {
 	t.Helper()
 	base := int64(len(f.rows))
@@ -578,8 +601,11 @@ func measureRecordingWrites(t *testing.T, ctx context.Context, f *recordingIndex
 		}
 		lo, hi := rows[0].id, rows[len(rows)-1].id
 		start := time.Now()
-		insertRecordingIndexRows(t, ctx, f.db, f.ruleIDs, rows)
-		inserts = append(inserts, time.Since(start))
+		withoutLabelRuleInsertTrigger(t, ctx, f.db, func() {
+			start = time.Now()
+			insertRecordingIndexRows(t, ctx, f.db, f.ruleIDs, rows)
+			inserts = append(inserts, time.Since(start))
+		})
 		start = time.Now()
 		execFixture(t, f.db, `UPDATE recordings SET status = 'finished' WHERE id BETWEEN ? AND ?`, lo, hi)
 		updates = append(updates, time.Since(start))
@@ -593,6 +619,27 @@ func measureRecordingWrites(t *testing.T, ctx context.Context, f *recordingIndex
 		return samples[len(samples)/2]
 	}
 	return median(inserts), median(updates), median(removes)
+}
+
+// measureTriggeredInsert は、ラベル規則のトリガーを付けたまま録画を 1 件ずつ入れて消す時間を trials 回測り、
+// INSERT の中央値を返す。
+func measureTriggeredInsert(t *testing.T, ctx context.Context, f *recordingIndexFixture, trials int) time.Duration {
+	t.Helper()
+	samples := make([]time.Duration, trials)
+	for i := range samples {
+		row := recordingIndexRow{
+			id:        int64(len(f.rows) + 1_000_000 + i),
+			start:     recordingIndexNow.Add(time.Duration(i+1) * time.Hour),
+			status:    "recording",
+			serviceID: 5171,
+		}
+		start := time.Now()
+		insertRecordingIndexRows(t, ctx, f.db, f.ruleIDs, []recordingIndexRow{row})
+		samples[i] = time.Since(start)
+		execFixture(t, f.db, `DELETE FROM recordings WHERE id = ?`, row.id)
+	}
+	slices.Sort(samples)
+	return samples[len(samples)/2]
 }
 
 // TestRecordingQuery_MySQLStatusIndexBenchmark は、履歴の件数と録画中・失敗の件数を変えた分布で、
@@ -659,8 +706,10 @@ func TestRecordingQuery_MySQLStatusIndexBenchmark(t *testing.T) {
 					}
 				}
 				insert, update, remove := measureRecordingWrites(t, ctx, f, 1_000, 5)
-				t.Logf("%s: writes of 1000 recordings, median of 5: insert=%v update=%v delete=%v",
+				t.Logf("%s: writes of 1000 recordings, median of 5: insert=%v (without the label rule trigger) update=%v delete=%v",
 					variant, insert.Round(100*time.Microsecond), update.Round(100*time.Microsecond), remove.Round(100*time.Microsecond))
+				t.Logf("%s: one insert with the label rule trigger, median of 5: %v",
+					variant, measureTriggeredInsert(t, ctx, f, 5).Round(100*time.Microsecond))
 			}
 		})
 	}
