@@ -1,5 +1,5 @@
 import { InfiniteQueryObserver, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -7,8 +7,8 @@ import { ToastProvider } from '@/components/toaster'
 import { dayOrigin } from '@/lib/day-offset'
 import { programsSelectableDays } from '@/lib/programs-search'
 import { programsListQueryOptions } from '@/pages/programs-list-query'
-import { routeTree } from '@/routes'
 import { type ApiCall, stubApi } from '@/test/api-stub'
+import { createLoadedAppRouter } from '@/test/app-router'
 import { origin, pinnedNow, programsRoutes, stubMatchMedia, viewKey } from '@/test/programs-page'
 
 /**
@@ -44,12 +44,7 @@ async function loadRouter(path: string) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
   })
-  const router = createRouter({
-    routeTree,
-    context: { queryClient },
-    history: createMemoryHistory({ initialEntries: [path] }),
-  })
-  await router.load()
+  const router = await createLoadedAppRouter([path], { context: { queryClient } })
   return { queryClient, router }
 }
 
@@ -127,6 +122,17 @@ describe('番組リストの API の先読み', () => {
     await waitFor(() => expect(loaded.queryClient.isFetching()).toBe(0))
     expect(countGets(calls, '/api/sites')).toBe(1)
     expect(countGets(calls, '/api/reservations/schedule')).toBe(1)
+  })
+
+  it('ホバーで preload した後にクリックで入っても、番組を先読みする', async () => {
+    const { calls } = stubApi(programsRoutes)
+    const { router } = await loadRouter('/')
+
+    await router.preloadRoute({ to: '/programs' })
+    expect(countGets(calls, programsPath)).toBe(0)
+    await act(() => router.navigate({ to: '/programs' }))
+
+    await waitFor(() => expect(countGets(calls, programsPath)).toBe(1))
   })
 
   it('画面内で条件だけ変えても、読み込み済みの窓を取り直さない', async () => {

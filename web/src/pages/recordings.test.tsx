@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/react-router'
+import { RouterProvider } from '@tanstack/react-router'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,7 +19,7 @@ import {
 } from '@/api/generated'
 import { ToastProvider } from '@/components/toaster'
 import { DropStatsTable } from '@/components/drop-stats-table'
-import { routeTree } from '@/routes'
+import { recordingsPageSize } from '@/pages/recordings-list-query'
 import { createLoadedAppRouter } from '@/test/app-router'
 
 /**
@@ -538,12 +538,7 @@ describe('RecordingsPage タブ', () => {
  */
 async function renderPrefetchedPage(path: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
-  const router = createRouter({
-    routeTree,
-    context: { queryClient },
-    history: createMemoryHistory({ initialEntries: [path] }),
-  })
-  await router.load()
+  const router = await createLoadedAppRouter([path], { context: { queryClient } })
   return {
     queryClient,
     router,
@@ -559,11 +554,11 @@ async function renderPrefetchedPage(path: string) {
 }
 
 /**
- * listRequests は一覧の本体（1 ページ 50 件）の GET だけを返す。殻の部品が別の条件
+ * listRequests は一覧の本体（1 ページ `recordingsPageSize` 件）の GET だけを返す。殻の部品が別の条件
  * （`status=finished&limit=20`）で録画を取るので、件数で取り直しを見るときはそれを除く。
  */
 function listRequests(fetchMock: ReturnType<typeof vi.fn>): URL[] {
-  return recordingsRequests(fetchMock).filter((url) => url.searchParams.get('limit') === '50')
+  return recordingsRequests(fetchMock).filter((url) => url.searchParams.get('limit') === String(recordingsPageSize))
 }
 
 function rulesRequests(fetchMock: ReturnType<typeof vi.fn>): number {
@@ -603,7 +598,7 @@ describe('RecordingsPage 最初のページの先読み', () => {
     expect(listRequests(server.fetchMock)).toHaveLength(1)
   })
 
-  it('ルールで絞るときはルール一覧も先読みし、チップは最初からルール名で出る', async () => {
+  it('ルールで絞るときはルール一覧も先読みし、一覧が出たときにはチップがルール名で出る', async () => {
     const server = createFakeRecordingsServer({
       library: [sampleRecording({ ruleId: 8 })],
       rules: [sampleRule({ id: 8, name: '先読みのルール' })],
@@ -637,6 +632,20 @@ describe('RecordingsPage 最初のページの先読み', () => {
 
     await page.router.preloadRoute({ to: '/recordings' })
     expect(listRequests(server.fetchMock)).toHaveLength(0)
+  })
+
+  it('ホバーで preload した後にクリックで入っても、一覧を先読みする', async () => {
+    const server = createFakeRecordingsServer({ library: [sampleRecording()] })
+    const page = await renderPrefetchedPage('/')
+    server.fetchMock.mockClear()
+
+    await page.router.preloadRoute({ to: '/recordings' })
+    expect(listRequests(server.fetchMock)).toHaveLength(0)
+    const prefetch = vi.spyOn(page.queryClient, 'prefetchInfiniteQuery')
+    await act(() => page.router.navigate({ to: '/recordings' }))
+
+    expect(prefetch).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(listRequests(server.fetchMock)).toHaveLength(1))
   })
 })
 
