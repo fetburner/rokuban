@@ -97,9 +97,17 @@ export function pagePath({ variant, surface }) {
   return filter ? path + '&service=' + encodeURIComponent(JSON.stringify(serviceIDs(filter))) : path
 }
 
-export function patchWindowHours(source, { listHours, gridHours, gridHeadHours }) {
+// Each window constant lives in the source that uses it. The list window is shared with
+// the route's prefetch, so it sits outside the page module.
+export const WINDOW_SOURCES = Object.freeze({
+  'src/pages/programs-list-query.ts': ['listWindowHours'],
+  'src/pages/programs-queries.ts': ['gridWindowHours', 'gridHeadHours'],
+})
+
+export function patchWindowHours(source, names, { listHours, gridHours, gridHeadHours }) {
   const constants = { listWindowHours: listHours, gridWindowHours: gridHours, gridHeadHours }
-  return Object.entries(constants).reduce((text, [name, hours]) => {
+  return names.reduce((text, name) => {
+    const hours = constants[name]
     const pattern = new RegExp(`^const ${name} = \\d+$`, 'gm')
     assert.equal(text.match(pattern)?.length, 1, 'expected exactly one ' + name + ' constant')
     return text.replace(pattern, `const ${name} = ${hours}`)

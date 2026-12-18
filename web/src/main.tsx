@@ -22,7 +22,12 @@ const queryClient = new QueryClient({
   },
 })
 
-const router = createRouter({ routeTree, defaultErrorComponent: RouteError, defaultPreload: 'intent' })
+const router = createRouter({
+  routeTree,
+  context: { queryClient },
+  defaultErrorComponent: RouteError,
+  defaultPreload: 'intent',
+})
 
 // 最初の画面（遅延読み込みの JS を含む）を描いてから、そのデータの描画を待つ。
 scheduleJapaneseFont(queryClient, () => import('./fonts-ja.css'), {
