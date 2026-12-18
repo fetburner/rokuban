@@ -338,6 +338,19 @@ func (s *EPG) GetProgram(ctx context.Context, site string, programID int64) (sto
 	return detail, nil
 }
 
+// epgProgramSeriesValue は、別名 p の EPG 番組の実効シリーズを求める式である。ビュー epg_program_series
+// （migration 00007）の value 列と同じ式にする。勝者は priority DESC, id の先頭のラベル規則で、
+// 当たりが無ければ番組の series_key を返す。番組を絞ってから求めたい読み取りは、ビューではなく
+// この式を使う。ビューは選択リストに副問い合わせを持つので外側の文に畳み込めず、絞り込みの前に
+// 全番組ぶん評価する。2 つが同じ値を返すことは TestEPGProgramSeriesValueMatchesView が確かめる。
+const epgProgramSeriesValue = `COALESCE((
+           SELECT lr.value_key
+           FROM label_rules lr
+           WHERE p.search_name COLLATE utf8mb4_0900_bin LIKE CONCAT('%', lr.keyword_key, '%') ESCAPE '!'
+           ORDER BY lr.priority DESC, lr.id
+           LIMIT 1
+       ), p.series_key) COLLATE utf8mb4_0900_bin`
+
 // ListUpcomingProgramsBySeries は録画の実効シリーズに対応する今後の番組を返す。
 func (s *EPG) ListUpcomingProgramsBySeries(ctx context.Context, recordingID int64) ([]store.ProgramMatch, error) {
 	return queryRows(ctx, s.db, "upcoming EPG programs", "SELECT "+programMatchColumns+`

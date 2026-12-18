@@ -596,7 +596,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_mysql_contract == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -646,6 +646,11 @@ jobs:
         run: |
           read -r -a pkgs <<< "$MYSQL_CONTRACT_PACKAGES"
           go test -race -count=1 "${pkgs[@]}"
+      # 一時的な測定の step（とジョブの timeout-minutes の延長）。予約のシリーズ分類を CI の MySQL で測り終えたら、この PR の中で外す。
+      - name: Measure MySQL reservation series (temporary)
+        env:
+          ROKUBAN_BENCH_MYSQL_RESERVATION_SERIES: "1"
+        run: go test -count=1 -v -timeout 15m -run '^TestReservationSeries_MySQLBenchmark$' ./internal/store/mysqlstore/
       - name: Save go mysql build cache
         if: github.event_name == 'push' && steps.mysql-go-cache.outputs.cache-hit != 'true'
         continue-on-error: true

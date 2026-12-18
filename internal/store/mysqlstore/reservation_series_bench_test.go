@@ -1,0 +1,272 @@
+package mysqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+
+	"github.com/fetburner/rokuban/internal/mysqltest"
+	"github.com/fetburner/rokuban/internal/store"
+)
+
+// reservationSeriesBenchEnv を "1" にすると、TestReservationSeries_MySQLBenchmark が予約の詳細の読み取りを、
+// ビュー epg_program_series を通す以前の形と、番組を主キーで引いてから式を当てる今の形で測る。
+const reservationSeriesBenchEnv = "ROKUBAN_BENCH_MYSQL_RESERVATION_SERIES"
+
+// 分布は Postgres の測定（internal/api の reservation_series_bench_test.go）と同じ形にする。
+const (
+	// reservationSeriesBenchReservations は予約の件数である。
+	reservationSeriesBenchReservations = 2000
+	// reservationSeriesBenchUnrelated は予約と関係の無い EPG の番組の件数である。
+	reservationSeriesBenchUnrelated = 134000
+	// reservationSeriesBenchRules は規則ありの場合のラベル規則の本数である。
+	reservationSeriesBenchRules = 50
+	// reservationSeriesBenchCapMs は、以前の形の 1 回に許す時間（ミリ秒）である。
+	reservationSeriesBenchCapMs = 60000
+)
+
+// reservationSeriesViewQuery は、series をビュー epg_program_series から読む以前の形である。
+// 比べるためだけに使い、時間の上限を付ける。
+var reservationSeriesViewQuery = strings.Replace(reservationDetailsColumns, "SELECT",
+	fmt.Sprintf("SELECT /*+ MAX_EXECUTION_TIME(%d) */", reservationSeriesBenchCapMs), 1) + `
+        (SELECT eps.value FROM epg_program_series eps WHERE eps.site = r.site AND eps.program_id = r.program_id)
+` + reservationJoins
+
+// loadReservationSeriesBench は予約 2,000 件と EPG 135,980 件を入れる。予約の番組は 100 件に 1 件が EPG に無い。
+// 予約の番組名は「シリーズNNN 第i回」で、NNN は 141 通りに回る。
+func loadReservationSeriesBench(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	for _, serviceID := range []int{fixtureServiceID, fixtureServiceID + 1} {
+		execFixture(t, db, `
+ INSERT INTO epg_services (site, network_id, service_id, type, logo_id, remote_control_key_id, name, channel_type, channel)
+ VALUES ('default', ?, ?, 1, 0, 1, 'series bench', 'GR', '27')
+ `, fixtureNetworkID, serviceID)
+	}
+	start := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	type program struct {
+		id        int64
+		serviceID int
+		at        time.Time
+		name      string
+	}
+	var programs []program
+	for i := 1; i <= reservationSeriesBenchReservations; i++ {
+		if i%100 == 0 {
+			continue
+		}
+		programs = append(programs, program{int64(i), fixtureServiceID, start.Add(time.Duration(i) * 30 * time.Minute),
+			fmt.Sprintf("シリーズ%03d 第%d回", (i-1)%141, i)})
+	}
+	for i := 1; i <= reservationSeriesBenchUnrelated; i++ {
+		programs = append(programs, program{int64(1000000 + i), fixtureServiceID + 1, start.Add(time.Duration(i) * 10 * time.Minute),
+			fmt.Sprintf("無関係の番組 %d", i)})
+	}
+	for batch := range slices.Chunk(programs, 1000) {
+		var text strings.Builder
+		text.WriteString(`INSERT INTO epg_programs (site, program_id, network_id, service_id, event_id, start_at, duration_ms, end_at, name, series_key) VALUES `)
+		args := make([]any, 0, len(batch)*8)
+		for i, p := range batch {
+			if i > 0 {
+				text.WriteString(", ")
+			}
+			text.WriteString("('default', ?, ?, ?, ?, ?, 1800000, ?, ?, ?)")
+			args = append(args, p.id, fixtureNetworkID, p.serviceID, int32(p.id%60000), p.at, p.at.Add(30*time.Minute), p.name, seriesKeyValue(p.name))
+		}
+		if _, err := db.ExecContext(ctx, text.String(), args...); err != nil {
+			t.Fatalf("inserting benchmark EPG programs: %v", err)
+		}
+	}
+	ids := make([]int, reservationSeriesBenchReservations)
+	for i := range ids {
+		ids[i] = i + 1
+	}
+	for batch := range slices.Chunk(ids, 500) {
+		var snapshots, reservations strings.Builder
+		snapshots.WriteString(`INSERT INTO program_snapshots (site, program_id, network_id, service_id, event_id, start_at, duration_ms, title, channel_type, channel, service_name) VALUES `)
+		reservations.WriteString(`INSERT INTO reservations (site, program_id) VALUES `)
+		var snapshotArgs, reservationArgs []any
+		for j, i := range batch {
+			if j > 0 {
+				snapshots.WriteString(", ")
+				reservations.WriteString(", ")
+			}
+			snapshots.WriteString("('default', ?, ?, ?, ?, ?, 1800000, ?, 'GR', '27', 'series bench')")
+			reservations.WriteString("('default', ?)")
+			at := start.Add(time.Duration(i) * 30 * time.Minute)
+			snapshotArgs = append(snapshotArgs, int64(i), fixtureNetworkID, fixtureServiceID, int32(i%60000), at,
+				fmt.Sprintf("シリーズ%03d 第%d回", (i-1)%141, i))
+			reservationArgs = append(reservationArgs, int64(i))
+		}
+		if _, err := db.ExecContext(ctx, snapshots.String(), snapshotArgs...); err != nil {
+			t.Fatalf("inserting benchmark snapshots: %v", err)
+		}
+		if _, err := db.ExecContext(ctx, reservations.String(), reservationArgs...); err != nil {
+			t.Fatalf("inserting benchmark reservations: %v", err)
+		}
+	}
+	for _, table := range []string{"epg_programs", "program_snapshots", "reservations"} {
+		rows, err := db.QueryContext(ctx, "ANALYZE TABLE "+table)
+		if err != nil {
+			t.Fatalf("analyzing %s: %v", table, err)
+		}
+		_ = rows.Close()
+	}
+}
+
+// addReservationSeriesBenchRules は Postgres の測定と同じ 50 本の規則を足す。i 本目は「シリーズNNN」（NNN = i-1）に当たる。
+func addReservationSeriesBenchRules(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	labelRules := NewLabelRules(db)
+	for i := 1; i <= reservationSeriesBenchRules; i++ {
+		if _, err := labelRules.Create(ctx, "series", fmt.Sprintf("棚%d", i), fmt.Sprintf("シリーズ%03d", i-1), int32(i%3)); err != nil {
+			t.Fatalf("creating benchmark label rule %d: %v", i, err)
+		}
+	}
+}
+
+// seriesRead は測る読み取り 1 つである。読んだ予約の (番組 ID → series) を返す。
+type seriesRead func(ctx context.Context) (map[int64]string, error)
+
+func seriesOf(details []store.ReservationDetails) map[int64]string {
+	out := make(map[int64]string, len(details))
+	for _, d := range details {
+		out[d.Reservation.ProgramID] = formatSeries(d.Series)
+	}
+	return out
+}
+
+// queryViewSeries は以前の形の文を where を付けて実行する。
+func queryViewSeries(ctx context.Context, db *sql.DB, where string, args ...any) (map[int64]string, error) {
+	rows, err := db.QueryContext(ctx, reservationSeriesViewQuery+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var details []store.ReservationDetails
+	for rows.Next() {
+		detail, err := scanReservationDetails(rows)
+		if err != nil {
+			return nil, err
+		}
+		details = append(details, detail)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return seriesOf(details), nil
+}
+
+// measureSeriesRead は read を trials 回実行し、最小と中央値と最後の結果を返す。上限で打ち切られたら timedOut を返す。
+func measureSeriesRead(t *testing.T, ctx context.Context, read seriesRead, trials int) (low, median time.Duration, last map[int64]string, timedOut bool) {
+	t.Helper()
+	samples := make([]time.Duration, 0, trials)
+	for range trials {
+		start := time.Now()
+		got, err := read(ctx)
+		elapsed := time.Since(start)
+		var mysqlErr *mysql.MySQLError
+		if errors.As(err, &mysqlErr) && mysqlErr.Number == 3024 {
+			return elapsed, elapsed, nil, true
+		}
+		if err != nil {
+			t.Fatalf("reading reservations: %v", err)
+		}
+		samples = append(samples, elapsed)
+		last = got
+	}
+	slices.Sort(samples)
+	return samples[0], samples[len(samples)/2], last, false
+}
+
+func formatMs(d time.Duration) string {
+	return fmt.Sprintf("%.2f ms", float64(d.Microseconds())/1000)
+}
+
+// TestReservationSeries_MySQLBenchmark は予約の詳細の読み取りを測る。分類なし（ListReservationsWithoutSeries）を
+// 対照に、一覧（ListReservations）と 1 件（GetReservation）を、以前の形と今の形で比べる。規則 0 本と 50 本で測る。
+// 以前の形が上限の 60 秒までに終わったときは、今の形と同じ series を返すことも確かめる。
+func TestReservationSeries_MySQLBenchmark(t *testing.T) {
+	if os.Getenv(reservationSeriesBenchEnv) != "1" {
+		t.Skipf("%s=1 のときだけ測る", reservationSeriesBenchEnv)
+	}
+	ctx := context.Background()
+	db := mysqltest.SetupDB(t)
+	loadStart := time.Now()
+	loadReservationSeriesBench(t, ctx, db)
+	t.Logf("投入: 予約 %d 件、EPG %d 件（%s）", reservationSeriesBenchReservations,
+		reservationSeriesBenchReservations-reservationSeriesBenchReservations/100+reservationSeriesBenchUnrelated, time.Since(loadStart).Round(time.Millisecond))
+	reservations := NewReservations(db)
+	const getProgram = int64(1234)
+
+	for _, rules := range []int{0, reservationSeriesBenchRules} {
+		if rules > 0 {
+			addReservationSeriesBenchRules(t, ctx, db)
+		}
+		cases := []struct {
+			name   string
+			read   seriesRead
+			trials int
+		}{
+			{"一覧・分類なし", func(ctx context.Context) (map[int64]string, error) {
+				d, err := reservations.ListReservationsWithoutSeries(ctx)
+				return seriesOf(d), err
+			}, 5},
+			{"一覧・今の形", func(ctx context.Context) (map[int64]string, error) {
+				d, err := reservations.ListReservations(ctx)
+				return seriesOf(d), err
+			}, 5},
+			{"一覧・以前の形", func(ctx context.Context) (map[int64]string, error) {
+				return queryViewSeries(ctx, db, ` ORDER BY r.site, s.start_at`)
+			}, 1},
+			{"1 件・今の形", func(ctx context.Context) (map[int64]string, error) {
+				d, err := reservations.GetReservation(ctx, store.DefaultSite, getProgram)
+				return seriesOf([]store.ReservationDetails{d}), err
+			}, 9},
+			{"1 件・以前の形", func(ctx context.Context) (map[int64]string, error) {
+				return queryViewSeries(ctx, db, ` WHERE r.site = ? AND r.program_id = ?`, store.DefaultSite, getProgram)
+			}, 1},
+		}
+		results := map[string]map[int64]string{}
+		for _, c := range cases {
+			low, median, got, timedOut := measureSeriesRead(t, ctx, c.read, c.trials)
+			if timedOut {
+				t.Logf("規則 %d 本 %s: %d 秒で打ち切り", rules, c.name, reservationSeriesBenchCapMs/1000)
+				continue
+			}
+			t.Logf("規則 %d 本 %s: 最小 %s、中央値 %s（%d 回、%d 件）", rules, c.name, formatMs(low), formatMs(median), c.trials, len(got))
+			results[c.name] = got
+		}
+		for _, pair := range [][2]string{{"一覧・以前の形", "一覧・今の形"}, {"1 件・以前の形", "1 件・今の形"}} {
+			before, ok := results[pair[0]]
+			if !ok {
+				continue
+			}
+			after := results[pair[1]]
+			if len(before) != len(after) {
+				t.Fatalf("規則 %d 本: %s は %d 件、%s は %d 件", rules, pair[0], len(before), pair[1], len(after))
+			}
+			for id, want := range before {
+				if after[id] != want {
+					t.Fatalf("規則 %d 本 番組 %d: %s の series %s、%s の series %s", rules, id, pair[0], want, pair[1], after[id])
+				}
+			}
+		}
+		if rules > 0 {
+			hit := 0
+			for _, series := range results["一覧・今の形"] {
+				if strings.HasPrefix(series, `"棚`) {
+					hit++
+				}
+			}
+			t.Logf("規則 %d 本: 規則に当たった予約 %d 件", rules, hit)
+		}
+	}
+}
