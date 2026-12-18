@@ -195,8 +195,11 @@ const reservationDetailsColumns = `
         )),
 `
 
+// reservationDetailsQuery は series に、予約の番組の実効シリーズを返す。ビュー epg_program_series を
+// 通さず、番組 1 件を主キーで引いてから同じ式を当てる。ビューは選択リストに副問い合わせを持つので
+// 外側の文に畳み込めず、予約 1 件の series のために EPG の全番組を評価するからである。
 const reservationDetailsQuery = reservationDetailsColumns + `
-        (SELECT eps.value FROM epg_program_series eps WHERE eps.site = r.site AND eps.program_id = r.program_id)
+        (SELECT ` + epgProgramSeriesValue + ` FROM epg_programs p WHERE p.site = r.site AND p.program_id = r.program_id)
 ` + reservationJoins
 
 // reservationDetailsWithoutSeriesQuery は series を NULL で返す。epg_program_series を読まない。
