@@ -233,7 +233,11 @@ function stubApi(fixtures: Fixtures) {
           return jsonResponse(fixtures.finished ?? [])
         }
         if (status === 'failed' && limit === String(FAILED_RECORDING_SCAN_LIMIT)) {
-          return jsonResponse(serverFailed)
+          // サーバーと同じく開始時刻の降順で上限まで返す。下限（`from`）は付いたときだけ効く。
+          const newestFirst = serverFailed
+            .filter(inRange)
+            .toSorted((a, b) => Date.parse(b.startAt) - Date.parse(a.startAt) || b.id - a.id)
+          return jsonResponse(newestFirst.slice(0, FAILED_RECORDING_SCAN_LIMIT))
         }
         return jsonResponse([])
       }
@@ -1639,6 +1643,145 @@ describe('ホーム: 失敗録画が警告に出る（issue #301）', () => {
   })
 })
 
+/** 失敗警告の要求（時間軸ではない `status=failed`）の URL を、送った順に返す。 */
+function failedWarningRequests(fetchMock: ReturnType<typeof vi.fn>): URL[] {
+  return fetchMock.mock.calls
+    .map((call) => new URL(String(call[0]), 'http://localhost'))
+    .filter((url) => url.pathname === '/api/recordings' && url.searchParams.get('status') === 'failed')
+}
+
+function failedWarningTitles(): string[] {
+  return screen
+    .queryAllByTestId('warning-title')
+    .map((el) => el.textContent ?? '')
+}
+
+/**
+ * 失敗警告は 7 日の窓の下限を `from` に渡して取り、失敗が少ないときに古い履歴まで探させない。
+ * 下限は時頭へ過去側に切り下げるので、丸めた分（最大 1 時間）だけ窓より古い失敗が返る。
+ * 警告に出すかは `startAt` と実時刻で厳密に決める（docs/frontend/home.md「失敗録画の取得と警告の窓」）。
+ */
+describe('ホーム: 失敗警告の取得に 7 日前の下限を渡す', () => {
+  const WEEK = 7 * 24 * HOUR
+  // 「今」を 20:30 にずらし、時頭への切り下げで 30 分ぶん窓より古い失敗が返る条件にする。
+  const halfPast = nowMs + 30 * 60_000
+
+  it('下限を時頭に切り下げて渡し、7 日前ちょうどは出して 1 ms 前は出さない', async () => {
+    vi.setSystemTime(halfPast)
+    const { fetchMock } = stubApi({
+      failed: [
+        recording(41, '7 日前ちょうど', 'failed', { startAt: new Date(halfPast - WEEK).toISOString() }),
+        recording(42, '7 日と 1 ms 前', 'failed', { startAt: new Date(halfPast - WEEK - 1).toISOString() }),
+        recording(43, '下限より前', 'failed', { startAt: new Date(nowMs - WEEK - 1).toISOString() }),
+        recording(44, '直近の失敗', 'failed', { startAt: new Date(halfPast - HOUR).toISOString() }),
+      ],
+    })
+    renderHome()
+
+    await findWarningRow('7 日前ちょうど')
+    await findWarningRow('直近の失敗')
+    const titles = failedWarningTitles()
+    expect(titles).not.toContain('7 日と 1 ms 前')
+    expect(titles).not.toContain('下限より前')
+    const requests = failedWarningRequests(fetchMock)
+    expect(requests.length).toBeGreaterThanOrEqual(1)
+    for (const url of requests) {
+      expect(url.searchParams.get('from')).toBe(new Date(nowMs - WEEK).toISOString())
+      expect(url.searchParams.get('limit')).toBe(String(FAILED_RECORDING_SCAN_LIMIT))
+      expect(url.searchParams.has('to')).toBe(false)
+    }
+  })
+
+  it('窓の中に失敗が無ければ、下限を付けて取っても警告に出さない', async () => {
+    const { fetchMock } = stubApi({
+      failed: [recording(45, '下限より前の失敗', 'failed', { startAt: new Date(nowMs - WEEK - HOUR).toISOString() })],
+    })
+    renderHome()
+
+    expect(await screen.findByText('表示できる項目がありません')).toBeInTheDocument()
+    expect(failedWarningTitles()).not.toContain('下限より前の失敗')
+    expect(failedWarningRequests(fetchMock).every((url) => url.searchParams.has('from'))).toBe(true)
+  })
+
+  it('窓の中の失敗が上限を超えても、新しい順に上限まで出す', async () => {
+    const failed = Array.from({ length: FAILED_RECORDING_SCAN_LIMIT + 5 }, (_, i) =>
+      recording(100 + i, `失敗 ${i + 1}`, 'failed', { startAt: new Date(nowMs - (i + 1) * HOUR).toISOString() }),
+    )
+    stubApi({ failed })
+    renderHome()
+
+    await findWarningRow('失敗 1')
+    await findWarningRow(`失敗 ${FAILED_RECORDING_SCAN_LIMIT}`)
+    expect(failedWarningTitles()).not.toContain(`失敗 ${FAILED_RECORDING_SCAN_LIMIT + 1}`)
+  })
+
+  it('見るモードでも下限を付けて取り、窓の中の失敗だけを警告の数に入れる', async () => {
+    vi.setSystemTime(halfPast)
+    const { fetchMock } = stubApi({
+      failed: [
+        recording(46, '直近の失敗', 'failed', { startAt: new Date(halfPast - HOUR).toISOString() }),
+        recording(47, '丸めで返る古い失敗', 'failed', { startAt: new Date(halfPast - WEEK - 1).toISOString() }),
+      ],
+    })
+    renderHome('/?mode=watch')
+
+    const toggle = await screen.findByTestId('home-mode-toggle')
+    expect(await within(toggle).findByTestId('home-warning-count')).toHaveTextContent('1')
+    const requests = failedWarningRequests(fetchMock)
+    expect(requests.length).toBeGreaterThanOrEqual(1)
+    expect(requests.every((url) => url.searchParams.get('from') === new Date(nowMs - WEEK).toISOString())).toBe(true)
+  })
+
+  it.each([
+    { mode: 'ops' as const, path: '/?mode=ops' },
+    { mode: 'watch' as const, path: '/?mode=watch' },
+  ])('$mode: 時頭を越えて下限が進み、新しい応答が遅れても、前の応答から窓の中の失敗を出し続ける', async ({ path }) => {
+    // 時頭（20:00）の 2 秒前に「今」を置く。下限は 7 日前の 19:00 で、越えると 20:00 に進む。
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(nowMs - 2_000)
+    const pendingFailed = new Set<string>()
+    const { fetchMock, unresolvedCount } = stubApi({
+      failed: [
+        recording(48, '直近の失敗', 'failed', { startAt: new Date(nowMs - HOUR).toISOString() }),
+        // 時頭を越えると窓から出る失敗。前の応答に入っているが、越えた後は警告に出さない。
+        recording(49, '窓の端の失敗', 'failed', { startAt: new Date(nowMs - 1_000 - WEEK).toISOString() }),
+      ],
+      pendingAfterFirstCall: pendingFailed,
+    })
+    renderHome(path)
+
+    if (path === '/?mode=ops') {
+      await findWarningRow('直近の失敗')
+      await findWarningRow('窓の端の失敗')
+    } else {
+      const toggle = await screen.findByTestId('home-mode-toggle')
+      expect(await within(toggle).findByTestId('home-warning-count')).toHaveTextContent('2')
+    }
+
+    // 2 回目以降の `/api/recordings` だけを止める（失敗警告の新しい下限の要求を含む）。
+    pendingFailed.add('/api/recordings')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_100)
+    })
+
+    const froms = [...new Set(failedWarningRequests(fetchMock).map((url) => url.searchParams.get('from')))]
+    expect(froms).toEqual([
+      new Date(nowMs - HOUR - WEEK).toISOString(),
+      new Date(nowMs - WEEK).toISOString(),
+    ])
+    // 新しい下限の応答がまだ届いていないことを前提として確かめる。即答すると前の応答を使わずに通ってしまう。
+    expect(unresolvedCount('/api/recordings?status=failed')).toBe(1)
+
+    if (path === '/?mode=ops') {
+      await waitFor(() => expect(failedWarningTitles()).not.toContain('窓の端の失敗'))
+      expect(failedWarningTitles()).toContain('直近の失敗')
+    } else {
+      const toggle = screen.getByTestId('home-mode-toggle')
+      await waitFor(() => expect(within(toggle).getByTestId('home-warning-count')).toHaveTextContent('1'))
+    }
+  })
+})
+
 describe('ホーム: 警告の検出範囲は時間軸の窓から独立している', () => {
   it('今日 0 時より前の finished drop も 20 件の警告 scan から拾う', async () => {
     const finished = Array.from({ length: 7 }, (_, i) =>
@@ -2058,6 +2201,20 @@ describe('ホーム: 実時計でのクエリキー安定性（無限再取得�
     // いない（レビュー指摘）。
     expect(overagesCalls.length).toBeGreaterThanOrEqual(1)
     expect(overagesCalls.length).toBeLessThanOrEqual(2)
+  })
+
+  it('失敗警告の問い合わせも、同じ 1 時間の中では実質 1 回に収束する（下限を生の時刻にしない）', async () => {
+    vi.useRealTimers()
+
+    const { fetchMock } = stubApi({})
+    renderHome()
+
+    // 上と同じく実時計で待つ。下限に生の Date.now() から引いた値を渡すと、レンダーごとにキーが変わる。
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+
+    const failedCalls = failedWarningRequests(fetchMock)
+    expect(failedCalls.length).toBeGreaterThanOrEqual(1)
+    expect(failedCalls.length).toBeLessThanOrEqual(2)
   })
 })
 
