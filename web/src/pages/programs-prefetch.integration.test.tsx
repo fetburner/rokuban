@@ -14,8 +14,10 @@ import { origin, pinnedNow, programsRoutes, stubMatchMedia, viewKey } from '@/te
 /**
  * 番組リストの API をルートの loader で先に取り始める配線を、本物の routeTree で確かめる。
  *
- * 先読みは画面より前に始まり、画面は同じキャッシュを使って取り直さないこと、先読みしない
- * 場合（ジャンプ先の時刻付き、広い画面のグリッド）は画面が自分で取ることを見る。
+ * 先読みは画面より前に始まり、画面は同じキャッシュを使って取り直さないことを見る。
+ * ジャンプ先の時刻付きと広い画面のグリッドでは、番組リストの窓は画面が自分で取り、窓に依らない
+ * API（サイト一覧・サービス一覧・予約スケジュール）は先読みして画面が取り直さないことを見る。
+ * 画面内で検索値を変えても、読み込み済みの窓を取り直さないことも見る。
  */
 
 beforeAll(() => {
@@ -153,7 +155,7 @@ describe('番組リストの API の先読み', () => {
     // staleTime（30 秒）を過ぎてから、条件だけ変える。
     vi.setSystemTime(pinnedNow.getTime() + 31_000)
     await act(async () => {
-      await loaded.router.navigate({ to: '/programs', search: { view: 'list' } })
+      await loaded.router.navigate({ to: '/programs', search: { cond: { genres: [7] } } })
     })
     await waitFor(() => expect(loaded.queryClient.isFetching()).toBe(0))
     expect(countGets(calls, programsPath)).toBe(before)

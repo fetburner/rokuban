@@ -36,10 +36,9 @@ export function prefetchProgramsList(
   nowMs = Date.now(),
 ): void {
   void queryClient.prefetchQuery(getListReservationScheduleQueryOptions())
-  const prefetchWindow =
-    search.at === undefined &&
-    !((search.view ?? loadProgramsView() ?? 'list') === 'grid' &&
-      window.matchMedia(lgMediaQuery).matches)
+  const view = search.view ?? loadProgramsView() ?? 'list'
+  const showsGrid = view === 'grid' && window.matchMedia(lgMediaQuery).matches
+  const prefetchWindow = search.at === undefined && !showsGrid
   // 画面（`pages/programs.tsx`）と同じ起点と上限。
   const { originMs, limitMs } = programsListRange(search, nowMs)
 
