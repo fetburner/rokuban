@@ -280,10 +280,13 @@ const recordingsRoute = createRoute({
   // 画面の JS（遅延読み込みで約 27 ファイル）の取得と並べて、最初のページの API を取り始める。
   // 遅い回線では、JS を取り終えてから API を出すと往復が直列に重なる。画面は同じ queryKey の
   // キャッシュを使うので、二重には取らない。待たずに返すので、画面の表示は先読みを待たない。
-  // 外れても画面が自分で取るだけである。ホバーの先読み（preload）では取らない。
+  // 外れても画面が自分で取るだけである。
+  // ルートに入るとき（cause が enter）だけ取る。画面の中でタブや検索を変えても loader は動くが、
+  // そこで取ると staleTime を過ぎた読み込み済みのページを全部取り直してしまう。
+  // リンクに触れたときの先読み（preload）でも取らない。
   loaderDeps: ({ search }) => search,
-  loader: ({ context, preload, deps }) => {
-    if (context.queryClient && !preload) {
+  loader: ({ context, cause, deps }) => {
+    if (context.queryClient && cause === 'enter') {
       void context.queryClient.prefetchInfiniteQuery(recordingsListQueryOptions(recordingsListParams(deps)))
     }
   },

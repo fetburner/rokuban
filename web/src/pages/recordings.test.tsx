@@ -596,6 +596,18 @@ describe('RecordingsPage 最初のページの先読み', () => {
     expect(listRequests(server.fetchMock)).toHaveLength(1)
   })
 
+  it('画面の中で検索を変えても、loader からは取り直さない', async () => {
+    createFakeRecordingsServer({ library: [sampleRecording()] })
+    const page = await renderPrefetchedPage('/recordings')
+    page.render()
+    expect(await screen.findByText('ライブラリの録画')).toBeInTheDocument()
+
+    const prefetch = vi.spyOn(page.queryClient, 'prefetchInfiniteQuery')
+    await act(() => page.router.navigate({ to: '/recordings', search: { q: 'ライブラリ' } }))
+    await waitFor(() => expect(page.router.state.status).toBe('idle'))
+    expect(prefetch).not.toHaveBeenCalled()
+  })
+
   it('ホバーの先読み（preload）では一覧を取らない', async () => {
     const server = createFakeRecordingsServer({ library: [sampleRecording()] })
     const page = await renderPrefetchedPage('/')
