@@ -596,7 +596,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_mysql_contract == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -646,11 +646,11 @@ jobs:
         run: |
           read -r -a pkgs <<< "$MYSQL_CONTRACT_PACKAGES"
           go test -race -count=1 "${pkgs[@]}"
-      # 一時的な測定の step。ラベル規則のトリガーを CI の MySQL で測り終えたら、この PR の中で外す。
+      # 一時的な測定の step（とジョブの timeout-minutes の延長）。ラベル規則のトリガーを CI の MySQL で測り終えたら、この PR の中で外す。
       - name: Measure MySQL label rule trigger (temporary)
         env:
           ROKUBAN_BENCH_MYSQL_LABEL_TRIGGER: "1"
-        run: go test -count=1 -v -timeout 8m -run '^TestLabelRuleTrigger_MySQLInsertBenchmark$' ./internal/store/mysqlstore/
+        run: go test -count=1 -v -timeout 15m -run '^TestLabelRuleTrigger_MySQLInsertBenchmark$' ./internal/store/mysqlstore/
       - name: Save go mysql build cache
         if: github.event_name == 'push' && steps.mysql-go-cache.outputs.cache-hit != 'true'
         continue-on-error: true

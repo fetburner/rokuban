@@ -104,33 +104,12 @@ func measureTriggeredUpdate(t *testing.T, ctx context.Context, f *recordingIndex
 }
 
 // explainLabelRuleTriggerSelect は、トリガーの中の SELECT を同じ形の単独の文にして EXPLAIN ANALYZE し、
-// 全体の実時間と、最も多く行を読んだ段の行数を返す。
+// 全体の実時間と、最も多く行を読んだ段の行数を返す。NEW.id と NEW.title は、トリガーの中と同じく
+// 最適化の時点で定数にならないよう、ユーザー変数に置き換える（定数にすると、オプティマイザが
+// ビューを読む前に結果を決めてしまい、トリガーの中の読み方を表さない）。
 func explainLabelRuleTriggerSelect(t *testing.T, ctx context.Context, f *recordingIndexFixture, insertTrigger string, id int64, title string) (float64, float64, string) {
 	t.Helper()
-	start := strings.Index(insertTrigger, "SELECT ")
-	end := strings.LastIndex(insertTrigger, ";")
-	if start < 0 || end < start {
-		t.Fatalf("no SELECT in the insert trigger:\n%s", insertTrigger)
-	}
-	text := insertTrigger[start:end]
-	var args []any
-	for _, ref := range []string{"NEW.id", "NEW.title"} {
-		if strings.Contains(text, ref) {
-			text = strings.ReplaceAll(text, ref, "?")
-			if ref == "NEW.id" {
-				args = append(args, id)
-			} else {
-				args = append(args, title)
-			}
-		}
-	}
-	if strings.Count(text, "?") != len(args) {
-		t.Fatalf("unexpected parameters in the trigger SELECT:\n%s", text)
-	}
-	var tree string
-	if err := f.inline.QueryRowContext(ctx, "EXPLAIN ANALYZE "+text, args...).Scan(&tree); err != nil {
-		t.Fatalf("explaining the trigger SELECT: %v", err)
-	}
+	tree := explainTriggerSelect(t, ctx, f, "EXPLAIN ANALYZE ", insertTrigger, id, title)
 	var totalMs, maxRows float64
 	for i, line := range strings.Split(tree, "\n") {
 		actual := planActual.FindStringSubmatch(line)
@@ -146,6 +125,38 @@ func explainLabelRuleTriggerSelect(t *testing.T, ctx context.Context, f *recordi
 		maxRows = max(maxRows, rows*loops)
 	}
 	return totalMs, maxRows, tree
+}
+
+// explainLabelRuleTriggerPlan は、トリガーの中の SELECT の計画だけを EXPLAIN FORMAT=TREE で返す。
+func explainLabelRuleTriggerPlan(t *testing.T, ctx context.Context, f *recordingIndexFixture, insertTrigger string, id int64, title string) string {
+	t.Helper()
+	return explainTriggerSelect(t, ctx, f, "EXPLAIN FORMAT=TREE ", insertTrigger, id, title)
+}
+
+// explainTriggerSelect は、トリガーの中の SELECT の NEW.id と NEW.title をユーザー変数に置き換え、
+// prefix（EXPLAIN の種類）を付けて実行した結果を返す。
+func explainTriggerSelect(t *testing.T, ctx context.Context, f *recordingIndexFixture, prefix, insertTrigger string, id int64, title string) string {
+	t.Helper()
+	start := strings.Index(insertTrigger, "SELECT ")
+	end := strings.LastIndex(insertTrigger, ";")
+	if start < 0 || end < start {
+		t.Fatalf("no SELECT in the insert trigger:\n%s", insertTrigger)
+	}
+	text := insertTrigger[start:end]
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "NEW.id", "@bench_new_id"), "NEW.title", "@bench_new_title")
+	conn, err := f.db.Conn(ctx)
+	if err != nil {
+		t.Fatalf("opening a connection for EXPLAIN: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, `SET @bench_new_id = ?, @bench_new_title = ?`, id, title); err != nil {
+		t.Fatalf("setting the trigger's NEW values: %v", err)
+	}
+	var tree string
+	if err := conn.QueryRowContext(ctx, prefix+text).Scan(&tree); err != nil {
+		t.Fatalf("explaining the trigger SELECT: %v", err)
+	}
+	return tree
 }
 
 // TestLabelRuleTrigger_MySQLInsertBenchmark は、ラベル規則の数と履歴の件数を変えて、
@@ -176,19 +187,37 @@ func TestLabelRuleTrigger_MySQLInsertBenchmark(t *testing.T) {
 			planned := map[string]bool{}
 			for _, labelRules := range []int{0, 100} {
 				addBenchLabelRules(t, ctx, f.db, labelRules)
-				for _, variant := range []string{"current", "view", "current", "view"} {
+				// ラベル規則が 100 本のとき、ビューのトリガーは 1 件に十数秒かかる（17,630 件で 17.9 秒）ので、
+				// ビューは 1 回だけ、1 件ずつ測る。
+				variants := []string{"current", "view", "current", "view"}
+				if labelRules > 0 {
+					variants = variants[:3]
+				}
+				for _, variant := range variants {
 					defs := current
+					n := trials
 					if variant == "view" {
 						defs = labelRuleViewTriggers
+						if labelRules > 0 {
+							n = 1
+						}
 					}
 					useLabelRuleTriggers(t, f.db, defs)
-					totalMs, maxRows, tree := explainLabelRuleTriggerSelect(t, ctx, f, defs[0], rows[len(rows)/2].id, "分布 1")
-					insert := measureTriggeredInsert(t, ctx, f, trials)
-					update := measureTriggeredUpdate(t, ctx, f, labelRules, round, trials)
+					var totalMs, maxRows float64
+					var tree string
+					if variant == "current" || labelRules == 0 {
+						totalMs, maxRows, tree = explainLabelRuleTriggerSelect(t, ctx, f, defs[0], rows[len(rows)/2].id, "分布 1")
+					} else {
+						// ビューの SELECT の EXPLAIN ANALYZE は INSERT 1 件と同じだけかかるので、計画だけを見る。
+						tree = explainLabelRuleTriggerPlan(t, ctx, f, defs[0], rows[len(rows)/2].id, "分布 1")
+					}
+					insert := measureTriggeredInsert(t, ctx, f, n)
+					update := measureTriggeredUpdate(t, ctx, f, labelRules, round, n)
 					round++
 					t.Logf("label_rules=%d %s: insert median=%v update median=%v (of %d); trigger SELECT explain=%.3fms max rows=%g",
-						labelRules, variant, insert.Round(10*time.Microsecond), update.Round(10*time.Microsecond), trials, totalMs, maxRows)
-					if labelRules == 100 && !planned[variant] {
+						labelRules, variant, insert.Round(10*time.Microsecond), update.Round(10*time.Microsecond), n, totalMs, maxRows)
+					if !planned[fmt.Sprint(labelRules, variant)] {
+						planned[fmt.Sprint(labelRules, variant)] = true
 						planned[variant] = true
 						t.Logf("label_rules=%d %s: trigger SELECT plan\n%s", labelRules, variant, tree)
 					}
