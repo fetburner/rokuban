@@ -418,6 +418,29 @@ linters:
           deny:
             - pkg: github.com/fetburner/rokuban/internal/storagemaint
               desc: storagemaint imports are limited to internal/worker and internal/storagemaint
+        mirakc-supplier-boundary:
+          # 供給元（mirakc）の型・HTTP/SSE・エラーを解釈してよい本番コードを、いま解釈している所に閉じる（#2606）。
+          # 予約（reconciler / schedulesync）、状態遷移（watcher）、転送（ingest）、EPG とチューナー（worker）、
+          # 予約の事前同期の計器（dbcollector の presync.go）、ライブの中継（streamer の live.go）と組み立て（cmd/rokuban）である。
+          # ここに足すことは、供給元の概念が共通層へ漏れることを意味する。足す前に docs/recording/delegation.md の
+          # 「供給元に要求する契約」で、変換をアダプタに閉じられないかを確かめる。
+          list-mode: lax
+          files:
+            - "${config-path}/**"
+            - "!$test"
+            - "!${config-path}/internal/mirakc/**"
+            - "!${config-path}/internal/reconciler/**"
+            - "!${config-path}/internal/schedulesync/**"
+            - "!${config-path}/internal/watcher/**"
+            - "!${config-path}/internal/ingest/**"
+            - "!${config-path}/internal/worker/**"
+            - "!${config-path}/internal/metrics/dbcollector/presync.go"
+            - "!${config-path}/internal/streamer/live.go"
+            - "!${config-path}/cmd/rokuban/**"
+            - "!${config-path}/deploy/k8s/e2e/mirakcmock/**"
+          deny:
+            - pkg: github.com/fetburner/rokuban/internal/mirakc
+              desc: supplier (mirakc) types are interpreted only where they are today; see docs/recording/delegation.md "供給元に要求する契約"
         ingest-worker-only:
           # 不変条件 1: ingest は mirakc と FS に依存する。api がそれに依存しないよう、本番コードからの import を worker と cmd/rokuban に閉じ込める。depguard は直接の import しか見ないので、api-role の internal/worker の禁止は ingest を覆わない（ingest を直接 import されても止めるのはこの規則）。
           # 置き場の検査（ProbeIngestStorage）を起動コードで呼ぶため、cmd/rokuban を除外に加える（encode-worker-only と同じ）。

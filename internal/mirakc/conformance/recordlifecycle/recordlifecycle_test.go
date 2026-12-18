@@ -22,6 +22,7 @@ import (
 	"github.com/fetburner/rokuban/internal/mirakc"
 	"github.com/fetburner/rokuban/internal/mirakc/conformance/fixture"
 	"github.com/fetburner/rokuban/internal/mirakc/conformance/harness"
+	"github.com/fetburner/rokuban/internal/originalformat"
 	"github.com/fetburner/rokuban/internal/programid"
 )
 
@@ -283,6 +284,15 @@ func TestRecordLifecycle(t *testing.T) {
 			t.Fatalf("完了後の Content.Length = %s、非ゼロのはず", ptrStr(rec.Content.Length))
 		}
 		wantLen := int64(*rec.Content.Length)
+
+		// 原本の形式の権威は content.type である（docs/recording/ingest.md「原本の形式の権威」）。
+		// ingest が TS と解決できない値を返す版では、全ての録画が取り込まれずにエッジに残る。
+		t.Logf("完了後の content.type = %q", rec.Content.Type)
+		if format, err := originalformat.FromContentType(rec.Content.Type); err != nil {
+			t.Errorf("完了後の content.type = %q を原本の形式に解決できない: %v", rec.Content.Type, err)
+		} else if format != originalformat.TS {
+			t.Errorf("完了後の content.type = %q の形式 = %q、TS のはず", rec.Content.Type, format)
+		}
 
 		// 変異「HeadRecordStream の返り値を固定する」はここで落ちる: 固定値は
 		// GetRecord が返す実際の長さと一致しない。

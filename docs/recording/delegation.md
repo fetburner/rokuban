@@ -297,3 +297,52 @@ mirakc のイベント配信は、接続時に既存の全 record の保存イ�
 - 同一 record への複数回配信: `internal/mirakc/conformance/recordlifecycle` の `TestRecordLifecycle/RecordSavedFiresMultipleTimes`
 
 </details>
+
+### 供給元に要求する契約
+
+録画を委ねる先が mirakc でなくても、Rokuban が前提にする性質は同じである。次の性質を満たす供給元なら、予約・転送・削除の共通層を変えずに差し替えられる。
+
+| 性質 | 供給元に要求すること | 欠けたとき |
+|---|---|---|
+| 予約 | 番組 ID 単位で登録・取得・削除でき、同じ番組の二重登録を拒む。予約は供給元が永続化する | 二重に録画するか、Rokuban が落ちている間の録画が走らない |
+| 保存先 | 予約で指定した保存先を、予約の取得と一覧でそのまま返す | 録画物の名前を Rokuban が決められない |
+| 録画の状態 | 録画ごとに状態・長さ・形式・SHA-256 を返す | 取り込みの完了と失敗を判定できない |
+| 形式 | 完了後の形式の値から、原本の形式が一つに決まる | 取り込みを転送前に拒み、録画はエッジに残る |
+| 途中からの取得 | 録画中も完了後も、指定した位置からの続きを返す | 接続が切れるたびに最初から転送し直す |
+| 長さ | 完了後は転送せずに長さを返す。録画中は不明と返してよい | 転送した長さを照合できず、照合なしでコミットする |
+| SHA-256 | 完了後に内容の SHA-256 を返す。計算が遅れてもよい | 待ちの期限を過ぎると、ハッシュの照合を飛ばしてコミットする |
+| 削除 | Rokuban が取り込みを終えて消すまで、録画物を残す | 取り込む前に原本を失う |
+| イベント | 保存のたびに通知し、接続時に既存の録画の保存を再送する | 定期の突き合わせまで取り込みが遅れる |
+| チューナー | ライブの接続を閉じたら解放し、録画を優先する | 録画がチューナーを取れずに失敗する |
+| 番組表 | サービス・番組・チューナーの一覧を返す | 予約の対象とチューナーの状況が古くなる |
+
+イベントはヒントであり、取りこぼしても状態の取得で回復する（不変条件 5）。供給元のイベントに完了の権威を持たせない。
+
+ここでの判定は `mirakc 4.0.0-dev.0` 相当の pin に対するもので、nightly だけの挙動は契約に含めない。完了後の形式の値は、原本の形式に解決できることまで conformance で判定する。
+
+#### ポートはまだ切り出さない
+
+第二の供給元が決まるまで、供給元との境界を interface として切り出さない。MMT/TLV の基盤が mirakc 自身か別の実装かは未決であり、使われない境界は形を誤って固定する（不変条件 11）。切り出すのは、第二の供給元が open issue になってからにする。
+
+それまでは、mirakc の型を読んでよいパッケージを lint で固定する。予約の同期、録画の観測、取り込み、番組表とチューナーの同期、ライブ配信、メトリクスの一部、組み立てだけが読める。それ以外のパッケージが新たに mirakc の型を読むと lint が落ちる。
+
+共通層のテストは、同じ API を返す fake の供給元に差し替えて、状態遷移と再取得を確かめる。原本の形式を足すだけなら、fake が TS 以外のバイト列を返せば足り、供給元のポートは要らない。
+
+<details><summary>根拠</summary>
+
+- 境界の lint: `.golangci.yml` の depguard 規則 `mirakc-supplier-boundary`
+- fake の供給元: `internal/mirakc/mirakctest`
+- 予約の二重登録: `recordlifecycle.TestRecordLifecycle/DuplicateCreateRejected`
+- 存在しない予約の削除: `recordlifecycle.TestRecordLifecycle/DeleteMissingScheduleNotFound`
+- 保存先: `recordlifecycle.TestRecordLifecycle/ContentPathRoundTrip`
+- 録画中の状態・Range・HEAD: `recordlifecycle.TestRecordLifecycle/RecordingInProgress`
+- 完了後の長さ・SHA-256・形式・Range・削除: `recordlifecycle.TestRecordLifecycle/CompletedRecordStreamAndDelete`
+- プロセスをまたぐ途中からの取得: `ingestresume.TestIngestResumesAcrossProcessesDuringRecording`
+- イベントの複数回配信: `recordlifecycle.TestRecordLifecycle/RecordSavedFiresMultipleTimes`
+- 接続時の再送: `recordlifecycle.TestRecordLifecycle/RecordSavedResentOnConnect`
+- 予約の削除で録画が止まる: `liverelease.TestDeleteRecordingScheduleStopsRecorder`
+- チューナーの解放: `liverelease.TestLiveStreamReleaseUnderRecording`
+- 同じサービスのチューナーの共有: `liverelease.TestLiveStreamSameServiceSharesTuner`
+- 取得の判定の詳細: [ingest-retry.md](ingest-retry.md)「Range と HEAD の前提」
+
+</details>
