@@ -43,7 +43,7 @@ URL を直接開いたときは、開いた画面の実装を入口の JS と並
 
 - ルートの遅延読み込みと実ブラウザの配信確認: `web/src/routes.tsx`、`web/e2e/lazy-routes.mjs`「初期要求から未訪問画面を除く」
 - リンクの hover・タッチでの先読み: `web/src/main.tsx`、`web/e2e/lazy-routes.mjs`「リンクの hover とタッチで遷移先の chunk を先に取得する」。録画一覧から録画詳細への初回の遷移は、先読みなし → ありで Desktop が 114 → 5 ms、Mobile が 501 → 366 ms だった。測ったのはクリックから見出しが DOM に入るまでの時間で、ページ内の時刻で測った各 5 回の中央値である。回線は Desktop が 10 Mbps・RTT 40 ms、Mobile が 1.6 Mbps・RTT 150 ms・CPU 4 倍とし、hover からクリックまでを 300 ms、タッチからクリックまでを 100 ms と置いた
-- 開いた画面の実装の先読み: `web/vite-plugins/route-preload.ts`、`web/vite-plugins/route-preload.test.ts`。回線と CPU を実際に絞った main との比較で、スマホの LCP の中央値はホームが 6029 → 4848 ms、番組リストが 6006 → 4906 ms、録画一覧が 6916 → 5790 ms だった（各 5 組）。PC は 3 画面とグリッドで 182〜222 ms 縮んだ
+- 開いた画面の実装の先読み: `web/vite-plugins/route-preload.ts`、`web/vite-plugins/route-preload.test.ts`。回線と CPU を実際に絞った main との比較で、スマホの LCP の中央値はホームが 6141 → 5197 ms、番組リストが 6288 → 4595 ms、録画一覧が 7075 → 5492 ms だった（各 5 組）。PC は 3 画面とグリッドで 245〜361 ms 縮んだ。スクリプトはスタイルシートの link より前に置く。後ろに置くと CSS の到着まで実行されず、同じ比較で縮み幅が小さかった（別の実行機で、スマホの 3 画面とも約 1.1 秒）
 - 消えたチャンクの自動再読み込み: `web/e2e/lazy-routes.mjs`「消えたルート chunk は 1 回だけ自動で再読み込みして回復する」
 - 自動再読み込みの後も失敗したときの再読み込みボタン: `web/e2e/lazy-routes.mjs`「自動再読み込みの後も失敗したら再読み込みボタンで回復する」
 - 番組リストの API の先読み: `web/src/lib/programs-prefetch.ts`、`web/src/pages/programs-prefetch.integration.test.tsx`。回線と CPU を実際に絞った main との比較で、番組リストの LCP の中央値はスマホで 6852 → 6355 ms、PC で 1745 → 1609 ms だった（各 5 組）
