@@ -162,6 +162,18 @@ const fileName = (url) => {
   try { return new URL(url).pathname.split('/').pop() || url } catch { return String(url) }
 }
 
+// requestName は時刻表の名前である。API はファイル名だけだと thumbnail のように見分けられないので、
+// /api/ より後ろの path を短く出す。それ以外はファイル名を出す。
+const requestName = (url) => {
+  try {
+    const { pathname } = new URL(url)
+    return pathname.startsWith('/api/') ? pathname.slice('/api/'.length, '/api/'.length + 48) : fileName(url)
+  } catch { return String(url) }
+}
+
+/** TIMELINE_LIMIT は時刻表に出す要求の最大の数である。ログの 1 行が長くなりすぎないようにする。 */
+export const TIMELINE_LIMIT = 40
+
 /**
  * diagnose は点数の内訳と、点を落としている原因の手がかりを短く返す。合否には使わない。
  * Lighthouse の版で監査の形が変わっても計測を止めないよう、見つからない項目は省く。
@@ -193,6 +205,7 @@ export function diagnose(lhr) {
   const requests = audits['network-requests']?.details?.items ?? []
   const beforeLcp = Number.isFinite(observedLcp) ? requests.filter((item) => item.networkRequestTime < observedLcp) : []
   const kib = (bytes) => Math.round((bytes ?? 0) / 102.4) / 10
+  const ms = (value) => (Number.isFinite(value) ? Math.round(value) : null)
   const network = {
     observedLcpMs: Number.isFinite(observedLcp) ? Math.round(observedLcp) : undefined,
     totalKiB: kib(requests.reduce((sum, item) => sum + (item.transferSize ?? 0), 0)),
@@ -201,6 +214,12 @@ export function diagnose(lhr) {
       .map(([type, items]) => [type, items.length, kib(items.reduce((sum, item) => sum + (item.transferSize ?? 0), 0))]),
     largest: [...beforeLcp].sort((a, b) => (b.transferSize ?? 0) - (a.transferSize ?? 0)).slice(0, 10)
       .map((item) => [fileName(item.url), item.resourceType, kib(item.transferSize), Math.round(item.networkRequestTime), item.priority]),
+    // LCP より前に始まった要求を始まった順に並べた時刻表。ページが要求した時刻（rendererStartTime）と
+    // 通信が始まった時刻（networkRequestTime）の差は、接続の空き待ちなどで要求が待たされた時間である。
+    // 項目: [名前, 種類, 要求した時刻, 通信の開始, 通信の終了, KiB, 優先度]。時刻はページの読み込みの開始からの ms。
+    timeline: [...beforeLcp].sort((a, b) => (a.networkRequestTime ?? 0) - (b.networkRequestTime ?? 0)).slice(0, TIMELINE_LIMIT)
+      .map((item) => [requestName(item.url), item.resourceType, ms(item.rendererStartTime), ms(item.networkRequestTime),
+        ms(item.networkEndTime), kib(item.transferSize), item.priority]),
   }
   // CLS を作ったシフトを大きい順に出す。原因（Web font loaded、Unsized image element など）が分かる。
   const layoutShifts = (audits['layout-shifts']?.details?.items ?? []).slice(0, 5)
