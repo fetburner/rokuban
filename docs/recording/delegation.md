@@ -129,6 +129,57 @@ TS 以外の原本の形式を足すとき、変えてよいのは形式や供�
 
 </details>
 
+#### 第二形式の実測
+
+テスト専用の第二形式で、取り込みから保全の条件までを通した。転送・再開・コミット・検査・保全は形式に依らずに通る。ただし第二形式を本番で受け入れるには、変えない層を含む 5 か所の変更が要る。
+
+テスト専用の形式は、可変長のフレームを並べただけで、188 バイトのパケットも PID も CC も持たない。MMT/TLV のプロトコルは模していない。
+
+確かめたことは次の通りである。
+
+1. 供給元の接続がフレームの途中で切れても、続きから取り込み、原本はバイト単位で保たれる。
+2. TS の検査器は完了を書かずに拒み、原本は検査待ちのまま削除できない。
+3. 第二形式の検査器が完了を書くと、保全の条件を満たす。TS の詳細は付かない。
+4. 第二形式は、TS の再生方式・CM 検出の入力・TS の MIME に渡らない。
+
+第二形式の MIME をそのまま返す供給元からは、ingest が転送前に拒む。上の縦切りでは、供給元に TS を名乗らせて受け入れた後の経路を通した。ingest は形式の名乗り以外にバイト列を読まないので、名乗りは受け入れの判定にしか効かない。
+
+| 第二形式の受け入れで変える所 | 層 | 是正案 |
+|---|---|---|
+| ingest の受け入れ判定 | frozen | 形式を永続化する PR で、受け入れる形式の集合を originalformat に移し、ingest から形式の名前を消す |
+| 形式の永続化 | frozen（migrations） | 値が 2 種類になる PR で列を足す（不変条件 11）。この 1 回は避けられない |
+| 原本のファイル名の拡張子 | frozen（reconciler） | 予約時に TS の拡張子で保存先の名前を決めている。コミット時に、受け入れた形式の拡張子へ付け直す |
+| 検査の完了の書き込み口 | common（store）・frozen（migrations） | 形式ごとに詳細の表と書き込み口を足す。詳細の無い形式には、完了だけを書く口を足す |
+| 検査器の選び方 | common（worker） | 永続化した形式で検査器を選ぶ。TS の検査器はバイト列を嗅ぎ分けないので、試し読みで選ばない |
+
+拡張子と検査器の選び方は、形式を読む側を数える基準（`Committed` の参照）に現れない。拡張子は予約時に TS を直接渡しており、検査器は組み立てで 1 つに固定している。
+
+<details><summary>根拠</summary>
+
+- 縦切り: `internal/ingest/second_format_test.go` の `TestSecondFormatSlice_TransferInspectAndRetain`
+- テスト専用の検査器: 同ファイルの `framedInspector`（`TestFramedInspectorAcceptsOnlyWholeFramedOriginals`）
+- 第二形式の MIME の拒否: `TestIngestWorker_RefusesUnsupportedOriginalFormatBeforeTransfer`
+- 受け入れ判定: `internal/ingest/ingest.go` の `resolveCommittableFormat`
+- 予約時の拡張子: `internal/reconciler/reconciler.go` の `buildContentPath`（`originalformat.TS` を渡す）
+- コミット時のファイル名: `internal/ingest/ingest.go` が供給元の `content.path` の末尾をそのまま使う
+- 完了の書き込み口: `store.TSInspection` の `CommitTSInspection`（縦切りは TS の詳細を空で書く）
+- 検査器の組み立て: `internal/worker/worker.go`（`tsscan` の検査器だけを組み立てる）
+- TS の検査器が嗅ぎ分けない: `internal/tsscan/worker.go` の `Inspector.Inspect`
+- 読む側を数える: `git grep -n 'originalformat\.Committed' -- '*.go'`
+
+</details>
+
+#### 実機の MMT/TLV で別途確かめること
+
+テスト専用の形式が通っても、実際の MMT/TLV が扱えることにはならない。実機の原本で、少なくとも次を確かめる。
+
+- 供給元が返す形式の名乗りと、途中からの取得・長さ・SHA-256 の振る舞い
+- MMT-SI の解釈と、番組の境界・時刻の扱い（録画の開始と終了の追従）
+- ACAS の復号を供給元に任せたままにできるか
+- HEVC・HLG の派生物の生成と、ブラウザでの再生方式
+- CM 検出のツールが原本を読めるか
+- 検査器の読み取り速度が、検査の締切（6 時間）に収まるか
+
 ---
 
 ## 2. mirakc に任せること
