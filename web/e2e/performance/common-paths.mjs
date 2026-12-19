@@ -33,7 +33,8 @@ export const SCREENS = [
   { name: 'programs', path: '/programs', surfaces: ['programs-list', 'programs-grid'] },
   { name: 'recordings', path: '/recordings', surface: 'recordings' },
   { name: 'reservations', path: '/reservations' },
-  { name: 'series', path: '/series' },
+  // 録画の詳細（再生）はナビゲーションに無いので、ホームの主役の「続きから見る」から入る。
+  { name: 'recording', path: '/recordings/1', link: selectors.heroAction },
 ]
 
 /** 端末。回線は絞らない。スマホは CPU を 4 倍遅くした場合も測る（Lighthouse の mobile と同じ倍率）。 */
@@ -92,16 +93,17 @@ async function emulate(page, device) {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu })
 }
 
-/** navigate は、ナビゲーションのリンクで path へ移り、準備ができるまでの ms を返す。文書を読み直したら失敗にする。 */
+/** navigate は、ナビゲーションのリンク（screen.link があればその要素）で path へ移り、準備ができるまでの ms を返す。文書を読み直したら失敗にする。 */
 async function navigate(page, api, screen) {
   const sentinel = await page.evaluate(() => (globalThis.rokubanCommonPaths = String(Math.random())))
   const from = api.started
   const started = performance.now()
-  const clicked = await page.evaluate((path) => {
-    const link = [...document.querySelectorAll(`nav a[href="${path}"]`)].find((element) => element.checkVisibility())
+  const clicked = await page.evaluate((path, selector) => {
+    const link = [...document.querySelectorAll(selector ?? `nav a[href="${path}"]`)].find((element) =>
+      element.checkVisibility() && element.getAttribute('href') === path)
     link?.click()
     return Boolean(link)
-  }, screen.path)
+  }, screen.path, screen.link ?? null)
   assert.ok(clicked, `no visible navigation link to ${screen.path}`)
   const elapsed = await waitReady(page, api, from, screen, started)
   assert.equal(await page.evaluate(() => globalThis.rokubanCommonPaths), sentinel, 'navigation reloaded the document')
