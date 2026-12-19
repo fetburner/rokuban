@@ -502,6 +502,19 @@ export function useServerEvents() {
   const queryClient = useQueryClient()
 
   useEffect(() => {
+    // 測定用の上限の見積もり（マージしない）: SSE の接続を 8 秒遅らせ、最初の画面の要求と
+    // HTTP/1.1 の接続を取り合わない場合の効果を測る。
+    let disconnect: (() => void) | undefined
+    const timer = window.setTimeout(() => {
+      disconnect = connect()
+    }, 8_000)
+    return () => {
+      window.clearTimeout(timer)
+      disconnect?.()
+    }
+  }, [queryClient])
+
+  function connect(): () => void {
     const source = new EventSource('/api/events')
     const listeners: { type: string; handler: (event: Event) => void }[] = []
     const listen = (type: string, handler: (event: Event) => void) => {
@@ -544,7 +557,7 @@ export function useServerEvents() {
       clearAllEncodeProgress()
       setConnectionState({ status: 'connecting', lastConnectedAt: connectionState.lastConnectedAt })
     }
-  }, [queryClient])
+  }
 
   useEffect(() => {
     const intervals = [...new Set(queryGroups.map((group) => group.refreshIntervalMs))]
