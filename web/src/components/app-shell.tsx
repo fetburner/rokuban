@@ -20,6 +20,7 @@ import { CircuitBreakerBanner } from '@/components/circuit-breaker-banner'
 import { ConnectionBanner } from '@/components/connection-banner'
 import { DialogOverlay } from '@/components/ui/dialog'
 import { readHomeModePreference, resolveHomeMode } from '@/lib/home-mode'
+import { publishHeight } from '@/lib/publish-height'
 import { useLiveEnabled } from '@/lib/capabilities'
 import { cn } from '@/lib/utils'
 
@@ -420,14 +421,10 @@ function StickyBanners() {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    const publish = () => {
-      document.documentElement.style.setProperty('--sticky-banners-height', `${el.offsetHeight}px`)
-    }
-    publish()
-    const observer = new ResizeObserver(publish)
-    observer.observe(el)
+    // 参照側はすべて var(--sticky-banners-height, 0px) なので、バナーが無いときは書かずに済む。
+    const stop = publishHeight(el, document.documentElement, '--sticky-banners-height', '0px')
     return () => {
-      observer.disconnect()
+      stop()
       document.documentElement.style.setProperty('--sticky-banners-height', '0px')
     }
   }, [])

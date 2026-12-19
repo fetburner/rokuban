@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { publishHeight } from '@/lib/publish-height'
 import { cn } from '@/lib/utils'
 
 /**
@@ -35,15 +36,9 @@ export function PageHeader({
 
     // CSS 変数は子孫にしか継承されないので、ヘッダ自身ではなく親に書く。
     // 日付ヘッダはヘッダの兄弟なので、共通の親を経由しないと値が届かない。
-    const publish = () => {
-      parent.style.setProperty('--page-header-height', `${header.offsetHeight}px`)
-    }
-    publish()
-
-    const observer = new ResizeObserver(publish)
-    observer.observe(header)
+    const stop = publishHeight(header, parent, '--page-header-height')
     return () => {
-      observer.disconnect()
+      stop()
       parent.style.removeProperty('--page-header-height')
     }
   }, [])
