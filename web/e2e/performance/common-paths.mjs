@@ -332,7 +332,7 @@ async function measureAPI(origin, apiURLs, samples) {
 async function main() {
   const { values } = parseArgs({ options: {
     chrome: { type: 'string' }, samples: { type: 'string', default: '5' }, out: { type: 'string' },
-    headless: { type: 'boolean' }, 'api-samples': { type: 'string', default: '30' }, profile: { type: 'string' },
+    headless: { type: 'boolean' }, 'api-samples': { type: 'string', default: '30' }, profile: { type: 'string' }, base: { type: 'string' },
   } })
   assert.ok(values.chrome, '--chrome is required')
   const samples = Number(values.samples)
