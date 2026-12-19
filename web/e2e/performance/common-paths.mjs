@@ -28,13 +28,15 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../../..')
 
 /** 測る画面。surface は browser.mjs の surfaceReady が知っている画面の名前で、無ければ API の完了だけで判定する。 */
+// ホームは surfaceReady を使わない。録画の詳細で動画が進むと再生位置が変わり、主役が録画 1 から替わりうるので、
+// 主役の画像が読めたことだけを見る（homeReady）。
 export const SCREENS = [
-  { name: 'home', path: '/', surface: 'home' },
+  { name: 'home', path: '/', home: true },
   { name: 'programs', path: '/programs', surfaces: ['programs-list', 'programs-grid'] },
   { name: 'recordings', path: '/recordings', surface: 'recordings' },
   { name: 'reservations', path: '/reservations' },
-  // 録画の詳細（再生）はナビゲーションに無いので、ホームの主役の「続きから見る」から入る。
-  { name: 'recording', path: '/recordings/1', link: selectors.heroAction },
+  // 録画の詳細（再生）はナビゲーションに無いので、ホームの主役のリンクから入る。行き先はそのときの主役で決まる。
+  { name: 'recording', link: selectors.heroAction },
 ]
 
 /** 端末。回線は絞らない。スマホは CPU を 4 倍遅くした場合も測る（Lighthouse の mobile と同じ倍率）。 */
@@ -49,7 +51,9 @@ export const DEVICES = {
  * 画面の準備の判定に使う。
  */
 function trackAPI(page) {
-  const state = { started: 0, pending: new Set(), urls: [] }
+  const state = { started: 0, pending: new Set(), urls: [], unfinished: () => [] }
+  // 応答を受け取った要求は終わったとみなす。CPU を絞ると requestfinished が届かない要求があった。
+  state.unfinished = () => [...state.pending].filter((request) => !request.response())
   page.on('request', (request) => {
     if (!isScreenAPI(request.url())) return
     state.started += 1
@@ -69,18 +73,24 @@ function trackAPI(page) {
 async function waitReady(page, api, from, screen, started) {
   const deadline = started + 30_000
   for (;;) {
-    assert.ok(performance.now() < deadline, `${screen.name} did not become ready; pending API: ` +
-      [...api.pending].map((request) => request.url()).join(', '))
-    if (api.started > from && api.pending.size === 0) {
+    assert.ok(performance.now() < deadline, `${screen.name} did not become ready; unfinished API: ` +
+      api.unfinished().map((request) => request.url()).join(', '))
+    if (api.started > from && api.unfinished().length === 0) {
       const ready = await page.evaluate(
-        (surfaces, sel, fixture, marker, ready) => {
+        (surfaces, home, sel, fixture, marker, ready) => {
           const check = new Function('return ' + ready)()
-          return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() =>
-            resolve(surfaces.length === 0 || surfaces.some((surface) => check(surface, sel, fixture, marker, false))))))
+          const homeReady = () => {
+            const image = document.querySelector(sel.heroImage)
+            return Boolean(image?.complete && image.naturalWidth > 0 && document.querySelector(sel.heroAction))
+          }
+          return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(
+            (!home || homeReady()) &&
+            (surfaces.length === 0 || surfaces.some((surface) => check(surface, sel, fixture, marker, false)))))))
         },
-        screen.surfaces ?? (screen.surface ? [screen.surface] : []), selectors, FIXTURE, titleMarker, surfaceReady.toString(),
+        screen.surfaces ?? (screen.surface ? [screen.surface] : []), Boolean(screen.home), selectors, FIXTURE, titleMarker,
+        surfaceReady.toString(),
       )
-      if (ready && api.pending.size === 0) return performance.now() - started
+      if (ready && api.unfinished().length === 0) return performance.now() - started
     }
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
@@ -96,6 +106,11 @@ async function emulate(page, device) {
 
 /** navigate は、ナビゲーションのリンク（screen.link があればその要素）で path へ移り、準備ができるまでの ms を返す。文書を読み直したら失敗にする。 */
 async function navigate(page, api, screen) {
+  if (screen.link) {
+    const path = await page.$eval(screen.link, (element) => element.getAttribute('href'))
+    assert.ok(path?.startsWith('/'), `no link for ${screen.name}`)
+    screen = { ...screen, path }
+  }
   const sentinel = await page.evaluate(() => (globalThis.rokubanCommonPaths = String(Math.random())))
   const from = api.started
   const started = performance.now()
