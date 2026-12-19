@@ -6,6 +6,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import {
+  insertBeforeStylesheet,
   preloadScript,
   readRouteModules,
   routePattern,
@@ -28,14 +29,25 @@ describe('readRouteModules', () => {
 
   it('skips routes without a lazy component', () => {
     const source = `const a = createRoute({
+  getParentRoute: () => rootRoute,
   path: '/shelves',
   beforeLoad: () => { throw redirect({ to: '/series' }) },
 })
 const b = createRoute({
+  getParentRoute: () => rootRoute,
   path: '/series',
   component: lazyRouteComponent(() => import('./pages/series'), 'SeriesPage'),
 })`
     expect(readRouteModules(source)).toEqual([{ routePath: '/series', importPath: './pages/series' }])
+  })
+
+  it('fails when a lazy route is nested under another route', () => {
+    const source = `const a = createRoute({
+  getParentRoute: () => recordingsRoute,
+  path: '$id',
+  component: lazyRouteComponent(() => import('./pages/recording-detail'), 'RecordingDetailPage'),
+})`
+    expect(() => readRouteModules(source)).toThrow(/parent is not rootRoute/)
   })
 
   it('fails when a lazy route has no path', () => {
@@ -75,6 +87,12 @@ describe('routePattern', () => {
     expect(matches('/cm-logos/$networkId/$serviceId', '/cm-logos/32736')).toBe(false)
   })
 
+  it('puts the base before the path', () => {
+    expect(new RegExp(routePattern('/recordings', '/app/')).test('/app/recordings')).toBe(true)
+    expect(new RegExp(routePattern('/recordings', '/app/')).test('/recordings')).toBe(false)
+    expect(new RegExp(routePattern('/', '/app/')).test('/app/')).toBe(true)
+  })
+
   it('escapes regular expression characters in static segments', () => {
     expect(matches('/a.b', '/a.b')).toBe(true)
     expect(matches('/a.b', '/axb')).toBe(false)
@@ -111,10 +129,49 @@ describe('routePreloads', () => {
     ])
   })
 
+  it('tries routes with more static segments first', () => {
+    const pages: Record<string, OutputItemLike> = {
+      'assets/index.js': chunk('assets/index.js', [], { isEntry: true, facadeModuleId: '/src/main.tsx' }),
+      'assets/detail.js': chunk('assets/detail.js', [], { facadeModuleId: '/src/pages/detail.tsx' }),
+      'assets/new.js': chunk('assets/new.js', [], { facadeModuleId: '/src/pages/new.tsx' }),
+      'assets/list.js': chunk('assets/list.js', [], { facadeModuleId: '/src/pages/list.tsx' }),
+    }
+    const routes = routePreloads(
+      [
+        { routePath: '/recordings', importPath: './pages/list' },
+        { routePath: '/recordings/$id', importPath: './pages/detail' },
+        { routePath: '/recordings/new', importPath: './pages/new' },
+      ],
+      pages,
+      (importPath) => path.posix.join('/src', importPath) + '.tsx',
+    )
+    expect(routes.map((route) => route.files[0])).toEqual(['assets/new.js', 'assets/detail.js', 'assets/list.js'])
+  })
+
   it('fails when a page has no chunk', () => {
     expect(() =>
       routePreloads([{ routePath: '/x', importPath: './pages/x' }], bundle, (importPath) => importPath),
     ).toThrow(/no chunk/)
+  })
+})
+
+describe('insertBeforeStylesheet', () => {
+  it('puts the script before the stylesheet, after the entry script', () => {
+    const html = `<head>
+    <meta charset="UTF-8" />
+    <script type="module" crossorigin src="/assets/index.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index.css">
+  </head>`
+    const out = insertBeforeStylesheet(html, 'run()')
+    expect(out.indexOf('<script>run()</script>')).toBeGreaterThan(out.indexOf('/assets/index.js'))
+    expect(out.indexOf('<script>run()</script>')).toBeLessThan(out.indexOf('/assets/index.css'))
+    expect(out.indexOf('<meta charset')).toBeLessThan(1024)
+  })
+
+  it('puts the script at the end of head without a stylesheet', () => {
+    expect(insertBeforeStylesheet('<head><title>x</title></head><body></body>', 'run()')).toBe(
+      '<head><title>x</title><script>run()</script>\n    </head><body></body>',
+    )
   })
 })
 
