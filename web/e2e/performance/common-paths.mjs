@@ -58,7 +58,8 @@ function trackAPI(page) {
     if (!isScreenAPI(request.url())) return
     state.started += 1
     state.pending.add(request)
-    state.urls.push(request.url())
+    // API だけを後で単独に測る。書き込みの要求（再生位置の保存など）は測らない。
+    if (request.method() === 'GET') state.urls.push(request.url())
   })
   const settle = (request) => state.pending.delete(request)
   page.on('requestfinished', settle)
