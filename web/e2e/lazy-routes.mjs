@@ -96,6 +96,20 @@ function trackScripts(page) {
   return { requested, pending }
 }
 
+/**
+ * documentLoads は page の主フレームが文書を読み込んだ回数を数える（自動の再読み込みも数える）。
+ * URL を直接開くと、HTML の modulepreload と画面の動的 import が同じ chunk を要求しうる。
+ * 失敗した modulepreload の後に import が取り直すかはブラウザの扱いによるので、chunk の要求の回数では
+ * 読み込みの回数を数えられない。
+ */
+function documentLoads(page) {
+  const loads = { count: 0 }
+  page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) loads.count += 1
+  })
+  return loads
+}
+
 async function waitForScriptsSettled(tracker) {
   await waitUntil(() => tracker.pending.size === 0, 'JavaScript の要求が終わる')
 }
@@ -301,11 +315,14 @@ async function main() {
     page = await context.newPage()
     scripts = trackScripts(page)
     await installFixtures(page)
-    let autoRetryRequests = 0
+    // HTML の modulepreload と動的 import が同じ chunk を要求するので、要求の回数ではなく
+    // 何回目の文書の読み込みで要求したかで失敗させ、数える（documentLoads の説明）。
+    const autoRetryLoads = documentLoads(page)
+    const autoRetryRequestLoads = new Set()
     const detailAsset = assetsByExport.get('RecordingDetailPage')
     await page.route(`**/${detailAsset}`, async (route) => {
-      autoRetryRequests += 1
-      if (autoRetryRequests === 1) {
+      autoRetryRequestLoads.add(autoRetryLoads.count)
+      if (autoRetryLoads.count === 1) {
         // spa.go は存在しない /assets/... に index.html を 200 で返す。
         await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html></html>' })
       } else {
@@ -315,7 +332,11 @@ async function main() {
     await page.goto(`${URL_BASE}/recordings/12`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('heading', { name: '録画の詳細' }).waitFor({ timeout: 15_000 })
     await page.getByText('クラシック音楽館').first().waitFor()
-    check(autoRetryRequests === 2, `消えた chunk の要求は自動再読み込みで 2 回になる (${autoRetryRequests})`)
+    check(autoRetryLoads.count === 2, `消えた chunk は自動で 1 回だけ再読み込みする（文書の読み込み ${autoRetryLoads.count} 回）`)
+    check(
+      [...autoRetryRequestLoads].join(',') === '1,2',
+      `どちらの読み込みでも chunk を要求する（要求した読み込み: ${[...autoRetryRequestLoads].join(',')}）`,
+    )
     await context.close()
     await failFast(browser)
 
@@ -324,10 +345,11 @@ async function main() {
     page = await context.newPage()
     scripts = trackScripts(page)
     await installFixtures(page)
-    let manualRetryRequests = 0
+    const manualRetryLoads = documentLoads(page)
+    const manualRetryRequestLoads = new Set()
     await page.route(`**/${detailAsset}`, async (route) => {
-      manualRetryRequests += 1
-      if (manualRetryRequests <= 2) {
+      manualRetryRequestLoads.add(manualRetryLoads.count)
+      if (manualRetryLoads.count <= 2) {
         await route.fulfill({ status: 503, contentType: 'text/javascript', body: '/* test failure */' })
       } else {
         await route.continue()
@@ -336,11 +358,15 @@ async function main() {
     await page.goto(`${URL_BASE}/recordings/12`, { waitUntil: 'domcontentloaded' })
     await page.getByText('画面の表示に失敗しました').waitFor({ timeout: 15_000 })
     check(await page.getByRole('navigation', { name: '主ナビゲーション' }).count() > 0, 'エラー画面の間もアプリのシェルが残る')
-    check(manualRetryRequests === 2, `自動再読み込み後の失敗まで要求は 2 回 (${manualRetryRequests})`)
+    check(manualRetryLoads.count === 2, `自動再読み込みは 1 回で止まる（文書の読み込み ${manualRetryLoads.count} 回）`)
+    check(
+      [...manualRetryRequestLoads].join(',') === '1,2',
+      `失敗した 2 回の読み込みのどちらでも chunk を要求する（要求した読み込み: ${[...manualRetryRequestLoads].join(',')}）`,
+    )
     await page.getByRole('button', { name: '再読み込み' }).click()
     await page.getByRole('heading', { name: '録画の詳細' }).waitFor({ timeout: 15_000 })
     await page.getByText('クラシック音楽館').first().waitFor()
-    check(manualRetryRequests === 3, `再読み込みボタンで 3 回目の要求が成功する (${manualRetryRequests})`)
+    check(manualRetryLoads.count === 3, `再読み込みボタンで 3 回目の読み込みが成功する（文書の読み込み ${manualRetryLoads.count} 回）`)
     await context.close()
     await failFast(browser)
 
