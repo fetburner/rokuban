@@ -98,12 +98,28 @@ async function navigate(page, api, screen) {
   const sentinel = await page.evaluate(() => (globalThis.rokubanCommonPaths = String(Math.random())))
   const from = api.started
   const started = performance.now()
-  const clicked = await page.evaluate((path, selector) => {
-    const link = [...document.querySelectorAll(selector ?? `nav a[href="${path}"]`)].find((element) =>
-      element.checkVisibility() && element.getAttribute('href') === path)
+  // スマホのボトムタブは頻度の低い画面を「その他」に畳むので、見えなければ「その他」を開いてから押す。
+  // 「その他」を開く時間も、利用者がその画面へ移る時間に含める。
+  const clickLink = () => page.evaluate((path, selector) => {
+    const link = [...document.querySelectorAll(selector ?? `a[href="${path}"]`)].find((element) =>
+      element.checkVisibility() && element.getAttribute('href') === path && (selector || element.closest('nav')))
     link?.click()
     return Boolean(link)
   }, screen.path, screen.link ?? null)
+  let clicked = await clickLink()
+  if (!clicked && !screen.link) {
+    const opened = await page.evaluate(() => {
+      const more = [...document.querySelectorAll('nav button')].find((button) =>
+        button.checkVisibility() && button.textContent.trim() === 'その他')
+      more?.click()
+      return Boolean(more)
+    })
+    if (opened) {
+      await page.waitForFunction((path) => [...document.querySelectorAll(`a[href="${path}"]`)].some((element) =>
+        element.checkVisibility() && element.closest('nav')), {}, screen.path)
+      clicked = await clickLink()
+    }
+  }
   assert.ok(clicked, `no visible navigation link to ${screen.path}`)
   const elapsed = await waitReady(page, api, from, screen, started)
   assert.equal(await page.evaluate(() => globalThis.rokubanCommonPaths), sentinel, 'navigation reloaded the document')
