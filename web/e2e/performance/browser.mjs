@@ -17,7 +17,7 @@ const gridCell = '[data-testid="program-grid-cell"]'
 const programRow = '[data-testid="program-row"]'
 const recordingRow = 'main a[href^="/recordings/"][href$="/1"]'
 const searchInput = 'input[aria-label="番組名・説明で検索"]'
-const titleMarker = '計測限定の見つけ方'
+export const titleMarker = '計測限定の見つけ方'
 
 export async function describeChrome(executable, version, diagnostic) {
   const path = await realpath(executable)
@@ -66,10 +66,10 @@ export async function withChrome(chrome, work, headless, fn, transport) {
   }
 }
 
-const selectors = { heroImage, heroVideo, heroAction, gridCell, programRow, recordingRow }
+export const selectors = { heroImage, heroVideo, heroAction, gridCell, programRow, recordingRow }
 
 // This callback is serialized into Chrome. Keep it independent of module scope.
-function surfaceReady(surface, selectors, fixture, marker, requireVideo) {
+export function surfaceReady(surface, selectors, fixture, marker, requireVideo) {
   function visible(element) {
     return element?.checkVisibility() && element.getBoundingClientRect().width > 0 &&
       element.getBoundingClientRect().height > 0

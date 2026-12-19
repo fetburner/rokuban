@@ -15,6 +15,7 @@ on:
           - epg-window
           - home-timeline
           - font-fallback
+          - common-paths
 
 permissions:
   contents: read
@@ -268,6 +269,14 @@ jobs:
           --epg-window --chrome "$CHROME_BINARY" --chrome-version "$CHROME_VERSION" --samples 5
           --out "$RUNNER_TEMP/epg-window-reports"
 
+      # Unthrottled wall clock of the common paths: API per screen, revisits with a warm cache and SPA navigation.
+      # The script writes the job summary itself.
+      - name: Measure the common paths
+        if: ${{ inputs.profile == 'common-paths' }}
+        run: >-
+          xvfb-run -a -s '-screen 0 1600x1200x24' node web/e2e/performance/common-paths.mjs
+          --chrome "$CHROME_BINARY" --samples 5 --out "$RUNNER_TEMP/common-paths-reports"
+
       # Builds the merge base with main and this ref, then alternates them under the same throttled conditions.
       # Using the merge base keeps changes that landed on main after this branch forked out of the comparison.
       - name: Compare the home timeline between main and this ref
@@ -300,6 +309,17 @@ jobs:
           name: home-timeline-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/home-timeline-reports/
+            ${{ runner.temp }}/lighthouse-runner.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload common paths evidence
+        if: ${{ always() && inputs.profile == 'common-paths' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: common-paths-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/common-paths-reports/
             ${{ runner.temp }}/lighthouse-runner.txt
           if-no-files-found: warn
           retention-days: 30

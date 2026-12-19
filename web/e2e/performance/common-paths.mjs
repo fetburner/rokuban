@@ -1,0 +1,250 @@
+// よく使う場面の速さを、本番と同じ構成（Go の本番ビルド・PostgreSQL・SSE・ローカルの媒体配信）で測る。
+// Lighthouse の点数ではなく、回線を絞らない環境（自宅の LAN を想定）での壁時計の観測値を出す。
+//
+//   1. API: 主要な画面が最初に出す API の要求を Chrome で集め、同じ URL を Node から順に繰り返して時間と量を測る。
+//   2. 再訪: 一度開いた画面を再読み込みし、キャッシュ済みの JS で画面の準備ができるまでを測る。
+//   3. 画面遷移: ホームからナビゲーションのリンクで各画面へ移り、準備ができるまでを測る（文書は読み直さない）。
+//
+// 画面の準備は、その遷移で始まった API の要求がすべて終わって 2 フレーム描いた時点とする。ホーム・番組・録画一覧は、
+// Lighthouse の計測と同じ「中身が描かれた」条件（browser.mjs の surfaceReady）も満たすまで待つ。
+//
+//   cd web && node e2e/performance/common-paths.mjs --chrome /path/to/chrome [--samples 5] [--out DIR]
+//
+// 通常の CI では回さない。Lighthouse benchmark (opt-in) の common-paths で回す。ほかの性能測定と同時に回さないよう、
+// run.mjs と同じロックを取る。
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cpus, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { performance } from 'node:perf_hooks'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { describeChrome, selectors, surfaceReady, titleMarker, withChrome } from './browser.mjs'
+import { command, launchEnvironment } from './environment.mjs'
+import { FIXTURE, settings } from './protocol.mjs'
+import { isScreenAPI, markdown, stats, summarizeBrowser } from './common-paths-protocol.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = resolve(here, '../../..')
+
+/** 測る画面。surface は browser.mjs の surfaceReady が知っている画面の名前で、無ければ API の完了だけで判定する。 */
+export const SCREENS = [
+  { name: 'home', path: '/', surface: 'home' },
+  { name: 'programs', path: '/programs', surfaces: ['programs-list', 'programs-grid'] },
+  { name: 'recordings', path: '/recordings', surface: 'recordings' },
+  { name: 'reservations', path: '/reservations' },
+  { name: 'series', path: '/series' },
+]
+
+/** 端末。回線は絞らない。スマホは CPU を 4 倍遅くした場合も測る（Lighthouse の mobile と同じ倍率）。 */
+export const DEVICES = {
+  desktop: { emulation: settings('desktop').screenEmulation, cpu: 1 },
+  mobile: { emulation: settings('mobile').screenEmulation, cpu: 1 },
+  'mobile-cpu4': { emulation: settings('mobile').screenEmulation, cpu: 4 },
+}
+
+/**
+ * trackAPI はページの API の要求を数える。started は今まで始まった数、pending は終わっていない数である。
+ * 画面の準備の判定に使う。
+ */
+function trackAPI(page) {
+  const state = { started: 0, pending: new Set(), urls: [] }
+  page.on('request', (request) => {
+    if (!isScreenAPI(request.url())) return
+    state.started += 1
+    state.pending.add(request)
+    state.urls.push(request.url())
+  })
+  const settle = (request) => state.pending.delete(request)
+  page.on('requestfinished', settle)
+  page.on('requestfailed', settle)
+  return state
+}
+
+/**
+ * waitReady は、from 番目より後に始まった API の要求が 1 本以上あり、それがすべて終わって 2 フレーム描くまで待つ。
+ * screen が surfaceReady の画面なら、その条件も満たすまで待つ。経過した ms を返す。
+ */
+async function waitReady(page, api, from, screen, started) {
+  const deadline = started + 30_000
+  for (;;) {
+    assert.ok(performance.now() < deadline, `${screen.name} did not become ready`)
+    if (api.started > from && api.pending.size === 0) {
+      const ready = await page.evaluate(
+        (surfaces, sel, fixture, marker, ready) => {
+          const check = new Function('return ' + ready)()
+          return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() =>
+            resolve(surfaces.length === 0 || surfaces.some((surface) => check(surface, sel, fixture, marker, false))))))
+        },
+        screen.surfaces ?? (screen.surface ? [screen.surface] : []), selectors, FIXTURE, titleMarker, surfaceReady.toString(),
+      )
+      if (ready && api.pending.size === 0) return performance.now() - started
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+async function emulate(page, device) {
+  const { emulation, cpu } = DEVICES[device]
+  await page.setViewport({ width: emulation.width, height: emulation.height, deviceScaleFactor: emulation.deviceScaleFactor,
+    isMobile: emulation.mobile, hasTouch: emulation.mobile })
+  const cdp = await page.createCDPSession()
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu })
+}
+
+/** navigate は、ナビゲーションのリンクで path へ移り、準備ができるまでの ms を返す。文書を読み直したら失敗にする。 */
+async function navigate(page, api, screen) {
+  const sentinel = await page.evaluate(() => (globalThis.rokubanCommonPaths = String(Math.random())))
+  const from = api.started
+  const started = performance.now()
+  const clicked = await page.evaluate((path) => {
+    const link = [...document.querySelectorAll(`nav a[href="${path}"]`)].find((element) => element.checkVisibility())
+    link?.click()
+    return Boolean(link)
+  }, screen.path)
+  assert.ok(clicked, `no visible navigation link to ${screen.path}`)
+  const elapsed = await waitReady(page, api, from, screen, started)
+  assert.equal(await page.evaluate(() => globalThis.rokubanCommonPaths), sentinel, 'navigation reloaded the document')
+  return elapsed
+}
+
+/** reload は、今の画面を読み直して準備ができるまでの ms を返す。JS・CSS・フォントはキャッシュから読む。 */
+async function reload(page, api, screen) {
+  const from = api.started
+  const started = performance.now()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  return waitReady(page, api, from, screen, started)
+}
+
+/** open は、空のキャッシュで画面を開いて準備ができるまでの ms と、その間に始まった API の URL を返す。 */
+async function open(page, api, origin, screen) {
+  const from = api.started
+  const started = performance.now()
+  await page.goto(origin + screen.path, { waitUntil: 'domcontentloaded' })
+  const elapsed = await waitReady(page, api, from, screen, started)
+  return { elapsed, urls: api.urls.slice(from) }
+}
+
+/** measureBrowser は、端末ごとに、初回・再訪・ホームからの画面遷移を samples 回ずつ測る。 */
+async function measureBrowser({ chrome, headless, work, origin, samples }) {
+  const rows = []
+  const apiURLs = new Map()
+  for (const device of Object.keys(DEVICES)) {
+    for (let iteration = 1; iteration <= samples; iteration++) {
+      await withChrome(chrome, work, headless, async (page) => {
+        await emulate(page, device)
+        const api = trackAPI(page)
+        for (const screen of SCREENS) {
+          // 初回は画面ごとに新しいキャッシュで測りたいが、プロファイルを作り直すと遅いので、
+          // ホームだけを初回とし、ほかの画面は再訪と画面遷移で測る。
+          if (screen.name === 'home') {
+            const first = await open(page, api, origin, screen)
+            rows.push({ device, iteration, screen: screen.name, kind: 'first', ms: first.elapsed })
+          } else {
+            await open(page, api, origin, SCREENS[0])
+            const from = api.started
+            rows.push({ device, iteration, screen: screen.name, kind: 'navigate', ms: await navigate(page, api, screen) })
+            if (device === 'desktop' && iteration === 1) apiURLs.set(screen.name, api.urls.slice(from))
+          }
+          rows.push({ device, iteration, screen: screen.name, kind: 'reload', ms: await reload(page, api, screen) })
+        }
+      })
+      console.log(`browser ${device} ${iteration}/${samples}: ` + rows.filter((row) => row.device === device && row.iteration === iteration)
+        .map((row) => `${row.screen}.${row.kind}=${Math.round(row.ms)}`).join(' '))
+    }
+  }
+  return { rows, apiURLs }
+}
+
+/** homeAPI は、空のキャッシュでホームを開いたときの API の URL を集める。 */
+async function collectHomeAPI({ chrome, headless, work, origin }) {
+  let urls = []
+  await withChrome(chrome, work, headless, async (page) => {
+    await emulate(page, 'desktop')
+    const api = trackAPI(page)
+    urls = (await open(page, api, origin, SCREENS[0])).urls
+  })
+  return urls
+}
+
+/** measureAPI は、画面ごとの API の URL を Node から順に繰り返して、時間と量を測る。 */
+async function measureAPI(origin, apiURLs, samples) {
+  const rows = []
+  for (const [screen, urls] of apiURLs) {
+    for (const url of [...new Set(urls)]) {
+      const path = url.slice(origin.length)
+      const times = []
+      let bytes = 0
+      let gzipBytes = 0
+      for (let i = 0; i < 3 + samples; i++) {
+        const started = performance.now()
+        const response = await fetch(url, { headers: { 'accept-encoding': 'gzip' } })
+        const body = await response.arrayBuffer()
+        const elapsed = performance.now() - started
+        assert.ok(response.ok, `${path}: HTTP ${response.status}`)
+        if (i >= 3) times.push(elapsed)
+        bytes = body.byteLength
+        gzipBytes = Number(response.headers.get('content-length') ?? 0)
+      }
+      const row = { screen, path, ...stats(times), bytes, gzipBytes }
+      rows.push(row)
+      console.log(`api ${screen} ${path}: p50=${row.p50}ms p95=${row.p95}ms max=${row.max}ms bytes=${bytes}`)
+    }
+  }
+  return rows
+}
+
+async function main() {
+  const { values } = parseArgs({ options: {
+    chrome: { type: 'string' }, samples: { type: 'string', default: '5' }, out: { type: 'string' },
+    headless: { type: 'boolean' }, 'api-samples': { type: 'string', default: '30' },
+  } })
+  assert.ok(values.chrome, '--chrome is required')
+  const samples = Number(values.samples)
+  const apiSamples = Number(values['api-samples'])
+  assert.ok(Number.isSafeInteger(samples) && samples >= 1, 'invalid --samples')
+  assert.ok(Number.isSafeInteger(apiSamples) && apiSamples >= 1, 'invalid --api-samples')
+  const out = values.out ? resolve(values.out) : await mkdtemp(join(tmpdir(), 'rokuban-common-paths-'))
+  await mkdir(out, { recursive: true, mode: 0o700 })
+  const lock = join(tmpdir(), 'rokuban-lighthouse-exclusive')
+  const cleanups = []
+  let fatal
+  try {
+    await mkdir(lock, { mode: 0o700 })
+    cleanups.push(() => rm(lock, { recursive: true, force: true }))
+    const work = await mkdtemp(join(tmpdir(), 'rokuban-common-paths-work-'))
+    cleanups.push(() => rm(work, { recursive: true, force: true, maxRetries: 4 }))
+    const commit = await command('git', ['rev-parse', 'HEAD'], { cwd: root })
+    assert.equal(await command('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root }), '',
+      'use a clean, committed source tree (the app build is from git archive HEAD)')
+    const chrome = await describeChrome(resolve(values.chrome), undefined, true)
+    const env = await launchEnvironment({ root, work, out, commit, cleanups })
+    const headless = Boolean(values.headless)
+    const { rows, apiURLs } = await measureBrowser({ chrome, headless, work, origin: env.origin, samples })
+    apiURLs.set('home', await collectHomeAPI({ chrome, headless, work, origin: env.origin }))
+    const api = await measureAPI(env.origin, [...apiURLs].sort(([a], [b]) =>
+      SCREENS.findIndex((s) => s.name === a) - SCREENS.findIndex((s) => s.name === b)), apiSamples)
+    const browser = summarizeBrowser(rows)
+    const report = markdown(browser, api)
+    await writeFile(join(out, 'summary.json'), JSON.stringify({
+      commit, chrome: chrome.version, cpu: cpus()[0]?.model, logicalCPUs: cpus().length, fixture: env.counts,
+      samples, apiSamples, browser, api, rows,
+    }, null, 2) + '\n')
+    await writeFile(join(out, 'report.md'), report)
+    console.log(report)
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      const { appendFile } = await import('node:fs/promises')
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, report)
+    }
+  } catch (error) {
+    fatal = String(error?.stack ?? error)
+    console.error(fatal)
+  } finally {
+    while (cleanups.length) {
+      try { await cleanups.pop()() } catch (error) { console.error(`cleanup: ${error.message}`) }
+    }
+  }
+  if (fatal) process.exitCode = 1
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()
