@@ -5,8 +5,10 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+import { routePreload } from './vite-plugins/route-preload.ts'
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), routePreload({ routesFile: path.resolve(__dirname, 'src/routes.tsx') })],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
