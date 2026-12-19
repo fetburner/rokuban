@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  bySource, isScreenAPI, markdown, nearestRank, profileSelfTimes, stats, summarizeBrowser, top, traceSelfTimes,
+  bySource, compareMarkdown, isScreenAPI, markdown, nearestRank, profileSelfTimes, stats, summarizeBrowser, top, traceSelfTimes,
 } from './common-paths-protocol.mjs'
 
 describe('common paths', () => {
@@ -69,5 +69,19 @@ describe('common paths', () => {
       { ph: 'B', name: 'Ignored', pid: 1, tid: 10, ts: 0 },
     ]
     expect(Object.fromEntries(traceSelfTimes(events))).toEqual({ RunTask: 3, FunctionCall: 4, Layout: 2, Paint: 1 })
+  })
+
+  it('compares the medians of base and change', () => {
+    const rows = [
+      { variant: 'base', device: 'mobile', screen: 'recordings', kind: 'reload', ms: 200 },
+      { variant: 'change', device: 'mobile', screen: 'recordings', kind: 'reload', ms: 150.25 },
+      { variant: 'base', device: 'mobile', screen: 'recordings', kind: 'reload', ms: 220 },
+      { variant: 'change', device: 'mobile', screen: 'recordings', kind: 'reload', ms: 160 },
+    ]
+    const summary = summarizeBrowser(rows)
+    expect(summary.map((row) => [row.variant, row.p50, row.n])).toEqual([['base', 200, 2], ['change', 150.3, 2]])
+    const report = compareMarkdown(summary, { base: 'a'.repeat(40), change: 'b'.repeat(40) })
+    expect(report).toContain('| mobile | recordings | reload | 200 | 150.3 | -49.7 | 2/2 |')
+    expect(report).toContain('base `aaaaaaaaaaaa`')
   })
 })

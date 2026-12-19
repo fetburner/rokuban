@@ -20,13 +20,28 @@ export function stats(samples) {
   return { n: sorted.length, p50: round(nearestRank(sorted, 0.5)), p95: round(nearestRank(sorted, 0.95)), max: round(sorted.at(-1)) }
 }
 
-/** summarizeBrowser は、端末・画面・種類ごとに ms をまとめる。 */
+/** summarizeBrowser は、（比べる版があれば版と）端末・画面・種類ごとに ms をまとめる。 */
 export function summarizeBrowser(rows) {
-  const groups = Object.groupBy(rows, (row) => `${row.device}\t${row.screen}\t${row.kind}`)
+  const groups = Object.groupBy(rows, (row) => `${row.variant ?? ''}\t${row.device}\t${row.screen}\t${row.kind}`)
   return Object.entries(groups).map(([key, items]) => {
-    const [device, screen, kind] = key.split('\t')
-    return { device, screen, kind, ...stats(items.map((item) => item.ms)) }
+    const [variant, device, screen, kind] = key.split('\t')
+    return { ...(variant ? { variant } : {}), device, screen, kind, ...stats(items.map((item) => item.ms)) }
   })
+}
+
+/** compareMarkdown は、base と change の中央値を端末・画面・種類ごとに並べ、差（change − base）を出す。 */
+export function compareMarkdown(browser, commits) {
+  const lines = ['## よく使う場面の速さの比較（回線を絞らない、交互に測った壁時計の中央値 ms）', '',
+    `base \`${commits.base.slice(0, 12)}\`、change \`${commits.change.slice(0, 12)}\``, '',
+    '| 端末 | 画面 | 種類 | base | change | 差 | 回数 |', '|---|---|---|---:|---:|---:|---|']
+  const find = (variant, row) => browser.find((item) => item.variant === variant && item.device === row.device &&
+    item.screen === row.screen && item.kind === row.kind)
+  for (const row of browser.filter((item) => item.variant === 'base')) {
+    const change = find('change', row)
+    const diff = change ? Math.round((change.p50 - row.p50) * 10) / 10 : ''
+    lines.push(`| ${row.device} | ${row.screen} | ${row.kind} | ${row.p50} | ${change?.p50 ?? ''} | ${diff} | ${row.n}/${change?.n ?? 0} |`)
+  }
+  return lines.join('\n') + '\n'
 }
 
 /** markdown は、結果を GitHub の概要に貼る表にする。 */

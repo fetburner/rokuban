@@ -10,6 +10,9 @@
 //
 //   cd web && node e2e/performance/common-paths.mjs --chrome /path/to/chrome [--samples 5] [--out DIR]
 //
+// --base COMMIT を付けると、そのコミットの本番ビルドを同じ DB に向けてもう 1 つ起動し、回ごとに順番を入れ替えて
+// 交互に測り、画面ごとの中央値の差を出す（API の測定はしない）。実行機の揺れを両方に同じだけ乗せるためである。
+//
 // --profile N を付けると、上の測定の代わりに、CPU を 4 倍遅くしたスマホで各画面を N 回ずつ記録し、
 // JS の関数ごとの自己時間と、描画のスレッドのイベント（スタイル計算・レイアウトなど）ごとの自己時間を出す。
 // 本番のバンドルは圧縮されているので、関数の位置は同じコミットを sourcemap 付きでビルドして元のソースへ戻す。
@@ -24,10 +27,10 @@ import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { describeChrome, selectors, surfaceReady, titleMarker, withChrome } from './browser.mjs'
-import { command, launchEnvironment } from './environment.mjs'
+import { build, command, launchEnvironment } from './environment.mjs'
 import { FIXTURE, settings } from './protocol.mjs'
 import {
-  bySource, isScreenAPI, markdown, profileSelfTimes, stats, summarizeBrowser, top, traceSelfTimes,
+  bySource, compareMarkdown, isScreenAPI, markdown, profileSelfTimes, stats, summarizeBrowser, top, traceSelfTimes,
 } from './common-paths-protocol.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -61,11 +64,11 @@ function trackAPI(page) {
   // 応答を受け取った要求は終わったとみなす。CPU を絞ると requestfinished が届かない要求があった。
   state.unfinished = () => [...state.pending].filter((request) => !request.response())
   page.on('request', (request) => {
-    if (!isScreenAPI(request.url())) return
+    // 画面の取得だけを数える。書き込みの要求（再生中の再生位置の保存など）は画面の準備と関係なく続く。
+    if (!isScreenAPI(request.url()) || request.method() !== 'GET') return
     state.started += 1
     state.pending.add(request)
-    // API だけを後で単独に測る。書き込みの要求（再生位置の保存など）は測らない。
-    if (request.method() === 'GET') state.urls.push(request.url())
+    state.urls.push(request.url())
   })
   const settle = (request) => state.pending.delete(request)
   page.on('requestfinished', settle)
@@ -166,42 +169,51 @@ async function open(page, api, origin, screen) {
   return { elapsed, urls: api.urls.slice(from) }
 }
 
-/** measureBrowser は、端末ごとに、初回・再訪・ホームからの画面遷移を samples 回ずつ測る。 */
-async function measureBrowser({ chrome, headless, work, origin, samples }) {
+/**
+ * measureBrowser は、端末ごとに、初回・再訪・ホームからの画面遷移を samples 回ずつ測る。variants が 2 つなら、
+ * 回ごとに順番を入れ替えて交互に測り、行に variant を付ける。
+ */
+async function measureBrowser({ chrome, headless, work, variants, samples }) {
   const rows = []
   const apiURLs = new Map()
   const failures = []
   // サーバーと DB の最初の 1 回は温まっていないので、測る前に 1 回開いて捨てる。
-  await withChrome(chrome, work, headless, async (page) => {
-    await emulate(page, 'desktop')
-    await open(page, trackAPI(page), origin, SCREENS[0])
-  })
+  for (const { origin } of variants) {
+    await withChrome(chrome, work, headless, async (page) => {
+      await emulate(page, 'desktop')
+      await open(page, trackAPI(page), origin, SCREENS[0])
+    })
+  }
   for (const device of Object.keys(DEVICES)) {
     for (let iteration = 1; iteration <= samples; iteration++) {
-      // 1 回の失敗で全体を止めず、失敗として数えて次の回へ進む。
-      await withChrome(chrome, work, headless, async (page) => {
-        await emulate(page, device)
-        const api = trackAPI(page)
-        for (const screen of SCREENS) {
-          // 初回は画面ごとに新しいキャッシュで測りたいが、プロファイルを作り直すと遅いので、
-          // ホームだけを初回とし、ほかの画面は再訪と画面遷移で測る。
-          if (screen.name === 'home') {
-            const first = await open(page, api, origin, screen)
-            rows.push({ device, iteration, screen: screen.name, kind: 'first', ms: first.elapsed })
-          } else {
-            await open(page, api, origin, SCREENS[0])
-            const from = api.started
-            rows.push({ device, iteration, screen: screen.name, kind: 'navigate', ms: await navigate(page, api, screen) })
-            if (device === 'desktop' && iteration === 1) apiURLs.set(screen.name, api.urls.slice(from))
+      for (const { name: variant, origin } of iteration % 2 ? variants : [...variants].reverse()) {
+        const tag = variants.length > 1 ? { variant } : {}
+        // 1 回の失敗で全体を止めず、失敗として数えて次の回へ進む。
+        await withChrome(chrome, work, headless, async (page) => {
+          await emulate(page, device)
+          const api = trackAPI(page)
+          for (const screen of SCREENS) {
+            // 初回は画面ごとに新しいキャッシュで測りたいが、プロファイルを作り直すと遅いので、
+            // ホームだけを初回とし、ほかの画面は再訪と画面遷移で測る。
+            if (screen.name === 'home') {
+              const first = await open(page, api, origin, screen)
+              rows.push({ ...tag, device, iteration, screen: screen.name, kind: 'first', ms: first.elapsed })
+            } else {
+              await open(page, api, origin, SCREENS[0])
+              const from = api.started
+              rows.push({ ...tag, device, iteration, screen: screen.name, kind: 'navigate', ms: await navigate(page, api, screen) })
+              if (device === 'desktop' && iteration === 1 && origin === variants[0].origin) apiURLs.set(screen.name, api.urls.slice(from))
+            }
+            rows.push({ ...tag, device, iteration, screen: screen.name, kind: 'reload', ms: await reload(page, api, screen) })
           }
-          rows.push({ device, iteration, screen: screen.name, kind: 'reload', ms: await reload(page, api, screen) })
-        }
-      }).catch((error) => {
-        failures.push({ device, iteration, error: String(error?.message ?? error) })
-        console.log(`browser ${device} ${iteration}/${samples}: FAILED ${error?.message ?? error}`)
-      })
-      console.log(`browser ${device} ${iteration}/${samples}: ` + rows.filter((row) => row.device === device && row.iteration === iteration)
-        .map((row) => `${row.screen}.${row.kind}=${Math.round(row.ms)}`).join(' '))
+        }).catch((error) => {
+          failures.push({ ...tag, device, iteration, error: String(error?.message ?? error) })
+          console.log(`browser ${variant} ${device} ${iteration}/${samples}: FAILED ${error?.message ?? error}`)
+        })
+        console.log(`browser ${variant} ${device} ${iteration}/${samples}: ` + rows.filter((row) =>
+          row.device === device && row.iteration === iteration && (row.variant ?? variant) === variant)
+          .map((row) => `${row.screen}.${row.kind}=${Math.round(row.ms)}`).join(' '))
+      }
     }
   }
   return { rows, apiURLs, failures }
@@ -362,7 +374,29 @@ async function main() {
       }
       return
     }
-    const { rows, apiURLs, failures } = await measureBrowser({ chrome, headless, work, origin: env.origin, samples })
+    if (values.base) {
+      const baseWork = await mkdtemp(join(tmpdir(), 'rokuban-common-paths-base-'))
+      cleanups.push(() => rm(baseWork, { recursive: true, force: true, maxRetries: 4 }))
+      const baseCommit = await command('git', ['rev-parse', values.base + '^{commit}'], { cwd: root })
+      const { binary } = await build(root, baseWork, baseCommit)
+      const base = await env.startServer({ executable: binary })
+      const { rows, failures } = await measureBrowser({ chrome, headless, work, samples,
+        variants: [{ name: 'base', origin: base.origin }, { name: 'change', origin: env.origin }] })
+      const browser = summarizeBrowser(rows)
+      const report = compareMarkdown(browser, { base: baseCommit, change: commit })
+      await writeFile(join(out, 'compare.json'), JSON.stringify({ base: baseCommit, change: commit, chrome: chrome.version,
+        cpu: cpus()[0]?.model, logicalCPUs: cpus().length, samples, browser, rows, failures }, null, 2) + '\n')
+      await writeFile(join(out, 'compare.md'), report)
+      console.log(report)
+      if (failures.length) console.log(`browser failures: ${failures.length} of ${2 * samples * Object.keys(DEVICES).length} rounds`)
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        const { appendFile } = await import('node:fs/promises')
+        await appendFile(process.env.GITHUB_STEP_SUMMARY, report)
+      }
+      return
+    }
+    const { rows, apiURLs, failures } = await measureBrowser({ chrome, headless, work, samples,
+      variants: [{ name: 'change', origin: env.origin }] })
     apiURLs.set('home', await collectHomeAPI({ chrome, headless, work, origin: env.origin }))
     const api = await measureAPI(env.origin, [...apiURLs].sort(([a], [b]) =>
       SCREENS.findIndex((s) => s.name === a) - SCREENS.findIndex((s) => s.name === b)), apiSamples)

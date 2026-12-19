@@ -20,7 +20,7 @@ export async function command(file, args, options = {}) {
   return result.stdout.trim()
 }
 
-async function build(root, work, commit) {
+export async function build(root, work, commit) {
   const source = join(work, 'src')
   await mkdir(source)
   const tar = join(work, 'source.tar')

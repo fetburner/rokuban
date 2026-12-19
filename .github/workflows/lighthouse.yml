@@ -17,6 +17,7 @@ on:
           - font-fallback
           - common-paths
           - common-paths-profile
+          - common-paths-compare
 
 permissions:
   contents: read
@@ -285,6 +286,18 @@ jobs:
           xvfb-run -a -s '-screen 0 1600x1200x24' node web/e2e/performance/common-paths.mjs
           --chrome "$CHROME_BINARY" --profile 3 --out "$RUNNER_TEMP/common-paths-reports"
 
+      # Alternates the merge base with main and this ref against the same database. The script writes the job summary.
+      - name: Compare the common paths between main and this ref
+        if: ${{ inputs.profile == 'common-paths-compare' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base_commit=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$(git rev-parse HEAD)" --jq .merge_base_commit.sha)
+          git fetch --no-tags --depth=1 origin "$base_commit"
+          xvfb-run -a -s '-screen 0 1600x1200x24' node web/e2e/performance/common-paths.mjs \
+            --chrome "$CHROME_BINARY" --samples 7 --base "$base_commit" --out "$RUNNER_TEMP/common-paths-reports"
+
       # Builds the merge base with main and this ref, then alternates them under the same throttled conditions.
       # Using the merge base keeps changes that landed on main after this branch forked out of the comparison.
       - name: Compare the home timeline between main and this ref
@@ -322,7 +335,7 @@ jobs:
           retention-days: 30
 
       - name: Upload common paths evidence
-        if: ${{ always() && (inputs.profile == 'common-paths' || inputs.profile == 'common-paths-profile') }}
+        if: ${{ always() && startsWith(inputs.profile, 'common-paths') }}
         uses: actions/upload-artifact@v7
         with:
           name: common-paths-${{ github.run_id }}-${{ github.run_attempt }}
