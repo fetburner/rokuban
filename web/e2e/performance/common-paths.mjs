@@ -69,7 +69,8 @@ function trackAPI(page) {
 async function waitReady(page, api, from, screen, started) {
   const deadline = started + 30_000
   for (;;) {
-    assert.ok(performance.now() < deadline, `${screen.name} did not become ready`)
+    assert.ok(performance.now() < deadline, `${screen.name} did not become ready; pending API: ` +
+      [...api.pending].map((request) => request.url()).join(', '))
     if (api.started > from && api.pending.size === 0) {
       const ready = await page.evaluate(
         (surfaces, sel, fixture, marker, ready) => {
@@ -147,8 +148,15 @@ async function open(page, api, origin, screen) {
 async function measureBrowser({ chrome, headless, work, origin, samples }) {
   const rows = []
   const apiURLs = new Map()
+  const failures = []
+  // サーバーと DB の最初の 1 回は温まっていないので、測る前に 1 回開いて捨てる。
+  await withChrome(chrome, work, headless, async (page) => {
+    await emulate(page, 'desktop')
+    await open(page, trackAPI(page), origin, SCREENS[0])
+  })
   for (const device of Object.keys(DEVICES)) {
     for (let iteration = 1; iteration <= samples; iteration++) {
+      // 1 回の失敗で全体を止めず、失敗として数えて次の回へ進む。
       await withChrome(chrome, work, headless, async (page) => {
         await emulate(page, device)
         const api = trackAPI(page)
@@ -166,12 +174,15 @@ async function measureBrowser({ chrome, headless, work, origin, samples }) {
           }
           rows.push({ device, iteration, screen: screen.name, kind: 'reload', ms: await reload(page, api, screen) })
         }
+      }).catch((error) => {
+        failures.push({ device, iteration, error: String(error?.message ?? error) })
+        console.log(`browser ${device} ${iteration}/${samples}: FAILED ${error?.message ?? error}`)
       })
       console.log(`browser ${device} ${iteration}/${samples}: ` + rows.filter((row) => row.device === device && row.iteration === iteration)
         .map((row) => `${row.screen}.${row.kind}=${Math.round(row.ms)}`).join(' '))
     }
   }
-  return { rows, apiURLs }
+  return { rows, apiURLs, failures }
 }
 
 /** homeAPI は、空のキャッシュでホームを開いたときの API の URL を集める。 */
@@ -238,7 +249,7 @@ async function main() {
     const chrome = await describeChrome(resolve(values.chrome), undefined, true)
     const env = await launchEnvironment({ root, work, out, commit, cleanups })
     const headless = Boolean(values.headless)
-    const { rows, apiURLs } = await measureBrowser({ chrome, headless, work, origin: env.origin, samples })
+    const { rows, apiURLs, failures } = await measureBrowser({ chrome, headless, work, origin: env.origin, samples })
     apiURLs.set('home', await collectHomeAPI({ chrome, headless, work, origin: env.origin }))
     const api = await measureAPI(env.origin, [...apiURLs].sort(([a], [b]) =>
       SCREENS.findIndex((s) => s.name === a) - SCREENS.findIndex((s) => s.name === b)), apiSamples)
@@ -246,10 +257,11 @@ async function main() {
     const report = markdown(browser, api)
     await writeFile(join(out, 'summary.json'), JSON.stringify({
       commit, chrome: chrome.version, cpu: cpus()[0]?.model, logicalCPUs: cpus().length, fixture: env.counts,
-      samples, apiSamples, browser, api, rows,
+      samples, apiSamples, browser, api, rows, failures,
     }, null, 2) + '\n')
     await writeFile(join(out, 'report.md'), report)
     console.log(report)
+    if (failures.length) console.log(`browser failures: ${failures.length} of ${samples * Object.keys(DEVICES).length} rounds`)
     if (process.env.GITHUB_STEP_SUMMARY) {
       const { appendFile } = await import('node:fs/promises')
       await appendFile(process.env.GITHUB_STEP_SUMMARY, report)
