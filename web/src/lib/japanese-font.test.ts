@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { JAPANESE_FONT_LOADED_KEY, scheduleJapaneseFont } from '@/lib/japanese-font'
+import { JAPANESE_FONT_LOADED_KEY, eagerPendingImages, scheduleJapaneseFont } from '@/lib/japanese-font'
 
 /** deferred は外から解決できる Promise を返す。クエリの応答が届く瞬間をテスト側で決める。 */
 function deferred<T>() {
@@ -146,6 +146,88 @@ describe('scheduleJapaneseFont', () => {
     await queryClient.fetchQuery({ queryKey: ['recordings'], queryFn: () => Promise.resolve(['録画']) })
     await vi.advanceTimersByTimeAsync(5_000)
     expect(load).not.toHaveBeenCalled()
+  })
+
+  describe('読み込み中の画像', () => {
+    /** loadingImage はまだ読み終わっていない画像を作る。jsdom は画像を読まないので complete を固定する。 */
+    function loadingImage() {
+      const image = document.createElement('img')
+      Object.defineProperty(image, 'complete', { configurable: true, value: false })
+      return image
+    }
+
+    it('落ち着いた時点で読み込み中の画像が読み終わるまで待ってから読む', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const hero = loadingImage()
+      scheduleJapaneseFont(queryClient, load, { pendingImages: () => [hero] })
+      await queryClient.fetchQuery({ queryKey: ['home'], queryFn: () => Promise.resolve(['録画']) })
+      await frames()
+      // ホームの主画像と帯域を取り合わないよう、画像が届くまでは読まない
+      expect(load).not.toHaveBeenCalled()
+
+      hero.dispatchEvent(new Event('load'))
+      expect(load).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it('画像がすべて読み終わるまで待ち、失敗も読み終わりとみなす', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const first = loadingImage()
+      const second = loadingImage()
+      scheduleJapaneseFont(queryClient, load, { pendingImages: () => [first, second] })
+      await queryClient.fetchQuery({ queryKey: ['home'], queryFn: () => Promise.resolve(['録画']) })
+      await frames()
+
+      first.dispatchEvent(new Event('error'))
+      expect(load).not.toHaveBeenCalled()
+      second.dispatchEvent(new Event('load'))
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it('画像が読み終わらなくても timeoutMs で読み、後から届いても重ねて読まない', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const hero = loadingImage()
+      scheduleJapaneseFont(queryClient, load, { pendingImages: () => [hero], timeoutMs: 3_000 })
+      await queryClient.fetchQuery({ queryKey: ['home'], queryFn: () => Promise.resolve(['録画']) })
+      await frames()
+      expect(load).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(load).toHaveBeenCalledTimes(1)
+      hero.dispatchEvent(new Event('load'))
+      expect(load).toHaveBeenCalledTimes(1)
+    })
+
+    it('画像を待つ間に取り消すと、画像が届いても読まない', async () => {
+      const load = vi.fn(() => Promise.resolve())
+      const hero = loadingImage()
+      const cancel = scheduleJapaneseFont(queryClient, load, { pendingImages: () => [hero] })
+      await queryClient.fetchQuery({ queryKey: ['home'], queryFn: () => Promise.resolve(['録画']) })
+      await frames()
+
+      cancel()
+      hero.dispatchEvent(new Event('load'))
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(load).not.toHaveBeenCalled()
+    })
+
+    it('既定では、遅延読み込みの画像・src の無い画像・読み終わった画像を待たない', () => {
+      document.body.innerHTML = ''
+      const eager = loadingImage()
+      eager.setAttribute('src', '/api/recordings/1/thumbnail')
+      const lazy = loadingImage()
+      lazy.setAttribute('src', '/api/recordings/2/thumbnail')
+      lazy.loading = 'lazy'
+      const empty = loadingImage()
+      const loaded = document.createElement('img')
+      loaded.setAttribute('src', '/api/recordings/3/thumbnail')
+      Object.defineProperty(loaded, 'complete', { value: true })
+      document.body.append(eager, lazy, empty, loaded)
+
+      expect(eagerPendingImages()).toEqual([eager])
+      document.body.innerHTML = ''
+    })
   })
 
   describe('最初の画面の準備（screenReady）', () => {

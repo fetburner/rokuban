@@ -37,6 +37,22 @@ export interface ScheduleJapaneseFontOptions {
    * 遅い回線で JS の取得だけで時間切れになったりするのを防ぐ。
    */
   screenReady?: (ready: () => void) => () => void
+  /**
+   * 落ち着いた時点で読み込み中の画像を返す。返した画像がすべて読み終わる（失敗も含む）まで読み始めない。
+   * 既定は、文書の中の遅延読み込みでない画像のうち、まだ読み終わっていないものである。
+   */
+  pendingImages?: () => HTMLImageElement[]
+}
+
+/**
+ * eagerPendingImages は、文書の中の遅延読み込みでない画像のうち、まだ読み終わっていないものを返す。
+ * ホームの主画像のように、最初の画面で一番大きな要素が画像のとき、その画像はデータの描画の後に
+ * 取り始める。同じ時点で和文フォントを取ると、帯域と HTTP/1.1 の接続を取り合う。
+ */
+export function eagerPendingImages(): HTMLImageElement[] {
+  return Array.from(document.images).filter(
+    (image) => image.loading !== 'lazy' && (image.getAttribute('src') ?? '') !== '' && !image.complete,
+  )
 }
 
 /**
@@ -45,8 +61,8 @@ export interface ScheduleJapaneseFontOptions {
  * 帯域を奪う。
  *
  * 最初の画面の準備ができた後（screenReady）、取得中のクエリが無く、どれかが応答を持った状態が
- * 2 フレーム続いたら読む。応答を描いた直後に次のクエリ（前の応答に依存するクエリ）が始まる画面では、
- * その応答まで待つ。準備ができてから timeoutMs（既定 3 秒）が経ったら、データの有無によらず読む。
+ * 2 フレーム続き、そのとき読み込み中の遅延読み込みでない画像（pendingImages）が読み終わったら読む。
+ * 応答を描いた直後に次のクエリ（前の応答に依存するクエリ）が始まる画面では、その応答まで待つ。準備ができてから timeoutMs（既定 3 秒）が経ったら、データの有無によらず読む。
  * データの描画を待つのは最長でこの時間である。実回線で API の応答がこれを超えると、帯域を取り合う。
  *
  * 読み込みが一度成功した端末には印を付け、次回からは待たずにすぐ読む（キャッシュ済みなら、
@@ -55,14 +71,22 @@ export interface ScheduleJapaneseFontOptions {
 export function scheduleJapaneseFont(
   queryClient: QueryClient,
   load: () => Promise<unknown>,
-  { timeoutMs = 3_000, mark = localStorageMark, screenReady }: ScheduleJapaneseFontOptions = {},
+  {
+    timeoutMs = 3_000,
+    mark = localStorageMark,
+    screenReady,
+    pendingImages = eagerPendingImages,
+  }: ScheduleJapaneseFontOptions = {},
 ): () => void {
   const cache = queryClient.getQueryCache()
   let frame = 0
   let timer: number | undefined
   let unsubscribe: (() => void) | undefined
   let unsubscribeScreen: (() => void) | undefined
+  let finished = false
+  let waitingImages = false
   const stop = () => {
+    finished = true
     unsubscribeScreen?.()
     unsubscribeScreen = undefined
     unsubscribe?.()
@@ -71,6 +95,7 @@ export function scheduleJapaneseFont(
     window.cancelAnimationFrame(frame)
   }
   const start = () => {
+    if (finished) return
     stop()
     // 取れなくても和文はシステムフォントで描けるので、失敗は捨てる。
     load().then(() => mark.write(), () => undefined)
@@ -85,9 +110,32 @@ export function scheduleJapaneseFont(
     frame = window.requestAnimationFrame(() => {
       frame = window.requestAnimationFrame(() => {
         frame = 0
-        if (settled()) start()
+        if (settled()) startAfterImages()
       })
     })
+  }
+  // 画像を待つ間もキャッシュの購読と時間切れは生きている。時間切れになれば、画像を待たずに読む。
+  const startAfterImages = () => {
+    if (waitingImages) return
+    const images = pendingImages()
+    if (images.length === 0) {
+      start()
+      return
+    }
+    waitingImages = true
+    let remaining = images.length
+    const done = () => {
+      remaining -= 1
+      if (remaining === 0) start()
+    }
+    for (const image of images) {
+      if (image.complete) {
+        done()
+        continue
+      }
+      image.addEventListener('load', done, { once: true })
+      image.addEventListener('error', done, { once: true })
+    }
   }
   let waiting = false
   const wait = () => {
