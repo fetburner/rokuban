@@ -16,6 +16,7 @@ on:
           - home-timeline
           - font-fallback
           - common-paths
+          - common-paths-profile
 
 permissions:
   contents: read
@@ -277,6 +278,13 @@ jobs:
           xvfb-run -a -s '-screen 0 1600x1200x24' node web/e2e/performance/common-paths.mjs
           --chrome "$CHROME_BINARY" --samples 5 --out "$RUNNER_TEMP/common-paths-reports"
 
+      # Records where the CPU goes on a 4x slower phone, per screen. The script writes the job summary itself.
+      - name: Profile the common paths
+        if: ${{ inputs.profile == 'common-paths-profile' }}
+        run: >-
+          xvfb-run -a -s '-screen 0 1600x1200x24' node web/e2e/performance/common-paths.mjs
+          --chrome "$CHROME_BINARY" --profile 3 --out "$RUNNER_TEMP/common-paths-reports"
+
       # Builds the merge base with main and this ref, then alternates them under the same throttled conditions.
       # Using the merge base keeps changes that landed on main after this branch forked out of the comparison.
       - name: Compare the home timeline between main and this ref
@@ -314,7 +322,7 @@ jobs:
           retention-days: 30
 
       - name: Upload common paths evidence
-        if: ${{ always() && inputs.profile == 'common-paths' }}
+        if: ${{ always() && (inputs.profile == 'common-paths' || inputs.profile == 'common-paths-profile') }}
         uses: actions/upload-artifact@v7
         with:
           name: common-paths-${{ github.run_id }}-${{ github.run_attempt }}

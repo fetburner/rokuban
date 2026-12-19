@@ -10,6 +10,10 @@
 //
 //   cd web && node e2e/performance/common-paths.mjs --chrome /path/to/chrome [--samples 5] [--out DIR]
 //
+// --profile N を付けると、上の測定の代わりに、CPU を 4 倍遅くしたスマホで各画面を N 回ずつ記録し、
+// JS の関数ごとの自己時間と、描画のスレッドのイベント（スタイル計算・レイアウトなど）ごとの自己時間を出す。
+// 本番のバンドルは圧縮されているので、関数の位置は同じコミットを sourcemap 付きでビルドして元のソースへ戻す。
+//
 // 通常の CI では回さない。Lighthouse benchmark (opt-in) の common-paths で回す。ほかの性能測定と同時に回さないよう、
 // run.mjs と同じロックを取る。
 import assert from 'node:assert/strict'
@@ -22,7 +26,9 @@ import { parseArgs } from 'node:util'
 import { describeChrome, selectors, surfaceReady, titleMarker, withChrome } from './browser.mjs'
 import { command, launchEnvironment } from './environment.mjs'
 import { FIXTURE, settings } from './protocol.mjs'
-import { isScreenAPI, markdown, stats, summarizeBrowser } from './common-paths-protocol.mjs'
+import {
+  bySource, isScreenAPI, markdown, profileSelfTimes, stats, summarizeBrowser, top, traceSelfTimes,
+} from './common-paths-protocol.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../../..')
@@ -201,6 +207,78 @@ async function measureBrowser({ chrome, headless, work, origin, samples }) {
   return { rows, apiURLs, failures }
 }
 
+/**
+ * record は、mode が js なら CDP の Profiler で JS の標本を、trace なら Chrome のトレースを取り始め、止めて
+ * 自己時間の Map を返す関数を返す。
+ */
+async function record(page, cdp, mode) {
+  if (mode === 'js') {
+    await cdp.send('Profiler.enable')
+    await cdp.send('Profiler.setSamplingInterval', { interval: 200 })
+    await cdp.send('Profiler.start')
+    return async () => {
+      const { profile } = await cdp.send('Profiler.stop')
+      await cdp.send('Profiler.disable')
+      return profileSelfTimes(profile)
+    }
+  }
+  await page.tracing.start({ categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'v8', 'blink'] })
+  return async () => traceSelfTimes(JSON.parse(new TextDecoder().decode(await page.tracing.stop())).traceEvents)
+}
+
+/**
+ * profileScreens は、CPU を 4 倍遅くしたスマホで、ホームの再訪と、ホームから各画面への遷移・その画面の再訪を
+ * rounds 回ずつ記録する。記録すると遅くなるので、JS の標本とトレースは別の回に取る。
+ */
+async function profileScreens({ chrome, headless, work, origin, rounds }) {
+  const sums = new Map()
+  const failures = []
+  const merge = (key, times) => {
+    const sum = sums.get(key) ?? new Map()
+    for (const [name, ms] of times) sum.set(name, (sum.get(name) ?? 0) + ms)
+    sums.set(key, sum)
+  }
+  for (const mode of ['js', 'trace']) {
+    for (let iteration = 1; iteration <= rounds; iteration++) {
+      await withChrome(chrome, work, headless, async (page) => {
+        await emulate(page, 'mobile-cpu4')
+        const api = trackAPI(page)
+        const cdp = await page.createCDPSession()
+        for (const screen of SCREENS) {
+          await open(page, api, origin, SCREENS[0])
+          for (const kind of screen.home ? ['reload'] : ['navigate', 'reload']) {
+            const stop = await record(page, cdp, mode)
+            const ms = kind === 'navigate' ? await navigate(page, api, screen) : await reload(page, api, screen)
+            const times = await stop()
+            merge(`${screen.name}.${kind}\t${mode}`, times)
+            merge(`${screen.name}.${kind}\twall`, new Map([['ms', ms]]))
+            console.log(`profile ${mode} ${iteration}/${rounds} ${screen.name}.${kind}: ${Math.round(ms)} ms`)
+          }
+        }
+      }).catch((error) => {
+        failures.push({ mode, iteration, error: String(error?.message ?? error) })
+        console.log(`profile ${mode} ${iteration}/${rounds}: FAILED ${error?.message ?? error}`)
+      })
+    }
+  }
+  const lines = ['## 遅いスマホでの CPU の内訳（1 回あたりの自己時間 ms、記録中なので壁時計は測定より長い）', '']
+  const summary = {}
+  for (const key of [...new Set([...sums.keys()].map((key) => key.split('\t')[0]))]) {
+    const js = sums.get(`${key}\tjs`) ?? new Map()
+    const trace = sums.get(`${key}\ttrace`) ?? new Map()
+    const wall = (sums.get(`${key}\twall`)?.get('ms') ?? 0) / (2 * rounds)
+    summary[key] = { wall, js: top(js, 25, rounds), sources: top(bySource(js), 12, rounds), trace: top(trace, 15, rounds) }
+    lines.push(`### ${key}（記録中の壁時計 ${Math.round(wall)} ms）`, '', '| 描画のスレッドのイベント | ms |', '|---|---:|')
+    for (const [name, ms] of summary[key].trace) lines.push(`| ${name} | ${ms} |`)
+    lines.push('', '| JS のファイル | ms |', '|---|---:|')
+    for (const [name, ms] of summary[key].sources) lines.push(`| \`${name}\` | ${ms} |`)
+    lines.push('', '| JS の関数 | ms |', '|---|---:|')
+    for (const [name, ms] of summary[key].js) lines.push(`| \`${name}\` | ${ms} |`)
+    lines.push('')
+  }
+  return { summary, failures, report: lines.join('\n') + '\n' }
+}
+
 /** homeAPI は、空のキャッシュでホームを開いたときの API の URL を集める。 */
 async function collectHomeAPI({ chrome, headless, work, origin }) {
   let urls = []
@@ -242,7 +320,7 @@ async function measureAPI(origin, apiURLs, samples) {
 async function main() {
   const { values } = parseArgs({ options: {
     chrome: { type: 'string' }, samples: { type: 'string', default: '5' }, out: { type: 'string' },
-    headless: { type: 'boolean' }, 'api-samples': { type: 'string', default: '30' },
+    headless: { type: 'boolean' }, 'api-samples': { type: 'string', default: '30' }, profile: { type: 'string' },
   } })
   assert.ok(values.chrome, '--chrome is required')
   const samples = Number(values.samples)
@@ -265,6 +343,25 @@ async function main() {
     const chrome = await describeChrome(resolve(values.chrome), undefined, true)
     const env = await launchEnvironment({ root, work, out, commit, cleanups })
     const headless = Boolean(values.headless)
+    if (values.profile) {
+      const rounds = Number(values.profile)
+      assert.ok(Number.isSafeInteger(rounds) && rounds >= 1, 'invalid --profile')
+      // 測定と同じく、サーバーと DB を温めてから記録する。
+      await withChrome(chrome, work, headless, async (page) => {
+        await emulate(page, 'desktop')
+        await open(page, trackAPI(page), env.origin, SCREENS[0])
+      })
+      const { summary, failures, report } = await profileScreens({ chrome, headless, work, origin: env.origin, rounds })
+      await writeFile(join(out, 'profile.json'), JSON.stringify({ commit, chrome: chrome.version, rounds, summary, failures }, null, 2) + '\n')
+      await writeFile(join(out, 'profile.md'), report)
+      console.log(report)
+      if (failures.length) console.log(`profile failures: ${failures.length} of ${2 * rounds} rounds`)
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        const { appendFile } = await import('node:fs/promises')
+        await appendFile(process.env.GITHUB_STEP_SUMMARY, report)
+      }
+      return
+    }
     const { rows, apiURLs, failures } = await measureBrowser({ chrome, headless, work, origin: env.origin, samples })
     apiURLs.set('home', await collectHomeAPI({ chrome, headless, work, origin: env.origin }))
     const api = await measureAPI(env.origin, [...apiURLs].sort(([a], [b]) =>

@@ -39,3 +39,67 @@ export function markdown(browser, api) {
   return lines.join('\n') + '\n'
 }
 
+
+/**
+ * profileSelfTimes は、CDP の Profiler.stop が返す CPU プロファイルから、関数ごとの自己時間（ms）を数える。
+ * 関数は「名前@ファイル名:行:列」（行と列は 1 始まり）で区別する。本番のバンドルは圧縮されているので、
+ * 位置は同じコミットを sourcemap 付きでビルドして元のソースへ戻す。
+ */
+export function profileSelfTimes(profile) {
+  const keys = new Map(profile.nodes.map((node) => {
+    const { functionName, url, lineNumber, columnNumber } = node.callFrame
+    const file = url ? url.slice(url.lastIndexOf('/') + 1) : ''
+    const name = functionName || '(anonymous)'
+    return [node.id, file ? `${name}@${file}:${lineNumber + 1}:${columnNumber + 1}` : name]
+  }))
+  const times = new Map()
+  profile.samples.forEach((id, index) => {
+    const key = keys.get(id)
+    // timeDeltas[i] は i 番目の標本の直前からの経過なので、i 番目の標本の時間は次の差分で数える。
+    const delta = (profile.timeDeltas[index + 1] ?? 0) / 1000
+    times.set(key, (times.get(key) ?? 0) + delta)
+  })
+  return times
+}
+
+/** bySource は、profileSelfTimes の結果をファイルごと（ファイルの無い (program) などはその名前）にまとめる。 */
+export function bySource(times) {
+  const sums = new Map()
+  for (const [key, ms] of times) {
+    const at = key.lastIndexOf('@')
+    const source = at < 0 ? key : key.slice(at + 1).replace(/:\d+:\d+$/, '')
+    sums.set(source, (sums.get(source) ?? 0) + ms)
+  }
+  return sums
+}
+
+/**
+ * traceSelfTimes は、Chrome のトレースの完了イベント（ph が X）から、描画のスレッド（CrRendererMain）の
+ * イベント名ごとの自己時間（ms）を数える。入れ子の子の時間は親から引く。
+ */
+export function traceSelfTimes(events) {
+  const main = new Set(events.filter((event) => event.ph === 'M' && event.name === 'thread_name' &&
+    event.args?.name === 'CrRendererMain').map((event) => `${event.pid}:${event.tid}`))
+  const byThread = Object.groupBy(events.filter((event) => event.ph === 'X' && main.has(`${event.pid}:${event.tid}`) &&
+    Number.isFinite(event.dur)), (event) => `${event.pid}:${event.tid}`)
+  const times = new Map()
+  for (const list of Object.values(byThread)) {
+    list.sort((a, b) => a.ts - b.ts || b.dur - a.dur)
+    const stack = []
+    const close = (event) => times.set(event.name, (times.get(event.name) ?? 0) + event.self / 1000)
+    for (const event of list) {
+      while (stack.length && stack.at(-1).ts + stack.at(-1).dur <= event.ts) close(stack.pop())
+      const item = { name: event.name, ts: event.ts, dur: event.dur, self: event.dur }
+      if (stack.length) stack.at(-1).self -= Math.min(event.dur, stack.at(-1).ts + stack.at(-1).dur - event.ts)
+      stack.push(item)
+    }
+    while (stack.length) close(stack.pop())
+  }
+  return times
+}
+
+/** top は Map を値の大きい順に n 件、[キー, 値を 1 回あたりに割って丸めた ms] で返す。 */
+export function top(times, n, rounds = 1) {
+  return [...times].sort((a, b) => b[1] - a[1]).slice(0, n)
+    .map(([key, ms]) => [key, Math.round((ms / rounds) * 10) / 10])
+}
