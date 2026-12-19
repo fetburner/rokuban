@@ -136,7 +136,7 @@ test('content becoming ready after collection cannot pass as a real scored rende
 test('the diagnosis names the metric scores, the LCP element and the largest savings without failing on missing audits', () => {
   assert.deepEqual(diagnose({}), {
     metricScores: {}, lcpElement: undefined, lcpPhases: [], opportunities: [], mainThread: [], bootup: [], longTasks: [], layoutShifts: [],
-    network: { observedLcpMs: undefined, totalKiB: 0, beforeLcp: { count: 0, KiB: 0 }, byType: [], largest: [] },
+    network: { observedLcpMs: undefined, totalKiB: 0, beforeLcp: { count: 0, KiB: 0 }, byType: [], largest: [], timeline: [] },
   })
   const report = diagnose({ audits: {
     'first-contentful-paint': { id: 'first-contentful-paint', numericValue: 2400.4, score: 0.7 },
@@ -155,8 +155,11 @@ test('the diagnosis names the metric scores, the LCP element and the largest sav
     ] } },
     metrics: { details: { items: [{ observedLargestContentfulPaint: 900.4 }] } },
     'network-requests': { details: { items: [
-      { url: 'http://127.0.0.1/', resourceType: 'Document', transferSize: 2048, networkRequestTime: 0, priority: 'VeryHigh' },
+      { url: 'http://127.0.0.1/', resourceType: 'Document', transferSize: 2048, rendererStartTime: 0, networkRequestTime: 0,
+        networkEndTime: 120.4, priority: 'VeryHigh' },
       { url: 'http://127.0.0.1/assets/noto-1.woff2', resourceType: 'Font', transferSize: 20480, networkRequestTime: 400, priority: 'High' },
+      { url: 'http://127.0.0.1/api/recordings?status=finished', resourceType: 'Fetch', transferSize: 1024, rendererStartTime: 210.2,
+        networkRequestTime: 350.6, networkEndTime: 880.5, priority: 'High' },
       { url: 'http://127.0.0.1/api/media/1/thumbnail', resourceType: 'Image', transferSize: 102400, networkRequestTime: 1200, priority: 'Low' },
     ] } },
   } })
@@ -167,9 +170,16 @@ test('the diagnosis names the metric scores, the LCP element and the largest sav
   assert.deepEqual(report.bootup, [['index-x.js', 813]])
   assert.deepEqual(report.layoutShifts, [['<li class="row">', 0.0401, ['Web font loaded']], ['<img>', 0.0055, []]])
   assert.deepEqual(report.network, {
-    observedLcpMs: 900, totalKiB: 122, beforeLcp: { count: 2, KiB: 22 },
-    byType: [['Document', 1, 2], ['Font', 1, 20]],
-    largest: [['noto-1.woff2', 'Font', 20, 400, 'High'], ['http://127.0.0.1/', 'Document', 2, 0, 'VeryHigh']],
+    observedLcpMs: 900, totalKiB: 123, beforeLcp: { count: 3, KiB: 23 },
+    byType: [['Document', 1, 2], ['Font', 1, 20], ['Fetch', 1, 1]],
+    largest: [['noto-1.woff2', 'Font', 20, 400, 'High'], ['http://127.0.0.1/', 'Document', 2, 0, 'VeryHigh'],
+      ['recordings', 'Fetch', 1, 351, 'High']],
+    // 始まった順に並べ、API は /api/ の後ろの path で名付ける。時刻が無い項目は null にする。
+    timeline: [
+      ['http://127.0.0.1/', 'Document', 0, 0, 120, 2, 'VeryHigh'],
+      ['recordings', 'Fetch', 210, 351, 881, 1, 'High'],
+      ['noto-1.woff2', 'Font', null, 400, null, 20, 'High'],
+    ],
   })
 })
 
