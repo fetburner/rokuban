@@ -463,6 +463,13 @@ describe('ホーム: 見る / 管理モード（issue #1020）', () => {
     expect(screen.getByTestId('home-hero-thumbnail-image')).toBeInTheDocument()
     expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('fetchpriority', 'high')
     expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('loading', 'eager')
+    // 主画像は小さい版と本体を幅で並べ、src 属性は本体のまま（読み込みの完了は src 属性の URL で覚える）。
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('src', nonCut.media.thumbnailUrl)
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute(
+      'srcset',
+      `${nonCut.media.thumbnailSmallUrl} 672w, ${nonCut.media.thumbnailUrl} 1920w`,
+    )
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('sizes', '(min-width: 768px) min(64rem, 70vw), 100vw')
 
     let seekTarget = 0
     Object.defineProperty(video, 'duration', { configurable: true, value: 3600 })

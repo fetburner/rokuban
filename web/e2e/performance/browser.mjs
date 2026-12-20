@@ -81,7 +81,13 @@ export function surfaceReady(surface, selectors, fixture, marker, requireVideo) 
     const image = document.querySelector(selectors.heroImage)
     const video = document.querySelector(selectors.heroVideo)
     const action = document.querySelector(selectors.heroAction)
-    return imageReady(image, fixture.videoWidth, fixture.videoHeight) &&
+    // The hero offers the small version and the full image through srcset (with srcset, naturalWidth is
+    // density-corrected), so check that the chosen thumbnail URL has loaded. Without srcset (an older build),
+    // the full image must be the fixture's size.
+    const heroReady = image?.srcset
+      ? visible(image) && image.complete && image.naturalWidth > 0 && /\/thumbnail(\?|$)/.test(image.currentSrc)
+      : imageReady(image, fixture.videoWidth, fixture.videoHeight)
+    return heroReady &&
       (!requireVideo || (video?.dataset.resumeState === 'ready' && video.videoWidth === fixture.videoWidth &&
       video.videoHeight === fixture.videoHeight)) && visible(action) && action.getAttribute('href') === '/recordings/1'
   }

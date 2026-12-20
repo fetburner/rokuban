@@ -14,6 +14,7 @@ import {
 } from '@/lib/home-selection'
 import { playbackResumeSeconds } from '@/lib/playback-position'
 import { programTitle } from '@/lib/program-labels'
+import { HERO_THUMBNAIL_SIZES, heroThumbnailSrcSet } from '@/lib/thumbnail-srcset'
 import { cn } from '@/lib/utils'
 
 const HOME_ARRIVAL_CARD_MIN_WIDTH_PX = 176
@@ -473,6 +474,10 @@ function HomeThumbnail({
         <img
           data-testid={hero ? 'home-hero-thumbnail-image' : undefined}
           src={imageSrc}
+          // 主画像は狭い画面・密度の低い画面で小さい版を選ばせる。読み込みの完了と失敗は src 属性の URL で
+          // 覚えるので、どちらの版を読んでも src 属性は本体のまま変えない。
+          srcSet={hero ? heroThumbnailSrcSet(recording.media) : undefined}
+          sizes={hero ? HERO_THUMBNAIL_SIZES : undefined}
           alt=""
           loading={hero ? 'eager' : 'lazy'}
           fetchPriority={hero ? 'high' : undefined}
