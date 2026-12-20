@@ -6,6 +6,44 @@ EPGStation から Rokuban へ、ルールとライブラリ（録画ファイル
 
 実行するコマンドは `rokuban import epgstation --rules` と `--library-json` の 2 つである。
 
+### 移すもの・移さないもの
+
+EPGStation からの取り込みが移すのはルールと録画ファイルだけである。予約と履歴は移さない。取り逃しにつながるのは手動予約と時刻指定ルールなので、移行の前に一覧を出して Rokuban で予約し直す。
+
+| EPGStation の情報 | 扱い | 移さないと起きること |
+|---|---|---|
+| ルールの検索条件 | 移す。変換できない条件は警告する（下記） | 警告の条件が抜けて、録る範囲が広がりうる |
+| 時刻指定ルール | 移さない（警告） | その枠は録らない |
+| ルールの BS4K の種別 | 落とす（警告）。BS4K だけのルールは無効で取り込む | Rokuban は BS4K を受けられない |
+| ルールの重複排除（`avoidDuplicate`） | 移さない（警告）。重複排除は無効で取り込む | 再放送も録る |
+| 手動予約（ルールの無い予約） | 移さない | **録らない** |
+| ルール予約の除外・重複の無視 | 移さない | 除外した放送も録る |
+| 録画履歴（`RecordedHistory`） | 移さない（下記「履歴は移さない」） | 移行後の最初の再放送を録る |
+| 録画の TS | 移す | — |
+| エンコード済みのファイル | 移さない（警告） | 必要なら Rokuban でエンコードし直す |
+| サムネイル | 1 件目だけ移す | — |
+| ドロップログ・録画のタグ | 移さない | ドロップは Rokuban の原本の検査が採り直す（未検証: 取り込んだ原本で確かめていない） |
+
+移さないものの多くは余分に録る側に倒れる。手動予約と時刻指定ルールだけが録らない側に倒れる。時刻指定ルールは取り込みの警告に出る。
+
+手動予約の一覧は EPGStation の API から出せる。`ruleId` が無い予約が手動予約である。
+
+```sh
+curl -s 'http://localhost:8888/api/reserves?isHalfWidth=true&type=all' \
+  | jq -r '.reserves[] | select(.ruleId == null) | [.startAt, .channelId, .name] | @tsv'
+```
+
+移行の間 EPGStation と Rokuban の両方が同じチューナーで録ると、互いに見えない消費者になって録画を奪い合う。ルールを有効にするのは、EPGStation の予約を止めてからにする。
+
+<details><summary>根拠</summary>
+
+- 確認した EPGStation の版: `l3tnun/EPGStation` の 3.0.0-beta4。エンティティは `src/db/entities/{Rule,Reserve,RecordedHistory,Recorded,VideoFile,DropLogFile,RecordedTag,Thumbnail}.ts`
+- 手動予約の判定: `Reserve.ruleId` が null
+- BS4K の種別: `RuleSearchOption.BS4K`（v3 で追加）。取り込みの回帰は `TestBuildRuleFields_BS4K` と `TestListRules_DecodesBS4K`
+- 見えない消費者: [容量の判定](../data/capacity.md)「これは原理的に近似であり、誤りの向きが偏っている」
+
+</details>
+
 ### ルール（`--rules`）
 
 EPGStation の REST API を直接叩いて取り込む。EPGStation を起動したまま実行してよい。
@@ -244,18 +282,20 @@ site の前置を自動で付ける前のバージョンでライブラリを取
 
 </details>
 
-### 履歴（RecordedHistory）は未対応
+### 履歴は移さない
 
-EPGStation の履歴（再放送の重複排除の種）は、このコマンドに含まない。取り込んでも重複排除には一切役に立たないので、Rokuban 側の対応と合わせて別途扱う。
+EPGStation の履歴（再放送の重複排除の種）は移さない。どのルールの履歴かが分からず、推測で結び付けると、違う番組を重複として飛ばしうるからである。移行後の最初の再放送を 1 回余分に録ることで、取り逃しを避ける。
 
-Rokuban の重複排除は、ルール id が一致する行だけを比較対象にする。ライブラリ import が使う登録は、ルール id を書く列を持たない。履歴自体にも EPGStation 側のルール id が無い。
+EPGStation の履歴は番組名（括弧を除いた短い名前）・チャンネル・終了時刻だけを持ち、ルールの id を持たない。EPGStation はこれを全ルール共通で、番組名の完全一致とチャンネルの一致で比べる。Rokuban の重複排除は同じルールの録画だけを、タイトルの類似度で比べる（[ruler.md](../recording/ruler.md)「重複排除」）。
+
+履歴をルールに結び付ける案は採らない。取り込んだルールの条件で番組名とチャンネルを評価し直せば結び付けられるが、複数のルールに合う履歴と、条件を変えたルールの履歴で誤る。誤ると、まだ録っていない回を飛ばす。取り込んだルールは重複排除が無効なので、履歴を移しても、利用者が重複排除を有効にするまで効かない。
 
 <details><summary>根拠</summary>
 
 - 重複排除の実装: `internal/store/pgstore/rulerpass.go`
 - 比較対象を決める列: `recordings.rule_id`
 - ライブラリ import が使う登録: `internal/inplace.Register`
-- EPGStation の履歴: `RecordedHistory`
-- 合わせて直す側: `internal/ruler`
+- EPGStation の履歴: `RecordedHistory`（`name` / `channelId` / `endAt`）。比べる処理は `ProgramDB.createOverlapQueryStr`、記録する処理は `RecorderModel` の録画完了時（ルール予約で、時刻指定でない場合だけ）
+- EPGStation の履歴の保持期間: `recordedHistoryRetentionPeriodDays`（既定 90 日）
 
 </details>

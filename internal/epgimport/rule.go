@@ -240,6 +240,20 @@ func buildRuleFields(r epgstation.Rule) (ruleFields, []string) {
 		f.channelTypes = append(f.channelTypes, "SKY")
 	}
 
+	// BS4K（MMT/TLV）は rokuban に受ける経路が無い。種別を落とすだけだと、BS4K だけを
+	// 選んだルールが種別の絞り込みの無いルールに化け、他のキーワード条件で GR/BS/CS の
+	// 番組を録り始める。BS4K だけのルールは無効で取り込み、他の種別と一緒なら BS4K だけを落とす。
+	if r.SearchOption.BS4K {
+		if len(f.channelTypes) == 0 && len(r.SearchOption.ChannelIDs) == 0 {
+			f.enabled = false
+			warnings = append(warnings,
+				"BS4K is the only channel type of this rule but rokuban cannot receive BS4K — imported disabled so it does not match GR/BS/CS programs instead")
+		} else {
+			warnings = append(warnings,
+				"BS4K has no rokuban equivalent (rokuban cannot receive BS4K) — dropped from the channel types; the other types were kept")
+		}
+	}
+
 	for _, id := range r.SearchOption.ChannelIDs {
 		networkID, serviceID := programid.SplitServiceID(id)
 		f.services = append(f.services, store.RuleService{

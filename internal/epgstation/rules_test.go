@@ -111,3 +111,21 @@ func TestListRules_TwoPages(t *testing.T) {
 		t.Errorf("offsets = %v, want [0 100]", offsets)
 	}
 }
+
+// TestListRules_DecodesBS4K は、EPGStation v3 の BS4K の種別を読むことを見る。読めないと
+// BS4K だけのルールが種別の絞り込みの無いルールとして取り込まれる。
+func TestListRules_DecodesBS4K(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"rules": [{"id": 3, "isTimeSpecification": false,
+			"searchOption": {"keyword": "4K", "name": true, "GR": false, "BS": false, "CS": false, "SKY": false, "BS4K": true},
+			"reserveOption": {"enable": true, "allowEndLack": true, "avoidDuplicate": false}}], "total": 1}`)
+	}))
+	defer srv.Close()
+	got, err := epgstation.NewClient(srv.URL, srv.Client()).ListRules(context.Background())
+	if err != nil {
+		t.Fatalf("ListRules: %v", err)
+	}
+	if len(got) != 1 || !got[0].SearchOption.BS4K {
+		t.Fatalf("got = %+v, want one rule with BS4K", got)
+	}
+}
