@@ -291,7 +291,7 @@ export function summaryHeading(shard) {
 }
 
 function usage() {
-  console.error('使い方: node e2e/run.mjs [スクリプト名 | --needs 語彙 | --scripts 名前,... [--shard i/n] | --ci-plan]')
+  console.error('使い方: node e2e/run.mjs [スクリプト名 | --needs 語彙 | --scripts 名前,... [--shard i/n]] [--jobs n] | --ci-plan')
   console.error('例: node e2e/run.mjs chapters')
   console.error('例: node e2e/run.mjs --scripts recording-playback-timeline --shard 1/5')
 }
@@ -305,27 +305,60 @@ function parseShard(value) {
   return { number, count }
 }
 
-function run(script) {
+/**
+ * run は判定を 1 本走らせる。buffered なら出力を溜め、終わってから見出しと一緒にまとめて出す
+ * （同時に走らせた判定の出力が行単位で混ざらないようにする）。
+ */
+function run(script, { buffered = false } = {}) {
   return new Promise((resolve) => {
     const env = { ...process.env }
     // 契約検証だけで exit 0 になる環境漏れを防ぎ、常に実判定を走らせる。
     delete env.E2E_VALIDATE_FIXTURES_ONLY
+    if (!buffered) console.log(`\n=== E2E: ${script.name} ===`)
     const started = performance.now()
     const child = spawn(process.execPath, [path.join(E2E_DIR, script.name)], {
       cwd: WEB_DIR,
       env,
-      stdio: 'inherit',
+      stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     })
+    let output = ''
+    if (buffered) {
+      child.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk })
+      child.stderr.setEncoding('utf8').on('data', (chunk) => { output += chunk })
+    }
     let settled = false
     const settle = (code, signal, error) => {
       if (settled) return
       settled = true
+      if (buffered) process.stdout.write(`\n=== E2E: ${script.name} ===\n${output}`)
       if (error) console.error(`${script.name}: 起動に失敗しました: ${error.message}`)
       resolve({ name: script.name, code: code ?? 1, signal, seconds: (performance.now() - started) / 1000 })
     }
     child.on('error', (error) => settle(1, null, error))
     child.on('close', (code, signal) => settle(code, signal))
   })
+}
+
+/**
+ * runScripts は判定を最大 jobs 本ずつ同時に走らせ、結果を scripts の順で返す。見積もり秒（estimates）の
+ * 大きい順に始めるので、長い判定が最後に残って 1 本だけ走る時間を減らせる。jobs が 1 なら scripts の順に 1 本ずつ走らせる。
+ */
+export async function runScripts(scripts, jobs, runOne, estimates = new Map()) {
+  if (!Number.isSafeInteger(jobs) || jobs < 1) throw new RangeError(`同時に走らせる数が不正: ${jobs}`)
+  const order = jobs === 1
+    ? [...scripts]
+    : [...scripts].sort((left, right) => (estimates.get(right.name) ?? 0) - (estimates.get(left.name) ?? 0) ||
+      compareNames(left.name, right.name))
+  const results = new Map()
+  let next = 0
+  const lane = async () => {
+    while (next < order.length) {
+      const script = order[next++]
+      results.set(script.name, await runOne(script))
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(jobs, order.length) }, lane))
+  return scripts.map(({ name }) => results.get(name))
 }
 
 /** writeTimings は成功した判定の所要秒を JSON で file に書く。失敗した判定の秒は、途中で止まるまでの時間なので書かない。 */
@@ -364,6 +397,7 @@ async function main() {
   let shardOption
   let timingsOut
   let preview = false
+  let jobsOption
   const positional = []
   for (let index = 0; index < args.length; index++) {
     if (args[index] === '--scripts' && index + 1 < args.length && scriptsOption === undefined) {
@@ -374,6 +408,8 @@ async function main() {
       timingsOut = args[++index]
     } else if (args[index] === '--preview' && !preview) {
       preview = true
+    } else if (args[index] === '--jobs' && index + 1 < args.length && jobsOption === undefined) {
+      jobsOption = args[++index]
     } else {
       positional.push(args[index])
     }
@@ -385,12 +421,15 @@ async function main() {
     (scriptsOption !== undefined && (scriptsOption.length === 0 || positional.length > 0)) ||
     (shardOption !== undefined && positional.length > 0) ||
     (shardOption !== undefined && scriptsOption === undefined) ||
-    (timingsOut !== undefined && timingsOut.length === 0)
+    (timingsOut !== undefined && timingsOut.length === 0) ||
+    (jobsOption !== undefined && !/^[1-9]\d*$/.test(jobsOption))
   ) {
     usage()
     process.exitCode = 2
     return
   }
+
+  const jobs = jobsOption === undefined ? 1 : Number(jobsOption)
 
   if (preview && shardOption === undefined) {
     usage()
@@ -469,11 +508,8 @@ async function main() {
   }
 
   try {
-    const results = []
-    for (const script of scripts) {
-      console.log(`\n=== E2E: ${script.name} ===`)
-      results.push(await run(script))
-    }
+    const results = await runScripts(scripts, jobs, (script) => run(script, { buffered: jobs > 1 }),
+      jobs > 1 ? estimateSeconds(scripts, new Map()) : new Map())
 
     if (timingsOut !== undefined) writeTimings(path.resolve(timingsOut), results)
     const table = markdown(results)
