@@ -63,7 +63,7 @@ if [ -n "${ROKUBAN_FFMPEG_TEST_BINARIES:-}" ]; then
     exit 1
   fi
   cp "$prebuilt"/bin/*.test "$work/bin/"
-  echo "waited $((SECONDS - start))s for ${#packages[@]} prebuilt test binaries: $(sed -n 1p "$prebuilt/build.log" 2>/dev/null)"
+  echo "waited $((SECONDS - start))s for ${#packages[@]} prebuilt test binaries: $(tail -n 1 "$prebuilt/build.log" 2>/dev/null)"
 else
   CGO_ENABLED=0 go test -c -o "$work/bin/" "${packages[@]}"
   echo "built ${#packages[@]} test binaries in $((SECONDS - start))s"
