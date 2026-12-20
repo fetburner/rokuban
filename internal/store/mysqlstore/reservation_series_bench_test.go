@@ -282,14 +282,25 @@ func keywordKeyStorageSQL(t *testing.T) (stored, virtual string) {
 	if !ok {
 		t.Fatal("migration 00026 has no Down section")
 	}
-	statement := func(section string) string {
-		at := strings.Index(section, "ALTER TABLE")
-		if at < 0 {
-			t.Fatal("migration 00026 section has no ALTER TABLE")
+	statement := func(section, suffix string) string {
+		var body []string
+		for line := range strings.Lines(section) {
+			if strings.HasPrefix(strings.TrimSpace(line), "--") {
+				continue
+			}
+			body = append(body, line)
 		}
-		return strings.TrimSuffix(strings.TrimSpace(section[at:]), ";")
+		text := strings.TrimSpace(strings.Join(body, ""))
+		if !strings.HasPrefix(text, "ALTER TABLE") {
+			t.Fatalf("migration 00026 section does not start with ALTER TABLE: %.40q", text)
+		}
+		text = strings.TrimSuffix(text, ";")
+		if !strings.HasSuffix(text, suffix) {
+			t.Fatalf("migration 00026 statement does not end with %q", suffix)
+		}
+		return text
 	}
-	return statement(up), statement(down)
+	return statement(up, "STORED AFTER value_key"), statement(down, "VIRTUAL AFTER value_key")
 }
 
 // TestLabelRuleKeywordStorage_MySQLBenchmark は、label_rules.keyword_key を STORED（migration 00026 の後）と
@@ -313,7 +324,8 @@ func TestLabelRuleKeywordStorage_MySQLBenchmark(t *testing.T) {
 		d, err := reservations.GetReservation(ctx, store.DefaultSite, getProgram)
 		return seriesOf([]store.ReservationDetails{d}), err
 	}
-	results := map[string]map[int64]string{}
+	// 基準は 1 回目（STORED）の結果である。以後の回はすべてこれと比べる。
+	var baseList, baseGet map[int64]string
 	// 移行後の STORED から始め、VIRTUAL、STORED、VIRTUAL の順に替えて、実行機の揺れを両方に乗せる。
 	for round, form := range []string{"STORED", "VIRTUAL", "STORED", "VIRTUAL"} {
 		if round > 0 {
@@ -325,17 +337,33 @@ func TestLabelRuleKeywordStorage_MySQLBenchmark(t *testing.T) {
 				t.Fatalf("switching keyword_key to %s: %v", form, err)
 			}
 		}
-		_, listMedian, listGot, _ := measureSeriesRead(t, ctx, list, 5)
-		_, getMedian, _, _ := measureSeriesRead(t, ctx, get, 9)
-		t.Logf("%d 回目 %s: 一覧 %d 件 中央値 %s、1 件 中央値 %s", round+1, form, len(listGot), formatMs(listMedian), formatMs(getMedian))
-		if want, ok := results[form]; ok {
-			listGot = want
+		_, listMedian, listGot, listTimedOut := measureSeriesRead(t, ctx, list, 5)
+		if listTimedOut {
+			t.Fatalf("%d 回目 %s: 一覧が %d 秒で打ち切られた", round+1, form, reservationSeriesBenchCapMs/1000)
 		}
-		results[form] = listGot
+		_, getMedian, getGot, getTimedOut := measureSeriesRead(t, ctx, get, 9)
+		if getTimedOut {
+			t.Fatalf("%d 回目 %s: 1 件が %d 秒で打ち切られた", round+1, form, reservationSeriesBenchCapMs/1000)
+		}
+		t.Logf("%d 回目 %s: 一覧 %d 件 中央値 %s、1 件 中央値 %s", round+1, form, len(listGot), formatMs(listMedian), formatMs(getMedian))
+		if round == 0 {
+			baseList, baseGet = listGot, getGot
+			continue
+		}
+		requireSameSeries(t, fmt.Sprintf("%d 回目 %s の一覧", round+1, form), baseList, listGot)
+		requireSameSeries(t, fmt.Sprintf("%d 回目 %s の 1 件", round+1, form), baseGet, getGot)
 	}
-	for id, want := range results["VIRTUAL"] {
-		if got := results["STORED"][id]; got != want {
-			t.Fatalf("番組 %d: VIRTUAL の series %s、STORED の series %s", id, want, got)
+}
+
+// requireSameSeries は got の series が基準 base と、件数も各値も同じことを確かめる。
+func requireSameSeries(t *testing.T, name string, base, got map[int64]string) {
+	t.Helper()
+	if len(base) != len(got) {
+		t.Fatalf("%s: 基準は %d 件、結果は %d 件", name, len(base), len(got))
+	}
+	for id, want := range base {
+		if got[id] != want {
+			t.Fatalf("%s 番組 %d: 基準の series %s、結果の series %s", name, id, want, got[id])
 		}
 	}
 }

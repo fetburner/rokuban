@@ -298,12 +298,14 @@ func TestMigration00026StoresLabelRuleKeywordKey(t *testing.T) {
 		t.Fatalf("seeding label rule: %v", err)
 	}
 	const want = "ab1!%!_!! x"
+	// 生成式は Up でも Down でも変わらない。最初に読んだ式を基準にして、以後の段階と比べる。
+	var expression string
 	assertColumn := func(stage, extra string) {
 		t.Helper()
-		var gotExtra string
+		var gotExtra, gotExpression string
 		var position int
-		if err := db.QueryRowContext(ctx, `SELECT EXTRA, ORDINAL_POSITION FROM information_schema.columns
-WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'label_rules' AND COLUMN_NAME = 'keyword_key'`).Scan(&gotExtra, &position); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT EXTRA, ORDINAL_POSITION, GENERATION_EXPRESSION FROM information_schema.columns
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'label_rules' AND COLUMN_NAME = 'keyword_key'`).Scan(&gotExtra, &position, &gotExpression); err != nil {
 			t.Fatalf("%s: reading keyword_key column: %v", stage, err)
 		}
 		var valuePosition int
@@ -313,6 +315,14 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'label_rules' AND COLUMN_NAME =
 		}
 		if gotExtra != extra || position != valuePosition+1 {
 			t.Fatalf("%s: keyword_key is %q at %d (value_key at %d), want %q right after value_key", stage, gotExtra, position, valuePosition, extra)
+		}
+		if gotExpression == "" {
+			t.Fatalf("%s: keyword_key has no generation expression", stage)
+		}
+		if expression == "" {
+			expression = gotExpression
+		} else if gotExpression != expression {
+			t.Fatalf("%s: keyword_key generation expression changed", stage)
 		}
 		var got string
 		if err := db.QueryRowContext(ctx, `SELECT keyword_key FROM label_rules`).Scan(&got); err != nil || got != want {
