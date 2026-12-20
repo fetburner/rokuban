@@ -270,3 +270,72 @@ func TestReservationSeries_MySQLBenchmark(t *testing.T) {
 		}
 	}
 }
+
+// keywordKeyStorageSQL は migration 00026 の Up（STORED にする）と Down（VIRTUAL に戻す）の ALTER を返す。
+func keywordKeyStorageSQL(t *testing.T) (stored, virtual string) {
+	t.Helper()
+	text, err := os.ReadFile("../../mysqldb/migrations/00026_label_rule_keyword_key_stored.sql")
+	if err != nil {
+		t.Fatalf("reading migration 00026: %v", err)
+	}
+	up, down, ok := strings.Cut(string(text), "-- +goose Down")
+	if !ok {
+		t.Fatal("migration 00026 has no Down section")
+	}
+	statement := func(section string) string {
+		at := strings.Index(section, "ALTER TABLE")
+		if at < 0 {
+			t.Fatal("migration 00026 section has no ALTER TABLE")
+		}
+		return strings.TrimSuffix(strings.TrimSpace(section[at:]), ";")
+	}
+	return statement(up), statement(down)
+}
+
+// TestLabelRuleKeywordStorage_MySQLBenchmark は、label_rules.keyword_key を STORED（migration 00026 の後）と
+// VIRTUAL（その前）で、規則 50 本のときの予約の一覧・1 件の読み取りを交互に測る。両方の series が同じことも確かめる。
+func TestLabelRuleKeywordStorage_MySQLBenchmark(t *testing.T) {
+	if os.Getenv(reservationSeriesBenchEnv) != "1" {
+		t.Skipf("%s=1 のときだけ測る", reservationSeriesBenchEnv)
+	}
+	ctx := context.Background()
+	db := mysqltest.SetupDB(t)
+	loadReservationSeriesBench(t, ctx, db)
+	addReservationSeriesBenchRules(t, ctx, db)
+	reservations := NewReservations(db)
+	stored, virtual := keywordKeyStorageSQL(t)
+	const getProgram = int64(1234)
+	list := func(ctx context.Context) (map[int64]string, error) {
+		d, err := reservations.ListReservations(ctx)
+		return seriesOf(d), err
+	}
+	get := func(ctx context.Context) (map[int64]string, error) {
+		d, err := reservations.GetReservation(ctx, store.DefaultSite, getProgram)
+		return seriesOf([]store.ReservationDetails{d}), err
+	}
+	results := map[string]map[int64]string{}
+	// 移行後の STORED から始め、VIRTUAL、STORED、VIRTUAL の順に替えて、実行機の揺れを両方に乗せる。
+	for round, form := range []string{"STORED", "VIRTUAL", "STORED", "VIRTUAL"} {
+		if round > 0 {
+			statement := stored
+			if form == "VIRTUAL" {
+				statement = virtual
+			}
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatalf("switching keyword_key to %s: %v", form, err)
+			}
+		}
+		_, listMedian, listGot, _ := measureSeriesRead(t, ctx, list, 5)
+		_, getMedian, _, _ := measureSeriesRead(t, ctx, get, 9)
+		t.Logf("%d 回目 %s: 一覧 %d 件 中央値 %s、1 件 中央値 %s", round+1, form, len(listGot), formatMs(listMedian), formatMs(getMedian))
+		if want, ok := results[form]; ok {
+			listGot = want
+		}
+		results[form] = listGot
+	}
+	for id, want := range results["VIRTUAL"] {
+		if got := results["STORED"][id]; got != want {
+			t.Fatalf("番組 %d: VIRTUAL の series %s、STORED の series %s", id, want, got)
+		}
+	}
+}

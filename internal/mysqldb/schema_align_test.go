@@ -282,3 +282,50 @@ WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = 'recordings_label_rule_sync
 		t.Fatal("after MigrateUp the insert trigger reads label_rule_winners")
 	}
 }
+
+// TestMigration00026StoresLabelRuleKeywordKey は、00026 が label_rules.keyword_key を STORED にし、
+// 戻しで VIRTUAL に戻すこと、どちらの形でも同じ値と同じ列の位置になることを固定する。
+// 版を名指しするのは、後続の migration が増えても 00026 を検査し続けるためである。
+func TestMigration00026StoresLabelRuleKeywordKey(t *testing.T) {
+	db := mysqltest.SetupMigratedDB(t)
+	ctx := context.Background()
+	provider, err := goose.NewProvider(goose.DialectMySQL, db, os.DirFS("migrations"))
+	if err != nil {
+		t.Fatalf("creating goose provider: %v", err)
+	}
+	// 全角英数・全角空白の写像と、LIKE の特殊文字（! % _）の退避を両方通す。
+	if _, err := db.ExecContext(ctx, "INSERT INTO label_rules (`key`, value, keyword, priority, value_key) VALUES ('series', 'v', 'Ａｂ１%_!　X', 0, 'v')"); err != nil {
+		t.Fatalf("seeding label rule: %v", err)
+	}
+	const want = "ab1!%!_!! x"
+	assertColumn := func(stage, extra string) {
+		t.Helper()
+		var gotExtra string
+		var position int
+		if err := db.QueryRowContext(ctx, `SELECT EXTRA, ORDINAL_POSITION FROM information_schema.columns
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'label_rules' AND COLUMN_NAME = 'keyword_key'`).Scan(&gotExtra, &position); err != nil {
+			t.Fatalf("%s: reading keyword_key column: %v", stage, err)
+		}
+		var valuePosition int
+		if err := db.QueryRowContext(ctx, `SELECT ORDINAL_POSITION FROM information_schema.columns
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'label_rules' AND COLUMN_NAME = 'value_key'`).Scan(&valuePosition); err != nil {
+			t.Fatalf("%s: reading value_key column: %v", stage, err)
+		}
+		if gotExtra != extra || position != valuePosition+1 {
+			t.Fatalf("%s: keyword_key is %q at %d (value_key at %d), want %q right after value_key", stage, gotExtra, position, valuePosition, extra)
+		}
+		var got string
+		if err := db.QueryRowContext(ctx, `SELECT keyword_key FROM label_rules`).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: keyword_key = %q (err %v), want %q", stage, got, err, want)
+		}
+	}
+	assertColumn("after 00026", "STORED GENERATED")
+	if _, err := provider.DownTo(ctx, 25); err != nil {
+		t.Fatalf("DownTo(25): %v", err)
+	}
+	assertColumn("after DownTo(25)", "VIRTUAL GENERATED")
+	if err := mysqldb.MigrateUp(ctx, db); err != nil {
+		t.Fatalf("MigrateUp after DownTo(25): %v", err)
+	}
+	assertColumn("after MigrateUp", "STORED GENERATED")
+}
