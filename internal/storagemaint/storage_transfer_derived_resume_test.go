@@ -331,6 +331,17 @@ func requireSliceSnooze(t *testing.T, err error, what string) {
 	}
 }
 
+// withoutSliceDeadline は、fixture が縮めた slice の期限を、テストの間には来ない長さ（1 分）にする。
+// 送信の失敗で止まる経路を見るテストは、失敗を返した後に slice の期限が過ぎると slice の snooze（0 秒）になる。
+// 混んだ実行機でも結果が実時間に左右されないよう、そうしたテストはこれを呼ぶ（#2663）。
+// slice の期限で止まる経路は TestStorageTransferWorkerResumesDerivedUploadAcrossSlices が見る。
+func withoutSliceDeadline(t *testing.T) {
+	t.Helper()
+	restore := storageTransferSlice
+	storageTransferSlice = time.Minute
+	t.Cleanup(func() { storageTransferSlice = restore })
+}
+
 // TestStorageTransferWorkerResumesDerivedUploadAcrossSlices は、SHA-256 が既知の派生物が slice の期限で止まるたびに
 // 進捗と送信状態を保存し、次の Work が保存された offset から転送元を読み直して完了することを確かめる。
 func TestStorageTransferWorkerResumesDerivedUploadAcrossSlices(t *testing.T) {
@@ -453,9 +464,10 @@ func TestStorageTransferWorkerRestartsDerivedUploadWhenCompleteIsInvalid(t *test
 // 試行を数えず、各失敗後に保存した offset から次の Work が送信を続けることを確かめる。
 func TestStorageTransferWorkerDoesNotCountStoreUnavailableFailures(t *testing.T) {
 	f := newDerivedResumeFixture(t)
+	withoutSliceDeadline(t)
 	temporarilyUnavailableBefore := promtestutil.ToFloat64(metrics.StorageTransferDeferredFailures.WithLabelValues("temporarily_unavailable"))
 	credentialsBefore := promtestutil.ToFloat64(metrics.StorageTransferDeferredFailures.WithLabelValues("credentials"))
-	// slice の期限より先に部分送信で失敗させ、次の Work が進んだ offset から続ける経路を通す。
+	// 部分送信で失敗させ、次の Work が進んだ offset から続ける経路を通す。
 	f.worker.Config.Transfer.Bandwidth = nil
 	f.target(t).continueFailAfter = 10 * 1024
 	for range 10 {
@@ -520,6 +532,7 @@ SELECT handed_off, offset_bytes FROM media_asset_copy_transfer_progress WHERE co
 // 1 回の試行として記録されることを確かめる。
 func TestStorageTransferWorkerCountsUnclassifiedStoreFailures(t *testing.T) {
 	f := newDerivedResumeFixture(t)
+	withoutSliceDeadline(t)
 	temporarilyUnavailableBefore := promtestutil.ToFloat64(metrics.StorageTransferDeferredFailures.WithLabelValues("temporarily_unavailable"))
 	credentialsBefore := promtestutil.ToFloat64(metrics.StorageTransferDeferredFailures.WithLabelValues("credentials"))
 	f.worker.Config.Transfer.Bandwidth = nil
