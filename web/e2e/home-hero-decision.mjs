@@ -90,7 +90,8 @@ for (const testCase of CASES) {
   await installApiStubs(page, async ({ path, url, json, route }) => {
     if (path === '/api/events') return sseKeepAlive(route)
     if (/\/api\/media\/recordings\/\d+\/thumbnail$/.test(path)) {
-      if (url.searchParams.get('size') === null) posters.push(path)
+      const size = url.searchParams.get('size')
+      if (size === null || size === 'small') posters.push(size === null ? path : `${path}?size=${size}`)
       return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: PIXEL })
     }
     const key = path === '/api/recordings/continue-watching'
@@ -141,9 +142,16 @@ for (const testCase of CASES) {
     if (JSON.stringify(heroes.map((h) => h.href)) !== JSON.stringify(expected)) {
       failures.push(`主役の移り変わりが ${JSON.stringify(heroes.map((h) => h.href))}（期待 ${JSON.stringify(expected)}）`)
     }
-    const expectedPosters = testCase.expect === null ? [] : [`/api/media/recordings/${testCase.expect}/thumbnail`]
-    if (JSON.stringify(posters) !== JSON.stringify(expectedPosters)) {
-      failures.push(`主役の画像の要求が ${JSON.stringify(posters)}（期待 ${JSON.stringify(expectedPosters)}）`)
+    // 412 幅・DPR 1 では、主画像は srcset から小さい版を選ぶ（表示幅 × DPR が 672 以下）。本体はどの録画も
+    // 読まず、主役の小さい版を 1 回だけ読む。新着のカードも小さい版を読むが、主役の録画はカードに出ない。
+    const full = posters.filter((poster) => !poster.includes('?'))
+    if (full.length !== 0) failures.push(`本体のサムネイルを読んだ: ${JSON.stringify(full)}`)
+    if (testCase.expect !== null) {
+      const heroSmall = `/api/media/recordings/${testCase.expect}/thumbnail?size=small`
+      const count = posters.filter((poster) => poster === heroSmall).length
+      if (count !== 1) failures.push(`主役の小さい版の要求が ${count} 回（期待 1 回）: ${JSON.stringify(posters)}`)
+      const chosen = await page.locator(`${HERO} [data-testid="home-hero-thumbnail-image"]`).evaluate((image) => image.currentSrc)
+      if (!chosen.endsWith(heroSmall)) failures.push(`主画像が選んだ URL が ${chosen}（期待 ${heroSmall}）`)
     }
     const decided = heroes[0] === undefined ? await page.evaluate(() => performance.now()) - SETTLE_MS : heroes[0].t
     log(`  ${testCase.name}: ${testCase.expect === null ? '失敗表示' : `録画 ${testCase.expect}`}、2 本目の解放から ${Math.round(decided - releasedAt)}ms`)
