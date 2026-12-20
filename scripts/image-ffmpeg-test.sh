@@ -7,6 +7,9 @@
 #     --set image.tags=rokuban:test --set full.tags=rokuban:test-full
 #   ROKUBAN_TEST_DATABASE_URL=postgres://... scripts/image-ffmpeg-test.sh
 #
+# CI はテストバイナリをイメージのビルドと重ねて組む。先に --build-only DIR を裏で走らせて DIR/bin に組み、
+# ROKUBAN_FFMPEG_TEST_BINARIES=DIR を渡して本体を走らせると、組み終わり（DIR/status）を待ってからそれを使う。
+#
 # 手順:
 #   1. 対象パッケージのテストバイナリを CGO_ENABLED=0 で組む（イメージに Go は無い）。
 #   2. バイナリを読み取り専用で mount し、イメージの実行ユーザー（nobody）のまま、パッケージごとのコンテナで
@@ -20,11 +23,23 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-image=${ROKUBAN_FFMPEG_TEST_IMAGE:-rokuban:test-full}
-: "${ROKUBAN_TEST_DATABASE_URL:?ROKUBAN_TEST_DATABASE_URL is required (the tests create their databases there)}"
-
 # 実 ffmpeg を呼ぶテストを持つパッケージ。どれも Redis は使わない。
 packages=(./internal/encode ./internal/ffargs ./internal/streamer ./internal/thumbnail)
+
+# --build-only DIR はテストバイナリを DIR/bin に組み、終わりの状態を DIR/status に書いて終わる。
+if [ "${1:-}" = --build-only ]; then
+  out=${2:?--build-only needs a directory}
+  mkdir -p "$out/bin"
+  start=$SECONDS
+  status=0
+  CGO_ENABLED=0 go test -c -o "$out/bin/" "${packages[@]}" || status=$?
+  echo "built ${#packages[@]} test binaries in $((SECONDS - start))s (exit $status)"
+  echo "$status" >"$out/status"
+  exit "$status"
+fi
+
+image=${ROKUBAN_FFMPEG_TEST_IMAGE:-rokuban:test-full}
+: "${ROKUBAN_TEST_DATABASE_URL:?ROKUBAN_TEST_DATABASE_URL is required (the tests create their databases there)}"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -35,8 +50,24 @@ chmod 755 "$work" "$work/bin"
 echo "image: $(docker run --rm --entrypoint ffmpeg "$image" -hide_banner -version | sed -n 1p)"
 
 start=$SECONDS
-CGO_ENABLED=0 go test -c -o "$work/bin/" "${packages[@]}"
-echo "built ${#packages[@]} test binaries in $((SECONDS - start))s"
+if [ -n "${ROKUBAN_FFMPEG_TEST_BINARIES:-}" ]; then
+  prebuilt=$ROKUBAN_FFMPEG_TEST_BINARIES
+  # 裏で組んでいるバイナリを待つ。組み立てが 10 分で終わらなければ失敗にする。
+  for _ in $(seq 600); do
+    [ -f "$prebuilt/status" ] && break
+    sleep 1
+  done
+  if [ "$(cat "$prebuilt/status" 2>/dev/null)" != 0 ]; then
+    echo "building the test binaries in $prebuilt failed or did not finish:" >&2
+    cat "$prebuilt/build.log" >&2 || true
+    exit 1
+  fi
+  cp "$prebuilt"/bin/*.test "$work/bin/"
+  echo "waited $((SECONDS - start))s for ${#packages[@]} prebuilt test binaries: $(sed -n 1p "$prebuilt/build.log" 2>/dev/null)"
+else
+  CGO_ENABLED=0 go test -c -o "$work/bin/" "${packages[@]}"
+  echo "built ${#packages[@]} test binaries in $((SECONDS - start))s"
+fi
 
 # run_binary は 1 本のテストバイナリをイメージの中で回し、終わりの状態と所要秒を書く。
 run_binary() {
