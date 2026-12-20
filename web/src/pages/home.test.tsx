@@ -463,6 +463,13 @@ describe('ホーム: 見る / 管理モード（issue #1020）', () => {
     expect(screen.getByTestId('home-hero-thumbnail-image')).toBeInTheDocument()
     expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('fetchpriority', 'high')
     expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('loading', 'eager')
+    // 主画像は小さい版と本体を幅で並べ、src 属性は本体のまま（読み込みの完了は src 属性の URL で覚える）。
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('src', nonCut.media.thumbnailUrl)
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute(
+      'srcset',
+      `${nonCut.media.thumbnailSmallUrl} 672w, ${nonCut.media.thumbnailUrl} 1920w`,
+    )
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('sizes', '(min-width: 768px) min(64rem, 70vw), 100vw')
 
     let seekTarget = 0
     Object.defineProperty(video, 'duration', { configurable: true, value: 3600 })
@@ -633,6 +640,70 @@ describe('ホーム: 見る / 管理モード（issue #1020）', () => {
     act(() => fireEvent.error(screen.getByTestId('home-hero-thumbnail-image')))
     expect(video).toHaveAttribute('src', '/api/media/recordings/50/file?profile=h264&fixture=1')
     expect(video).toHaveAttribute('data-resume-state', 'waiting')
+  })
+
+  it('主画像が小さい版を読めなかったら、srcset を外して本体を読み直し、主役が替われば再び srcset を使う', async () => {
+    const options = { resumePositionMs: 330_000, encodedAssets: [{ profile: 'h264', sizeBytes: 100 }] }
+    const first = recording(56, '小さい版が無い主役', 'finished', options)
+    const second = recording(57, '次の主役', 'finished', options)
+    const fixtures: Fixtures = { continueWatching: [first] }
+    stubApi(fixtures)
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })
+    renderHome('/?mode=watch', queryClient)
+
+    const video = await screen.findByTestId('home-hero-resume-video')
+    const image = screen.getByTestId('home-hero-thumbnail-image')
+    // jsdom は画像を選ばず currentSrc が空のままなので、ブラウザが小さい版を選んだ状態を作る。
+    const absolute = (url: string) => new URL(url, document.baseURI).href
+    Object.defineProperty(image, 'currentSrc', { configurable: true, value: absolute(first.media.thumbnailSmallUrl) })
+    act(() => fireEvent.error(image))
+    // 本体の失敗とは数えない: 主画像は残り、srcset だけ外れて src は本体のまま。動画は本体を待つ。
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toBe(image)
+    expect(image).not.toHaveAttribute('srcset')
+    expect(image).toHaveAttribute('src', first.media.thumbnailUrl)
+    expect(video).not.toHaveAttribute('src')
+
+    // 主役が替わったら、新しい主画像は再び srcset を使う（失敗は URL ごとに覚える）。
+    fixtures.continueWatching = [second]
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('src', second.media.thumbnailUrl)
+    })
+    expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('srcset')
+    fixtures.continueWatching = [first]
+    await act(() => queryClient.invalidateQueries())
+    await waitFor(() => {
+      expect(screen.getByTestId('home-hero-thumbnail-image')).toHaveAttribute('src', first.media.thumbnailUrl)
+    })
+
+    // 本体の load で動画を取りに行く。
+    const fullImage = screen.getByTestId('home-hero-thumbnail-image')
+    expect(fullImage).not.toHaveAttribute('srcset')
+    act(() => fireEvent.load(fullImage))
+    expect(video).toHaveAttribute('src', '/api/media/recordings/56/file?profile=h264&fixture=1')
+  })
+
+  it('小さい版の失敗から読み直した本体も読めなければ、灰色の箱にして動画を取りに行く', async () => {
+    stubApi({
+      continueWatching: [recording(58, '本体も無い主役', 'finished', {
+        resumePositionMs: 330_000,
+        encodedAssets: [{ profile: 'h264', sizeBytes: 100 }],
+      })],
+    })
+    renderHome('/?mode=watch')
+
+    const video = await screen.findByTestId('home-hero-resume-video')
+    const image = screen.getByTestId('home-hero-thumbnail-image')
+    const smallUrl = new URL(image.getAttribute('srcset')!.split(' ')[0]!, document.baseURI).href
+    Object.defineProperty(image, 'currentSrc', { configurable: true, value: smallUrl })
+    act(() => fireEvent.error(image))
+    expect(video).not.toHaveAttribute('src')
+
+    // srcset を外した後のブラウザは本体（src）を currentSrc にする。
+    Object.defineProperty(image, 'currentSrc', { configurable: true, value: (image as HTMLImageElement).src })
+    act(() => fireEvent.error(image))
+    expect(screen.queryByTestId('home-hero-thumbnail-image')).not.toBeInTheDocument()
+    expect(video).toHaveAttribute('src', '/api/media/recordings/58/file?profile=h264&fixture=1')
   })
 
   it('8 秒の打ち切りは、主画像を待つ間は数えず、動画を取りに行った時から数える', async () => {

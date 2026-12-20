@@ -81,7 +81,26 @@ export function surfaceReady(surface, selectors, fixture, marker, requireVideo) 
     const image = document.querySelector(selectors.heroImage)
     const video = document.querySelector(selectors.heroVideo)
     const action = document.querySelector(selectors.heroAction)
-    return imageReady(image, fixture.videoWidth, fixture.videoHeight) &&
+    // The hero offers the small version and the full image through srcset, and the browser picks one by display
+    // width and DPR. With srcset, naturalWidth is density-corrected (it equals the sizes width), so it cannot be
+    // compared with the fixture for the small version. Accept only the two URLs the hero can pick: the small
+    // version (?size=small) loaded, or the full image (/thumbnail) loaded with the fixture's aspect ratio. A different
+    // size (e.g. ?size=xsmall) is not ready. Without srcset (an older build), the full image must be that size.
+    function heroImageReady(image) {
+      if (!image?.srcset) return imageReady(image, fixture.videoWidth, fixture.videoHeight)
+      if (!visible(image) || !image.complete || image.naturalWidth === 0) return false
+      const chosen = new URL(image.currentSrc, location.href)
+      if (chosen.search === '?size=small') return chosen.pathname.endsWith('/thumbnail')
+      // The full image is requested with srcset's 1920w, so naturalWidth/naturalHeight are divided by the
+      // density the browser derived from it, each rounded to an integer on its own (e.g. 412x232 for 1920x1080).
+      // Check the aspect ratio with a 1% relative tolerance instead of the pixel size; one pixel of rounding on
+      // the height alone is already ~1.8 pixels of width at 16:9.
+      return chosen.search === '' && chosen.pathname.endsWith('/thumbnail') &&
+        Math.abs(image.naturalWidth * fixture.videoHeight - image.naturalHeight * fixture.videoWidth) <=
+          0.01 * image.naturalHeight * fixture.videoWidth
+    }
+    const heroReady = heroImageReady(image)
+    return heroReady &&
       (!requireVideo || (video?.dataset.resumeState === 'ready' && video.videoWidth === fixture.videoWidth &&
       video.videoHeight === fixture.videoHeight)) && visible(action) && action.getAttribute('href') === '/recordings/1'
   }
