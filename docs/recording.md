@@ -30,6 +30,7 @@ flowchart LR
 | 節 | 内容 | ファイル |
 |---|---|---|
 | §1 | 方針、例外の境界、ブラウザの境界 | [recording/delegation.md](recording/delegation.md) |
+| §1 の一部 | DMirakurun を MMT/TLV の候補として見た判定 | [recording/dmirakurun.md](recording/dmirakurun.md) |
 | §2 | mirakc に任せること | [recording/delegation.md](recording/delegation.md) |
 | §3 §3.1 | ruler（ルール評価と予約生成） | [recording/ruler.md](recording/ruler.md) |
 | §3.2 | reconciler（宣言的同期） | [recording/reconciler.md](recording/reconciler.md) |
