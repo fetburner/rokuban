@@ -373,11 +373,15 @@ jobs:
           POSTGRES_DB: conformance_test
         ports:
           - 5432:5432
+        # サービスの health check は 1 秒ごとに回す。ランナーは全サービスが healthy になるまで最初の step を
+        # 始めず、間隔が 10 秒だと PostgreSQL が 2 秒ほどで起動しても最初の判定まで 10 秒待つ。上限は回数で
+        # 前と同じ程度（PostgreSQL は 60 秒、Redis は 25 秒、MySQL は 100 秒）に保つ。このファイルの他の
+        # サービスも同じ理由で 1 秒にする。
         options: >-
           --health-cmd "pg_isready -U conformance"
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 60
       rustfs:
         image: *rustfs_image
         env:
@@ -473,18 +477,18 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U rokuban"
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 60
       redis:
         image: redis:8-alpine
         ports:
           - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
-          --health-interval 5s
+          --health-interval 1s
           --health-timeout 3s
-          --health-retries 5
+          --health-retries 25
     env:
       ROKUBAN_TEST_DATABASE_URL: postgres://rokuban:rokuban@localhost:5432/rokuban_test?sslmode=disable
       ROKUBAN_TEST_REDIS_URL: redis://localhost:6379/0
@@ -615,9 +619,9 @@ jobs:
         command: --skip-log-bin --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0
         options: >-
           --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 100
     env:
       ROKUBAN_TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:3306)/
       ROKUBAN_REQUIRE_MYSQL: "1"
@@ -745,9 +749,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U conformance"
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 60
     env:
       ROKUBAN_CONFORMANCE_TEST_DATABASE_URL: postgres://conformance:conformance@localhost:5432/conformance_test?sslmode=disable
     steps:
@@ -814,9 +818,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U conformance"
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 60
       rustfs:
         image: *rustfs_image
         env:
@@ -1071,9 +1075,9 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U rokuban"
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 60
     steps:
       - uses: actions/checkout@v7
       # テストバイナリを組むためだけに使う。build キャッシュは持たない（キャッシュの容量を増やさない）。
@@ -1086,7 +1090,11 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/fftest"
           nohup scripts/image-ffmpeg-test.sh --build-only "$RUNNER_TEMP/fftest" >"$RUNNER_TEMP/fftest/build.log" 2>&1 &
+      # 後片付けで builder を消さない（cleanup: false）。ランナーはジョブごとに捨てるので消す意味が無く、
+      # `docker buildx rm` がジョブの最後に 11〜18 秒かかっていた。このジョブは PR の CI でいちばん最後に終わる。
       - uses: docker/setup-buildx-action@v4
+        with:
+          cleanup: false
       # rokuban:test は migrate 用の ffmpeg 非同梱イメージ。server --all は
       # その上に ffmpeg を積んだ Dockerfile.full（rokuban:test-full）で起動する。
       - uses: docker/bake-action@v7
