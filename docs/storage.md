@@ -14,6 +14,7 @@ flowchart LR
 | 節 | 内容 | ファイル |
 |---|---|---|
 | §1〜5 §5.1 §5.2 | 原本と派生物の置き場 / FUSE 越し S3 の制約 / ストレージ契約（4 つのルール） / クラウド側のマウント選択肢 / 2 階層（録画バッファとアーカイブ・サイジング指針）/ rel_path の名前空間 / サムネイル / シークプレビュー用タイル | [storage/contract.md](storage/contract.md) |
+| §5 の一部 | 満杯の事前警告（何が満杯になると何を失うか / 見込みに足すもの・採らない案） | [storage/capacity-forecast.md](storage/capacity-forecast.md) |
 | §3 の一部 | 置き場間の転送（FS 置き場どうし、派生物の S3 への転送） | [storage/transfer.md](storage/transfer.md) |
 | §3 の一部 | 派生物の公開（encode）と公開時の再確認 | [storage/publish.md](storage/publish.md) |
 | §6 §7 | 原本 TS の保持ポリシー（処理方針の初期値の確定と録画単位の変更の権威はここ）/ 削除エンジン（削除可否の述語 / ごみ箱 / 孤児の報告と回収） | [storage/retention.md](storage/retention.md) |
