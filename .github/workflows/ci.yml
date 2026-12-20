@@ -596,7 +596,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run_mysql_contract == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -642,6 +642,10 @@ jobs:
           key: rokuban-go-build-mysql-${{ runner.os }}-${{ runner.arch }}-${{ steps.mysql-go-dirs.outputs.goos }}-${{ steps.mysql-go-dirs.outputs.goarch }}-${{ steps.mysql-go-dirs.outputs.goversion }}-all-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.run_number }}
           restore-keys: |
             rokuban-go-build-mysql-${{ runner.os }}-${{ runner.arch }}-${{ steps.mysql-go-dirs.outputs.goos }}-${{ steps.mysql-go-dirs.outputs.goarch }}-${{ steps.mysql-go-dirs.outputs.goversion }}-all-
+      - name: TEMP explore reservation series
+        env:
+          ROKUBAN_BENCH_MYSQL_RESERVATION_SERIES: "1"
+        run: go test -count=1 -timeout 20m -v -run 'TestReservationSeriesExplore_MySQL' ./internal/store/mysqlstore/
       - name: Run MySQL store contract tests
         run: |
           read -r -a pkgs <<< "$MYSQL_CONTRACT_PACKAGES"
