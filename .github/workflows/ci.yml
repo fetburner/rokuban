@@ -309,7 +309,7 @@ jobs:
           E2E_TIMINGS_OUT: ${{ runner.temp }}/browser-e2e-timing-${{ matrix.shard }}.json
         # 判定は 1 本ずつだとブラウザ 1 つ分しか CPU を使わない（実行機は 4 vCPU）。2 本ずつ同時に走らせ、
         # shard の数を増やさずに判定の待ちを縮める。判定ごとの秒はこの同時実行の下での値になる。
-        run: node e2e/run.mjs --scripts "$E2E_SCRIPTS" --shard "$E2E_SHARD" --preview --jobs 2 --timings-out "$E2E_TIMINGS_OUT"
+        run: node e2e/run.mjs --scripts "$E2E_SCRIPTS" --shard "$E2E_SHARD" --preview --jobs 3 --timings-out "$E2E_TIMINGS_OUT"
         working-directory: web
       # 同じ run の browser-e2e-timings に渡すだけ。保存は main の実行だけで、残すのは cache 側。
       - uses: actions/upload-artifact@v7
