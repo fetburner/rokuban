@@ -9,7 +9,8 @@
 #
 # 手順:
 #   1. 対象パッケージのテストバイナリを CGO_ENABLED=0 で組む（イメージに Go は無い）。
-#   2. バイナリを読み取り専用で mount し、イメージの実行ユーザー（nobody）のまま 1 本ずつ回す。
+#   2. バイナリを読み取り専用で mount し、イメージの実行ユーザー（nobody）のまま、パッケージごとのコンテナで
+#      同時に回す。go test がパッケージを並行に回すのと同じで、DB を使うテストはテストごとに別の DB を作る。
 #      DB を使うテストもあるので、ホストの Postgres へ --network host でつなぐ。
 #      ROKUBAN_REQUIRE_FFMPEG=1 を渡し、ffmpeg が見つからないときに黙って skip させない。
 #   3. 受け入れの TestCutEncode_RealFFmpeg_LengthAndAVSync が SKIP ではなく PASS したことを確かめる。
@@ -37,21 +38,40 @@ start=$SECONDS
 CGO_ENABLED=0 go test -c -o "$work/bin/" "${packages[@]}"
 echo "built ${#packages[@]} test binaries in $((SECONDS - start))s"
 
-failed=0
-for bin in "$work"/bin/*.test; do
-  name=$(basename "$bin")
-  log="$work/log/$name.log"
-  start=$SECONDS
-  if docker run --rm --network host \
+# run_binary は 1 本のテストバイナリをイメージの中で回し、終わりの状態と所要秒を書く。
+run_binary() {
+  local name=$1 start=$SECONDS status=0
+  docker run --rm --network host \
     -v "$work/bin:/fftest:ro" \
     -e ROKUBAN_TEST_DATABASE_URL \
     -e ROKUBAN_REQUIRE_FFMPEG=1 \
     -e TMPDIR=/tmp \
     --entrypoint "/fftest/$name" "$image" \
-    -test.count=1 -test.v >"$log" 2>&1; then
-    echo "ok   $name ($((SECONDS - start))s, $(grep -c -- '--- PASS' "$log") passed, $(grep -c -- '--- SKIP' "$log") skipped)"
+    -test.count=1 -test.v >"$work/log/$name.log" 2>&1 || status=$?
+  echo "$status $((SECONDS - start))" >"$work/log/$name.status"
+}
+
+# 1 本ずつ回すと、最長の encode と残りの合計（CI で 50 秒前後）を待つ。同時に回して最長の 1 本で済ませる。
+start=$SECONDS
+pids=()
+for bin in "$work"/bin/*.test; do
+  run_binary "$(basename "$bin")" &
+  pids+=("$!")
+done
+for pid in "${pids[@]}"; do
+  wait "$pid"
+done
+echo "ran ${#pids[@]} test binaries in $((SECONDS - start))s"
+
+failed=0
+for bin in "$work"/bin/*.test; do
+  name=$(basename "$bin")
+  log="$work/log/$name.log"
+  read -r status seconds <"$work/log/$name.status"
+  if [ "$status" -eq 0 ]; then
+    echo "ok   $name (${seconds}s, $(grep -c -- '--- PASS' "$log") passed, $(grep -c -- '--- SKIP' "$log") skipped)"
   else
-    echo "FAIL $name ($((SECONDS - start))s)"
+    echo "FAIL $name (${seconds}s, exit $status)"
     cat "$log"
     failed=1
   fi
