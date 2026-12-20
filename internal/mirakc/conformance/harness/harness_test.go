@@ -2,7 +2,10 @@
 
 package harness
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestMirakcRunArgsImage は StartMirakc が実際に docker へ渡す引数列の末尾（イメージ名）を
 // 見る。configuredMirakcImage() 単体のテストでは、StartMirakc 内の配線
@@ -27,4 +30,31 @@ func TestMirakcRunArgsImage(t *testing.T) {
 			t.Fatalf("mirakcRunArgs last arg = %q, want %q", got, want)
 		}
 	})
+}
+
+// TestConfigFileYAMLReleaseSchema は、リリース版の適合を測るときに書き出す設定から
+// `records-dir` だけが消え、既定では main の設定のまま書き出されることを見る。
+func TestConfigFileYAMLReleaseSchema(t *testing.T) {
+	configs := map[string]string{
+		"record lifecycle": mirakcConfigYAML("/fixtures/fixturetuner"),
+		"live release":     MirakcLiveReleaseConfigYAML("/fixtures/fixturetuner"),
+	}
+	for name, config := range configs {
+		t.Run(name+" keeps records-dir by default", func(t *testing.T) {
+			t.Setenv(mirakcReleaseConfigEnv, "")
+			if got := configFileYAML(config); !strings.Contains(got, "\n  records-dir: /recordings/records\n") {
+				t.Fatalf("default config lost records-dir:\n%s", got)
+			}
+		})
+		t.Run(name+" drops records-dir for a release", func(t *testing.T) {
+			t.Setenv(mirakcReleaseConfigEnv, "1")
+			got := configFileYAML(config)
+			if strings.Contains(got, "records-dir") {
+				t.Fatalf("release config still has records-dir:\n%s", got)
+			}
+			if !strings.Contains(got, "\nrecording:\n  basedir: /recordings\n") {
+				t.Fatalf("release config lost recording.basedir:\n%s", got)
+			}
+		})
+	}
 }
