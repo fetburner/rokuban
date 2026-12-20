@@ -10,6 +10,7 @@ import {
   estimateSeconds,
   readTimings,
   resolveViteCLI,
+  runScripts,
   selectCIScripts,
   selectScriptsByName,
   summaryHeading,
@@ -580,3 +581,40 @@ describe('e2e/run.mjs の preview readiness', () => {
       .rejects.toThrow('Static SPA server exited with 1')
   })
 })
+
+describe('runScripts', () => {
+  const script = (name: string) => ({ name, needs: [], goDeps: [] })
+
+  it('同時に走らせる数を守り、見積もりの大きい順に始め、結果は渡した順で返す', async () => {
+    const scripts = ['a.mjs', 'b.mjs', 'c.mjs', 'd.mjs'].map(script)
+    const estimates = new Map([['a.mjs', 1], ['b.mjs', 9], ['c.mjs', 5], ['d.mjs', 3]])
+    const started: string[] = []
+    let running = 0
+    let peak = 0
+    const results = await runScripts(scripts, 2, async ({ name }: { name: string }) => {
+      started.push(name)
+      running++
+      peak = Math.max(peak, running)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      running--
+      return { name, code: 0, signal: null, seconds: 0 }
+    }, estimates)
+    expect(peak).toBe(2)
+    expect(started.slice(0, 2)).toEqual(['b.mjs', 'c.mjs'])
+    expect(results.map(({ name }) => name)).toEqual(['a.mjs', 'b.mjs', 'c.mjs', 'd.mjs'])
+  })
+
+  it('1 本ずつなら渡した順に走らせる', async () => {
+    const started: string[] = []
+    await runScripts(['b.mjs', 'a.mjs'].map(script), 1, async ({ name }: { name: string }) => {
+      started.push(name)
+      return { name, code: 0, signal: null, seconds: 0 }
+    }, new Map([['a.mjs', 9]]))
+    expect(started).toEqual(['b.mjs', 'a.mjs'])
+  })
+
+  it('同時に走らせる数が不正なら投げる', async () => {
+    await expect(runScripts([], 0, async () => ({}))).rejects.toThrow(RangeError)
+  })
+})
+
