@@ -23,7 +23,8 @@ import (
 // rokuban の ingest / streamer が依存する `/api/recording/records/*`（records.rs）は
 // 最新の番号付きリリース（3.4.83）には存在せず `main` にしかない（2026-09-02 時点で
 // `docker run mirakc/mirakc:3.4.83-debian` の config パースが `records-dir` を
-// unknown field として拒否し、`/api/recording/records` が 404 になることで確認した）。
+// unknown field として拒否し、`/api/recording/records` が 404 になることで確認した。
+// 3.4.97（2026-12-18 のビルド）でも同じ）。
 // **rokuban はどのバージョンの mirakc イメージも自身で出荷しない**（mirakc は運用者が
 // 用意するもの）ので、rokuban 側に「本番の pin」は存在しない --- この conformance の
 // pin こそが唯一の判定対象であり、番号付きリリースが records.rs を含むようになっても
@@ -38,6 +39,22 @@ import (
 const MirakcImage = "docker.io/mirakc/mirakc@sha256:3fd884b3bb7c5c33f6d9241abf36db81b6fe25e42a869b8f14ecddd482a41c93"
 
 const mirakcImageEnv = "ROKUBAN_CONFORMANCE_MIRAKC_IMAGE"
+
+// mirakcReleaseConfigEnv が "1" のとき、番号付きリリースの設定形式で mirakc を起動する。
+// 番号付きリリースは `recording.records-dir` を unknown field として拒否して起動しないので、
+// その行を消さないとどの判定も設定の解析で落ち、API の差が見えない。
+// 判定の対象は pin のままで、これはリリース版の適合を測るときだけ使う
+// （docs/runbook/testing.md「番号付きリリースの適合を測る」）。
+const mirakcReleaseConfigEnv = "ROKUBAN_CONFORMANCE_MIRAKC_RELEASE_CONFIG"
+
+// configFileYAML は StartMirakcWithConfig が書き出す設定である。mirakcReleaseConfigEnv が
+// "1" なら、番号付きリリースが拒否する `records-dir` の行を消す。
+func configFileYAML(configYAML string) string {
+	if os.Getenv(mirakcReleaseConfigEnv) != "1" {
+		return configYAML
+	}
+	return strings.ReplaceAll(configYAML, "  records-dir: /recordings/records\n", "")
+}
 
 // configuredMirakcImage は環境変数の上書きを反映した mirakc イメージを返す。
 func configuredMirakcImage() string {
@@ -260,7 +277,7 @@ func StartMirakcWithConfig(t *testing.T, hostDir string, tunerBin string, fixtur
 		t.Fatalf("mkdir config: %v", err)
 	}
 	configPath := filepath.Join(configDir, "config.yml")
-	if err := os.WriteFile(configPath, []byte(configYAML), 0o644); err != nil {
+	if err := os.WriteFile(configPath, []byte(configFileYAML(configYAML)), 0o644); err != nil {
 		t.Fatalf("write config.yml: %v", err)
 	}
 
