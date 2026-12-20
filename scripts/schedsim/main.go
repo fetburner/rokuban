@@ -10,6 +10,10 @@
 // 使い方:
 //
 //	go run ./scripts/schedsim -n 200
+//	go run ./scripts/schedsim -mode sites -n 200
+//
+// sites は、2 サイトで、全サイト予約（N 予約）・1 サイト・重要な番組だけ全サイト・
+// 開始前の障害で別サイトへ移す方針を、サイトの障害・共通要因の障害・独立の失敗の下で比べる。
 package main
 
 import (
@@ -152,7 +156,14 @@ func percentile(ds []time.Duration, p float64) time.Duration {
 func main() {
 	n := flag.Int("n", 200, "条件ごとの問題の数")
 	seed := flag.Uint64("seed", 2672, "乱数の種")
+	mode := flag.String("mode", "assign", "assign（再放送の枠の割当）か sites（複数サイトの冗長録画）")
 	flag.Parse()
+	if *mode == "sites" {
+		if _, err := os.Stdout.WriteString(SitesReport(*n, *seed)); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	var b strings.Builder
 	for _, set := range TunerSets {
 		for _, sc := range Scenarios {
