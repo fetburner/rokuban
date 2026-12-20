@@ -493,7 +493,8 @@ function HomeThumbnail({
             const src = image.getAttribute('src') ?? undefined
             // srcset で選ばれた URL が src（本体）と違うなら、失敗したのは小さい版。本体の失敗とは記録せず、
             // srcset を外して本体を読み直す。読み直すまで load も failed も立たないので、動画は待たされる。
-            // img.src は絶対 URL に解決されるので、同じく絶対 URL の currentSrc と比べる。
+            // img.src は絶対 URL に解決されるので、同じく絶対 URL の currentSrc と比べる。currentSrc が空の環境
+            // （jsdom など、画像を選ばない）では小さい版かどうか判れないので、従来どおり失敗として扱う。
             if (hero && image.hasAttribute('srcset') && image.currentSrc !== '' && image.currentSrc !== image.src) {
               setFullOnlyImageSrc(src)
               return

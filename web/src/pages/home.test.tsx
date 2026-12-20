@@ -642,7 +642,7 @@ describe('ホーム: 見る / 管理モード（issue #1020）', () => {
     expect(video).toHaveAttribute('data-resume-state', 'waiting')
   })
 
-  it('主画像が小さい版を読めなかったら、srcset を外して本体を読み直し、本体も読めなければ固定画像にする', async () => {
+  it('主画像が小さい版を読めなかったら、srcset を外して本体を読み直し、主役が替われば再び srcset を使う', async () => {
     const options = { resumePositionMs: 330_000, encodedAssets: [{ profile: 'h264', sizeBytes: 100 }] }
     const first = recording(56, '小さい版が無い主役', 'finished', options)
     const second = recording(57, '次の主役', 'finished', options)
