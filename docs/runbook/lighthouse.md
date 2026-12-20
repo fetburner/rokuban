@@ -138,6 +138,25 @@ node e2e/performance/home-timeline.mjs --chrome "$CHROME_BINARY" \
 
 API とメディアは固定応答なので、実 DB の処理時間は含まない。値は Lighthouse の推計ではなく、回線と CPU を CDP で絞った実時間である。
 
+### よく使う場面の速さを測る
+
+自宅の LAN で普段使うときの速さを、回線を絞らない実時間で測る。Lighthouse の点数とは別に、再訪と画面遷移と API の時間を見る。
+
+GitHub Actions の入力で `common-paths` を選ぶ。本番と同じ構成を起動し、ホームの初回、各画面の再訪、ホームからナビゲーションで移る画面遷移を測る。端末は Desktop 相当と Mobile 相当に、CPU を 4 倍遅くした Mobile 相当を加えた 3 つである。画面の準備は、その操作で始まった画面の取得がすべて終わって 2 フレーム描いた時点とする。続けて、各画面が出した API を Node から 30 回ずつ取り直し、時間と応答の量を出す。
+
+入力で `common-paths-compare` を選ぶと、main との分岐点の本番ビルドを同じ DB に向けてもう 1 つ起動し、回ごとに順番を入れ替えて 7 回ずつ交互に測る。表は中央値と差である。`common-paths-profile` を選ぶと、CPU を 4 倍遅くした Mobile 相当で各画面を 3 回ずつ記録する。JS の関数ごとの自己時間と、描画のスレッドのイベントごとの自己時間を出す。
+
+```sh
+cd web
+node e2e/performance/common-paths.mjs --chrome "$CHROME_BINARY" --samples 5
+node e2e/performance/common-paths.mjs --chrome "$CHROME_BINARY" --samples 7 --base "$(git merge-base origin/main HEAD)"
+node e2e/performance/common-paths.mjs --chrome "$CHROME_BINARY" --profile 3
+```
+
+本番のバンドルは圧縮されているので、関数の位置は同じコミットを `pnpm exec vite build --sourcemap --outDir /tmp/dist` でビルドして元のソースへ戻す。自己時間には、その関数が強制したレイアウトの時間も入る。どのみち要るレイアウトが付いているだけのこともあるので、直す前に比較で差を確かめる。
+
+CPU を 4 倍遅くした条件では、画面の取得の応答が届いたことをブラウザが知らせず、30 秒で失敗とする回がある。失敗した回は数えて次の回へ進み、表の回数に出る。
+
 ### webfont の遅延時の CLS を macOS で測る
 
 Geist と Noto Sans JP の到着を遅らせ、差し替えで録画一覧が動く量を main との分岐点とこの枝で比べる。
