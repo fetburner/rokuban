@@ -355,6 +355,11 @@ function HomeThumbnail({
   // 前の録画の失敗が残り、新しい主画像を出さず、主画像を待たずに動画を取りに行く。
   const [failedImageSrc, setFailedImageSrc] = useState<string>()
   const failed = failedImageSrc === imageSrc
+  // 主画像が srcset の小さい版を選んで読めなかったとき、その主画像（src の URL）だけ srcset を外して本体を
+  // 読み直させる。小さい版は「配信の対象なのにファイルが無い」と 404 になり、本体へは落ちないため。
+  // これも URL ごとに覚え、主役が替わったら新しい主画像では再び srcset を使う。
+  const [fullOnlyImageSrc, setFullOnlyImageSrc] = useState<string>()
+  const fullOnly = fullOnlyImageSrc === imageSrc
   const [resumeState, setResumeState] = useState<{
     key: string
     state: 'ready' | 'failed'
@@ -476,14 +481,25 @@ function HomeThumbnail({
           src={imageSrc}
           // 主画像は狭い画面・密度の低い画面で小さい版を選ばせる。読み込みの完了と失敗は src 属性の URL で
           // 覚えるので、どちらの版を読んでも src 属性は本体のまま変えない。
-          srcSet={hero ? heroThumbnailSrcSet(recording.media) : undefined}
+          srcSet={hero && !fullOnly ? heroThumbnailSrcSet(recording.media) : undefined}
           sizes={hero ? HERO_THUMBNAIL_SIZES : undefined}
           alt=""
           loading={hero ? 'eager' : 'lazy'}
           fetchPriority={hero ? 'high' : undefined}
           className="size-full object-cover"
           onLoad={hero ? (event) => setSettledImageSrc(event.currentTarget.getAttribute('src') ?? undefined) : undefined}
-          onError={(event) => setFailedImageSrc(event.currentTarget.getAttribute('src') ?? undefined)}
+          onError={(event) => {
+            const image = event.currentTarget
+            const src = image.getAttribute('src') ?? undefined
+            // srcset で選ばれた URL が src（本体）と違うなら、失敗したのは小さい版。本体の失敗とは記録せず、
+            // srcset を外して本体を読み直す。読み直すまで load も failed も立たないので、動画は待たされる。
+            // img.src は絶対 URL に解決されるので、同じく絶対 URL の currentSrc と比べる。
+            if (hero && image.hasAttribute('srcset') && image.currentSrc !== '' && image.currentSrc !== image.src) {
+              setFullOnlyImageSrc(src)
+              return
+            }
+            setFailedImageSrc(src)
+          }}
         />
       ) : (
         <div className="size-full bg-muted" aria-hidden />
