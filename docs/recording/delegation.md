@@ -180,6 +180,8 @@ TS 以外の原本の形式を足すとき、変えてよいのは形式や供�
 - CM 検出のツールが原本を読めるか
 - 検査器の読み取り速度が、検査の締切（6 時間）に収まるか
 
+候補の供給元として DMirakurun を見た判定は [dmirakurun.md](dmirakurun.md) にある。
+
 ---
 
 ## 2. mirakc に任せること
@@ -395,6 +397,19 @@ mirakc のイベント配信は、接続時に既存の全 record の保存イ�
 イベントはヒントであり、取りこぼしても状態の取得で回復する（不変条件 5）。供給元のイベントに完了の権威を持たせない。
 
 ここでの判定は `mirakc 4.0.0-dev.0` 相当の pin に対するもので、nightly だけの挙動は契約に含めない。完了後の形式の値は、原本の形式に解決できることまで conformance で判定する。
+
+番号付きリリースはこの契約を満たさない。3.4.97 は予約・番組表・同じサービスのチューナー共有を満たすが、録画の状態・長さ・SHA-256・途中からの取得・削除・保存イベントを返す Records API が無い。取り込みが成り立たないので、リリースへ移す案も、リリースの録画ファイルをエッジで読み出す別の口を足す案も採らない。後者は外部 API 以外で録画を取得しないこと（不変条件 2）に反する。チューナー API だけの Mirakurun 互換の基盤に録画の機能を足す案も、上の表の予約・状態・削除・イベントを rokuban 側で作り直すことになるので採らない。
+
+<details><summary>根拠</summary>
+
+- リリースの判定: 3.4.97（2026-12-18 のビルド）に `ROKUBAN_CONFORMANCE_MIRAKC_RELEASE_CONFIG=1` で conformance を回した
+- リリースで通ったチューナーの判定: `liverelease.TestLiveStreamSameServiceSharesTuner`
+- リリースで通った予約の判定: `TestRecordLifecycle` の `ContentPathRoundTrip` / `DuplicateCreateRejected` / `DeleteMissingScheduleNotFound`
+- Records API が無いこと: リリースの `/api/docs` に `/recording/records` 以下の 3 経路が無く、`GET /api/recording/records` が 404
+- リリースの予約の違い: `options.contentPath` が必須。rokuban は常に送るので影響しない
+- 測る手順と判断し直す条件: [testing.md](../runbook/testing.md)「番号付きリリースの適合を測る」
+
+</details>
 
 #### ポートはまだ切り出さない
 
