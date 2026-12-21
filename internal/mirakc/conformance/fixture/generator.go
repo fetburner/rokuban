@@ -198,7 +198,15 @@ func (d *due) fire(t time.Time) bool {
 //
 //nolint:gocognit // 送出する表（PAT/PMT/SDT/NIT/TOT/EIT と PCR）の周期を 1 つの select で回す。分けると周期の対応が 2 箇所に散る。
 func Run(ctx context.Context, w io.Writer, cfg Config) error {
-	var ccPAT, ccPMT, ccSDT, ccNIT, ccTOT, ccEIT uint8
+	var ccPAT, ccPMT, ccSDT, ccNIT, ccTOT, ccEIT, ccVideo uint8
+	shift, isShift := shiftCaseByName(cfg.Case)
+	// 版を進めるのは開始時刻のずれのケースだけにする。既存の病態ケースは版を 0 に
+	// 固定したまま測ってあり、版を進めると event_id 振り直しの結果が変わる
+	// （docs/recording/delegation.md「放送境界の conformance」の未解決）。
+	eitVersion := func(section []byte) []byte { return section }
+	if isShift {
+		eitVersion = newSectionVersions().apply
+	}
 
 	now := time.Now()
 	nextPAT := due{100 * time.Millisecond, now}
@@ -231,6 +239,13 @@ func Run(ctx context.Context, w io.Writer, cfg Config) error {
 			if err := write(pcrPacket(pidVideo, pcr)); err != nil {
 				return err
 			}
+			if isShift {
+				now := jstNow()
+				rel := now.Sub(shiftScheduledStart(now))
+				if err := write(markerPacket(pidVideo, shiftMarkerTag(shift, rel), rel, &ccVideo)); err != nil {
+					return err
+				}
+			}
 			if nextPAT.fire(t) {
 				if err := write(packetizeSection(pidPAT, buildPAT(cfg.TSID, cfg.ServiceID, pidPMT, pidNIT), &ccPAT)); err != nil {
 					return err
@@ -258,8 +273,8 @@ func Run(ctx context.Context, w io.Writer, cfg Config) error {
 			}
 			if nextEITPF.fire(t) {
 				present, following := currentEvents(cfg, jstNow())
-				sec0 := buildEIT(0x4E, cfg.ServiceID, cfg.TSID, cfg.NetworkID, 0, 1, 1, 0x4E, []eitEvent{present})
-				sec1 := buildEIT(0x4E, cfg.ServiceID, cfg.TSID, cfg.NetworkID, 1, 1, 1, 0x4E, []eitEvent{following})
+				sec0 := eitVersion(buildEIT(0x4E, cfg.ServiceID, cfg.TSID, cfg.NetworkID, 0, 1, 1, 0x4E, []eitEvent{present}))
+				sec1 := eitVersion(buildEIT(0x4E, cfg.ServiceID, cfg.TSID, cfg.NetworkID, 1, 1, 1, 0x4E, []eitEvent{following}))
 				if err := write(packetizeSection(pidEIT, sec0, &ccEIT)); err != nil {
 					return err
 				}
@@ -269,7 +284,7 @@ func Run(ctx context.Context, w io.Writer, cfg Config) error {
 			}
 			if nextEITSchedule.fire(t) {
 				events := scheduleEvents(cfg, jstNow())
-				sec := buildEIT(0x50, cfg.ServiceID, cfg.TSID, cfg.NetworkID, 0, 0, 0, 0x50, events)
+				sec := eitVersion(buildEIT(0x50, cfg.ServiceID, cfg.TSID, cfg.NetworkID, 0, 0, 0, 0x50, events))
 				if err := write(packetizeSection(pidEIT, sec, &ccEIT)); err != nil {
 					return err
 				}
@@ -282,6 +297,9 @@ func Run(ctx context.Context, w io.Writer, cfg Config) error {
 // そのまま使う。病態ケースでは、別プロセスとして起動される EPG 収集と録画が同じ壁時計
 // 上のイベントを見られることが重要なので、毎回現在時刻から状態を導出する。
 func currentEvents(cfg Config, now time.Time) (eitEvent, eitEvent) {
+	if c, ok := shiftCaseByName(cfg.Case); ok {
+		return shiftEvents(cfg, c, now)
+	}
 	if cfg.Case == "" {
 		present := eitEvent{EventID: cfg.EventID, Start: cfg.EventStart, Duration: cfg.EventDuration, Name: cfg.EventName}
 		following := eitEvent{
@@ -343,6 +361,9 @@ func precedingEvent(cfg Config, start time.Time) eitEvent {
 // scheduleEvents は EIT schedule に載せるイベントを返す。前番組も一緒に載せることで、
 // mirakc のスケジュール更新が present/following だけに依存していないことも検査できる。
 func scheduleEvents(cfg Config, now time.Time) []eitEvent {
+	if c, ok := shiftCaseByName(cfg.Case); ok {
+		return shiftScheduleEvents(cfg, c, now)
+	}
 	if cfg.Case == "" {
 		return []eitEvent{{EventID: cfg.EventID, Start: cfg.EventStart, Duration: cfg.EventDuration, Name: cfg.EventName}}
 	}
