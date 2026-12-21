@@ -37,8 +37,8 @@ jobs:
     # `go test` はパッケージごとに test binary を作り、-p 1 で直列実行する。
     # -timeout は各 binary に掛かるので、ジョブ全体の時間はパッケージの所要の合計になる。
     # 実測では、内容の印を使わないパッケージは 1 つ 25〜70 秒で、合わせて約 5 分。
-    # 内容の印を使う startshift は約 9 分、identity は 3〜5 分（予約できる周期を
-    # 待つ時間を含む）。合計は 20 分ほどで、timeout-minutes に収まる。
+    # 内容の印を使う startshift は約 9 分、identity は 3〜5 分、restart は約 11 分（予約できる
+    # 周期を待つ時間を含む）。合計は 30 分ほどで、timeout-minutes に収まる。
     # PR をブロックする ci.yml と同じ -timeout 38m を保つ。
     timeout-minutes: 43
     steps:

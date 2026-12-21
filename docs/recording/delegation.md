@@ -192,10 +192,13 @@ mirakc の録画機能は、分散システムのバックエンドとして都�
 
 予約の登録は、mirakc の schedule API に番組 ID 単位で行う。スケジュールは mirakc 側で永続化されるので、Rokuban が落ちていても録画は走る。
 
+mirakc 自身が止まると、録画は切れる。録画中に SIGTERM で止めると、record は止めた時刻で finished になり、起こし直しても放送中の残りは録らない。SIGKILL では record が recording のまま終わらない。EPG を保存しない設定では、起こし直した直後に開始前の予約も消える。止め方と運用の手順は [mirakc の停止と録画](../operations/mirakc-stop.md)にある。
+
 <details><summary>根拠</summary>
 
 - 登録: `POST /api/recording/schedules`（programId 単位）
 - 永続化先: `recording.basedir/schedules.json`
+- mirakc を止めて起こしたときの測定: `internal/mirakc/conformance/restart` の `TestMirakcRestart`（`mirakc 4.0.0-dev.0` 相当の pin）
 
 </details>
 

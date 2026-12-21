@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -255,6 +256,11 @@ func mirakcRunArgs(name, tunerBin, configPath, recBase, fixtureCase string) []st
 	return append(args, configuredMirakcImage())
 }
 
+// MirakcConfigYAML は StartMirakc が使う既定の設定を返す。
+func MirakcConfigYAML(tunerCommand string) string {
+	return mirakcConfigYAML(tunerCommand)
+}
+
 // StartMirakc は mirakc 実物のコンテナを起こし、/api/version が応答するまで待つ。
 // t.Cleanup でコンテナの停止・削除を登録する。
 func StartMirakc(t *testing.T, hostDir string, tunerBin string, fixtureCase string) *Container {
@@ -364,4 +370,57 @@ func waitForHTTP(t *testing.T, url string, timeout time.Duration) {
 		time.Sleep(300 * time.Millisecond)
 	}
 	t.Fatalf("%s did not become ready within %s: %v", url, timeout, lastErr)
+}
+
+// Stop は mirakc コンテナを止める。kill が真なら SIGKILL を送り、偽なら SIGTERM を送って
+// grace まで終了を待つ（docker stop。猶予を過ぎると docker が SIGKILL を送る）。
+// 返り値は止める操作を始めてからコンテナが止まるまでの時間。
+func (c *Container) Stop(t *testing.T, kill bool, grace time.Duration) time.Duration {
+	t.Helper()
+	args := []string{"stop", "-t", strconv.Itoa(int(grace.Seconds())), c.name}
+	if kill {
+		args = []string{"kill", "-s", "KILL", c.name}
+	}
+	start := time.Now()
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
+		t.Fatalf("docker %s: %v\n%s", args[0], err, out)
+	}
+	deadline := time.Now().Add(grace + 10*time.Second)
+	for time.Now().Before(deadline) {
+		out, err := exec.Command("docker", "inspect", "-f", "{{.State.Running}}", c.name).Output()
+		if err == nil && strings.TrimSpace(string(out)) == "false" {
+			return time.Since(start)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("mirakc container %s did not stop", c.name)
+	return 0
+}
+
+// StartAgain は Stop で止めたコンテナを同じ設定・同じ録画ディレクトリで起こし直し、
+// /api/version が応答するまで待つ。公開ポートは起こすたびに変わるので BaseURL を更新する。
+func (c *Container) StartAgain(t *testing.T) {
+	t.Helper()
+	if out, err := exec.Command("docker", "start", c.name).CombinedOutput(); err != nil {
+		t.Fatalf("docker start: %v\n%s", err, out)
+	}
+	port := waitForPublishedPort(t, c.name, 40772)
+	c.BaseURL = fmt.Sprintf("http://127.0.0.1:%s", port)
+	waitForHTTP(t, c.BaseURL+"/api/version", 30*time.Second)
+}
+
+// ExitCode は止まったコンテナの終了コードを返す。
+func (c *Container) ExitCode(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("docker", "inspect", "-f", "{{.State.ExitCode}}", c.name).Output()
+	if err != nil {
+		t.Fatalf("docker inspect: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// MirakcConfigWithEPGCacheYAML は、EPG を /recordings/epg に保存する設定を返す。
+// 保存しないと、起こし直した直後の EPG は空で、mirakc は予約をサービスが EPG に無いとして消す。
+func MirakcConfigWithEPGCacheYAML(tunerCommand string) string {
+	return mirakcConfigYAML(tunerCommand) + "\nepg:\n  cache-dir: /recordings/epg\n"
 }

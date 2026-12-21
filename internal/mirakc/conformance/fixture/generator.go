@@ -241,7 +241,7 @@ func Run(ctx context.Context, w io.Writer, cfg Config) error {
 			}
 			if isShift {
 				now := jstNow()
-				rel := now.Sub(shiftScheduledStart(now))
+				rel := now.Sub(shift.scheduledStart(now))
 				if err := write(markerPacket(pidVideo, shiftMarkerTag(shift, rel), rel, &ccVideo)); err != nil {
 					return err
 				}

@@ -343,6 +343,20 @@ curl -s "$MIRAKC_URL/api/tuners" | jq '.[] | {name, isAvailable, users}'
 
 EPGStation のライブ視聴・EPG 収集・別チャンネルの録画がチューナーを取っていないか確認する。
 
+### mirakc を再起動したら録画が欠けた・終わらない
+
+mirakc を録画中に止めると、止め方で残るものが変わる。どちらも mirakc は録り直さないので、取り戻せるのはその回の再放送だけである。
+
+- 録画が番組の途中で finished になった: SIGTERM で止めた録画である。record の `endTime` が止めた時刻になる。Rokuban は短い録画をそのまま原本にする
+- 録画が番組の終わりを過ぎても recording のまま: SIGKILL などで止まった録画である。mirakc の record も Rokuban の行も recording のまま残り、測った範囲では取り込みも終わらなかった
+- 開始前の予約が消えた: mirakc が EPG を保存しない設定（`epg.cache-dir` が無い）で起き直した。Rokuban の reconciler が次のパスで schedule を作り直すまで、予約は無い
+
+```sh
+curl -s "$MIRAKC_URL/api/recording/records" | jq '.[] | {id, status: .recording.status, startTime: .recording.startTime, endTime: .recording.endTime}'
+```
+
+止め方と予防の手順は [mirakc の停止と録画](../operations/mirakc-stop.md)にある。
+
 ### ライブ視聴が始まらない・チューナーが残る
 
 ライブの症状は、チューナーの枯渇、チューナーの解放の順に切り分ける。実再生の確認手順は [live.md](live.md) に置く。
