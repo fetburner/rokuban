@@ -8,15 +8,15 @@ EPGStation から Rokuban へ、ルールとライブラリ（録画ファイル
 
 ### 移すもの・移さないもの
 
-EPGStation からの取り込みが移すのはルールと録画ファイルだけである。予約と履歴は移さない。取り逃しにつながるのは手動予約と時刻指定ルールなので、移行の前に一覧を出して Rokuban で予約し直す。
+EPGStation からの取り込みが移すのはルールと録画ファイルだけである。予約と履歴は移さない。取り逃しにつながるのは手動予約と時刻指定ルールなので、移行の前に一覧を出して Rokuban で予約し直す。Rokuban には時刻指定予約が無いので、時刻指定のものは番組単位の予約に置き換えるしかない。
 
 | EPGStation の情報 | 扱い | 移さないと起きること |
 |---|---|---|
 | ルールの検索条件 | 移す。変換できない条件は警告する（下記） | 警告の条件が抜けて、録る範囲が広がりうる |
 | 時刻指定ルール | 移さない（警告） | その枠は録らない |
-| ルールの BS4K の種別 | 落とす（警告）。BS4K だけのルールは無効で取り込む | Rokuban は BS4K を受けられない |
+| ルールの BS4K の種別 | 落とす（警告）。BS4K だけのルールは無効で取り込む | BS4K の番組は録らない（Rokuban では受信できない） |
 | ルールの重複排除（`avoidDuplicate`） | 移さない（警告）。重複排除は無効で取り込む | 再放送も録る |
-| 手動予約（ルールの無い予約） | 移さない | **録らない** |
+| 手動予約（ルールの無い予約） | 移さない | **録らない**。時刻指定のものは Rokuban に代わりが無い |
 | ルール予約の除外・重複の無視 | 移さない | 除外した放送も録る |
 | 録画履歴（`RecordedHistory`） | 移さない（下記「履歴は移さない」） | 移行後の最初の再放送を録る |
 | 録画の TS | 移す | — |
@@ -26,27 +26,31 @@ EPGStation からの取り込みが移すのはルールと録画ファイルだ
 
 移さないものの多くは余分に録る側に倒れる。手動予約と時刻指定ルールだけが録らない側に倒れる。時刻指定ルールは取り込みの警告に出る。
 
-手動予約の一覧は EPGStation の API から出せる。`ruleId` が無い予約が手動予約である。
+手動予約の一覧は EPGStation の API から出せる。`ruleId` が無い予約が手動予約である。API は件数を指定しないと先頭 24 件で切るので、`limit=0`（件数の制限なし）を付ける。`isTimeSpecified` が true の予約は時刻指定で、番組単位の予約に置き換える。
 
 ```sh
-curl -s 'http://localhost:8888/api/reserves?isHalfWidth=true&type=all' \
-  | jq -r '.reserves[] | select(.ruleId == null) | [.startAt, .channelId, .name] | @tsv'
+curl -s 'http://localhost:8888/api/reserves?isHalfWidth=true&type=all&limit=0' \
+  | jq -r '.reserves[] | select(.ruleId == null)
+      | [(.startAt/1000|strflocaltime("%F %R")), .channelId, .isTimeSpecified, .name] | @tsv'
 ```
 
-移行の間 EPGStation と Rokuban の両方が同じチューナーで録ると、互いに見えない消費者になって録画を奪い合う。ルールを有効にするのは、EPGStation の予約を止めてからにする。
+移行の間 EPGStation と Rokuban の両方が同じチューナーで録ると、互いに見えない消費者になって録画を奪い合う。取り込んだルールは EPGStation での有効・無効を引き継ぎ、有効なものは Rokuban の次の ruler のパスで予約を作り始める。そのため、手動予約の一覧を出してから `--rules` を流し、流したらすぐに EPGStation を止める。
 
 <details><summary>根拠</summary>
 
 - 確認した EPGStation の版: `l3tnun/EPGStation` の 3.0.0-beta4。エンティティは `src/db/entities/{Rule,Reserve,RecordedHistory,Recorded,VideoFile,DropLogFile,RecordedTag,Thumbnail}.ts`
 - 手動予約の判定: `Reserve.ruleId` が null
 - BS4K の種別: `RuleSearchOption.BS4K`（v3 で追加）。取り込みの回帰は `TestBuildRuleFields_BS4K` と `TestListRules_DecodesBS4K`
+- 予約一覧の件数: `api.yml` の `limit` の既定が 24。`DBUtil.resolvePagination` では 0 が「件数の制限なし」
+- 時刻指定予約が無いこと: [参照](../recording/reference.md)「時刻指定予約」
+- 有効・無効の引き継ぎ: `buildRuleFields` が `reserveOption.enable` をそのまま使う
 - 見えない消費者: [容量の判定](../data/capacity.md)「これは原理的に近似であり、誤りの向きが偏っている」
 
 </details>
 
 ### ルール（`--rules`）
 
-EPGStation の REST API を直接叩いて取り込む。EPGStation を起動したまま実行してよい。
+EPGStation の REST API を直接叩いて取り込むので、EPGStation を起動したまま実行する。有効なルールは次の ruler のパスで予約を作り始めるので、流した後すぐに EPGStation を止める（上の「移すもの・移さないもの」）。
 
 ```sh
 rokuban import epgstation --config config.yml --rules \
@@ -60,6 +64,7 @@ rokuban import epgstation --config config.yml --rules \
 - ARE 非互換の正規表現を含むルール
 - `%CHNAME%` 等の未対応テンプレート変数を含むルール
 - 時刻指定ルール
+- BS4K の種別を含むルール
 - 条件が 1 つも残らなかったルール
 
 警告が出たルールは、有効化する前に必ず内容を見る。DB で有効 / 無効の列を直接確認してもよい。
