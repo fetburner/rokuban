@@ -29,16 +29,18 @@ mirakc の実装を読んだ限り、mirakc は設定順で最初に空いてい
 
 ## 起動
 
-docker compose up で起動する。初回は公式イメージに ffmpeg を積んだ full イメージをローカルでビルドする。自前の compose を持っている場合は、停止の猶予を確認する。
+docker compose up で起動する。初回は ffmpeg 入りの full イメージをローカルでビルドする。自前の compose を持っている場合は、停止の猶予を確認する。
 
 ```sh
 cp .env.example .env
 $EDITOR .env          # MIRAKC_URL と POSTGRES_PASSWORD は必須
-docker compose up -d  # 初回は公式イメージに ffmpeg を積んだ rokuban:full をローカルビルドする
+docker compose up -d  # 初回は ffmpeg 入りの rokuban:full をローカルビルドする
 docker compose logs -f rokuban
 ```
 
-初回の `up` は `Dockerfile.full` を使って `rokuban:full` を組む。公式イメージ `ghcr.io/fetburner/rokuban` を pull し、その上に apt で ffmpeg を足し、CM 検出の JLSE ツールを C/C++ のソースからビルドして載せる。Go / Node のソースビルドは走らない。ffmpeg を自分用にビルドするのは再配布ではないので、公式配布物は ffmpeg 非同梱のまま保てる（[docs/overview.md](../overview.md)）。HW エンコード等で自前イメージを使うなら、`.env` の `ROKUBAN_IMAGE` で差し替える。
+初回の `up` は `Dockerfile.full` を使って `rokuban:full` を組む。Debian の上に apt で ffmpeg を入れ、CM 検出の JLSE ツールを C/C++ のソースからビルドして載せる。公式イメージ `ghcr.io/fetburner/rokuban` からは、バイナリと同梱の文書だけを取る。Go / Node のソースビルドは走らない。ffmpeg を自分用にビルドするのは再配布ではないので、公式配布物は ffmpeg 非同梱のまま保てる（[docs/overview.md](../overview.md)）。HW エンコード等で自前イメージを使うなら、`.env` の `ROKUBAN_IMAGE` で差し替える。
+
+新しい版や ffmpeg の更新を取り込むときは、`docker compose build --pull` で組み直してから `up -d` する。`--pull` を付けないと、手元に残った古い公式イメージと Debian から組む。Debian の公式イメージの更新を待たずに apt の更新を入れるなら、`--no-cache` も付ける。
 
 `http://localhost:40773` で UI が開く。
 

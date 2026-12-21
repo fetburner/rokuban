@@ -10,13 +10,18 @@
 # 土台は Dockerfile の最終段と同じ debian:trixie-slim で、この Dockerfile が自分で積む。
 # BASE から取るのは rokuban のバイナリと同梱の文書だけである。カット版の VAAPI GPU 経路は
 # FFmpeg 7.1 以降を推奨する（docs/configuration.md §カット版）ためで、trixie の
-# apt が 7.1.5 を持つ。libav* は trixie の名前（soname 61 系）で名指ししている。
+# apt が 7.1 系を持つ。libav* は trixie の名前（soname 61 系）で名指ししている。
 #
 # ffmpeg・ドライバ・JLS の層を先に積み、rokuban を最後に載せる。rokuban のバイナリは
 # Go や Web を変えるたびに変わるので、その上に apt の層を積むと毎回入れ直しになる。
 # 最後に載せれば、apt の層はキャッシュのまま使える。代わりに Dockerfile の最終段が
 # 持つもの（バイナリ・文書・/mnt/media・USER・EXPOSE・ENTRYPOINT）をこちらでも書く。
 # 両者が揃っていることは scripts/dockercontext の TestFullImageFinalStageMatchesImage が検査する。
+#
+# apt の層は、debian:trixie-slim が新しくなるまでキャッシュのまま使われる。BASE を新しくしても
+# 入れ直さないので、ffmpeg・curl・ca-certificates の更新は Debian の公式イメージの更新と一緒に入る。
+# セルフビルドで更新を取り込むには、土台を取り直す `--pull` を付けて組み直す。Debian の公式イメージの
+# 更新を待たずに apt の更新を入れるなら、`--no-cache` で組み直す（JLS のビルドもやり直す）。
 # amd64 には Intel GPU の VA-API ドライバ（i965 / iHD）と QSV ランタイムを入れる。
 # apt の ffmpeg は h264_vaapi を持つが、ドライバは Suggests 止まりで
 # --no-install-recommends では入らない。ドライバが無いと VAAPI の encode は

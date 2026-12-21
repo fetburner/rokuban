@@ -360,6 +360,8 @@ ffmpeg 入りイメージは、ffmpeg・VA-API ドライバ・JLS の層を先�
 
 `Dockerfile.full` は `BASE` からバイナリと文書だけを写し、土台の Debian は自分で積む。そのぶん、Dockerfile の最終段が持つもの（バイナリ・文書・`/mnt/media`・USER・EXPOSE・ENTRYPOINT）を書き写している。両者の食い違いはテストで落とす。
 
+代わりに、apt の層は `debian:trixie-slim` が新しくなるまでキャッシュから使い回す。前の形では main に push するたびに apt を入れ直していたので、ffmpeg・curl・ca-certificates の更新はすぐ入っていた。今は Debian の公式イメージの更新と一緒に入る。curl と ca-certificates は、公式イメージでも前から同じ扱いである。セルフビルドで更新を取り込む手順は、`Dockerfile.full` の冒頭に書いた。
+
 <details><summary>根拠</summary>
 
 - 段の構成: `Dockerfile.full` の runtime ステージと最終段
