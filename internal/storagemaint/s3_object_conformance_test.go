@@ -81,11 +81,10 @@ func TestS3DerivedObjectPublicationAndRecovery(t *testing.T) {
 		pending := store.PendingMediaAssetCopy{
 			RecordingID: recordingID, Kind: store.AssetKindEncoded, Profile: &profile, RelPath: encodedKey, ReserveNewGeneration: true,
 		}
-		size, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(dbtest.StoreName, sourceFS, fsMedia), pending, scratchPath, "video/mp4", false, nil,
-			func(size int64, sum [sha256.Size]byte) (bool, error) {
+		size, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(dbtest.StoreName, sourceFS, fsMedia), pending, scratchPath, "video/mp4", nil,
+			func(object store.PublishedObject) (bool, error) {
 				return fsMedia.PublishEncoded(ctx, store.EncodedPublishInput{
-					RecordingID: recordingID, Profile: profile, Attempt: 1, RelPath: encodedKey, SizeBytes: size,
-					SHA256: sum[:], PendingCopy: true,
+					RecordingID: recordingID, Profile: profile, Attempt: 1, Object: object,
 				}, func() error { return nil })
 			})
 		testutil.RequireNoError(t, err, "publishing initial FS encoded asset")
@@ -149,11 +148,10 @@ SELECT media_asset_id, state FROM media_asset_copies WHERE store = $1 AND rel_pa
 		writeFile(t, scratchPath, payload)
 		observing := &pendingObservedStore{Store: sourceFS, t: t, pool: pool, storeName: dbtest.StoreName}
 		pending := store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key}
-		size, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(dbtest.StoreName, observing, fsMedia), pending, scratchPath, "image/jpeg", false, nil,
-			func(size int64, sum [sha256.Size]byte) (bool, error) {
+		size, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(dbtest.StoreName, observing, fsMedia), pending, scratchPath, "image/jpeg", nil,
+			func(object store.PublishedObject) (bool, error) {
 				return fsMedia.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-					RecordingID: recordingID, RelPath: key, SizeBytes: size, InputAssetID: originalID,
-					SHA256: sum[:], PendingCopy: true,
+					RecordingID: recordingID, InputAssetID: originalID, Object: object,
 				}, func() error { return nil })
 			})
 		testutil.RequireNoError(t, err, "publishing FS thumbnail")

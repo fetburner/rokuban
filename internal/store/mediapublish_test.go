@@ -29,8 +29,7 @@ func TestPlanEncodedPublish(t *testing.T) {
 	}
 	pending := func(cut bool, keep []chapters.Range, generation int64) store.EncodedPublishInput {
 		in := input(cut, keep)
-		in.PendingCopy = true
-		in.DerivedGeneration = generation
+		in.Object = store.NewPublishedObject(store.PendingMediaAssetCopy{RelPath: "encoded/pending.mp4", DerivedGeneration: generation}, 1, [32]byte{})
 		return in
 	}
 	// 採用の行は cut の入力と、行の keep（keepB）をずらした状態で作る。cut でない入力だと、active な行は
@@ -53,9 +52,9 @@ func TestPlanEncodedPublish(t *testing.T) {
 		{"no row, first observation", input(false, nil), state(nil), noCompare, store.EncodedPublishPlan{}},
 		{"no row, previous empty", input(false, nil), state(nil), sawNoRow, store.EncodedPublishPlan{}},
 		{"matching pending copy after empty observation", adoptionInput, adoptionState, sawNoRow, store.EncodedPublishPlan{ObservedGeneration: num(5)}},
-		{"without a pending copy, the new row advanced", func() store.EncodedPublishInput {
+		{"without a reserved object, the new row advanced", func() store.EncodedPublishInput {
 			in := adoptionInput
-			in.PendingCopy = false
+			in.Object = store.PublishedObject{}
 			return in
 		}(), adoptionState, sawNoRow, store.EncodedPublishPlan{
 			ObservedGeneration: num(5), Skip: true, SkipReason: store.EncodedPublishSkipAssetAdvanced,
@@ -194,5 +193,38 @@ func TestCheckPendingMediaAssetCopyGeneration(t *testing.T) {
 					tt.derived, tt.max, tt.reserveNewGeneration, err)
 			}
 		})
+	}
+}
+
+// TestPublishedObject は、公開の値がキーと世代を予約から、サイズと SHA-256 を成果物から取り、
+// ゼロ値と空のキー・正でないサイズを拒むことを固定する。
+func TestPublishedObject(t *testing.T) {
+	sum := [32]byte{1, 2, 3}
+	object := store.NewPublishedObject(store.PendingMediaAssetCopy{
+		RecordingID: 7, Kind: store.AssetKindThumbnail, RelPath: "thumbnails/7.g3.jpg", SizeBytes: 99, DerivedGeneration: 3,
+	}, 42, sum)
+	if object.RelPath() != "thumbnails/7.g3.jpg" || object.DerivedGeneration() != 3 || object.SizeBytes() != 42 {
+		t.Fatalf("object = (%q, %d, %d), want the reserved key and generation and the uploaded size 42",
+			object.RelPath(), object.DerivedGeneration(), object.SizeBytes())
+	}
+	got := object.SHA256()
+	if len(got) != 32 || got[0] != 1 || got[1] != 2 || got[2] != 3 {
+		t.Fatalf("SHA256() = %x, want the uploaded checksum", got)
+	}
+	got[0] = 0xff
+	if again := object.SHA256(); again[0] != 1 {
+		t.Fatalf("SHA256() shares its storage with the caller: got %x after writing to an earlier result", again)
+	}
+	if err := object.Validate(); err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
+	}
+	for name, invalid := range map[string]store.PublishedObject{
+		"zero value": {},
+		"empty key":  store.NewPublishedObject(store.PendingMediaAssetCopy{DerivedGeneration: 1}, 42, sum),
+		"empty file": store.NewPublishedObject(store.PendingMediaAssetCopy{RelPath: "thumbnails/7.jpg"}, 0, sum),
+	} {
+		if err := invalid.Validate(); !errors.Is(err, store.ErrInvalidPublishedObject) {
+			t.Errorf("%s: Validate() = %v, want ErrInvalidPublishedObject", name, err)
+		}
 	}
 }

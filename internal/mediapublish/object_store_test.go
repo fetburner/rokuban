@@ -110,10 +110,10 @@ func (e objectEnv) publishThumbnail(
 		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key,
 		DerivedGeneration: generation, ReserveNewGeneration: true,
 	}
-	_, published, err := mediapublish.PublishGeneratedObject(context.Background(), mustTestDerivedPublishTarget(e.objects, e.media), pending, scratch, "image/jpeg", false, nil, func(size int64, sum [sha256.Size]byte) (bool, error) {
+	_, published, err := mediapublish.PublishGeneratedObject(context.Background(), mustTestDerivedPublishTarget(e.objects, e.media), pending, scratch, "image/jpeg", nil, func(object store.PublishedObject) (bool, error) {
 		return e.media.PublishThumbnail(context.Background(), store.ThumbnailPublishInput{
-			RecordingID: recordingID, RelPath: key, SizeBytes: size, SeekMs: 1000, InputAssetID: originalID,
-			DerivedGeneration: generation, Expected: expected, SHA256: sum[:], PendingCopy: true,
+			RecordingID: recordingID, SeekMs: 1000, InputAssetID: originalID,
+			Expected: expected, Object: object,
 		}, func() error { return nil })
 	})
 	if err != nil || !published {
@@ -215,7 +215,7 @@ func TestObjectPublishTreatsIdenticalExistingKeyAsAnotherPublisher(t *testing.T)
 		},
 	}
 	commitCalled := false
-	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, publisher), pending, scratch, "image/jpeg", false, nil, func(int64, [sha256.Size]byte) (bool, error) {
+	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, publisher), pending, scratch, "image/jpeg", nil, func(store.PublishedObject) (bool, error) {
 		commitCalled = true
 		return true, nil
 	})
@@ -259,7 +259,7 @@ func TestObjectPublishFailsOnOrphanKeyWithoutLiveOwner(t *testing.T) {
 		DerivedGeneration: 0, ReserveNewGeneration: true,
 	}
 	commitCalled := false
-	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(base, publisher), pending, scratch, "image/jpeg", false, nil, func(int64, [sha256.Size]byte) (bool, error) {
+	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(base, publisher), pending, scratch, "image/jpeg", nil, func(store.PublishedObject) (bool, error) {
 		commitCalled = true
 		return true, nil
 	})
@@ -305,9 +305,9 @@ func TestObjectPublishWritesSHA256InTheCommitTransaction(t *testing.T) {
 	tilesKey := "thumbnails/sheet_tiles.jpg"
 	tilesPath := t.TempDir() + "/tiles.jpg"
 	writeFile(t, tilesPath, tiles)
-	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(env.objects, env.media), store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindSeekTiles, RelPath: tilesKey}, tilesPath, "image/jpeg", false, nil, func(size int64, sum [sha256.Size]byte) (bool, error) {
+	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(env.objects, env.media), store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindSeekTiles, RelPath: tilesKey}, tilesPath, "image/jpeg", nil, func(object store.PublishedObject) (bool, error) {
 		return env.media.PublishSeekTiles(ctx, store.SeekTilesPublishInput{
-			RecordingID: recordingID, RelPath: tilesKey, SizeBytes: size, SHA256: sum[:], PendingCopy: true,
+			RecordingID: recordingID, Object: object,
 		}, func() error { return nil })
 	})
 	if err != nil || !published {
@@ -318,10 +318,9 @@ func TestObjectPublishWritesSHA256InTheCommitTransaction(t *testing.T) {
 	encodedKey := "encoded/sha256-test.mp4"
 	encodedPath := t.TempDir() + "/encoded.mp4"
 	writeFile(t, encodedPath, encoded)
-	_, published, err = mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(env.objects, env.media), store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindEncoded, Profile: &profile, RelPath: encodedKey, ReserveNewGeneration: true}, encodedPath, "video/mp4", false, nil, func(size int64, sum [sha256.Size]byte) (bool, error) {
+	_, published, err = mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(env.objects, env.media), store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindEncoded, Profile: &profile, RelPath: encodedKey, ReserveNewGeneration: true}, encodedPath, "video/mp4", nil, func(object store.PublishedObject) (bool, error) {
 		return env.media.PublishEncoded(ctx, store.EncodedPublishInput{
-			RecordingID: recordingID, Profile: profile, Attempt: 1, RelPath: encodedKey, SizeBytes: size,
-			SHA256: sum[:], PendingCopy: true,
+			RecordingID: recordingID, Profile: profile, Attempt: 1, Object: object,
 		}, func() error { return nil })
 	})
 	if err != nil || !published {
@@ -330,13 +329,17 @@ func TestObjectPublishWritesSHA256InTheCommitTransaction(t *testing.T) {
 
 	for kind, payload := range map[string][]byte{"thumbnail": thumbnail, "seek_tiles": tiles, "encoded": encoded} {
 		var got []byte
+		var size int64
 		if err := env.pool.QueryRow(ctx,
-			`SELECT sha256 FROM media_assets WHERE recording_id = $1 AND kind = $2`, recordingID, kind).Scan(&got); err != nil {
-			t.Fatalf("reading %s sha256: %v", kind, err)
+			`SELECT sha256, size_bytes FROM media_assets WHERE recording_id = $1 AND kind = $2`, recordingID, kind).Scan(&got, &size); err != nil {
+			t.Fatalf("reading %s sha256 and size: %v", kind, err)
 		}
 		want := sha256.Sum256(payload)
 		if !bytes.Equal(got, want[:]) {
 			t.Errorf("%s media_assets.sha256 = %x, want %x", kind, got, want)
+		}
+		if size != int64(len(payload)) {
+			t.Errorf("%s media_assets.size_bytes = %d, want the uploaded %d bytes", kind, size, len(payload))
 		}
 	}
 }
@@ -358,7 +361,8 @@ func TestObjectPublishCleansKeyWrittenAfterPendingCopyWasReclaimed(t *testing.T)
 			pending := store.PendingMediaAssetCopy{
 				RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key,
 			}
-			testutil.RequireNoError(t, env.media.PreparePendingMediaAssetCopy(ctx, pending), "reserving pending copy")
+			prepared, err := mediapublish.PrepareGeneratedObject(ctx, mustTestDerivedPublishTarget(env.objects, env.media), pending)
+			testutil.RequireNoError(t, err, "reserving pending copy")
 			var copyID int64
 			testutil.RequireNoError(t, env.pool.QueryRow(ctx, `SELECT id FROM media_asset_copies WHERE store = $1 AND rel_path = $2`, objectStoreName, key).Scan(&copyID), "loading copy")
 			testutil.MustExec(t, env.pool, "aging the copy", `UPDATE media_asset_copies SET created_at = now() - interval '30 days' WHERE id = $1`, copyID)
@@ -382,10 +386,9 @@ func TestObjectPublishCleansKeyWrittenAfterPendingCopyWasReclaimed(t *testing.T)
 					return err
 				},
 			}
-			_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, env.media), pending, scratch, "image/jpeg", true, nil, func(size int64, sum [sha256.Size]byte) (bool, error) {
+			_, published, err := mediapublish.PublishPreparedObject(ctx, mustTestDerivedPublishTarget(objects, env.media), prepared, scratch, "image/jpeg", nil, func(object store.PublishedObject) (bool, error) {
 				return env.media.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-					RecordingID: recordingID, RelPath: key, SizeBytes: size, SeekMs: 1000, InputAssetID: originalID,
-					SHA256: sum[:], PendingCopy: true,
+					RecordingID: recordingID, SeekMs: 1000, InputAssetID: originalID, Object: object,
 				}, func() error { return nil })
 			})
 			if !reclaimed {
@@ -454,7 +457,7 @@ func TestObjectPublishCleansMainKeyWhenCompanionPutFailsAfterReclaim(t *testing.
 		},
 	}
 	commitCalled := false
-	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, env.media), pending, mainScratch, "image/jpeg", false, nil, func(int64, [sha256.Size]byte) (bool, error) {
+	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, env.media), pending, mainScratch, "image/jpeg", nil, func(store.PublishedObject) (bool, error) {
 		commitCalled = true
 		return false, nil
 	}, mediapublish.ObjectCompanion{Key: companionKey, Path: companionScratch, ContentType: "text/vtt"})
@@ -528,11 +531,10 @@ func TestObjectPublishCleanupDoesNotDeleteNewerThumbnailGeneration(t *testing.T)
 	}
 	aDone := make(chan publishResult, 1)
 	go func() {
-		_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objectsA, env.media), pendingA, scratchA, "image/jpeg", false, nil, func(size int64, sum [sha256.Size]byte) (bool, error) {
+		_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objectsA, env.media), pendingA, scratchA, "image/jpeg", nil, func(object store.PublishedObject) (bool, error) {
 			return env.media.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-				RecordingID: recordingID, RelPath: keyA, SizeBytes: size, SeekMs: 2000,
-				InputAssetID: originalID, InputStore: dbtest.StoreName, DerivedGeneration: 1,
-				Expected: expected, SHA256: sum[:], PendingCopy: true,
+				RecordingID: recordingID, SeekMs: 2000,
+				InputAssetID: originalID, InputStore: dbtest.StoreName, Expected: expected, Object: object,
 			}, func() error { return nil })
 		})
 		aDone <- publishResult{published: published, err: err}
@@ -563,11 +565,10 @@ func TestObjectPublishCleanupDoesNotDeleteNewerThumbnailGeneration(t *testing.T)
 	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(env.objects, env.media), store.PendingMediaAssetCopy{
 		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: keyB,
 		DerivedGeneration: generation, ReserveNewGeneration: true,
-	}, scratchB, "image/jpeg", false, nil, func(size int64, sum [sha256.Size]byte) (bool, error) {
+	}, scratchB, "image/jpeg", nil, func(object store.PublishedObject) (bool, error) {
 		return env.media.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-			RecordingID: recordingID, RelPath: keyB, SizeBytes: size, SeekMs: 3000,
-			InputAssetID: originalID, InputStore: dbtest.StoreName, DerivedGeneration: generation,
-			Expected: expected, SHA256: sum[:], PendingCopy: true,
+			RecordingID: recordingID, SeekMs: 3000,
+			InputAssetID: originalID, InputStore: dbtest.StoreName, Expected: expected, Object: object,
 		}, func() error { return nil })
 	})
 	if err != nil || !published {

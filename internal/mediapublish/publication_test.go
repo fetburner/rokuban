@@ -3,7 +3,6 @@ package mediapublish_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -112,9 +111,9 @@ func publishThumbnailForTest(pool *pgxpool.Pool, mediaDir string, id int64, scra
 	if generation > 0 {
 		relPath = "thumbnails/replacement.g1.jpg"
 	}
-	return mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, publisher), store.PendingMediaAssetCopy{RecordingID: id, Kind: store.AssetKindThumbnail, RelPath: relPath, DerivedGeneration: generation}, scratch, mediapublish.ObjectContentType(relPath), false, nil, func(size int64, sum [sha256.Size]byte) (bool, error) {
+	return mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, publisher), store.PendingMediaAssetCopy{RecordingID: id, Kind: store.AssetKindThumbnail, RelPath: relPath, DerivedGeneration: generation}, scratch, mediapublish.ObjectContentType(relPath), nil, func(object store.PublishedObject) (bool, error) {
 		return publisher.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-			RecordingID: id, RelPath: relPath, SizeBytes: size, SHA256: sum[:], InputAssetID: inputID, PendingCopy: true,
+			RecordingID: id, InputAssetID: inputID, Object: object,
 		}, func() error { return nil })
 	})
 }

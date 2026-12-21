@@ -621,13 +621,18 @@ func TestPrepareEncodePublishDoesNotReplaceActiveCutWithoutRequest(t *testing.T)
 		t.Fatalf("observed plan = %+v, want an ordinary cut to skip an active asset", observed)
 	}
 
+	profile := "cut"
+	pending := store.PendingMediaAssetCopy{
+		RecordingID: recordingID, Kind: store.AssetKindEncoded, Profile: &profile,
+		RelPath: "rebuild/stale_cut.g2.mp4", SizeBytes: 1, DerivedGeneration: 2,
+	}
+	testutil.RequireNoError(t, pgstoretest.Media(pool).PreparePendingMediaAssetCopy(ctx, pending), "reserving the cut output")
 	publishedCalls := 0
 	published, err := pgstoretest.Media(pool).PublishEncoded(ctx, store.EncodedPublishInput{
 		RecordingID:        recordingID,
 		Profile:            "cut",
 		Attempt:            1,
-		RelPath:            "rebuild/stale_cut.g2.mp4",
-		SizeBytes:          1,
+		Object:             store.NewPublishedObject(pending, 1, [32]byte{}),
 		ObservedGeneration: observed.observedGeneration,
 		Cut:                true,
 		KeepRanges:         currentKeep,

@@ -2831,15 +2831,20 @@ func replaceThumbnailForOldGeneration(t *testing.T, pool *pgxpool.Pool, mediaDir
 
 	oldRel := fmt.Sprintf("thumbnails/%d.jpg", id)
 	newRel := fmt.Sprintf("thumbnails/%d.g1.jpg", id)
+	reserve := func(relPath string, generation int64) store.PublishedObject {
+		pending := store.PendingMediaAssetCopy{RecordingID: id, Kind: store.AssetKindThumbnail, RelPath: relPath, SizeBytes: 3, DerivedGeneration: generation}
+		testutil.RequireNoError(t, media.PreparePendingMediaAssetCopy(ctx, pending), "reserving thumbnail copy")
+		return store.NewPublishedObject(pending, 3, [32]byte{})
+	}
 	if published, err := media.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-		RecordingID: id, RelPath: oldRel, SizeBytes: 3, InputAssetID: original.ID, DerivedGeneration: 0,
+		RecordingID: id, InputAssetID: original.ID, Object: reserve(oldRel, 0),
 	}, writeFile(oldRel, "old")); err != nil || !published {
 		t.Fatalf("first PublishThumbnail = %v, %v; want published", published, err)
 	}
 	testutil.RequireNoError(t, pool.QueryRow(ctx, `SELECT id FROM media_assets WHERE recording_id = $1 AND kind = 'thumbnail'`, id).Scan(&thumbID), "QueryRow")
 	seekMs := int64(0)
 	if published, err := media.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-		RecordingID: id, RelPath: newRel, SizeBytes: 3, SeekMs: 0, InputAssetID: original.ID, DerivedGeneration: 1,
+		RecordingID: id, SeekMs: 0, InputAssetID: original.ID, Object: reserve(newRel, 1),
 		Expected: &store.ThumbnailObservation{ID: thumbID, RelPath: oldRel, SeekMs: &seekMs, DerivedGeneration: 0},
 	}, writeFile(newRel, "new")); err != nil || !published {
 		t.Fatalf("replacing PublishThumbnail = %v, %v; want published", published, err)

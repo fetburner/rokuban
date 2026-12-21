@@ -291,17 +291,17 @@ func (*derivedPublishStub) PreparePendingMediaAssetCopy(context.Context, store.P
 }
 
 func (s *derivedPublishStub) PublishEncoded(_ context.Context, in store.EncodedPublishInput, publish func() error) (bool, error) {
-	s.published = in.RelPath
+	s.published = in.Object.RelPath()
 	return true, publish()
 }
 
 func (s *derivedPublishStub) PublishThumbnail(_ context.Context, in store.ThumbnailPublishInput, publish func() error) (bool, error) {
-	s.published = in.RelPath
+	s.published = in.Object.RelPath()
 	return true, publish()
 }
 
 func (s *derivedPublishStub) PublishSeekTiles(_ context.Context, in store.SeekTilesPublishInput, publish func() error) (bool, error) {
-	s.published = in.RelPath
+	s.published = in.Object.RelPath()
 	return true, publish()
 }
 

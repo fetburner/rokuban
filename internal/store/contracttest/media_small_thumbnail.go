@@ -50,13 +50,18 @@ func smallThumbSHA(b byte) []byte {
 	return bytes.Repeat([]byte{b}, 32)
 }
 
+// smallThumbPending は小さい版の pending のコピー行を作る。大きさは 320 バイトに固定する。
+func smallThumbPending(recordingID int64, kind, relPath string, generation int64) store.PendingMediaAssetCopy {
+	return store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: kind, RelPath: relPath, SizeBytes: 320, DerivedGeneration: generation}
+}
+
 // publishSmallThumbBody は録画の本体サムネイルを公開する。
 // expected が nil なら新規の公開、非 nil なら既存の本体の作り直しとして公開する（世代が進む）。
 func publishSmallThumbBody(t *testing.T, f MediaFixture, id, originalID int64, relPath string, sha []byte, generation int64, expected *store.ThumbnailObservation) {
 	t.Helper()
 	ok, err := f.Publisher.PublishThumbnail(context.Background(), store.ThumbnailPublishInput{
-		RecordingID: id, RelPath: relPath, SizeBytes: 10, SeekMs: 51, InputAssetID: originalID,
-		DerivedGeneration: generation, SHA256: sha, Expected: expected,
+		RecordingID: id, SeekMs: 51, InputAssetID: originalID, Expected: expected,
+		Object: reservedObject(t, f.Publisher, thumbnailPending(id, relPath, 10, generation), sha),
 	}, func() error { return nil })
 	if err != nil || !ok {
 		t.Fatalf("publishing body thumbnail %q = (%v, %v), want (true, nil)", relPath, ok, err)
@@ -65,16 +70,18 @@ func publishSmallThumbBody(t *testing.T, f MediaFixture, id, originalID int64, r
 
 // publishSmallThumb は thumb_sm を公開し、publish の呼び出し回数と結果を返す。
 // sourceGeneration は縮小元にした本体の世代、generation は小さい版自身の世代である。
-func publishSmallThumb(f MediaFixture, id int64, relPath string, sha []byte, sourceGeneration, generation int64) (bool, int, error) {
-	return publishSmallThumbKind(f, store.AssetKindThumbSmall, id, relPath, sha, sourceGeneration, generation)
+func publishSmallThumb(t *testing.T, f MediaFixture, id int64, relPath string, sha []byte, sourceGeneration, generation int64) (bool, int, error) {
+	t.Helper()
+	return publishSmallThumbKind(t, f, store.AssetKindThumbSmall, id, relPath, sha, sourceGeneration, generation)
 }
 
 // publishSmallThumbKind は kind の小さい版を公開し、publish の呼び出し回数と結果を返す。
-func publishSmallThumbKind(f MediaFixture, kind string, id int64, relPath string, sha []byte, sourceGeneration, generation int64) (bool, int, error) {
+func publishSmallThumbKind(t *testing.T, f MediaFixture, kind string, id int64, relPath string, sha []byte, sourceGeneration, generation int64) (bool, int, error) {
+	t.Helper()
 	calls := 0
 	published, err := f.Publisher.PublishSmallThumbnail(context.Background(), store.SmallThumbnailPublishInput{
-		RecordingID: id, Kind: kind, RelPath: relPath, SizeBytes: 320, DerivedGeneration: generation,
-		SHA256: sha, SourceGeneration: sourceGeneration, PendingCopy: false,
+		RecordingID: id, Kind: kind, SourceGeneration: sourceGeneration,
+		Object: reservedObject(t, f.Publisher, smallThumbPending(id, kind, relPath, generation), sha),
 	}, func() error { calls++; return nil })
 	return published, calls, err
 }
@@ -82,7 +89,7 @@ func publishSmallThumbKind(f MediaFixture, kind string, id int64, relPath string
 // publishXSmallThumb は thumb_xs を公開し、成功しなければ検査を止める。thumb_sm と揃えて候補を消すときに使う。
 func publishXSmallThumb(t *testing.T, f MediaFixture, id int64, relPath string, sourceGeneration, generation int64) {
 	t.Helper()
-	if published, calls, err := publishSmallThumbKind(f, store.AssetKindThumbXSmall, id, relPath, smallThumbSHA(0x31), sourceGeneration, generation); err != nil || !published || calls != 1 {
+	if published, calls, err := publishSmallThumbKind(t, f, store.AssetKindThumbXSmall, id, relPath, smallThumbSHA(0x31), sourceGeneration, generation); err != nil || !published || calls != 1 {
 		t.Fatalf("publishing thumb_xs %q = (%v, %v) with %d calls, want (true, nil) and one call", relPath, published, err, calls)
 	}
 }
@@ -132,7 +139,7 @@ func runSmallThumbnailPublication(t *testing.T, newFixture NewMediaFixture) {
 		t.Fatalf("candidate = %+v (found %v), want recording %d with body %q at generation 0 and a store", cand, ok, id, bodyPath)
 	}
 	smallPath := fmt.Sprintf("thumbnails/%d_sm.jpg", id)
-	published, calls, err := publishSmallThumb(f, id, smallPath, smallThumbSHA(0x21), 0, 0)
+	published, calls, err := publishSmallThumb(t, f, id, smallPath, smallThumbSHA(0x21), 0, 0)
 	if err != nil || !published || calls != 1 {
 		t.Fatalf("PublishSmallThumbnail = (%v, %v) with %d publish calls, want (true, nil) and one call", published, err, calls)
 	}
@@ -168,7 +175,13 @@ func runSmallThumbnailRejectsOtherKinds(t *testing.T, newFixture NewMediaFixture
 	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
 
 	for _, kind := range []string{"", store.AssetKindThumbnail, store.AssetKindSeekTiles} {
-		published, calls, err := publishSmallThumbKind(f, kind, id, fmt.Sprintf("thumbnails/%d_other.jpg", id), smallThumbSHA(0x21), 0, 0)
+		// 小さい版でない kind の pending は予約できない（PreparePendingMediaAssetCopy が拒む）ので、
+		// 予約せずに値だけを作り、公開が kind で拒むことを見る。
+		calls := 0
+		published, err := f.Publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
+			RecordingID: id, Kind: kind,
+			Object: store.NewPublishedObject(smallThumbPending(id, kind, fmt.Sprintf("thumbnails/%d_other.jpg", id), 0), 320, [32]byte{0x21}),
+		}, func() error { calls++; return nil })
 		if err == nil || published || calls != 0 {
 			t.Fatalf("PublishSmallThumbnail with kind %q = (%v, %v) with %d calls, want an error, false and none", kind, published, err, calls)
 		}
@@ -188,7 +201,7 @@ func runSmallThumbnailSourceMismatch(t *testing.T, newFixture NewMediaFixture) {
 	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
 
 	// 現行の本体は世代 0。世代 5 を縮小元にした公開は、別のコマとして拒む。
-	published, calls, err := publishSmallThumb(f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 5, 0)
+	published, calls, err := publishSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 5, 0)
 	if err != nil || published || calls != 0 {
 		t.Fatalf("PublishSmallThumbnail with a non-active source generation = (%v, %v) with %d publish calls, want (false, nil) and none", published, err, calls)
 	}
@@ -207,10 +220,11 @@ func runSmallThumbnailSameSource(t *testing.T, newFixture NewMediaFixture) {
 	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
 
 	firstPath := fmt.Sprintf("thumbnails/%d_sm.jpg", id)
-	if published, calls, err := publishSmallThumb(f, id, firstPath, smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
+	if published, calls, err := publishSmallThumb(t, f, id, firstPath, smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
 		t.Fatalf("first PublishSmallThumbnail = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
 	}
-	published, calls, err := publishSmallThumb(f, id, fmt.Sprintf("thumbnails/%d_sm_again.jpg", id), smallThumbSHA(0x22), 0, 0)
+	// 作り直しの公開は、worker と同じく次の世代を予約する。
+	published, calls, err := publishSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_sm_again.jpg", id), smallThumbSHA(0x22), 0, 1)
 	if err != nil || published || calls != 0 {
 		t.Fatalf("second PublishSmallThumbnail with the same source generation = (%v, %v) with %d calls, want (false, nil) and none", published, err, calls)
 	}
@@ -230,7 +244,7 @@ func runSmallThumbnailRemadeBody(t *testing.T, newFixture NewMediaFixture) {
 	bodyPath := fmt.Sprintf("thumbnails/%d.jpg", id)
 	publishSmallThumbBody(t, f, id, original, bodyPath, smallThumbSHA(0x11), 0, nil)
 	oldSmallPath := fmt.Sprintf("thumbnails/%d_sm.jpg", id)
-	if published, calls, err := publishSmallThumb(f, id, oldSmallPath, smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
+	if published, calls, err := publishSmallThumb(t, f, id, oldSmallPath, smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
 		t.Fatalf("publishing small thumbnail of generation 0 = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
 	}
 	publishXSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_xs.jpg", id), 0, 0)
@@ -257,12 +271,13 @@ func runSmallThumbnailRemadeBody(t *testing.T, newFixture NewMediaFixture) {
 		}
 	}
 	// 世代 0 から作った小さい版は、今の本体（世代 1）とは一致しないので公開されない。
-	if published, calls, err := publishSmallThumb(f, id, fmt.Sprintf("thumbnails/%d_sm_stale.jpg", id), smallThumbSHA(0x23), 0, 1); err != nil || published || calls != 0 {
+	if published, calls, err := publishSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_sm_stale.jpg", id), smallThumbSHA(0x23), 0, 1); err != nil || published || calls != 0 {
 		t.Fatalf("publishing against the old source generation = (%v, %v) with %d calls, want (false, nil) and none", published, err, calls)
 	}
 
+	// 上の拒まれた公開が世代 1 の予約を残しているので、worker と同じく次の世代を予約する。
 	newSmallPath := fmt.Sprintf("thumbnails/%d_sm_new.jpg", id)
-	if published, calls, err := publishSmallThumb(f, id, newSmallPath, smallThumbSHA(0x22), 1, 1); err != nil || !published || calls != 1 {
+	if published, calls, err := publishSmallThumb(t, f, id, newSmallPath, smallThumbSHA(0x22), 1, 2); err != nil || !published || calls != 1 {
 		t.Fatalf("publishing small thumbnail of generation 1 = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
 	}
 	publishXSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_xs_new.jpg", id), 1, 1)
@@ -287,7 +302,7 @@ func runSmallThumbnailTrashedCandidate(t *testing.T, newFixture NewMediaFixture)
 	if _, ok := smallThumbCandidate(t, f, id); ok {
 		t.Fatalf("trashed recording %d is a small thumbnail candidate", id)
 	}
-	published, calls, err := publishSmallThumb(f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 0, 0)
+	published, calls, err := publishSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 0, 0)
 	if err != nil || published || calls != 0 {
 		t.Fatalf("PublishSmallThumbnail on a trashed recording = (%v, %v) with %d calls, want (false, nil) and none", published, err, calls)
 	}
@@ -298,7 +313,7 @@ func runSmallThumbnailTrashedServing(t *testing.T, newFixture NewMediaFixture) {
 	id := f.NewRecording(t)
 	original := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 	publishSmallThumbBody(t, f, id, original, fmt.Sprintf("thumbnails/%d.jpg", id), smallThumbSHA(0x11), 0, nil)
-	if published, calls, err := publishSmallThumb(f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
+	if published, calls, err := publishSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
 		t.Fatalf("PublishSmallThumbnail before trashing = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
 	}
 	f.SetRecordingTrashed(t, id)
@@ -317,7 +332,7 @@ func runSmallThumbnailServingRows(t *testing.T, newFixture NewMediaFixture) {
 		t.Fatalf("serving without a small thumbnail row error = %v, want ErrNotFound", err)
 	}
 
-	if published, calls, err := publishSmallThumb(f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
+	if published, calls, err := publishSmallThumb(t, f, id, fmt.Sprintf("thumbnails/%d_sm.jpg", id), smallThumbSHA(0x21), 0, 0); err != nil || !published || calls != 1 {
 		t.Fatalf("PublishSmallThumbnail = (%v, %v) with %d calls, want (true, nil) and one call", published, err, calls)
 	}
 	asset, err := servedSmallThumb(f, id)
@@ -395,8 +410,8 @@ func runSmallThumbnailPresentOnlyOnDerived(t *testing.T, newFixture NewMediaFixt
 	for _, kind := range []string{store.AssetKindThumbSmall, store.AssetKindThumbXSmall} {
 		relPath := fmt.Sprintf("thumbnails/%d_%s.jpg", id, kind)
 		if published, err := publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
-			RecordingID: id, Kind: kind, RelPath: relPath, SizeBytes: 320, DerivedGeneration: 0,
-			SHA256: smallThumbSHA(0x21), SourceGeneration: 0, PendingCopy: false,
+			RecordingID: id, Kind: kind, SourceGeneration: 0,
+			Object: reservedObject(t, publisher, smallThumbPending(id, kind, relPath, 0), smallThumbSHA(0x21)),
 		}, func() error { return nil }); err != nil || !published {
 			t.Fatalf("first PublishSmallThumbnail(%s) = (%v, %v), want (true, nil)", kind, published, err)
 		}
@@ -414,8 +429,8 @@ func runSmallThumbnailPresentOnlyOnDerived(t *testing.T, newFixture NewMediaFixt
 	}
 	calls := 0
 	published, err := publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
-		RecordingID: id, Kind: store.AssetKindThumbSmall, RelPath: fmt.Sprintf("thumbnails/%d_sm_again.jpg", id), SizeBytes: 320, DerivedGeneration: 1,
-		SHA256: smallThumbSHA(0x22), SourceGeneration: 0, PendingCopy: false,
+		RecordingID: id, Kind: store.AssetKindThumbSmall, SourceGeneration: 0,
+		Object: reservedObject(t, publisher, smallThumbPending(id, store.AssetKindThumbSmall, fmt.Sprintf("thumbnails/%d_sm_again.jpg", id), 1), smallThumbSHA(0x22)),
 	}, func() error { calls++; return nil })
 	if err != nil || published || calls != 0 {
 		t.Fatalf("PublishSmallThumbnail while active on the derived store = (%v, %v) with %d calls, want (false, nil) and none", published, err, calls)

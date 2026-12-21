@@ -278,8 +278,8 @@ func runPendingCopyReclaim(t *testing.T, f MediaFixture) {
 		t.Errorf("reclaim retired copy = %v, %v; want false, nil", reclaimed, err)
 	}
 
-	input := store.ThumbnailPublishInput{RecordingID: id, InputAssetID: original, RelPath: "thumbnails/published.g4.jpg", SizeBytes: 1, DerivedGeneration: 4, PendingCopy: true}
-	preparePendingCopy(t, primary, store.PendingMediaAssetCopy{RecordingID: id, Kind: "thumbnail", RelPath: input.RelPath, SizeBytes: 1, DerivedGeneration: 4})
+	input := store.ThumbnailPublishInput{RecordingID: id, InputAssetID: original,
+		Object: reservedObject(t, primary.Publisher, thumbnailPending(id, "thumbnails/published.g4.jpg", 1, 4), nil)}
 	rows := listPendingCopies(t, primary, now.Add(time.Hour), 10)
 	publishIndex := slices.IndexFunc(rows, func(copy store.MediaDeleteAsset) bool {
 		return copy.RelPath == "thumbnails/published.g4.jpg"
@@ -356,7 +356,7 @@ func runPendingCopyPublicationWaits(t *testing.T, f MediaFixture) {
 	defer cancel()
 	id := f.NewRecording(t)
 	original := f.NewAsset(t, id, "original", nil, "originals/source.ts", "active")
-	preparePendingCopy(t, primary, store.PendingMediaAssetCopy{RecordingID: id, Kind: "thumbnail", RelPath: "thumbnails/race.jpg", SizeBytes: 1})
+	raceObject := reservedObject(t, primary.Publisher, thumbnailPending(id, "thumbnails/race.jpg", 1, 0), nil)
 	before := time.Now().Add(time.Hour)
 	rows := listPendingCopies(t, primary, before, 10)
 	if len(rows) != 1 {
@@ -398,7 +398,7 @@ func runPendingCopyPublicationWaits(t *testing.T, f MediaFixture) {
 	publishCalls := 0
 	wg.Go(func() {
 		applied, err := primary.Publisher.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-			RecordingID: id, InputAssetID: original, RelPath: "thumbnails/race.jpg", SizeBytes: 1, PendingCopy: true,
+			RecordingID: id, InputAssetID: original, Object: raceObject,
 		}, func() error { publishCalls++; return nil })
 		published <- result{applied, err}
 	})
@@ -412,5 +412,51 @@ func runPendingCopyPublicationWaits(t *testing.T, f MediaFixture) {
 	}
 	if _, err := f.Serving.GetThumbnailMediaAssetForServing(ctx, id); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("serving reclaimed thumbnail = %v, want ErrNotFound", err)
+	}
+}
+
+// pendingCopyPreparer は、公開の書き手が持つ予約の口である。MediaPublish と DerivedMediaPublisher の
+// どちらの型で持っていても、同じ実装は両方を満たす。
+type pendingCopyPreparer interface {
+	PreparePendingMediaAssetCopy(ctx context.Context, input store.PendingMediaAssetCopy) error
+}
+
+// reservedObject は、公開の入力に入れる値を本番と同じ順で作る。先に pending のコピー行を予約し、
+// その予約と、Put したことにするサイズ（pending.SizeBytes）と SHA-256 から値を作る。store には
+// 予約を経ずに active の行を書く経路が無いので、契約テストも予約から公開する。
+func reservedObject(t *testing.T, publisher any, pending store.PendingMediaAssetCopy, sha []byte) store.PublishedObject {
+	t.Helper()
+	preparer, ok := publisher.(pendingCopyPreparer)
+	if !ok {
+		t.Fatalf("publisher %T cannot prepare pending copies", publisher)
+	}
+	if err := preparer.PreparePendingMediaAssetCopy(t.Context(), pending); err != nil {
+		t.Fatalf("PreparePendingMediaAssetCopy(%+v): %v", pending, err)
+	}
+	var sum [32]byte
+	copy(sum[:], sha)
+	return store.NewPublishedObject(pending, pending.SizeBytes, sum)
+}
+
+// encodedPending・thumbnailPending・seekTilesPending は、契約テストが予約する pending のコピー行を作る。
+// encoded は 1 バイト、シークタイルは 20 バイトに固定する。
+func encodedPending(recordingID int64, profile, relPath string, generation int64) store.PendingMediaAssetCopy {
+	return store.PendingMediaAssetCopy{
+		RecordingID: recordingID, Kind: store.AssetKindEncoded, Profile: &profile,
+		RelPath: relPath, SizeBytes: 1, DerivedGeneration: generation,
+	}
+}
+
+func thumbnailPending(recordingID int64, relPath string, size, generation int64) store.PendingMediaAssetCopy {
+	return store.PendingMediaAssetCopy{
+		RecordingID: recordingID, Kind: store.AssetKindThumbnail,
+		RelPath: relPath, SizeBytes: size, DerivedGeneration: generation,
+	}
+}
+
+func seekTilesPending(recordingID int64, relPath string, generation int64) store.PendingMediaAssetCopy {
+	return store.PendingMediaAssetCopy{
+		RecordingID: recordingID, Kind: store.AssetKindSeekTiles,
+		RelPath: relPath, SizeBytes: 20, DerivedGeneration: generation,
 	}
 }

@@ -58,7 +58,7 @@ func runPublishCommitFailure(t *testing.T, newFixture NewMediaFixture) {
 		calls := 0
 		published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
 			RecordingID: id, Profile: "h264", Attempt: attempt,
-			RelPath: fmt.Sprintf("sites/%s/%d/commit-failure.mp4", f.Site, id), SizeBytes: 1,
+			Object: reservedObject(t, f.Publisher, encodedPending(id, "h264", fmt.Sprintf("sites/%s/%d/commit-failure.mp4", f.Site, id), 0), nil),
 		}, lose(f, &calls))
 		if err == nil || published || calls != 1 {
 			t.Fatalf("PublishEncoded = (%v, %v) with %d publish calls; want an error after one publish", published, err, calls)
@@ -73,7 +73,8 @@ func runPublishCommitFailure(t *testing.T, newFixture NewMediaFixture) {
 		originalID := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 		calls := 0
 		published, err := f.Publisher.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-			RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d.jpg", id), SizeBytes: 10, InputAssetID: originalID,
+			RecordingID: id, InputAssetID: originalID,
+			Object: reservedObject(t, f.Publisher, thumbnailPending(id, fmt.Sprintf("thumbnails/%d.jpg", id), 10, 0), nil),
 		}, lose(f, &calls))
 		if err == nil || published || calls != 1 {
 			t.Fatalf("PublishThumbnail = (%v, %v) with %d publish calls; want an error after one publish", published, err, calls)
@@ -88,7 +89,7 @@ func runPublishCommitFailure(t *testing.T, newFixture NewMediaFixture) {
 		f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 		calls := 0
 		published, err := f.Publisher.PublishSeekTiles(ctx, store.SeekTilesPublishInput{
-			RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d_tiles.jpg", id), SizeBytes: 20,
+			RecordingID: id, Object: reservedObject(t, f.Publisher, seekTilesPending(id, fmt.Sprintf("thumbnails/%d_tiles.jpg", id), 0), nil),
 		}, lose(f, &calls))
 		if err == nil || published || calls != 1 {
 			t.Fatalf("PublishSeekTiles = (%v, %v) with %d publish calls; want an error after one publish", published, err, calls)
@@ -130,14 +131,16 @@ func runOriginalRelPathConflict(t *testing.T, newFixture NewMediaFixture) {
 // runDerivedPublicationSkips は thumbnail と seek tiles が、ごみ箱の録画と既に active な行を公開しないことを検査する。
 func runDerivedPublicationSkips(t *testing.T, newFixture NewMediaFixture) {
 	ctx := context.Background()
-	thumbnail := func(f MediaFixture, id, originalID int64, calls *int) (bool, error) {
+	// 公開は世代 1 の新しいキーを予約してから試す。既に active な行は世代 0 の別のキーにある。
+	thumbnail := func(t *testing.T, f MediaFixture, id, originalID int64, calls *int) (bool, error) {
 		return f.Publisher.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-			RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d.jpg", id), SizeBytes: 10, InputAssetID: originalID,
+			RecordingID: id, InputAssetID: originalID,
+			Object: reservedObject(t, f.Publisher, thumbnailPending(id, fmt.Sprintf("thumbnails/%d.g1.jpg", id), 10, 1), nil),
 		}, func() error { *calls++; return nil })
 	}
-	seekTiles := func(f MediaFixture, id int64, calls *int) (bool, error) {
+	seekTiles := func(t *testing.T, f MediaFixture, id int64, calls *int) (bool, error) {
 		return f.Publisher.PublishSeekTiles(ctx, store.SeekTilesPublishInput{
-			RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d_tiles.jpg", id), SizeBytes: 20,
+			RecordingID: id, Object: reservedObject(t, f.Publisher, seekTilesPending(id, fmt.Sprintf("thumbnails/%d_tiles.g1.jpg", id), 1), nil),
 		}, func() error { *calls++; return nil })
 	}
 
@@ -147,10 +150,10 @@ func runDerivedPublicationSkips(t *testing.T, newFixture NewMediaFixture) {
 		originalID := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
 		f.SetRecordingTrashed(t, id)
 		calls := 0
-		if published, err := thumbnail(f, id, originalID, &calls); err != nil || published || calls != 0 {
+		if published, err := thumbnail(t, f, id, originalID, &calls); err != nil || published || calls != 0 {
 			t.Fatalf("PublishThumbnail on a trashed recording = (%v, %v) with %d publish calls; want (false, nil) and none", published, err, calls)
 		}
-		if published, err := seekTiles(f, id, &calls); err != nil || published || calls != 0 {
+		if published, err := seekTiles(t, f, id, &calls); err != nil || published || calls != 0 {
 			t.Fatalf("PublishSeekTiles on a trashed recording = (%v, %v) with %d publish calls; want (false, nil) and none", published, err, calls)
 		}
 		if has, err := f.Reconcile.HasActiveThumbnailMediaAsset(ctx, id); err != nil || has {
@@ -167,13 +170,60 @@ func runDerivedPublicationSkips(t *testing.T, newFixture NewMediaFixture) {
 		f.NewAsset(t, id, "thumbnail", nil, fmt.Sprintf("thumbnails/%d.jpg", id), "active")
 		f.NewAsset(t, id, "seek_tiles", nil, fmt.Sprintf("thumbnails/%d_tiles.jpg", id), "active")
 		calls := 0
-		if published, err := thumbnail(f, id, originalID, &calls); err != nil || published || calls != 0 {
+		if published, err := thumbnail(t, f, id, originalID, &calls); err != nil || published || calls != 0 {
 			t.Fatalf("PublishThumbnail over an active thumbnail = (%v, %v) with %d publish calls; want (false, nil) and none", published, err, calls)
 		}
-		if published, err := seekTiles(f, id, &calls); err != nil || published || calls != 0 {
+		if published, err := seekTiles(t, f, id, &calls); err != nil || published || calls != 0 {
 			t.Fatalf("PublishSeekTiles over active seek tiles = (%v, %v) with %d publish calls; want (false, nil) and none", published, err, calls)
 		}
 	})
+}
+
+// runPublishRejectsUnbuiltObject は、4 つの公開が、予約と成果物から作られていない値（ゼロ値）を
+// 公開の tx に入れずに ErrInvalidPublishedObject で拒否し、publish を呼ばないことを検査する。
+// 録画・原本・試行・本体サムネイルは公開できる状態に置き、値のほかに拒否の理由を作らない。
+func runPublishRejectsUnbuiltObject(t *testing.T, newFixture NewMediaFixture) {
+	f := newFixture(t)
+	ctx := t.Context()
+	id := f.NewRecording(t)
+	originalID := f.NewAsset(t, id, "original", nil, fmt.Sprintf("sites/%s/%d/original.m2ts", f.Site, id), "active")
+	f.SetEncodeProfiles(t, id, []string{"h264"})
+	attempt := f.BeginEncodeAttempt(t, id, "h264")
+	body := f.NewAsset(t, id, "thumbnail", nil, fmt.Sprintf("thumbnails/%d.jpg", id), "active")
+	bodyGeneration := f.ReadMediaAsset(t, body).DerivedGeneration
+	calls := 0
+	publish := func() error { calls++; return errors.New("publish must not run for a zero object") }
+	for _, tc := range []struct {
+		name string
+		run  func() (bool, error)
+	}{
+		{"encoded", func() (bool, error) {
+			return f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{RecordingID: id, Profile: "h264", Attempt: attempt}, publish)
+		}},
+		{"thumbnail replacement", func() (bool, error) {
+			asset, err := f.Serving.GetThumbnailMediaAssetForServing(ctx, id)
+			if err != nil {
+				return false, err
+			}
+			return f.Publisher.PublishThumbnail(ctx, store.ThumbnailPublishInput{
+				RecordingID: id, InputAssetID: originalID,
+				Expected: &store.ThumbnailObservation{ID: asset.ID, Store: asset.Store, RelPath: asset.RelPath, DerivedGeneration: bodyGeneration},
+			}, publish)
+		}},
+		{"seek tiles", func() (bool, error) {
+			return f.Publisher.PublishSeekTiles(ctx, store.SeekTilesPublishInput{RecordingID: id}, publish)
+		}},
+		{"small thumbnail", func() (bool, error) {
+			return f.Publisher.PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
+				RecordingID: id, Kind: store.AssetKindThumbSmall, SourceGeneration: bodyGeneration,
+			}, publish)
+		}},
+	} {
+		published, err := tc.run()
+		if published || !errors.Is(err, store.ErrInvalidPublishedObject) || calls != 0 {
+			t.Errorf("%s publish with a zero object = (%v, %v) with %d publish calls; want ErrInvalidPublishedObject and none", tc.name, published, err, calls)
+		}
+	}
 }
 
 // newEncodedPendingCopyFixture は、desired な profile h264 と、その実行中のエンコード試行を作る。
@@ -194,15 +244,11 @@ func runEncodedPendingCopyAdoption(t *testing.T, newFixture NewMediaFixture) {
 	generation := int64(5)
 	relPath := fmt.Sprintf("sites/%s/%d/encoded/pending.g%d.mp4", f.Site, id, generation)
 	primary := f.OpenStore("tokyo")
-	preparePendingCopy(t, primary, store.PendingMediaAssetCopy{
-		RecordingID: id, Kind: store.AssetKindEncoded, Profile: &profile,
-		RelPath: relPath, SizeBytes: 1, DerivedGeneration: generation,
-	})
+	object := reservedObject(t, primary.Publisher, encodedPending(id, profile, relPath, generation), nil)
 
 	publishCalls := 0
 	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
-		RecordingID: id, Profile: profile, Attempt: attempt,
-		RelPath: relPath, SizeBytes: 1, DerivedGeneration: generation, PendingCopy: true,
+		RecordingID: id, Profile: profile, Attempt: attempt, Object: object,
 	}, func() error { publishCalls++; return nil })
 	if err != nil || !published || publishCalls != 1 {
 		t.Fatalf("matching pending encoded publish = (%v, %v), callback calls %d; want one committed callback", published, err, publishCalls)
@@ -231,17 +277,15 @@ func runEncodedPendingCopyDifferentGenerationSkips(t *testing.T, newFixture NewM
 		RelPath: olderPath, SizeBytes: 1, DerivedGeneration: olderGeneration,
 	})
 	requireLiveCopy(t, primary, olderPath, true)
-	preparePendingCopy(t, primary, store.PendingMediaAssetCopy{
-		RecordingID: id, Kind: store.AssetKindEncoded, Profile: &profile,
-		RelPath: relPath, SizeBytes: 1, DerivedGeneration: preparedGeneration, ReserveNewGeneration: true,
-	})
+	prepared := encodedPending(id, profile, relPath, preparedGeneration)
+	prepared.ReserveNewGeneration = true
+	object := reservedObject(t, primary.Publisher, prepared, nil)
 	requireLiveCopy(t, primary, olderPath, true)
 	requireLiveCopy(t, primary, relPath, true)
 
 	publishCalls := 0
 	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
-		RecordingID: id, Profile: profile, Attempt: attempt,
-		RelPath: relPath, SizeBytes: 1, DerivedGeneration: preparedGeneration, PendingCopy: true,
+		RecordingID: id, Profile: profile, Attempt: attempt, Object: object,
 	}, func() error { publishCalls++; return nil })
 	if err != nil || published || publishCalls != 0 {
 		t.Fatalf("different-generation pending encoded publish = (%v, %v), callback calls %d; want a skip without publishing", published, err, publishCalls)
@@ -272,7 +316,7 @@ func runEncodedCutSerializesWithChapterEdits(t *testing.T, newFixture NewMediaFi
 	editFinishedInPublish := false
 	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
 		RecordingID: id, Profile: "cut", Attempt: attempt, Cut: true, KeepRanges: keep,
-		RelPath: fmt.Sprintf("sites/%s/%d/cut.mp4", f.Site, id), SizeBytes: 1,
+		Object: reservedObject(t, f.Publisher, encodedPending(id, "cut", fmt.Sprintf("sites/%s/%d/cut.mp4", f.Site, id), 0), nil),
 	}, func() error {
 		go func() {
 			edit <- f.Chapters.Replace(ctx, id, snapshot.Version, []chapters.Span{{StartMs: 0, EndMs: 20_000, Cut: true}}, false)
@@ -309,6 +353,8 @@ func runEncodedWaitsForOpenRemoval(t *testing.T, newFixture NewMediaFixture) {
 	f.SetEncodeProfiles(t, id, []string{"h264", "mobile"})
 	attempt := f.BeginEncodeAttempt(t, id, "mobile")
 
+	// 予約は版の削除が始まる前に済ませる。worker も ffmpeg の前に予約している。
+	object := reservedObject(t, f.Publisher, encodedPending(id, "mobile", fmt.Sprintf("sites/%s/%d/mobile.mp4", f.Site, id), 0), nil)
 	commit := f.BeginEncodedRemoval(t, id, "mobile")
 	type result struct {
 		published bool
@@ -318,8 +364,7 @@ func runEncodedWaitsForOpenRemoval(t *testing.T, newFixture NewMediaFixture) {
 	publishCalls := 0
 	go func() {
 		published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
-			RecordingID: id, Profile: "mobile", Attempt: attempt,
-			RelPath: fmt.Sprintf("sites/%s/%d/mobile.mp4", f.Site, id), SizeBytes: 1,
+			RecordingID: id, Profile: "mobile", Attempt: attempt, Object: object,
 		}, func() error { publishCalls++; return nil })
 		done <- result{published, err}
 	}()
@@ -352,6 +397,8 @@ func runEncodedCutWaitsForChapterEdit(t *testing.T, newFixture NewMediaFixture) 
 	f.SetEncodeProfiles(t, id, []string{"cut"})
 	attempt := f.BeginEncodeAttempt(t, id, "cut")
 
+	// 予約はチャプター編集が始まる前に済ませる。worker も ffmpeg の前に予約している。
+	object := reservedObject(t, f.Publisher, encodedPending(id, "cut", fmt.Sprintf("sites/%s/%d/cut.mp4", f.Site, id), 0), nil)
 	commit := f.BeginChapterEdit(t, id, []chapters.Span{{StartMs: 0, EndMs: 20_000, Cut: true}})
 	type result struct {
 		published bool
@@ -361,8 +408,7 @@ func runEncodedCutWaitsForChapterEdit(t *testing.T, newFixture NewMediaFixture) 
 	publishCalls := 0
 	go func() {
 		published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
-			RecordingID: id, Profile: "cut", Attempt: attempt, Cut: true, KeepRanges: keep,
-			RelPath: fmt.Sprintf("sites/%s/%d/cut.mp4", f.Site, id), SizeBytes: 1,
+			RecordingID: id, Profile: "cut", Attempt: attempt, Cut: true, KeepRanges: keep, Object: object,
 		}, func() error { publishCalls++; return nil })
 		done <- result{published, err}
 	}()
@@ -386,8 +432,7 @@ func runEncodedCutWaitsForChapterEdit(t *testing.T, newFixture NewMediaFixture) 
 	edited := chapters.KeepRanges(chapters.Derive(true, []chapters.Span{{StartMs: 0, EndMs: 20_000, Cut: true}}, nil, 60_000))
 	publishCalls = 0
 	again, againErr := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
-		RecordingID: id, Profile: "cut", Attempt: attempt, Cut: true, KeepRanges: edited,
-		RelPath: fmt.Sprintf("sites/%s/%d/cut.mp4", f.Site, id), SizeBytes: 1,
+		RecordingID: id, Profile: "cut", Attempt: attempt, Cut: true, KeepRanges: edited, Object: object,
 	}, func() error { publishCalls++; return nil })
 	if againErr != nil || !again || publishCalls != 1 {
 		t.Fatalf("PublishEncoded(cut) with the edited keep = (%v, %v) with %d publish calls; want published once", again, againErr, publishCalls)
@@ -399,7 +444,8 @@ func runThumbnailReplacementPresence(t *testing.T, newFixture NewMediaFixture) {
 	ctx := t.Context()
 	id := f.NewRecording(t)
 	original := f.NewAsset(t, id, "original", nil, "originals/source.ts", "active")
-	first := store.ThumbnailPublishInput{RecordingID: id, InputAssetID: original, RelPath: "thumbnails/first.jpg", SizeBytes: 1, SeekMs: 51}
+	first := store.ThumbnailPublishInput{RecordingID: id, InputAssetID: original, SeekMs: 51,
+		Object: reservedObject(t, f.Publisher, thumbnailPending(id, "thumbnails/first.jpg", 1, 0), nil)}
 	if ok, err := f.Publisher.PublishThumbnail(ctx, first, func() error { return nil }); err != nil || !ok {
 		t.Fatalf("publishing first thumbnail: applied=%v, err=%v", ok, err)
 	}
@@ -409,7 +455,8 @@ func runThumbnailReplacementPresence(t *testing.T, newFixture NewMediaFixture) {
 	}
 	seek := int64(51)
 	next := store.ThumbnailPublishInput{
-		RecordingID: id, InputAssetID: original, RelPath: "thumbnails/next.jpg", SizeBytes: 1, DerivedGeneration: 1,
+		RecordingID: id, InputAssetID: original,
+		Object:   reservedObject(t, f.Publisher, thumbnailPending(id, "thumbnails/next.jpg", 1, 1), nil),
 		Expected: &store.ThumbnailObservation{ID: asset.ID, Store: asset.Store, RelPath: "thumbnails/first.jpg", SeekMs: &seek},
 	}
 	f.SetCopyMissing(t, f.CopyID(t, original), true)

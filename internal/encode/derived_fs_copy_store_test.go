@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/fetburner/rokuban/internal/mediapath"
+	"github.com/fetburner/rokuban/internal/mediapublish"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/storemarker"
 	"github.com/fetburner/rokuban/internal/testutil"
@@ -44,7 +45,8 @@ func TestPublishEncodedCallsBeforeEncodeObjectPutOnlyBeforeTheBodyPut(t *testing
 	t.Cleanup(func() { beforeEncodeObjectPut = previous })
 
 	_, published, err := w.publishEncoded(context.Background(), encodePublishInput{
-		relPath: "sites/tokyo/out.mp4", scratchOut: scratch, subtitleOut: subtitle, withSubtitles: true,
+		prepared:   prepareEncodedObject(t, w, 1, "h264", "sites/tokyo/out.mp4", 0),
+		scratchOut: scratch, subtitleOut: subtitle, withSubtitles: true,
 	})
 	if err != nil || !published {
 		t.Fatalf("publishEncoded() = published:%t err:%v, want published", published, err)
@@ -55,4 +57,16 @@ func TestPublishEncodedCallsBeforeEncodeObjectPutOnlyBeforeTheBodyPut(t *testing
 	if _, err := os.Stat(filepath.Join(mediaDir, "sites", "tokyo", "out.vtt")); err != nil {
 		t.Errorf("subtitle companion was not published: %v", err)
 	}
+}
+
+// prepareEncodedObject は、試験から publishEncoded を呼ぶ前に、runEncode と同じく ffmpeg の前の
+// 予約を済ませて、その予約を返す。世代は publishEncoded に渡す observed と揃える。
+func prepareEncodedObject(t testing.TB, w *EncodeWorker, recordingID int64, profile, relPath string, generation int64) mediapublish.PreparedCopy {
+	t.Helper()
+	prepared, err := mediapublish.PrepareGeneratedObject(context.Background(), w.DerivedTarget, store.PendingMediaAssetCopy{
+		RecordingID: recordingID, Kind: store.AssetKindEncoded, Profile: &profile,
+		RelPath: relPath, DerivedGeneration: generation, ReserveNewGeneration: true,
+	})
+	testutil.RequireNoError(t, err, "mediapublish.PrepareGeneratedObject")
+	return prepared
 }
