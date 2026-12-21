@@ -133,6 +133,7 @@ type restartResult struct {
 
 // TestMirakcRestart は 4 つの止め方を別コンテナで並行に測り、結果を表にしてログに残す。
 func TestMirakcRestart(t *testing.T) {
+	t.Parallel()
 	var c fixture.ShiftCase
 	for _, rc := range fixture.RestartCases {
 		if rc.Name == "restart" {

@@ -271,6 +271,13 @@ func StartMirakc(t *testing.T, hostDir string, tunerBin string, fixtureCase stri
 // StartMirakcWithConfig は設定を指定して実物の mirakc コンテナを起動する。
 func StartMirakcWithConfig(t *testing.T, hostDir string, tunerBin string, fixtureCase string, configYAML string) *Container {
 	t.Helper()
+	return StartNamedMirakc(t, "", hostDir, tunerBin, fixtureCase, configYAML)
+}
+
+// StartNamedMirakc は、1 つのテストで 2 つ以上の mirakc を起こすときに、コンテナ名に
+// suffix を足して起動する。suffix が空なら StartMirakcWithConfig と同じ。
+func StartNamedMirakc(t *testing.T, suffix, hostDir, tunerBin, fixtureCase, configYAML string) *Container {
+	t.Helper()
 
 	recBase := filepath.Join(hostDir, "recordings")
 	recRecords := filepath.Join(recBase, "records")
@@ -293,6 +300,9 @@ func StartMirakcWithConfig(t *testing.T, hostDir string, tunerBin string, fixtur
 	// 巻き込んで消す。PID だけが一意性の根拠だとサブテストが直列だから成り立っているに
 	// すぎず、将来 t.Parallel() を足すと壊れる。
 	name := fmt.Sprintf("rokuban-conformance-%s-%d", sanitizeContainerName(t.Name()), os.Getpid())
+	if suffix != "" {
+		name += "-" + suffix
+	}
 	// 既存の同名コンテナが残っていたら先に消す（前回異常終了時の掃除）。
 	_ = exec.Command("docker", "rm", "-f", name).Run()
 
