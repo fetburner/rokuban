@@ -41,3 +41,22 @@ ORDER BY root;
 -- 置き場で絞れないときは、全置き場の行を見せる。
 -- name: ListAllStorageSync :many
 SELECT * FROM storage_sync ORDER BY store, root;
+
+-- 原本の root を観測した置き場ごとに、観測の後にその置き場へ書いた量と消した量の差を返す
+-- （満杯見込みが止まった観測を補う読み取り。store.StorageWritesSinceObservation に規約）。
+-- 観測と同じ時刻の行は観測に入っているので数えない。どちらも DB の now() で書いた時刻である。
+-- 置き場名が NULL なら全置き場を返す。
+-- name: ListStorageWritesSinceObservation :many
+SELECT s.store,
+       s.observed_at,
+       (COALESCE(SUM(a.size_bytes) FILTER (WHERE c.created_at > s.observed_at AND c.state <> 'pending'), 0)
+        - COALESCE(SUM(a.size_bytes) FILTER (WHERE c.deleted_at > s.observed_at), 0))::bigint AS net_bytes
+FROM storage_sync s
+LEFT JOIN media_asset_copies c
+    ON c.store = s.store
+   AND (c.created_at > s.observed_at OR c.deleted_at > s.observed_at)
+LEFT JOIN media_assets a ON a.id = c.media_asset_id
+WHERE s.root = 'media'
+  AND (sqlc.narg('store_name')::text IS NULL OR s.store = sqlc.narg('store_name'))
+GROUP BY s.store, s.observed_at
+ORDER BY s.store;

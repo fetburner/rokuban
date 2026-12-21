@@ -7,6 +7,7 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 )
 
 const deleteStorageSyncExcept = `-- name: DeleteStorageSyncExcept :exec
@@ -88,6 +89,52 @@ func (q *Queries) ListStorageSync(ctx context.Context, store string) ([]StorageS
 			&i.ObservedAt,
 			&i.Store,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStorageWritesSinceObservation = `-- name: ListStorageWritesSinceObservation :many
+SELECT s.store,
+       s.observed_at,
+       (COALESCE(SUM(a.size_bytes) FILTER (WHERE c.created_at > s.observed_at AND c.state <> 'pending'), 0)
+        - COALESCE(SUM(a.size_bytes) FILTER (WHERE c.deleted_at > s.observed_at), 0))::bigint AS net_bytes
+FROM storage_sync s
+LEFT JOIN media_asset_copies c
+    ON c.store = s.store
+   AND (c.created_at > s.observed_at OR c.deleted_at > s.observed_at)
+LEFT JOIN media_assets a ON a.id = c.media_asset_id
+WHERE s.root = 'media'
+  AND ($1::text IS NULL OR s.store = $1)
+GROUP BY s.store, s.observed_at
+ORDER BY s.store
+`
+
+type ListStorageWritesSinceObservationRow struct {
+	Store      string
+	ObservedAt time.Time
+	NetBytes   int64
+}
+
+// 原本の root を観測した置き場ごとに、観測の後にその置き場へ書いた量と消した量の差を返す
+// （満杯見込みが止まった観測を補う読み取り。store.StorageWritesSinceObservation に規約）。
+// 観測と同じ時刻の行は観測に入っているので数えない。どちらも DB の now() で書いた時刻である。
+// 置き場名が NULL なら全置き場を返す。
+func (q *Queries) ListStorageWritesSinceObservation(ctx context.Context, storeName *string) ([]ListStorageWritesSinceObservationRow, error) {
+	rows, err := q.db.Query(ctx, listStorageWritesSinceObservation, storeName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListStorageWritesSinceObservationRow
+	for rows.Next() {
+		var i ListStorageWritesSinceObservationRow
+		if err := rows.Scan(&i.Store, &i.ObservedAt, &i.NetBytes); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

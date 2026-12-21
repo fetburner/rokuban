@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/api"
+	"github.com/fetburner/rokuban/internal/db/dbtest"
 	"github.com/fetburner/rokuban/internal/testutil"
 )
 
@@ -58,12 +59,39 @@ func TestGetStorage_ReturnsObservedRoots(t *testing.T) {
 		t.Errorf("media.ObservedAt = %v, want after %v", media.ObservedAt, before)
 	}
 
+	// 観測の後に何も書いていなければ差は 0 で、原本の root にだけ付く。
+	if media.WrittenBytesSinceObservedAt == nil || *media.WrittenBytesSinceObservedAt != 0 {
+		t.Errorf("media.WrittenBytesSinceObservedAt = %v, want 0", media.WrittenBytesSinceObservedAt)
+	}
+
 	scratch, ok := byRoot["scratch"]
 	if !ok {
 		t.Fatal("scratch root missing from response")
 	}
 	if scratch.Path != "/var/tmp/rokuban" || scratch.TotalBytes != 100 {
 		t.Errorf("scratch = %+v, want path=/var/tmp/rokuban total=100", scratch)
+	}
+	if scratch.WrittenBytesSinceObservedAt != nil {
+		t.Errorf("scratch.WrittenBytesSinceObservedAt = %d, want omitted", *scratch.WrittenBytesSinceObservedAt)
+	}
+}
+
+// 3. 観測の後に置き場へ書いたコピーの大きさが、原本の root の行に差として付く。
+func TestGetStorage_ReportsWritesSinceObservation(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	ctx := context.Background()
+	srv := api.NewTestServer(t, pool)
+
+	insertStorageSyncFixture(t, pool, ctx, "media", "/mnt/media", 1000, 400, 600)
+	if _, err := pool.Exec(ctx, `UPDATE storage_sync SET observed_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	recordingID := dbtest.Recording(t, pool)
+	dbtest.MediaAsset(t, pool, recordingID, func(p *dbtest.MediaAssetParams) { p.SizeBytes = 250 })
+
+	got := api.GetJSON[[]api.StorageRoot](t, srv.URL+"/api/storage")
+	if len(got) != 1 || got[0].WrittenBytesSinceObservedAt == nil || *got[0].WrittenBytesSinceObservedAt != 250 {
+		t.Fatalf("GET /api/storage = %+v, want media with writtenBytesSinceObservedAt 250", got)
 	}
 }
 

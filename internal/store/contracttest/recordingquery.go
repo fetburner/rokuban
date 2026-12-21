@@ -159,6 +159,10 @@ func runRecordingQueryWithoutStoreName(t *testing.T, newStore NewRecordingQueryS
 	if row.OriginalSizeBytes != nil {
 		t.Fatalf("original size = %v, want nil after the original copy was removed", row.OriginalSizeBytes)
 	}
+	// 消えた原本の大きさは、取り込みの値として残る（満杯見込みの標本）。
+	if row.CommittedOriginalSizeBytes == nil || *row.CommittedOriginalSizeBytes != 100 {
+		t.Fatalf("committed original size = %s, want 100 after the original copy was removed", ptrText(row.CommittedOriginalSizeBytes))
+	}
 	var available []struct {
 		Profile   string `json:"profile"`
 		SizeBytes int64  `json:"sizeBytes"`
@@ -174,8 +178,9 @@ func runRecordingQueryWithoutStoreName(t *testing.T, newStore NewRecordingQueryS
 	if err != nil {
 		t.Fatalf("List() without a configured store: %v", err)
 	}
-	if len(rows) != 1 || rows[0].ID != id || rows[0].OriginalSizeBytes != nil {
-		t.Fatalf("List() = %+v, want recording %d with no original size", rows, id)
+	if len(rows) != 1 || rows[0].ID != id || rows[0].OriginalSizeBytes != nil ||
+		rows[0].CommittedOriginalSizeBytes == nil || *rows[0].CommittedOriginalSizeBytes != 100 {
+		t.Fatalf("List() = %+v, want recording %d with no original size and committed size 100", rows, id)
 	}
 	if err := json.Unmarshal(rows[0].AvailableEncodedAssets, &available); err != nil {
 		t.Fatalf("decoding listed encoded assets %s: %v", rows[0].AvailableEncodedAssets, err)

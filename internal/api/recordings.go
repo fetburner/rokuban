@@ -52,8 +52,9 @@ func utcTimePtr(t *time.Time) *time.Time {
 //     （openapi.yaml の IngestProgress.state）。
 func ingestProgressFromFields(r store.RecordingQueryRow) IngestProgress {
 	switch {
-	case r.HasOriginalAsset:
-		return IngestProgress{State: Committed}
+	case r.CommittedOriginalSizeBytes != nil:
+		size := *r.CommittedOriginalSizeBytes
+		return IngestProgress{State: Committed, CommittedSizeBytes: &size}
 	case r.HasAbnormallyEndedRecord:
 		return IngestProgress{State: Unknown}
 	case r.IngestWrittenBytes != nil:

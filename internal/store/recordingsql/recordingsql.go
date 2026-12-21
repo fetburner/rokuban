@@ -150,7 +150,7 @@ var groupDefs = []groupDef{
 	{store.RecordingGroupIngest, JoinIngestProgress, func(row *store.RecordingQueryRow) []any {
 		g := &store.RecordingIngest{}
 		row.RecordingIngest = g
-		return []any{&g.HasOriginalAsset, &g.HasIngestableRecord, &g.HasAbnormallyEndedRecord,
+		return []any{&g.CommittedOriginalSizeBytes, &g.HasIngestableRecord, &g.HasAbnormallyEndedRecord,
 			&g.IngestWrittenBytes, &g.IngestExpectedBytes, &g.IngestObservedAt}
 	}},
 	{store.RecordingGroupEncode, JoinPolicy, func(row *store.RecordingQueryRow) []any {

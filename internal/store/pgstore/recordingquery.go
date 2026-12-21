@@ -200,15 +200,17 @@ var recordingGroupColumns = map[store.RecordingGroups]func(d *recordingDialect) 
     -- state そのものを SQL で CASE に潰さず事実として出すのは、導出
     -- （ingestProgressFromFields）を DB なしで単体テストできる形に保つため。
     --
-    -- has_original_asset は Media の LEFT JOIN a とは述語が違う（a は削除途中のコピーも
+    -- committed_original_size_bytes は Media の LEFT JOIN a とは述語が違う（a は削除途中のコピーも
     -- 含むが、こちらはコピー状態を問わない）。**この違いが
     -- 「まだ取り込めていない」と「取り込んだ後に削除した」を分ける唯一の材料**
     -- なので、a.id IS NOT NULL で代用してはならない（issue #211）。
-    EXISTS (
-        SELECT 1 FROM media_assets o
+    -- 原本は録画ごとに高々 1 行（media_assets_recording_id_kind_profile_key）なので、
+    -- スカラーの副問い合わせで大きさを読む。原本を消した録画の大きさは満杯見込みの標本に使う。
+    (
+        SELECT o.size_bytes FROM media_assets o
         WHERE o.recording_id = r.id AND o.kind = 'original'
         OFFSET 0
-    ) AS has_original_asset,
+    ) AS committed_original_size_bytes,
     -- has_ingestable_record の述語は **watcher が ingest ジョブを投入する条件と
     -- 同じもの**を見る（internal/watcher/watcher.go の
     -- record.Recording.Status == "recording" または "finished"）。record_sync.status は mirakc の
@@ -254,7 +256,7 @@ var recordingGroupColumns = map[store.RecordingGroups]func(d *recordingDialect) 
     COALESCE(p.encode_profiles, '{}')::text[] AS encode_profiles,
     -- 完了していないエンコードプロファイルの試行状態（issue #316）。
     -- state そのものを SQL で CASE に潰さず recording_encode_attempts の生の
-    -- 行を jsonb_agg で出すのは、ingest の has_original_asset 等と同じ理由
+    -- 行を jsonb_agg で出すのは、ingest の committed_original_size_bytes 等と同じ理由
     -- --- 導出（encodeJobStatusesFromFields）を DB なしで単体テストできる
     -- 形に保つため。行が無いプロファイル（queued）は Go 側で
     -- encode_profiles − encoded_profiles − ここの行、として導出する。

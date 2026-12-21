@@ -219,7 +219,7 @@ COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('profile', e.profile, 'sizeBytes', e.
 	},
 	store.RecordingGroupIngest: func(*recordingSQL) string {
 		return `,
-EXISTS (SELECT 1 FROM media_assets o WHERE o.recording_id = r.id AND o.kind = 'original') AS has_original_asset,
+(SELECT o.size_bytes FROM media_assets o WHERE o.recording_id = r.id AND o.kind = 'original') AS committed_original_size_bytes,
 EXISTS (SELECT 1 FROM record_sync rs WHERE rs.recording_id = r.id AND rs.status IN ('recording', 'finished')) AS has_ingestable_record,
 EXISTS (SELECT 1 FROM record_sync rs WHERE rs.recording_id = r.id AND rs.status IN ('canceled', 'failed')) AS has_abnormally_ended_record,
 ip.written_bytes AS ingest_written_bytes,

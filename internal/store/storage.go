@@ -17,6 +17,30 @@ type StorageSync struct {
 	ObservedAt     time.Time
 }
 
+// StorageWritesSinceObservation は、置き場の原本の root（media）の最新の観測の後に Rokuban が
+// その置き場へ書いた量と消した量の差（バイト）を表す。満杯見込みが、止まった観測を補うのに使う。
+//
+// 数えるのは media_asset_copies の行の時刻と、論理資産の size_bytes だけである。
+//   - 書いた量: created_at が観測より後で、pending でないコピー。ingest・encode・転送の公開を含む
+//   - 消した量: deleted_at が観測より後のコピー
+//
+// 観測と同じ時刻の行は観測に入っているとみなして数えない（境界は「観測より後」の厳密な不等号）。
+// 観測の時刻もコピーの時刻も DB の時計で書くので、同じ時計で比べる。
+//
+// 次の 3 つは数えきれない。誤差は、観測の瞬間に途中だったコピーの大きさの和を超えない。
+//   - 観測の前に書き始め、観測の後に行を作った ingest の原本は、観測に入った分まで書いた量に数える（早めの警告に振れる）
+//   - 観測の時点で pending だったコピーは、書き終えても数えない（遅めの警告に振れる）
+//   - 観測の後に捨てた pending のコピーは、消した量に数える。pending から消えたかは行に残らない（遅めの警告に振れる）
+//
+// 大きさは論理資産の size_bytes で数え、コピーの世代ごとの大きさは見ない。
+type StorageWritesSinceObservation struct {
+	Store string
+	// ObservedAt は差の起点にした観測の時刻（storage_sync の root = 'media' の observed_at）。
+	ObservedAt time.Time
+	// NetBytes は書いた量から消した量を引いた値。消した量の方が多ければ負になる。
+	NetBytes int64
+}
+
 // StorageObservationInput は storage_sync に保存する 1 root の観測値を表す。
 type StorageObservationInput struct {
 	Root           string
@@ -61,6 +85,10 @@ type StorageObservation interface {
 	UpsertStorageSync(ctx context.Context, observation StorageObservationInput) error
 	// ListStorageSync は現在の root 別観測値を返す。
 	ListStorageSync(ctx context.Context) ([]StorageSync, error)
+	// ListStorageWritesSinceObservation は、原本の root を観測した置き場ごとに、観測の後の書き込みの差を返す。
+	// 置き場名を持たない読み取りは全置き場を返す（ListStorageSync と同じ）。読み取りだけで、何も書かない。
+	// 検査: contracttest.RunStorageWritesSinceObservation。
+	ListStorageWritesSinceObservation(ctx context.Context) ([]StorageWritesSinceObservation, error)
 	// ListAllMediaAssetRelPaths は孤児との差集合に使う、この置き場の全コピーのパスを返す。
 	// 状態に関係なく全コピーを返し、パスは sites/{site}/ の接頭辞と thumbnails/ などの予約名前空間を含めたまま返す。
 	// 検査: contracttest.RunMedia の「audit lists every media asset path including reserved namespaces」（deleted のコピーを含むことを検査する。deleting のコピーを含むことは契約テストでは未検証）。

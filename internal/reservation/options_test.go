@@ -95,3 +95,28 @@ func TestEffectiveOptions_IntentActionOverridesBaseSkip(t *testing.T) {
 		})
 	}
 }
+
+func TestFrozenKeepOriginal(t *testing.T) {
+	t.Parallel()
+	str := func(v string) *string { return &v }
+	profiles := func(v ...string) *[]string { return &v }
+	for _, c := range []struct {
+		name      string
+		keep      *string
+		profiles  *[]string
+		want      string
+		wantKnown bool
+	}{
+		{"未指定は always", nil, profiles("h264"), KeepOriginalAlways, true},
+		{"always", str(KeepOriginalAlways), nil, KeepOriginalAlways, true},
+		{"プロファイルのある until_encoded", str(KeepOriginalUntilEncoded), profiles("h264"), KeepOriginalUntilEncoded, true},
+		{"プロファイルが未指定の until_encoded は always", str(KeepOriginalUntilEncoded), nil, KeepOriginalAlways, true},
+		{"プロファイルが空の until_encoded は always", str(KeepOriginalUntilEncoded), profiles(), KeepOriginalAlways, true},
+		{"既知でない値は always", str("forever"), profiles("h264"), KeepOriginalAlways, false},
+	} {
+		got, known := FrozenKeepOriginal(c.keep, c.profiles)
+		if got != c.want || known != c.wantKnown {
+			t.Errorf("%s: FrozenKeepOriginal = %q, %v; want %q, %v", c.name, got, known, c.want, c.wantKnown)
+		}
+	}
+}

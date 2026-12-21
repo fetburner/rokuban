@@ -134,7 +134,7 @@ func runRecordingQueryGroups(t *testing.T, newStore NewRecordingQueryStore) {
 	for name, read := range map[string]func(){
 		"drop":     func() { _ = baseOnly.HasMeasuredDropSummary },
 		"media":    func() { _ = baseOnly.OriginalSizeBytes },
-		"ingest":   func() { _ = baseOnly.HasOriginalAsset },
+		"ingest":   func() { _ = baseOnly.CommittedOriginalSizeBytes },
 		"encode":   func() { _ = baseOnly.KeepOriginal },
 		"cm":       func() { _ = baseOnly.CMDetected },
 		"chapters": func() { _ = baseOnly.ChaptersOwned },
@@ -170,9 +170,9 @@ func assertRichGroupValues(t *testing.T, row store.RecordingQueryRow, position, 
 	if err := json.Unmarshal(row.AvailableEncodedAssets, &assets); err != nil || len(assets) != 1 || assets[0].Profile != "h264" || assets[0].SizeBytes != 2_000 {
 		t.Errorf("available encoded assets = %s (%v), want h264 at 2000 bytes", row.AvailableEncodedAssets, err)
 	}
-	if !row.HasOriginalAsset || row.HasIngestableRecord || row.HasAbnormallyEndedRecord {
-		t.Errorf("ingest original/ingestable/abnormal = %v/%v/%v, want true/false/false",
-			row.HasOriginalAsset, row.HasIngestableRecord, row.HasAbnormallyEndedRecord)
+	if row.CommittedOriginalSizeBytes == nil || *row.CommittedOriginalSizeBytes != 100 || row.HasIngestableRecord || row.HasAbnormallyEndedRecord {
+		t.Errorf("ingest original/ingestable/abnormal = %s/%v/%v, want 100/false/false",
+			ptrText(row.CommittedOriginalSizeBytes), row.HasIngestableRecord, row.HasAbnormallyEndedRecord)
 	}
 	if row.IngestWrittenBytes == nil || *row.IngestWrittenBytes != written || row.IngestExpectedBytes == nil || *row.IngestExpectedBytes != expected || row.IngestObservedAt == nil {
 		t.Errorf("ingest written/expected/observed = %s/%s/%s, want %d/%d/present",
@@ -222,8 +222,8 @@ func assertBareGroupValues(t *testing.T, row store.RecordingQueryRow) {
 	if row.HasMeasuredDropSummary || row.DropPackets != 0 {
 		t.Errorf("bare drop = %+v, want unmeasured zeros", *row.RecordingDrop)
 	}
-	if row.OriginalSizeBytes != nil || row.HasOriginalAsset || row.IngestWrittenBytes != nil {
-		t.Errorf("bare media/ingest = %s/%v/%s, want nil/false/nil", ptrText(row.OriginalSizeBytes), row.HasOriginalAsset, ptrText(row.IngestWrittenBytes))
+	if row.OriginalSizeBytes != nil || row.CommittedOriginalSizeBytes != nil || row.IngestWrittenBytes != nil {
+		t.Errorf("bare media/ingest = %s/%s/%s, want nil/nil/nil", ptrText(row.OriginalSizeBytes), ptrText(row.CommittedOriginalSizeBytes), ptrText(row.IngestWrittenBytes))
 	}
 	if row.KeepOriginal != "always" || len(row.EncodeProfiles) != 0 || row.ChaptersOwned || row.CMDetected {
 		t.Errorf("bare encode/chapters/cm = %q/%v/%v/%v, want always/empty/false/false", row.KeepOriginal, row.EncodeProfiles, row.ChaptersOwned, row.CMDetected)

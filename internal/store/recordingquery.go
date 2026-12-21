@@ -266,12 +266,16 @@ type RecordingMedia struct {
 
 // RecordingIngest は RecordingGroupIngest の値。
 type RecordingIngest struct {
-	HasOriginalAsset         bool
-	HasIngestableRecord      bool
-	HasAbnormallyEndedRecord bool
-	IngestWrittenBytes       *int64
-	IngestExpectedBytes      *int64
-	IngestObservedAt         *time.Time
+	// CommittedOriginalSizeBytes は原本の論理資産の行の大きさ（media_assets.size_bytes）。行が無ければ nil。
+	// 行はコピーを全部消した後も残るので、「まだ取り込めていない」（nil）と「取り込んだ後に削除した」
+	// （非 nil で RecordingMedia.OriginalSizeBytes が nil）を分ける唯一の材料である（issue #211）。
+	// 大きさは、消えた原本を満杯見込みの標本にするのに使う。
+	CommittedOriginalSizeBytes *int64
+	HasIngestableRecord        bool
+	HasAbnormallyEndedRecord   bool
+	IngestWrittenBytes         *int64
+	IngestExpectedBytes        *int64
+	IngestObservedAt           *time.Time
 }
 
 // RecordingEncode は RecordingGroupEncode の値。
