@@ -24,6 +24,10 @@ func (d *markDialect) OriginalJoin() string {
 	return "\nLEFT JOIN media_assets a ON a.recording_id = r.id AND a.store = " + d.Arg("store-name")
 }
 
+func (d *markDialect) PlaybackOriginalJoin() string {
+	return "\nLEFT JOIN LATERAL (SELECT " + d.Arg("playback-original") + ") po ON true"
+}
+
 func (d *markDialect) GroupColumns(g store.RecordingGroups) string {
 	return fmt.Sprintf(", g%d_%s", g, d.Arg(fmt.Sprintf("group-%d", g)))
 }

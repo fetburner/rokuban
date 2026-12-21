@@ -62,6 +62,20 @@ LEFT JOIN media_assets a
     )`
 }
 
+// PlaybackOriginalJoin は再生が読む原本と、そのコピーのうち置き場名順で先頭の 1 件を po として結合する。
+// 原本の述語は再生（media.go の GetRecordingPlaybackInput）と同じ activePlaybackOriginalSQL を使う。
+// 副問い合わせの a は外側の LEFT JOIN a を隠す。外側は削除途中のコピーも含むので、外側の a は使えない。
+// po.generation は原本の取り込みの世代（NULL は 0）、po.store はコピーの置き場である。
+func (d *recordingDialect) PlaybackOriginalJoin() string {
+	return `
+LEFT JOIN LATERAL (
+    SELECT COALESCE(a.ingest_generation, 0)::bigint AS generation, c.store
+    FROM media_assets a
+    JOIN LATERAL preferred_active_media_asset_copy(a.id, ` + d.store() + `::text) c ON true
+    WHERE a.recording_id = r.id AND ` + activePlaybackOriginalSQL(d.store()) + `
+) po ON true`
+}
+
 func (d *recordingDialect) GroupColumns(g store.RecordingGroups) string {
 	columns, ok := recordingGroupColumns[g]
 	if !ok {
@@ -124,24 +138,13 @@ var recordingGroupColumns = map[store.RecordingGroups]func(d *recordingDialect) 
 	store.RecordingGroupMedia: func(d *recordingDialect) string {
 		return `,
     a.size_bytes                        AS original_size_bytes,
-    -- 副問い合わせの a は外側の LEFT JOIN a を隠す。外側は削除途中のコピーも含むので、
-    -- active だけを見る共有述語 activePlaybackOriginalSQL（別名 a 前提）には使えない。
-    CASE WHEN ` + recordingPlaybackVisibleSQL + ` THEN COALESCE(
-        (SELECT COALESCE(a.ingest_generation, 0)::bigint FROM media_assets a
-         WHERE a.recording_id = r.id AND ` + activePlaybackOriginalSQL(d.store()) + `),
-        ip.temp_generation
-    ) END AS playback_generation,
+    -- 再生の世代と置き場、原本の置き場は、どれも同じ原本と同じコピー（PlaybackOriginalJoin の po）から読む。
+    -- 3 つを別々の副問い合わせにすると、PostgreSQL は同じ関数の展開を 3 回計画する。
+    CASE WHEN ` + recordingPlaybackVisibleSQL + ` THEN COALESCE(po.generation, ip.temp_generation) END AS playback_generation,
     -- 録画の再生が読む入力のある置き場。playback_generation と同じ入力（active な原本、無ければ ingest temp）を指す。
-    CASE WHEN ` + recordingPlaybackVisibleSQL + ` THEN COALESCE(
-        (SELECT c.store FROM media_assets a
-         JOIN LATERAL preferred_active_media_asset_copy(a.id, ` + d.store() + `::text) c ON true
-         WHERE a.recording_id = r.id AND a.kind = 'original'),
-        NULLIF(ip.temp_store, '')
-    ) END AS playback_store,
+    CASE WHEN ` + recordingPlaybackVisibleSQL + ` THEN COALESCE(po.store, NULLIF(ip.temp_store, '')) END AS playback_store,
     -- 原本・コマの URL に入れる置き場。active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。
-    (SELECT c.store FROM media_assets a
-     JOIN LATERAL preferred_active_media_asset_copy(a.id, ` + d.store() + `::text) c ON true
-     WHERE a.recording_id = r.id AND a.kind = 'original') AS original_store,
+    po.store AS original_store,
     -- ブラウザ再生用の観測列（active な encoded のみ）。
     --
     -- ごみ箱かどうかによらず射影する。「ごみ箱では出さない」（プレイヤーを出さないので値を
