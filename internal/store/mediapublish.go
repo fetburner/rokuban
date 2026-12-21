@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -16,6 +17,9 @@ var ErrStalePublishPlan = errors.New("encoded publish plan is stale")
 
 // ErrPendingMediaAssetCopyMissing は公開前に pending copy の live 行が無くなったことを表す。
 var ErrPendingMediaAssetCopyMissing = errors.New("pending media asset copy is no longer live")
+
+// ErrInvalidPublishedObject は、公開の入力の [PublishedObject] が予約と成果物から作られていないことを表す。
+var ErrInvalidPublishedObject = errors.New("published object was not built from a reservation and an uploaded object")
 
 // ErrInPlacePathTombstoned は過去に削除された置き場と相対パスの組を再利用しようとしたことを表す。
 var ErrInPlacePathTombstoned = errors.New("in-place path is tombstoned")
@@ -120,25 +124,70 @@ type EncodePolicySnapshot struct {
 // ResolveEncodePolicy は DB 状態から凍結方針を計算する純粋関数である。
 type ResolveEncodePolicy func(EncodePolicyInputs) (EncodePolicySnapshot, error)
 
+// PublishedObject は、派生物の公開で段階の間を渡る 4 つの値を 1 つにまとめた値である。
+// 予約（pending のコピー行）のキーと世代、Put した成果物のサイズと SHA-256 を持つ。
+// 公開の入力（EncodedPublishInput・ThumbnailPublishInput・SeekTilesPublishInput・
+// SmallThumbnailPublishInput）はこの値をそのまま持ち、4 つを別々に詰めない。
+//
+// 置き場は internal/store にする。公開の入力がこの値を持ち、store は値を作る側の
+// internal/mediapublish を import できないからである。フィールドは非公開で、値を作れるのは
+// [NewPublishedObject] だけである。本番でそれを呼ぶのは、Put した内容から値を作る
+// mediapublish の公開の手順だけで、ほかの本番コードが呼ばないことは常に走る試験
+// TestPublishedObjectIsBuiltOnlyByThePublishStep が固定する。そのため本番のコードは、Put と違う
+// SHA-256 や、予約と違うキー・世代を公開の tx に渡せない。ゼロ値は予約にも成果物にも
+// 由来しないので、公開の実装は [ErrInvalidPublishedObject] で拒否する。
+type PublishedObject struct {
+	relPath           string
+	derivedGeneration int64
+	sizeBytes         int64
+	sha256            [sha256.Size]byte
+}
+
+// NewPublishedObject は、予約した pending のコピー行 reserved と、Put した成果物のサイズと
+// SHA-256 から公開の値を作る。キーと世代は reserved から取る。
+func NewPublishedObject(reserved PendingMediaAssetCopy, sizeBytes int64, sum [sha256.Size]byte) PublishedObject {
+	return PublishedObject{
+		relPath: reserved.RelPath, derivedGeneration: reserved.DerivedGeneration,
+		sizeBytes: sizeBytes, sha256: sum,
+	}
+}
+
+// RelPath は予約したコピーのキー（置き場の中の相対パス）を返す。
+func (o PublishedObject) RelPath() string { return o.relPath }
+
+// DerivedGeneration は予約したコピーの世代を返す。
+func (o PublishedObject) DerivedGeneration() int64 { return o.derivedGeneration }
+
+// SizeBytes は Put した成果物のバイト数を返す。
+func (o PublishedObject) SizeBytes() int64 { return o.sizeBytes }
+
+// SHA256 は Put した成果物全体の SHA-256 を、呼び出しごとに新しいスライスで返す。
+func (o PublishedObject) SHA256() []byte { return append([]byte(nil), o.sha256[:]...) }
+
+// Validate は、値が予約と成果物から作られていなければ [ErrInvalidPublishedObject] を返す。
+// キーが空か、サイズが正でなければ作られていないとみなす。公開の手順は空のファイルを Put しない。
+func (o PublishedObject) Validate() error {
+	if o.relPath == "" || o.sizeBytes <= 0 || o.derivedGeneration < 0 {
+		return ErrInvalidPublishedObject
+	}
+	return nil
+}
+
 // EncodedPublishInput は encoded アセットを公開する判断材料を表す。
 type EncodedPublishInput struct {
-	RecordingID       int64
-	Profile           string
-	Attempt           int32
-	RelPath           string
-	SizeBytes         int64
-	DerivedGeneration int64
+	RecordingID int64
+	Profile     string
+	Attempt     int32
+	// Object は予約したコピーと Put した成果物である。公開の tx は予約した pending を active にし、
+	// サイズと SHA-256 を論理行へ書く。公開前の計画（PlanEncodedPublish を compareObserved なしで呼ぶ）では
+	// ゼロ値のまま使う。
+	Object PublishedObject
 	// ObservedGeneration は worker が観測した論理行の derived_generation で、nil は観測時に行が無かったことを表す。
 	ObservedGeneration *int64
 	Cut                bool
 	KeepRanges         []chapters.Range
 	HasRebuildRequest  bool
 	RequestedKeep      []chapters.Range
-	// SHA256 は公開するオブジェクト全体の SHA-256。Put 前に計算し、commit の tx で論理行へ書く。
-	SHA256 []byte
-	// PendingCopy は、このコピーを PreparePendingMediaAssetCopy で先に commit 済みであることを表す。
-	// true なら commit の tx で pending を active にし、行を新しく書かない。
-	PendingCopy bool
 }
 
 // ThumbnailObservation は再選択前に読んだサムネイルを表す。
@@ -152,28 +201,20 @@ type ThumbnailObservation struct {
 
 // ThumbnailPublishInput はサムネイルを公開する判断材料を表す。
 type ThumbnailPublishInput struct {
-	RecordingID       int64
-	RelPath           string
-	SizeBytes         int64
-	SeekMs            int64
-	InputAssetID      int64
-	InputStore        string
-	DerivedGeneration int64
-	Expected          *ThumbnailObservation
-	// SHA256 と PendingCopy は EncodedPublishInput と同じ意味である。
-	SHA256      []byte
-	PendingCopy bool
+	RecordingID  int64
+	SeekMs       int64
+	InputAssetID int64
+	InputStore   string
+	Expected     *ThumbnailObservation
+	// Object は EncodedPublishInput と同じ意味である。
+	Object PublishedObject
 }
 
 // SeekTilesPublishInput はシークタイルを公開する判断材料を表す。
 type SeekTilesPublishInput struct {
-	RecordingID       int64
-	RelPath           string
-	SizeBytes         int64
-	DerivedGeneration int64
-	// SHA256 と PendingCopy は EncodedPublishInput と同じ意味である。
-	SHA256      []byte
-	PendingCopy bool
+	RecordingID int64
+	// Object は EncodedPublishInput と同じ意味である。
+	Object PublishedObject
 }
 
 // SmallThumbnailPublishInput は小さいサムネイルを公開する判断材料を表す。
@@ -182,14 +223,10 @@ type SeekTilesPublishInput struct {
 type SmallThumbnailPublishInput struct {
 	RecordingID int64
 	// Kind は公開する小さい版の種別で、thumb_sm か thumb_xs である。
-	Kind              string
-	RelPath           string
-	SizeBytes         int64
-	DerivedGeneration int64
-	// SHA256 は小さいサムネイル自身の SHA-256。
-	SHA256           []byte
+	Kind string
+	// Object は小さいサムネイル自身の予約と成果物で、意味は EncodedPublishInput と同じである。
+	Object           PublishedObject
 	SourceGeneration int64
-	PendingCopy      bool
 }
 
 // PendingMediaAssetCopy は、派生物の Store.Put 前に commit する pending のコピー行を表す。
@@ -243,13 +280,17 @@ type DerivedMediaPublisher interface {
 	PreparePendingMediaAssetCopy(ctx context.Context, input PendingMediaAssetCopy) error
 	// HasLiveMediaAssetCopy は置き場に未削除のコピー行があるかを返す。
 	HasLiveMediaAssetCopy(ctx context.Context, relPath string) (bool, error)
-	// PublishEncoded は encode の計画を再確認し、Put 済み PendingCopy を active にする。
+	// 4 つの公開は、入力の Object が予約した pending のコピー行を active にする。予約を経ずに
+	// active の行を書く経路は無い。Object が [PublishedObject.Validate] を通らなければ公開せず、
+	// [ErrInvalidPublishedObject] を返す（契約テスト「publish rejects an object not built from a reservation」）。
+	//
+	// PublishEncoded は encode の計画を再確認し、Put 済みの予約を active にする。
 	PublishEncoded(ctx context.Context, input EncodedPublishInput, publish func() error) (published bool, err error)
-	// PublishThumbnail はサムネイルの資格を再確認し、Put 済み PendingCopy を active にする。
+	// PublishThumbnail はサムネイルの資格を再確認し、Put 済みの予約を active にする。
 	PublishThumbnail(ctx context.Context, input ThumbnailPublishInput, publish func() error) (published bool, err error)
-	// PublishSeekTiles はシークタイルの資格を再確認し、Put 済み PendingCopy を active にする。
+	// PublishSeekTiles はシークタイルの資格を再確認し、Put 済みの予約を active にする。
 	PublishSeekTiles(ctx context.Context, input SeekTilesPublishInput, publish func() error) (published bool, err error)
-	// PublishSmallThumbnail は本体サムネイルの世代を再確認し、Put 済み PendingCopy を active にする。
+	// PublishSmallThumbnail は本体サムネイルの世代を再確認し、Put 済みの予約を active にする。
 	PublishSmallThumbnail(ctx context.Context, input SmallThumbnailPublishInput, publish func() error) (published bool, err error)
 }
 
@@ -419,8 +460,8 @@ type EncodedPublishPlan struct {
 
 // PlanEncodedPublish はエンコード公開の状態を判定する純粋関数である。
 // compareObserved が true のときは、worker の観測時と公開 tx で読み直した時点の世代を比べる。
-// worker の観測時に行がなく（in.ObservedGeneration が nil）、PendingCopy が true の場合は、
-// 現在の行が active でなく世代が in.DerivedGeneration と等しければ、今回の PreparePendingMediaAssetCopy が
+// worker の観測時に行がなく（in.ObservedGeneration が nil）、in.Object が予約から作った値で、
+// 現在の行が active でなく世代が in.Object の世代と等しければ、今回の PreparePendingMediaAssetCopy が
 // 作った行として扱う。公開 tx が有効化する前の行なので、行が進んだとは判定しない。
 // この判定は方言に依らないので internal/store に 1 つだけ置く。Plan の中にあれば呼び出し側が適用を忘れない。
 // 「今回の行」と言えるのは、encode が [PendingMediaAssetCopy.ReserveNewGeneration] で世代を予約するからである。
@@ -470,8 +511,9 @@ func PlanEncodedPublish(in EncodedPublishInput, state EncodedPublishState, compa
 	if committed && in.Cut {
 		committed = chapters.SameRanges(state.EncodedAsset.KeepRanges, in.KeepRanges)
 	}
-	adopted := in.PendingCopy && in.ObservedGeneration == nil && state.EncodedAsset != nil &&
-		!active && state.EncodedAsset.DerivedGeneration == in.DerivedGeneration
+	// 採用は予約した値を持つ公開の入力だけに許す。ゼロ値（公開前の計画）は予約を持たない。
+	adopted := in.Object.Validate() == nil && in.ObservedGeneration == nil && state.EncodedAsset != nil &&
+		!active && state.EncodedAsset.DerivedGeneration == in.Object.DerivedGeneration()
 	moved := compareObserved && !adopted && !sameGeneration(in.ObservedGeneration, p.ObservedGeneration)
 	p.Stale = moved && !committed && active
 	if p.Stale {

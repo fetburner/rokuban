@@ -3,7 +3,6 @@ package encode
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -252,10 +251,11 @@ func (w *EncodeWorker) runEncode(ctx context.Context, args jobs.EncodeJobArgs, a
 	if err := w.Mount.RequireMarker("reserving encoded object copy"); err != nil {
 		return err
 	}
-	if err := w.DerivedTarget.Publisher().PreparePendingMediaAssetCopy(ctx, store.PendingMediaAssetCopy{
+	prepared, err := mediapublish.PrepareGeneratedObject(ctx, w.DerivedTarget, store.PendingMediaAssetCopy{
 		RecordingID: args.RecordingID, Kind: store.AssetKindEncoded, Profile: &profileName,
 		RelPath: relPath, DerivedGeneration: generation, ReserveNewGeneration: true,
-	}); err != nil {
+	})
+	if err != nil {
 		if errors.Is(err, store.ErrGenerationAdvanced) {
 			return jobq.Snooze(encodeReplanDelay)
 		}
@@ -313,17 +313,16 @@ func (w *EncodeWorker) runEncode(ctx context.Context, args jobs.EncodeJobArgs, a
 		}
 	}
 	size, published, err := w.publishEncoded(ctx, encodePublishInput{
-		attempt:               attempt,
-		observed:              observed,
-		recordingID:           args.RecordingID,
-		profile:               profile.Name,
-		relPath:               relPath,
-		scratchOut:            scratchOut,
-		subtitleOut:           subtitleOut,
-		withSubtitles:         withSubtitles,
-		pendingObjectPrepared: true,
-		cut:                   cut,
-		expectedKeep:          expectedCutKeep,
+		attempt:       attempt,
+		observed:      observed,
+		recordingID:   args.RecordingID,
+		profile:       profile.Name,
+		prepared:      prepared,
+		scratchOut:    scratchOut,
+		subtitleOut:   subtitleOut,
+		withSubtitles: withSubtitles,
+		cut:           cut,
+		expectedKeep:  expectedCutKeep,
 	})
 	if err != nil {
 		if _, snoozed := jobq.SnoozeDelay(err); snoozed {
@@ -727,14 +726,14 @@ var (
 
 // encodePublishInput は publishEncoded の入力。
 type encodePublishInput struct {
-	recordingID           int64
-	profile               string
-	attempt               int32
-	relPath               string
-	scratchOut            string
-	subtitleOut           string
-	withSubtitles         bool
-	pendingObjectPrepared bool
+	recordingID int64
+	profile     string
+	attempt     int32
+	// prepared は ffmpeg の前に予約したコピー。公開するキーと世代はここから取る。
+	prepared      mediapublish.PreparedCopy
+	scratchOut    string
+	subtitleOut   string
+	withSubtitles bool
 	// observed は runEncode 冒頭の観測（tx 内の判定 (a) の比較元）。
 	observed encodePlan
 	// cut はカット版のときだけ非 nil。commit で凍結した keep 区間を同じ tx で
@@ -773,36 +772,27 @@ func (w *EncodeWorker) publishEncodedObject(ctx context.Context, in encodePublis
 	}
 	input := store.EncodedPublishInput{
 		RecordingID: in.recordingID, Profile: in.profile, Attempt: in.attempt,
-		RelPath: in.relPath, SizeBytes: info.Size(), DerivedGeneration: in.observed.generation,
 		ObservedGeneration: in.observed.observedGeneration, Cut: cut, KeepRanges: keep,
 		HasRebuildRequest: in.expectedKeep != nil, RequestedKeep: in.expectedKeep,
-		PendingCopy: true,
-	}
-	pending := store.PendingMediaAssetCopy{
-		RecordingID: in.recordingID, Kind: store.AssetKindEncoded, Profile: &in.profile,
-		RelPath: in.relPath, SizeBytes: info.Size(), DerivedGeneration: in.observed.generation,
-		ReserveNewGeneration: !in.pendingObjectPrepared,
 	}
 	var companions []mediapublish.ObjectCompanion
 	if in.withSubtitles {
-		subtitleKey, err := mediapath.SubtitleSibling(in.relPath)
+		subtitleKey, err := mediapath.SubtitleSibling(in.prepared.RelPath())
 		if err != nil {
 			return 0, false, fmt.Errorf("building subtitle object key: %w", err)
 		}
 		companions = append(companions, mediapublish.ObjectCompanion{Key: subtitleKey, Path: in.subtitleOut, ContentType: mediapublish.ObjectContentType(subtitleKey)})
 	}
-	size, published, err = mediapublish.PublishGeneratedObject(
-		ctx, w.DerivedTarget, pending, in.scratchOut, mediapublish.ObjectContentType(in.relPath),
-		in.pendingObjectPrepared,
+	size, published, err = mediapublish.PublishPreparedObject(
+		ctx, w.DerivedTarget, in.prepared, in.scratchOut, mediapublish.ObjectContentType(in.prepared.RelPath()),
 		func(operation string) error {
 			if operation == mediapublish.GuardOperationPutObject {
 				beforeEncodeObjectPut(in.scratchOut)
 			}
 			return w.Mount.RequireMarker(operation)
 		},
-		func(size int64, sum [sha256.Size]byte) (bool, error) {
-			input.SizeBytes = size
-			input.SHA256 = sum[:]
+		func(object store.PublishedObject) (bool, error) {
+			input.Object = object
 			if err := beforeEncodeObjectActivation(in.scratchOut); err != nil {
 				return false, fmt.Errorf("preparing encoded object publication: %w", err)
 			}

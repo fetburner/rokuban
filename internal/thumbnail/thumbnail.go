@@ -2,7 +2,6 @@ package thumbnail
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -133,16 +132,14 @@ func (w *ThumbnailWorker) Work(ctx context.Context, args jobs.ThumbnailJobArgs) 
 		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: plan.relPath,
 		DerivedGeneration: plan.generation, ReserveNewGeneration: true,
 	}
-	size, published, err = mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, scratchPath, mediapublish.ObjectContentType(plan.relPath), false,
+	size, published, err = mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, scratchPath, mediapublish.ObjectContentType(plan.relPath),
 		func(operation string) error {
 			return w.Mount.RequireMarker(operation)
 		},
-		func(size int64, sum [sha256.Size]byte) (bool, error) {
+		func(object store.PublishedObject) (bool, error) {
 			return w.DerivedTarget.Publisher().PublishThumbnail(ctx, store.ThumbnailPublishInput{
-				RecordingID: recordingID, RelPath: plan.relPath, SizeBytes: size,
-				SeekMs: plan.seekMs, InputAssetID: plan.inputID, InputStore: plan.inputStore,
-				DerivedGeneration: plan.generation, Expected: plan.expected,
-				SHA256: sum[:], PendingCopy: true,
+				RecordingID: recordingID, SeekMs: plan.seekMs, InputAssetID: plan.inputID, InputStore: plan.inputStore,
+				Expected: plan.expected, Object: object,
 			}, func() error { return nil })
 		})
 	if err != nil {

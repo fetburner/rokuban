@@ -2,7 +2,6 @@ package thumbnail
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -194,14 +193,13 @@ func (w *SeekTilesWorker) Work(ctx context.Context, args jobs.SeekTilesJobArgs) 
 		RecordingID: recordingID, Kind: store.AssetKindSeekTiles, RelPath: relPath,
 		DerivedGeneration: generation, ReserveNewGeneration: true,
 	}
-	size, published, err = mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, sheetPath, mediapublish.ObjectContentType(relPath), false,
+	size, published, err = mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, sheetPath, mediapublish.ObjectContentType(relPath),
 		func(operation string) error {
 			return w.Mount.RequireMarker(operation)
 		},
-		func(size int64, sum [sha256.Size]byte) (bool, error) {
+		func(object store.PublishedObject) (bool, error) {
 			return w.DerivedTarget.Publisher().PublishSeekTiles(ctx, store.SeekTilesPublishInput{
-				RecordingID: recordingID, RelPath: relPath, SizeBytes: size,
-				DerivedGeneration: generation, SHA256: sum[:], PendingCopy: true,
+				RecordingID: recordingID, Object: object,
 			}, func() error { return nil })
 		})
 	if err != nil {

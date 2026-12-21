@@ -91,12 +91,41 @@ func (t *DerivedPublishTarget) Publisher() store.DerivedMediaPublisher {
 	return t.publisher
 }
 
+// PreparedCopy は、[PrepareGeneratedObject] が commit した pending のコピー行である。
+// 値を作れるのは PrepareGeneratedObject だけで、ゼロ値は [PublishPreparedObject] が拒否する。
+// 予約済みかどうかを bool で渡すと、予約していないのに予約済みと渡せてしまい、公開の tx が
+// 計画が古いという誤りで止まるまで気づかない。値そのものを予約の証拠にして、その取り違えを書けなくする。
+type PreparedCopy struct {
+	pending  store.PendingMediaAssetCopy
+	prepared bool
+}
+
+// RelPath は予約したコピーのキーを返す。
+func (p PreparedCopy) RelPath() string { return p.pending.RelPath }
+
+// PrepareGeneratedObject は、Put より前に pending のコピー行を commit し、その行を返す。
+// 生成に時間がかかる encode は、生成の前に世代を予約するためにこれを使い、生成の後に
+// [PublishPreparedObject] で公開する。PreparePendingMediaAssetCopy の誤り（ErrGenerationAdvanced など）はそのまま返す。
+func PrepareGeneratedObject(ctx context.Context, target *DerivedPublishTarget, pending store.PendingMediaAssetCopy) (PreparedCopy, error) {
+	publisher := target.Publisher()
+	if target.StoreName() == "" || target.Objects() == nil || publisher == nil {
+		return PreparedCopy{}, fmt.Errorf("derived publish target is required")
+	}
+	if err := publisher.PreparePendingMediaAssetCopy(ctx, pending); err != nil {
+		return PreparedCopy{}, err
+	}
+	return PreparedCopy{pending: pending, prepared: true}, nil
+}
+
 // PublishGeneratedObject は派生物の置き場への公開を、予約・Put・DB 公開の順に進める。
-// encode・thumbnail・seek tiles は同じ pending copy の公開契約に従うため、この手順を共有する。
+// encode・thumbnail・seek tiles・小さいサムネイルは同じ pending copy の公開契約に従うため、この手順を共有する。
 //
-//  1. pending のコピー行を commit する（pendingPrepared なら呼び出し側が済ませている）。
+//  1. pending のコピー行を commit する（[PublishPreparedObject] では呼び出し側が済ませている）。
 //  2. 宣言サイズどおりに読み切った全体の SHA-256 を照合しながら Put する。
 //  3. commit が公開の tx で pending を active にし、SHA-256 を論理行へ書く。
+//
+// commit が受け取る [store.PublishedObject] は、予約したキーと世代と、Put したサイズと SHA-256 を
+// 1 つにした値である。呼び出し側は値をそのまま公開の入力に入れ、4 つを別々に詰めない。
 //
 // guard は Put と DB commit の直前に呼び、メディア置き場のマウント状態を再確認する。
 // commit は Put の後に呼ぶ。通常の未公開 pending は reclaim まで保持するが、
@@ -106,9 +135,38 @@ func PublishGeneratedObject(
 	target *DerivedPublishTarget,
 	pending store.PendingMediaAssetCopy,
 	scratchPath, contentType string,
-	pendingPrepared bool,
 	guard func(operation string) error,
-	commit func(size int64, sha256 [sha256.Size]byte) (bool, error),
+	commit func(store.PublishedObject) (bool, error),
+	companions ...ObjectCompanion,
+) (size int64, published bool, retErr error) {
+	return publishGeneratedObject(ctx, target, pending, false, scratchPath, contentType, guard, commit, companions...)
+}
+
+// PublishPreparedObject は、[PrepareGeneratedObject] で予約済みのコピーを、Put・DB 公開の順に公開する。
+// 手順と引数の意味は [PublishGeneratedObject] と同じである。prepared がゼロ値なら何もせずに error を返す。
+func PublishPreparedObject(
+	ctx context.Context,
+	target *DerivedPublishTarget,
+	prepared PreparedCopy,
+	scratchPath, contentType string,
+	guard func(operation string) error,
+	commit func(store.PublishedObject) (bool, error),
+	companions ...ObjectCompanion,
+) (size int64, published bool, retErr error) {
+	if !prepared.prepared {
+		return 0, false, errors.New("publishing a prepared object requires a copy returned by PrepareGeneratedObject")
+	}
+	return publishGeneratedObject(ctx, target, prepared.pending, true, scratchPath, contentType, guard, commit, companions...)
+}
+
+func publishGeneratedObject(
+	ctx context.Context,
+	target *DerivedPublishTarget,
+	pending store.PendingMediaAssetCopy,
+	pendingPrepared bool,
+	scratchPath, contentType string,
+	guard func(operation string) error,
+	commit func(store.PublishedObject) (bool, error),
 	companions ...ObjectCompanion,
 ) (size int64, published bool, retErr error) {
 	objects := target.Objects()
@@ -196,7 +254,7 @@ func PublishGeneratedObject(
 			return size, false, err
 		}
 	}
-	published, err = commit(size, checksum)
+	published, err = commit(store.NewPublishedObject(pending, size, checksum))
 	if err != nil {
 		// A stale plan can also leave a live pending row for normal reclaim. A
 		// missing-row sentinel identifies a reclaim race. The deferred owner check
