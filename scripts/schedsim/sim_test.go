@@ -32,14 +32,6 @@ func completeSlots(attempts []Attempt) map[int]bool {
 	return out
 }
 
-func indices(n int) []int {
-	out := make([]int, n)
-	for i := range out {
-		out[i] = i
-	}
-	return out
-}
-
 // TestExecuteFirstFitCounterexamples は、どの瞬間も本数は足りるのに mirakc の割り当て
 // （設定順の最初の空き、途中で替えない）では BS が取れない 2 つの例を固定する。
 func TestExecuteFirstFitCounterexamples(t *testing.T) {
