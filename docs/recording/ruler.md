@@ -281,9 +281,10 @@ EPGStation#473 の要望（この番組を重複扱いにする / しないを�
 <details><summary>根拠</summary>
 
 - 比較対象: 同じ `rule_id` の `recordings`
-- 状態: `status = 'finished'` と、抑制元の述語 `dedupeSourceQualitySQL`（`internal/store/pgstore/rulerpass.go`・`internal/store/mysqlstore/rulerpass.go`）
+- 状態: `status = 'finished'` と、各方言の `rulerpass.go` の述語 `dedupeSourceQualitySQL`
 - 状態ごとの判定表: `internal/store/contracttest` の「dedupe skips only on complete history」（PostgreSQL と MySQL で実行）
-- 抑制元を絞る前と、検査済みの良品だけにする案との比較・再放送の模擬・費用: `internal/store/pgstore` の `TestRulerDedupeQuality_*`（`ROKUBAN_BENCH_DEDUPE_QUALITY=1` のときだけ動く）
+- 絞る前と検査済みの良品だけの案との比較・模擬・費用: `internal/store/pgstore` の `TestRulerDedupeQuality_*`
+  - `ROKUBAN_BENCH_DEDUPE_QUALITY=1` のときだけ動く
 - preview の利用: `internal/api/capacity_preview.go` の `removeDedupeSkips`
 - 削除済みの扱い: `deleted_at` で絞らない。`deleted_at IS NULL` を足すのは契約違反
 - 時間窓: `rules.dedupe_window` が NULL なら無制限。`rules` の CHECK は `dedupe_enabled` のとき `dedupe_threshold` だけを要求する
