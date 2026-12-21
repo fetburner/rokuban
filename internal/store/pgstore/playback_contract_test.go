@@ -16,6 +16,7 @@ import (
 var playbackContractEventID atomic.Int32
 
 func TestPlaybackStateContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunPlayback(t, func(t *testing.T) contracttest.PlaybackFixture {
 		pool := testutil.SetupDB(t)
 		return contracttest.PlaybackFixture{

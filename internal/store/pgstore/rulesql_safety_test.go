@@ -11,6 +11,7 @@ import (
 // 確かめる（値はすべて $N プレースホルダ経由）。列名・演算子は whitelist なので、
 // この 2 つが守られている限り注入経路は存在しない。
 func TestCompile_NoUserBytesInSQL(t *testing.T) {
+	t.Parallel()
 	const payload = `'; DROP TABLE epg_programs; --`
 
 	out, err := compileRuleQuery(rulequery.Conditions{

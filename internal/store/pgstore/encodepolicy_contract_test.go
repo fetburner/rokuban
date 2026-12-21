@@ -19,6 +19,7 @@ import (
 var encodePolicyContractEventID atomic.Int32
 
 func TestEncodePolicyContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunEncodePolicy(t, newEncodePolicyContractFixture)
 }
 

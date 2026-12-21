@@ -18,6 +18,7 @@ import (
 var trashContractEventID atomic.Int32
 
 func TestRecordingTrashContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunTrash(t, func(t *testing.T) contracttest.TrashFixture {
 		pool := testutil.SetupDB(t)
 		return contracttest.TrashFixture{

@@ -13,6 +13,7 @@ import (
 )
 
 func TestScheduleSyncContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunScheduleSync(t, func(t *testing.T) contracttest.ScheduleSyncFixture {
 		pool := testutil.SetupDB(t)
 		s := NewScheduleSync(pool)

@@ -18,6 +18,7 @@ var rulerPassProgramCounter atomic.Int64
 var rulerPassEventCounter atomic.Int32
 
 func TestRulerPassContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunRulerPass(t, func(t *testing.T) contracttest.RulerPassFixture {
 		pool := testutil.SetupDB(t)
 		reservations := NewReservations(pool)

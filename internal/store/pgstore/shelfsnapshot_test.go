@@ -158,6 +158,7 @@ func (h *shelfSnapshotHarness) step(name string, change func()) {
 // 印を付ける向きと外す向きの両方で、写しが作り直しのあと毎回の集計に一致することを確かめる。
 // 写しは導出値なので、事実が戻れば写しも戻らなければならない（docs/data/series.md「棚の写し」）。
 func TestShelfSnapshot_FollowsEveryInputInBothDirections(t *testing.T) {
+	t.Parallel()
 	h := newShelfSnapshotHarness(t)
 	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 
@@ -244,6 +245,7 @@ ON CONFLICT (recording_id) DO UPDATE SET label_rule_id = EXCLUDED.label_rule_id`
 // TestShelfSnapshot_UnchangedColumnsDoNotSignal は、棚に効かない列の更新では作り直しの合図を出さないことを確かめる。
 // 録画の状態の書き込みは頻繁なので、合図を出すと作り直しが止まらなくなる。
 func TestShelfSnapshot_UnchangedColumnsDoNotSignal(t *testing.T) {
+	t.Parallel()
 	h := newShelfSnapshotHarness(t)
 	id := dbtest.Recording(t, h.pool)
 	h.drainDirty()
@@ -257,6 +259,7 @@ func TestShelfSnapshot_UnchangedColumnsDoNotSignal(t *testing.T) {
 
 // TestShelfSnapshot_FilteredRequestsAreNotServed は、絞り込みのある要求を写しが答えないことを確かめる。
 func TestShelfSnapshot_FilteredRequestsAreNotServed(t *testing.T) {
+	t.Parallel()
 	h := newShelfSnapshotHarness(t)
 	for _, f := range []store.RecordingFilter{
 		{Q: "作品"},
@@ -271,6 +274,7 @@ func TestShelfSnapshot_FilteredRequestsAreNotServed(t *testing.T) {
 
 // TestShelfSnapshot_EmptyIsBuilt は、録画が 0 件でも作り直せば空の棚として読めることを確かめる。
 func TestShelfSnapshot_EmptyIsBuilt(t *testing.T) {
+	t.Parallel()
 	h := newShelfSnapshotHarness(t)
 	h.rebuild()
 	shelves := h.snapshotShelves()
@@ -282,6 +286,7 @@ func TestShelfSnapshot_EmptyIsBuilt(t *testing.T) {
 // TestShelfSnapshot_RebuildRepairsAndKeepsOneVersion は、写しが壊れても作り直しで直り、
 // 作り直しを並べても公開中の版の行だけが残ることを確かめる。
 func TestShelfSnapshot_RebuildRepairsAndKeepsOneVersion(t *testing.T) {
+	t.Parallel()
 	h := newShelfSnapshotHarness(t)
 	for i := range 3 {
 		dbtest.Recording(t, h.pool, func(p *dbtest.RecordingParams) {
@@ -321,6 +326,7 @@ func TestShelfSnapshot_RebuildRepairsAndKeepsOneVersion(t *testing.T) {
 // TestShelfSnapshot_ReadsNeverMixVersions は、作り直しを続けている間に読んでも、毎回、公開中の版の棚がそろって返ることを確かめる。
 // どの版も中身は同じなので、読んだ棚が欠けたり余ったりすれば落ちる。
 func TestShelfSnapshot_ReadsNeverMixVersions(t *testing.T) {
+	t.Parallel()
 	h := newShelfSnapshotHarness(t)
 	for i := range 20 {
 		dbtest.Recording(t, h.pool, func(p *dbtest.RecordingParams) {

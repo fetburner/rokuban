@@ -22,6 +22,7 @@ import (
 var contractEventID atomic.Int32
 
 func TestChapterEditsContract(t *testing.T) {
+	t.Parallel()
 	contracttest.Run(t, func(t *testing.T) contracttest.Fixture {
 		pool := testutil.SetupDB(t)
 		newRecording := func(t *testing.T, options contracttest.RecordingOptions) int64 {
@@ -122,6 +123,7 @@ func multirange(ranges []chapters.Range) string {
 }
 
 func TestMapDatabaseErrorMapsUniqueAndRangeConflicts(t *testing.T) {
+	t.Parallel()
 	for _, code := range []string{"23505", "23P01"} {
 		t.Run(code, func(t *testing.T) {
 			got := mapDatabaseError(&pgconn.PgError{Code: code})

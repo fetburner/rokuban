@@ -8,6 +8,7 @@ import (
 )
 
 func TestBreakersContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunBreakers(t, func(t *testing.T) contracttest.BreakersFixture {
 		pool := testutil.SetupDB(t)
 		s := NewBreakers(pool)

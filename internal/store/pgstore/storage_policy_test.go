@@ -9,6 +9,7 @@ import (
 )
 
 func TestOriginalRulesJSONMatchesLegacyBytes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		original []config.OriginalStoreRule
@@ -53,6 +54,7 @@ func TestOriginalRulesJSONMatchesLegacyBytes(t *testing.T) {
 }
 
 func TestOriginalRulesJSONRejectsSubMicrosecondThreshold(t *testing.T) {
+	t.Parallel()
 	policy := store.NewStoragePolicy([]store.OriginalStoreRule{{
 		OlderThan: time.Nanosecond,
 		Store:     "archive",
@@ -63,6 +65,7 @@ func TestOriginalRulesJSONRejectsSubMicrosecondThreshold(t *testing.T) {
 }
 
 func TestOriginalRulesJSONRejectsNegativeThreshold(t *testing.T) {
+	t.Parallel()
 	policy := store.NewStoragePolicy([]store.OriginalStoreRule{{
 		OlderThan: -time.Second,
 		Store:     "archive",
@@ -73,6 +76,7 @@ func TestOriginalRulesJSONRejectsNegativeThreshold(t *testing.T) {
 }
 
 func TestOriginalRulesJSONZeroPolicyIsEmptyArray(t *testing.T) {
+	t.Parallel()
 	got, err := originalRulesJSON(store.StoragePolicy{})
 	if err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 // 戻ると、その接続が lock を持ったまま他の処理に配られる。lock を持つ接続自身は同じ鍵を再取得できてしまうので、
 // pool の外の別接続で pg_try_advisory_lock を試す。
 func TestTransferBandwidthLeaseHijacksOnUnlockFailure(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, "test-store", "")
 	lease, acquired, err := media.AcquireTransferSourceBandwidth(context.Background(), "test-store")

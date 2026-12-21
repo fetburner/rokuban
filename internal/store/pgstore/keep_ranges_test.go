@@ -9,6 +9,7 @@ import (
 )
 
 func TestKeepRangesRoundTripThroughPostgres(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	param, err := KeepRangesParam([]chapters.Range{
 		{StartMs: 5000, EndMs: 6000},
@@ -38,12 +39,14 @@ func TestKeepRangesRoundTripThroughPostgres(t *testing.T) {
 }
 
 func TestKeepRangesParamRejectsEmpty(t *testing.T) {
+	t.Parallel()
 	if _, err := KeepRangesParam([]chapters.Range{{StartMs: 10, EndMs: 10}}); err == nil {
 		t.Error("KeepRangesParam(only empty ranges) error = nil, want error")
 	}
 }
 
 func TestKeepRangesFromMultirangeRejectsUnboundedRange(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	var mr KeepRanges
 	if err := pool.QueryRow(context.Background(), `SELECT '{[0,)}'::int8multirange`).Scan(&mr); err != nil {
