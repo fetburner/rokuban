@@ -3,11 +3,15 @@ package main
 import "testing"
 
 func oneBS(outages ...Outage) MultiSite {
+	return oneBSWithPriority(1, outages...)
+}
+
+func oneBSWithPriority(priority int, outages ...Outage) MultiSite {
 	tuners := []Tuner{tunerGR, tunerAll}
 	return MultiSite{
 		Sites:   []string{"site-a", "site-b"},
 		Tuners:  map[string][]Tuner{"site-a": tuners, "site-b": tuners},
-		Intents: []Intent{{Priority: 1, Fixed: -1}},
+		Intents: []Intent{{Priority: priority, Fixed: -1}},
 		Slots:   []SiteSlot{{Slot: Slot{Intent: 0, Episode: 0, ChannelType: "BS", Channel: "101", Start: 60, End: 90}}},
 		Outages: outages,
 	}
@@ -38,6 +42,12 @@ func TestSitePoliciesUnderOutages(t *testing.T) {
 		}},
 		{"指定サイトが開始の 30 分前から止まる", []Outage{{Site: "site-a", Start: 30, End: 120}}, map[string]int{
 			"全サイト（現行の N 予約）": 1, "利用者が指定した 1 サイト": 0, "1 サイト＋開始前の障害で移す": 1,
+		}},
+		{"指定サイトがちょうど移せる時刻（開始の 5 分前）に止まる", []Outage{{Site: "site-a", Start: 60 - failoverLead, End: 120}}, map[string]int{
+			"全サイト（現行の N 予約）": 1, "利用者が指定した 1 サイト": 0, "1 サイト＋開始前の障害で移す": 1,
+		}},
+		{"指定サイトが移せる時刻の 1 分後に止まる", []Outage{{Site: "site-a", Start: 60 - failoverLead + 1, End: 120}}, map[string]int{
+			"全サイト（現行の N 予約）": 1, "利用者が指定した 1 サイト": 0, "1 サイト＋開始前の障害で移す": 0,
 		}},
 		{"指定サイトが開始の 2 分前に止まる", []Outage{{Site: "site-a", Start: 58, End: 120}}, map[string]int{
 			"全サイト（現行の N 予約）": 1, "利用者が指定した 1 サイト": 0, "1 サイト＋開始前の障害で移す": 0,
@@ -78,5 +88,35 @@ func TestSitePoliciesShareTunerContention(t *testing.T) {
 	}
 	if single.Collected != 2 {
 		t.Fatalf("single site = %+v, want both", single)
+	}
+}
+
+// TestImportantOnlyPolicyRecordsImportantIntentsEverywhere は、重要な番組だけを全サイトで録り、
+// それ以外は 1 サイトで録ることを見る。
+func TestImportantOnlyPolicyRecordsImportantIntentsEverywhere(t *testing.T) {
+	p := sitePolicy(t, "重要な番組だけ全サイト")
+	if got := RunSites(oneBSWithPriority(importantPriority), p); got.Copies != 2 || got.ImportantCollected != 1 || got.ImportantWanted != 1 {
+		t.Fatalf("important intent = %+v, want copies on both sites", got)
+	}
+	if got := RunSites(oneBSWithPriority(importantPriority-1), p); got.Copies != 1 || got.ImportantWanted != 0 {
+		t.Fatalf("ordinary intent = %+v, want one copy", got)
+	}
+}
+
+// TestDesignatedSpreadsIntentsAcrossSites は、1 サイトを選ぶ方針が意思を受けられるサイトに
+// 割り振り、全部を同じサイトに寄せないことを見る。
+func TestDesignatedSpreadsIntentsAcrossSites(t *testing.T) {
+	m := MultiSite{
+		Sites: []string{"site-a", "site-b"},
+		Slots: []SiteSlot{{Slot: Slot{Intent: 0}}, {Slot: Slot{Intent: 1}}, {Slot: Slot{Intent: 2}, Site: "site-b"}},
+	}
+	if got := m.designated(0)[0]; got != "site-a" {
+		t.Fatalf("intent 0 -> %s", got)
+	}
+	if got := m.designated(1)[0]; got != "site-b" {
+		t.Fatalf("intent 1 -> %s", got)
+	}
+	if got := m.designated(2); len(got) != 1 || got[0] != "site-b" {
+		t.Fatalf("site-bound slot -> %v", got)
 	}
 }

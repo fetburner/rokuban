@@ -158,11 +158,16 @@ func main() {
 	seed := flag.Uint64("seed", 2672, "乱数の種")
 	mode := flag.String("mode", "assign", "assign（再放送の枠の割当）か sites（複数サイトの冗長録画）")
 	flag.Parse()
-	if *mode == "sites" {
+	switch *mode {
+	case "sites":
 		if _, err := os.Stdout.WriteString(SitesReport(*n, *seed)); err != nil {
 			os.Exit(1)
 		}
 		return
+	case "assign":
+	default:
+		fmt.Fprintf(os.Stderr, "unknown -mode %q (assign or sites)\n", *mode)
+		os.Exit(2)
 	}
 	var b strings.Builder
 	for _, set := range TunerSets {
