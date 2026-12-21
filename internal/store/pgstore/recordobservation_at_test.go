@@ -16,6 +16,7 @@ import (
 // TestQualityEventAtIsAlwaysDBClock は、呼び出し側が `at` を含めて渡しても、
 // 品質イベントを書く 3 つのクエリが DB の時計で上書きすることを固定する。
 func TestQualityEventAtIsAlwaysDBClock(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	q := sqlcgen.New(pool)

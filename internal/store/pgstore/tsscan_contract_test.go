@@ -15,6 +15,7 @@ import (
 )
 
 func TestTSScanStoreContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunTSScan(t, newTSScanContractFixture)
 }
 

@@ -67,6 +67,7 @@ FROM media_asset_copy_transfer_progress WHERE copy_id = $1`, copyID).Scan(&offse
 
 // TestTransferUploadReplaceResetsStoredCheckpoint は送信状態を置き換えた直後の保存値を確かめる。
 func TestTransferUploadReplaceResetsStoredCheckpoint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, "test-store", "")
 	copyID, _ := progressTestCopy(t, pool)
@@ -84,6 +85,7 @@ func TestTransferUploadReplaceResetsStoredCheckpoint(t *testing.T) {
 
 // TestTransferUploadPairCheckRejectsHalfState は、送信置き場と送信状態の片方だけを持つ行を CHECK が拒むことを確かめる。
 func TestTransferUploadPairCheckRejectsHalfState(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, "test-store", "")
 	copyID, _ := progressTestCopy(t, pool)
@@ -98,6 +100,7 @@ func TestTransferUploadPairCheckRejectsHalfState(t *testing.T) {
 
 // TestTransferSourceVerificationExcludesUploadState は、照合中の行に派生物の送信状態が同居しないことを、CHECK が止めることを確かめる。
 func TestTransferSourceVerificationExcludesUploadState(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, "test-store", "")
 	copyID, _ := progressTestCopy(t, pool)

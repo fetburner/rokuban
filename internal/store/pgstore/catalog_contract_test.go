@@ -15,6 +15,7 @@ import (
 )
 
 func TestCatalogContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunCatalog(t, func(t *testing.T) contracttest.CatalogFixture {
 		pool := testutil.SetupDB(t)
 		siteNames := []string{"site-b", "default", "site-a", "site-b"}
@@ -165,6 +166,7 @@ WHERE pid = $1 AND locktype = 'relation' AND granted
 }
 
 func TestNewCatalogRequiresSiteNames(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		if recover() == nil {
 			t.Fatal("NewCatalog did not panic without site names")

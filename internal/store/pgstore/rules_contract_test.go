@@ -16,6 +16,7 @@ import (
 )
 
 func TestRulesContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunRules(t, func(t *testing.T) contracttest.RulesFixture {
 		pool := testutil.SetupDB(t)
 		allSites := []string{"rev-a", "rev-b", "rev-c"}

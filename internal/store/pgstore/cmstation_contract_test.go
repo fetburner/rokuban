@@ -46,6 +46,7 @@ VALUES ($1, 'failed', $2, 'injected failure', $3, 1, 0)`, recordingID, stage, at
 }
 
 func TestCMStationContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunCMStation(t, func(t *testing.T) contracttest.CMStationFixture {
 		pool := testutil.SetupDB(t)
 		newStationRecording := func(t *testing.T, station store.CMStationRef) int64 {

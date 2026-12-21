@@ -17,6 +17,7 @@ import (
 )
 
 func TestRuleWriteReturnsOwnChildren(t *testing.T) {
+	t.Parallel()
 	for _, updating := range []bool{false, true} {
 		name := "create"
 		if updating {
@@ -78,6 +79,7 @@ func TestRuleWriteReturnsOwnChildren(t *testing.T) {
 }
 
 func TestRuleWriteRollsBackAfterChildReadFailure(t *testing.T) {
+	t.Parallel()
 	for _, updating := range []bool{false, true} {
 		name := "create"
 		if updating {

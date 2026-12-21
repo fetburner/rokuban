@@ -23,12 +23,14 @@ import (
 var mediaContractEventID atomic.Int32
 
 func TestMediaStoreContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunMedia(t, newMediaStoreContractFixture)
 	contracttest.RunMediaPublish(t, newMediaStoreContractFixture)
 	contracttest.RunSmallThumbnail(t, newMediaStoreContractFixture)
 }
 
 func TestRecordingPlaybackInputPreservesCommittedGeneration(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	startedAt := time.Date(2026, 10, 25, 3, 4, 5, 0, time.UTC)
 	recordingID := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -82,6 +84,7 @@ func TestRecordingPlaybackInputPreservesCommittedGeneration(t *testing.T) {
 }
 
 func TestIngestTempGenerationIsStoredAndCommitted(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, "tokyo", "")
 	ctx := context.Background()

@@ -56,6 +56,7 @@ func (*sqlCapturingTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQu
 // JOIN する側としない側）ので両方を通す --- 片方だけ見ると、もう片方を広い射影に
 // 戻しても緑のまま通る（実測: join 側だけを広げる変異でこのテストは通り続けた）。
 func TestMatchProgramIDsForRule_NarrowProjection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

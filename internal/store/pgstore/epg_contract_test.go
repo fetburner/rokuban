@@ -11,6 +11,7 @@ import (
 )
 
 func TestEPGContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunEPG(t, func(t *testing.T) contracttest.EPGFixture {
 		pool := testutil.SetupDB(t)
 		epg := NewEPG(pool)

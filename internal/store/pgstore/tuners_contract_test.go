@@ -14,6 +14,7 @@ import (
 )
 
 func TestTunersContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunTuners(t, func(t *testing.T) contracttest.TunerFixture {
 		pool := testutil.SetupDB(t)
 		tunerStore := NewTuners(pool)

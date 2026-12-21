@@ -19,11 +19,13 @@ import (
 var reservationProgramID atomic.Int64
 
 func TestReservationsContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunReservations(t, newReservationsFixture)
 }
 
 // TestReservationModel は固定 seed の操作列と名前つきの回帰の列をモデルと比べる。回帰の列は contracttest が持つ。
 func TestReservationModel(t *testing.T) {
+	t.Parallel()
 	contracttest.RunReservationModel(t, newReservationsFixture)
 }
 

@@ -19,6 +19,7 @@ import (
 var labelRuleContractEventID atomic.Int32
 
 func TestLabelRulesContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunLabelRules(t, func(t *testing.T) contracttest.LabelRuleFixture {
 		pool := testutil.SetupDB(t)
 		labelRules := NewLabelRules(pool)
@@ -117,6 +118,7 @@ WHERE recording_id = $1`, recordingID).Scan(&ruleID, &rowVersion)
 }
 
 func TestReevaluateLabelRulesTxNotifiesOnlyOnChange(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingIDs := []int64{
@@ -237,7 +239,8 @@ func waitForLabelRuleHitInsert(t *testing.T, pool *pgxpool.Pool) int32 {
 		err := pool.QueryRow(context.Background(), `
 SELECT pid
 FROM pg_stat_activity
-WHERE state = 'active'
+WHERE datname = current_database()
+  AND state = 'active'
   AND wait_event = 'PgSleep'
   AND query LIKE '%INSERT INTO label_rule_hits%'
   AND pid <> pg_backend_pid()
