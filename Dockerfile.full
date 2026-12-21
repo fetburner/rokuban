@@ -7,10 +7,21 @@
 # CI は docker-bake.hcl の full ターゲットとして公式イメージと一緒に組み、メンテナ用の
 # private パッケージへ push する。公開はしない（docs/overview.md §イメージ戦略と配布物）。
 #
-# 土台（Dockerfile）は debian:trixie-slim。カット版の VAAPI GPU 経路は
+# 土台は Dockerfile の最終段と同じ debian:trixie-slim で、この Dockerfile が自分で積む。
+# BASE から取るのは rokuban のバイナリと同梱の文書だけである。カット版の VAAPI GPU 経路は
 # FFmpeg 7.1 以降を推奨する（docs/configuration.md §カット版）ためで、trixie の
-# apt が 7.1.5 を持つ。libav* を trixie の名前（soname 61 系）で名指ししているので、
-# bookworm 時代の古い BASE を渡すと apt がパッケージを見つけられずビルドが落ちる。
+# apt が 7.1 系を持つ。libav* は trixie の名前（soname 61 系）で名指ししている。
+#
+# ffmpeg・ドライバ・JLS の層を先に積み、rokuban を最後に載せる。rokuban のバイナリは
+# Go や Web を変えるたびに変わるので、その上に apt の層を積むと毎回入れ直しになる。
+# 最後に載せれば、apt の層はキャッシュのまま使える。代わりに Dockerfile の最終段が
+# 持つもの（バイナリ・文書・/mnt/media・USER・EXPOSE・ENTRYPOINT）をこちらでも書く。
+# 両者が揃っていることは scripts/dockercontext の TestFullImageFinalStageMatchesImage が検査する。
+#
+# apt の層は、debian:trixie-slim が新しくなるまでキャッシュのまま使われる。BASE を新しくしても
+# 入れ直さないので、ffmpeg・curl・ca-certificates の更新は Debian の公式イメージの更新と一緒に入る。
+# セルフビルドで更新を取り込むには、土台を取り直す `--pull` を付けて組み直す。Debian の公式イメージの
+# 更新を待たずに apt の更新を入れるなら、`--no-cache` で組み直す（JLS のビルドもやり直す）。
 # amd64 には Intel GPU の VA-API ドライバ（i965 / iHD）と QSV ランタイムを入れる。
 # apt の ffmpeg は h264_vaapi を持つが、ドライバは Suggests 止まりで
 # --no-install-recommends では入らない。ドライバが無いと VAAPI の encode は
@@ -81,8 +92,13 @@ RUN set -eux; \
     install -m 0644 join_logo_scp/JL/JL_標準.txt /opt/jls/share/rokuban/cm_detect/JL_標準.txt; \
     test -s /opt/jls/share/rokuban/cm_detect/JL_標準.txt
 
-FROM ${BASE}
-USER root
+# ffmpeg と JLS を載せた実行環境。rokuban のバイナリに依存しない。
+# 最初の RUN は Dockerfile の最終段の apt と同じ（healthcheck の curl と ca-certificates）。
+FROM debian:trixie-slim AS runtime
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
@@ -98,5 +114,15 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     fi
 COPY --from=jls /opt/jls/bin/ /usr/local/bin/
 COPY --from=jls /opt/jls/share/rokuban/cm_detect/ /usr/local/share/rokuban/cm_detect/
+
+FROM ${BASE} AS app
+
+# Dockerfile の最終段のうち、apt より後に積むものをここに揃える（冒頭のコメント）。
+# /mnt/media を nobody 所有にする理由は Dockerfile の同じ行のコメントにある。
+FROM runtime
+COPY --from=app /usr/local/bin/rokuban /usr/local/bin/rokuban
+COPY --from=app /usr/share/doc/rokuban/ /usr/share/doc/rokuban/
+RUN mkdir -p /mnt/media && chown nobody:nogroup /mnt/media
 USER nobody
+EXPOSE 40773
 ENTRYPOINT ["rokuban"]

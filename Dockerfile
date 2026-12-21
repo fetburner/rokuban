@@ -57,6 +57,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -ldflags "-s -w -X github.com/fetburner/rokuban/internal/api.version=${VERSION}" -o /rokuban ./cmd/rokuban
 
 # Stage 3: Debian trixie slim — curl (healthcheck) と ca-certificates を含む
+# この段の中身は Dockerfile.full の最終段にも書く（Dockerfile.full の冒頭のコメント）。
+# 足したり変えたりしたら両方を直す。scripts/dockercontext のテストが食い違いを落とす。
 FROM debian:trixie-slim
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \

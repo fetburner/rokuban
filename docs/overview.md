@@ -354,6 +354,22 @@ cache mount の中身を actions/cache で出し入れする案（buildkit-cache
 
 </details>
 
+### ffmpeg 入りイメージの層の順
+
+ffmpeg 入りイメージは、ffmpeg・VA-API ドライバ・JLS の層を先に積み、rokuban のバイナリと同梱の文書を最後に載せる。rokuban のバイナリは Go や Web を変えるたびに変わる。その上に apt の層を積むと、毎回 ffmpeg を入れ直し、イメージの書き出しもやり直すことになるためである。
+
+`Dockerfile.full` は `BASE` からバイナリと文書だけを写し、土台の Debian は自分で積む。そのぶん、Dockerfile の最終段が持つもの（バイナリ・文書・`/mnt/media`・USER・EXPOSE・ENTRYPOINT）を書き写している。両者の食い違いはテストで落とす。
+
+代わりに、apt の層は `debian:trixie-slim` が新しくなるまでキャッシュから使い回す。前の形では main に push するたびに apt を入れ直していたので、ffmpeg・curl・ca-certificates の更新はすぐ入っていた。今は Debian の公式イメージの更新と一緒に入る。curl と ca-certificates は、公式イメージでも前から同じ扱いである。セルフビルドで更新を取り込む手順は、`Dockerfile.full` の冒頭に書いた。
+
+<details><summary>根拠</summary>
+
+- 段の構成: `Dockerfile.full` の runtime ステージと最終段
+- 食い違いの検査: `scripts/dockercontext` の `TestFullImageFinalStageMatchesImage`
+- 実測（2026-12-21、ubuntu-latest、同じ runner で新旧を交互に 3 回ずつ）: 一度組んだ後に version だけを変えて組み直すと、前の形は 51〜54 秒、今の形は 18〜20 秒だった。gha のキャッシュは使わず、runner の中のキャッシュだけで比べた
+
+</details>
+
 ## サーバーレスデプロイとハイブリッド構成
 
 api は mirakc に問い合わせず、ファイルシステムにも依存しない。API ロールの scale-to-zero は、アプリケーション DB と選択したジョブキューに接続でき、別の worker が予約同期と定期 reconcile を続ける場合に検討できる配置である。これは設計上の可能性で、動作保証ではない。

@@ -1096,7 +1096,7 @@ jobs:
         with:
           cleanup: false
       # rokuban:test は migrate 用の ffmpeg 非同梱イメージ。server --all は
-      # その上に ffmpeg を積んだ Dockerfile.full（rokuban:test-full）で起動する。
+      # ffmpeg の層に rokuban:test のバイナリを載せた Dockerfile.full（rokuban:test-full）で起動する。
       - uses: docker/bake-action@v7
         with:
           source: .
