@@ -170,7 +170,9 @@ func pickTuner(config []Tuner, tuners []tunerState, ct, ch string, prio int, att
 			return i
 		}
 	}
-	lowest, lowestPrio := -1, prio
+	// mirakc の activate_tuner と同じく、奪える中で（最高優先度, 利用者の数）が最も小さい
+	// チューナーを選び、同点なら設定順で先のものを選ぶ。
+	lowest, lowestPrio, lowestUsers := -1, 0, 0
 	for i, t := range config {
 		if !t.accepts(ct) {
 			continue
@@ -179,8 +181,12 @@ func pickTuner(config []Tuner, tuners []tunerState, ct, ch string, prio int, att
 		for _, v := range tuners[i].users {
 			maxPrio = max(maxPrio, v.priority)
 		}
-		if maxPrio < lowestPrio {
-			lowest, lowestPrio = i, maxPrio
+		if maxPrio >= prio {
+			continue
+		}
+		n := len(tuners[i].users)
+		if lowest < 0 || maxPrio < lowestPrio || maxPrio == lowestPrio && n < lowestUsers {
+			lowest, lowestPrio, lowestUsers = i, maxPrio, n
 		}
 	}
 	if lowest < 0 {
@@ -300,8 +306,9 @@ func ExactWithSpares(in Instance, limit int) ([]int, skipFunc, bool) {
 	return reserved, skip, true
 }
 
-// greedy は優先度の高い順、候補の少ない順に、計画の番組表で他の選んだ枠を壊さずに
-// 完了する最も早い枠を選ぶ。どれも完了しなければ最初の枠を選ぶ。
+// greedy は優先度の高い順、候補の少ない順に、計画の番組表で、既に完了していた枠を
+// 壊さずに自分も完了する最も早い枠を選ぶ。どれも完了しなければ最初の枠を選ぶ。
+// 完了しない枠を選んだ後も、他の枠の判定はその枠の失敗を数えない。
 func greedy(in Instance) []int {
 	byIntent := slotsByIntent(in)
 	order := make([]int, 0, len(in.Intents))
@@ -321,6 +328,7 @@ func greedy(in Instance) []int {
 	planned.Actual = in.Planned
 	planned.Consumers = nil
 	var chosen []int
+	complete := map[int]bool{}
 	for _, intent := range order {
 		candidates := byIntent[intent]
 		if f := in.Intents[intent].Fixed; f >= 0 {
@@ -329,23 +337,39 @@ func greedy(in Instance) []int {
 		pick := candidates[0]
 		for _, s := range candidates {
 			trial := append(append([]int(nil), chosen...), s)
-			if allComplete(Execute(planned, trial, nil)) {
+			if keepsComplete(Execute(planned, trial, nil), complete, s) {
 				pick = s
 				break
 			}
 		}
 		chosen = append(chosen, pick)
+		complete = completeSet(Execute(planned, chosen, nil))
 	}
 	return chosen
 }
 
-func allComplete(attempts []Attempt) bool {
-	for _, a := range attempts {
-		if !a.Complete {
+// keepsComplete は、slot が完了し、before で完了していた枠がどれも完了したままかを返す。
+func keepsComplete(attempts []Attempt, before map[int]bool, slot int) bool {
+	after := completeSet(attempts)
+	if !after[slot] {
+		return false
+	}
+	for s := range before {
+		if !after[s] {
 			return false
 		}
 	}
 	return true
+}
+
+func completeSet(attempts []Attempt) map[int]bool {
+	out := map[int]bool{}
+	for _, a := range attempts {
+		if a.Complete {
+			out[a.Slot] = true
+		}
+	}
+	return out
 }
 
 // Exact は各 Intent に 1 枠（または無し）を選ぶ全組み合わせを、計画の番組表で

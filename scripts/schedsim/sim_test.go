@@ -201,3 +201,59 @@ func TestEvaluateCountsFalseSubstitution(t *testing.T) {
 		t.Fatalf("outcome = %+v, want 0 collected and 1 false substitution", got)
 	}
 }
+
+// TestGreedyKeepsJudgingAfterAnIntentThatCannotComplete は、どの枠でも完了しない意思の
+// 後でも、貪欲が後の意思の判定を続けることを見る。完了しない枠を判定に数えると、後の意思は
+// 全部最初の枠に落ち、空いている再放送を選ばない。
+func TestGreedyKeepsJudgingAfterAnIntentThatCannotComplete(t *testing.T) {
+	in := Instance{
+		Tuners:  []Tuner{tunerGR},
+		Intents: []Intent{{Priority: 3, Fixed: -1}, {Priority: 3, Fixed: -1}, {Priority: 1, Fixed: -1}},
+		Planned: []Slot{
+			{Intent: 0, Episode: 0, ChannelType: "GR", Channel: "16", Start: 0, End: 60},
+			{Intent: 1, Episode: 1, ChannelType: "GR", Channel: "21", Start: 0, End: 60},
+			{Intent: 2, Episode: 2, ChannelType: "GR", Channel: "22", Start: 0, End: 60},
+			{Intent: 2, Episode: 2, ChannelType: "GR", Channel: "22", Start: 120, End: 180},
+		},
+	}
+	in.Actual = in.Planned
+	if got := Evaluate(in, Execute(in, greedy(in), nil)).Collected; got != 2 {
+		t.Fatalf("collected %d with reserved %v, want 2 (the rebroadcast of intent 2)", got, greedy(in))
+	}
+}
+
+// TestExecuteIsNotMonotone は、録画を 1 本足すと別の録画が完了するようになる例を固定する。
+// 足した録画が同じチャンネルに相乗りして優先度を上げ、別の録画からの奪取を防ぐ。
+func TestExecuteIsNotMonotone(t *testing.T) {
+	in := single(
+		Slot{ChannelType: "GR", Channel: "16", Start: 0, End: 60},
+		Slot{ChannelType: "GR", Channel: "21", Start: 30, End: 60},
+		Slot{ChannelType: "GR", Channel: "16", Start: 20, End: 60},
+	)
+	in.Tuners = []Tuner{tunerGR}
+	in.Intents[1].Priority = 2
+	in.Intents[2].Priority = 3
+	if got := completeSlots(Execute(in, []int{0, 1}, nil)); got[0] {
+		t.Fatalf("complete = %v without the third recording, want the first preempted", got)
+	}
+	if got := completeSlots(Execute(in, []int{0, 1, 2}, nil)); !got[0] {
+		t.Fatalf("complete = %v with the third recording, want the first complete", got)
+	}
+}
+
+// TestPreemptionPrefersTheTunerWithFewerUsers は、奪える 2 本の最高優先度が同じとき、
+// mirakc と同じく利用者の少ない方を奪うことを見る。
+func TestPreemptionPrefersTheTunerWithFewerUsers(t *testing.T) {
+	in := single(
+		Slot{ChannelType: "GR", Channel: "16", Start: 0, End: 60},
+		Slot{ChannelType: "GR", Channel: "16", Start: 0, End: 60},
+		Slot{ChannelType: "GR", Channel: "21", Start: 0, End: 60},
+		Slot{ChannelType: "GR", Channel: "22", Start: 30, End: 60},
+	)
+	in.Tuners = []Tuner{tunerGR, {Name: "C", Types: []string{"GR"}}}
+	in.Intents[3].Priority = 2
+	got := completeSlots(Execute(in, indices(4), nil))
+	if !got[0] || !got[1] || got[2] || !got[3] {
+		t.Fatalf("complete = %v, want the single-user tuner preempted", got)
+	}
+}
