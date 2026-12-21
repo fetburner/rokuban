@@ -122,3 +122,62 @@ func TestShiftEvents(t *testing.T) {
 		t.Fatalf("schedule after the update starts at %s, want %s", got, s.Add(20*time.Second))
 	}
 }
+
+func TestIdentityCaseEvents(t *testing.T) {
+	s := time.Date(2026, 1, 2, 3, 5, 0, 0, time.UTC) // 120 秒周期の先頭 + 60 秒
+	cfg := NewConfig()
+	at := func(rel time.Duration) time.Time { return s.Add(rel) }
+	byName := func(name string) ShiftCase {
+		c, ok := shiftCaseByName(name)
+		if !ok {
+			t.Fatalf("unknown case %q", name)
+		}
+		return c
+	}
+
+	replaced := byName("identity-event-id-replaced")
+	if got := shiftScheduleEvents(cfg, replaced, at(-time.Millisecond))[0].EventID; got != EventID {
+		t.Fatalf("schedule before the start has event_id %d, want %d", got, EventID)
+	}
+	if got := shiftScheduleEvents(cfg, replaced, at(0))[0].EventID; got != ReplacementEventID {
+		t.Fatalf("schedule at the start has event_id %d, want %d", got, ReplacementEventID)
+	}
+	if present, _ := shiftEvents(cfg, replaced, at(5*time.Second)); present.EventID != ReplacementEventID {
+		t.Fatalf("present while the target is on air has event_id %d, want %d", present.EventID, ReplacementEventID)
+	}
+	if got := shiftMarkerTag(replaced, 5*time.Second); got != MarkerTarget {
+		t.Fatalf("marker while the event_id is replaced = %c, want %c", got, MarkerTarget)
+	}
+
+	renamed := byName("identity-renamed")
+	for _, tt := range []struct {
+		rel  time.Duration
+		want string
+	}{
+		{renamed.RenameAt - time.Millisecond, cfg.EventName},
+		{renamed.RenameAt, renamed.Rename},
+	} {
+		if got := shiftScheduleEvents(cfg, renamed, at(tt.rel))[0].Name; got != tt.want {
+			t.Fatalf("schedule name at %s = %q, want %q", tt.rel, got, tt.want)
+		}
+		if present, following := shiftEvents(cfg, renamed, at(tt.rel)); following.EventID == EventID && following.Name != tt.want {
+			t.Fatalf("following name at %s = %q, want %q (present %d)", tt.rel, following.Name, tt.want, present.EventID)
+		}
+	}
+
+	if got := shiftMarkerTag(byName("identity-substituted-same-name"), 5*time.Second); got != MarkerOther {
+		t.Fatalf("marker of a substituted program = %c, want %c", got, MarkerOther)
+	}
+}
+
+func TestShiftCaseNamesAreUnique(t *testing.T) {
+	seen := map[string]bool{}
+	for _, cases := range [][]ShiftCase{ShiftCases, IdentityCases} {
+		for _, c := range cases {
+			if seen[c.Name] {
+				t.Fatalf("case name %q is used twice", c.Name)
+			}
+			seen[c.Name] = true
+		}
+	}
+}

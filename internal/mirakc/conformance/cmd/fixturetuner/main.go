@@ -6,7 +6,7 @@
 // （mirakc の command は文字列で、引数は Mustache テンプレートの展開結果に依存しやすい）
 // が、病態ケースだけは
 // ROKUBAN_FIXTURE_CASE 環境変数（preceding-extension / running-status / following /
-// event-id-reset と fixture.ShiftCases の名前）で切り替える。
+// event-id-reset と fixture.ShiftCases・fixture.IdentityCases の名前）で切り替える。
 package main
 
 import (

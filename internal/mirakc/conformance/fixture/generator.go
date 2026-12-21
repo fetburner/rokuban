@@ -200,9 +200,9 @@ func (d *due) fire(t time.Time) bool {
 func Run(ctx context.Context, w io.Writer, cfg Config) error {
 	var ccPAT, ccPMT, ccSDT, ccNIT, ccTOT, ccEIT, ccVideo uint8
 	shift, isShift := shiftCaseByName(cfg.Case)
-	// 版を進めるのは開始時刻のずれのケースだけにする。既存の病態ケースは版を 0 に
-	// 固定したまま測ってあり、版を進めると event_id 振り直しの結果が変わる
-	// （docs/recording/delegation.md「放送境界の conformance」の未解決）。
+	// 版を進めるのは、内容の印を流すケース（ShiftCases と IdentityCases）だけにする。
+	// 既存の病態ケースは版を 0 に固定したまま測ってあり、版を進めると event_id 振り直しの
+	// 結果が変わる（docs/recording/delegation.md「放送境界の conformance」の未解決）。
 	eitVersion := func(section []byte) []byte { return section }
 	if isShift {
 		eitVersion = newSectionVersions().apply

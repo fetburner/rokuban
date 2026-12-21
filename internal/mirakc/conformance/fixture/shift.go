@@ -39,6 +39,28 @@ type ShiftCase struct {
 	// 開始時刻と長さを ScheduleMovedAt の時点で更新することを表す。ScheduleMovedAt が 0 なら
 	// 更新しない。ScheduleDurationTo が 0 なら長さは変えない。
 	ScheduleMovedAt, ScheduleMovedTo, ScheduleDurationTo time.Duration
+	// Content は予約対象の区間に流す内容の印。0 なら MarkerTarget（予約した番組そのもの）。
+	// MarkerOther は、同じ event_id のまま別の番組が流れる差し替えを表す。
+	Content byte
+	// Rename は、RenameAt の時点から EIT（p/f と schedule）が予約対象に告げる名前。
+	// 空なら名前を変えない。
+	Rename   string
+	RenameAt time.Duration
+	// ReplaceEventID は、予約対象の内容が流れている間、present の event_id を
+	// ReplacementEventID に振り直す（内容は予約した番組のまま）。
+	ReplaceEventID bool
+}
+
+// IdentityCases は、予約した番組と録った内容の同一性の判定に使うケース。
+// 予定どおりの時間に流れ、違うのは名前・event_id・内容だけである。
+var IdentityCases = []ShiftCase{
+	{Name: "identity-same", TargetStart: 0, TargetEnd: 15 * time.Second},
+	{Name: "identity-renamed", TargetStart: 0, TargetEnd: 15 * time.Second, Rename: "renamed program", RenameAt: -30 * time.Second},
+	{Name: "identity-renamed-after-tuner-open", TargetStart: 0, TargetEnd: 15 * time.Second, Rename: "renamed program", RenameAt: -10 * time.Second},
+	{Name: "identity-substituted-renamed", TargetStart: 0, TargetEnd: 15 * time.Second, Content: MarkerOther, Rename: "substitute program", RenameAt: -30 * time.Second},
+	{Name: "identity-substituted-same-name", TargetStart: 0, TargetEnd: 15 * time.Second, Content: MarkerOther},
+	{Name: "identity-substituted-renamed-at-start", TargetStart: 0, TargetEnd: 15 * time.Second, Content: MarkerOther, Rename: "substitute program", RenameAt: 1 * time.Millisecond},
+	{Name: "identity-event-id-replaced", TargetStart: 0, TargetEnd: 15 * time.Second, ReplaceEventID: true},
 }
 
 // ShiftCases は開始時刻のずれの判定に使うケース。予定は予定の開始から 15 秒。
@@ -71,12 +93,22 @@ var ShiftCases = []ShiftCase{
 const OtherEventID = 1004
 
 func shiftCaseByName(name string) (ShiftCase, bool) {
-	for _, c := range ShiftCases {
-		if c.Name == name {
-			return c, true
+	for _, cases := range [][]ShiftCase{ShiftCases, IdentityCases} {
+		for _, c := range cases {
+			if c.Name == name {
+				return c, true
+			}
 		}
 	}
 	return ShiftCase{}, false
+}
+
+// targetName は now の時点で EIT が予約対象に告げる名前を返す。
+func (c ShiftCase) targetName(cfg Config, now, s time.Time) string {
+	if c.Rename != "" && !now.Before(s.Add(c.RenameAt)) {
+		return c.Rename
+	}
+	return cfg.EventName
 }
 
 // shiftScheduledStart は now を含む周期の、予定の開始時刻を返す（jstNow と同じ規約）。
@@ -109,7 +141,7 @@ func shiftEvents(cfg Config, c ShiftCase, now time.Time) (eitEvent, eitEvent) {
 	rel := now.Sub(s)
 	preceding := eitEvent{EventID: PrecedingEventID, Start: s.Add(-shiftScheduledAt), Duration: UndefinedDuration, Name: cfg.EventName + " (preceding)", RunningStatus: 4}
 	start, duration := c.scheduled(now, s)
-	target := eitEvent{EventID: cfg.EventID, Start: start, Duration: duration, Name: cfg.EventName, RunningStatus: 1}
+	target := eitEvent{EventID: cfg.EventID, Start: start, Duration: duration, Name: c.targetName(cfg, now, s), RunningStatus: 1}
 	next := eitEvent{EventID: cfg.FollowingEventID, Start: s.Add(c.TargetEnd), Duration: time.Hour, Name: cfg.EventName + " (following)", RunningStatus: 1}
 	switch {
 	case rel < c.presentFrom():
@@ -125,6 +157,9 @@ func shiftEvents(cfg Config, c ShiftCase, now time.Time) (eitEvent, eitEvent) {
 			target.Duration = UndefinedDuration
 		}
 		target.RunningStatus = 4
+		if c.ReplaceEventID {
+			target.EventID = ReplacementEventID
+		}
 		return target, next
 	default:
 		next.RunningStatus = 4
@@ -135,8 +170,13 @@ func shiftEvents(cfg Config, c ShiftCase, now time.Time) (eitEvent, eitEvent) {
 
 // shiftScheduleEvents は EIT schedule に載せる予約対象を返す。
 func shiftScheduleEvents(cfg Config, c ShiftCase, now time.Time) []eitEvent {
-	start, duration := c.scheduled(now, shiftScheduledStart(now))
-	return []eitEvent{{EventID: cfg.EventID, Start: start, Duration: duration, Name: cfg.EventName, RunningStatus: 1}}
+	s := shiftScheduledStart(now)
+	start, duration := c.scheduled(now, s)
+	eventID := cfg.EventID
+	if c.ReplaceEventID && !now.Before(s.Add(c.TargetStart)) {
+		eventID = ReplacementEventID
+	}
+	return []eitEvent{{EventID: eventID, Start: start, Duration: duration, Name: c.targetName(cfg, now, s), RunningStatus: 1}}
 }
 
 // 内容の印。映像 PID の payload に、いま流れている内容（前番組・予約対象・次番組）と、
@@ -148,6 +188,8 @@ const (
 	MarkerPreceding = 'P'
 	MarkerTarget    = 'T'
 	MarkerFollowing = 'F'
+	// MarkerOther は、予約対象の時間に流れた別の番組の内容。
+	MarkerOther = 'X'
 )
 
 func shiftMarkerTag(c ShiftCase, rel time.Duration) byte {
@@ -155,6 +197,9 @@ func shiftMarkerTag(c ShiftCase, rel time.Duration) byte {
 	case rel < c.TargetStart:
 		return MarkerPreceding
 	case rel < c.TargetEnd:
+		if c.Content != 0 {
+			return c.Content
+		}
 		return MarkerTarget
 	default:
 		return MarkerFollowing
