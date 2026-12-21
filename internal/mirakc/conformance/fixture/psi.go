@@ -141,3 +141,37 @@ func buildEIT(tableID byte, sid, tsid, nid uint16, sectionNumber, lastSectionNum
 	}
 	return buildSection(tableID, sid, sectionNumber, lastSectionNumber, payload)
 }
+
+// sectionVersions は、同じセクション（table_id・table_id_extension・section_number）の
+// 中身が変わるたびに version_number を進める。version_number を 0 に固定すると、
+// 受信側のデマルチプレクサは同じ版の再送とみなして更新を捨てるので、EIT[p/f] の
+// present の切り替わりや長さの変更が録画中のフィルタに届かない。
+type sectionVersions struct {
+	last map[[4]byte]sectionVersion
+}
+
+type sectionVersion struct {
+	body    string
+	version byte
+}
+
+func newSectionVersions() *sectionVersions {
+	return &sectionVersions{last: map[[4]byte]sectionVersion{}}
+}
+
+// apply は section の version_number を書き換え、CRC32 を付け直したものを返す。
+// 中身（version と CRC を除く）が前回と同じなら同じ版、違えば次の版にする。
+func (v *sectionVersions) apply(section []byte) []byte {
+	key := [4]byte{section[0], section[3], section[4], section[6]}
+	body := string(section[8 : len(section)-4])
+	prev, ok := v.last[key]
+	version := prev.version
+	if ok && prev.body != body {
+		version = (version + 1) & 0x1F
+	}
+	v.last[key] = sectionVersion{body: body, version: version}
+	out := append([]byte(nil), section[:len(section)-4]...)
+	out[5] = 0xC1 | version<<1
+	crc := crc32MPEG(out)
+	return append(out, byte(crc>>24), byte(crc>>16), byte(crc>>8), byte(crc))
+}
