@@ -30,6 +30,10 @@ type Dialect interface {
 	Arg(v any) string
 	// OriginalJoin は原本（削除途中のコピーを含む）を a として結合する LEFT JOIN。置き場の述語が方言で違う。
 	OriginalJoin() string
+	// PlaybackOriginalJoin は、再生が読む原本（active なコピーがあるもの）と、そのコピーのうち置き場名順で
+	// 先頭の 1 件を po として結合する LEFT JOIN。原本は録画 1 件に高々 1 つなので、高々 1 行を返す。
+	// 方言がメディアの列を副問い合わせで求め、この JOIN を使わないなら空を返す。
+	PlaybackOriginalJoin() string
 	// GroupColumns は選択グループ 1 つの SELECT の断片を返す。先頭はカンマで、列の並びは Scan の宛先と同じ。
 	GroupColumns(g store.RecordingGroups) string
 	// Keyword は col を正規化した値に、正規化した語 value が部分一致する述語を返す。
@@ -61,6 +65,7 @@ const (
 	JoinIngestProgress
 	JoinPlaybackPosition
 	JoinDropStats
+	JoinPlaybackOriginal
 )
 
 // joinClauses は JOIN の断片を書く順に並べる。どの JOIN も r 1 行に高々 1 行を返す
@@ -84,6 +89,7 @@ LEFT JOIN current_cm_attempts ca ON ca.recording_id = r.id`
 		return `
 LEFT JOIN recording_ingest_progress ip ON ip.recording_id = r.id`
 	}},
+	{JoinPlaybackOriginal, Dialect.PlaybackOriginalJoin},
 	{JoinPlaybackPosition, func(Dialect) string {
 		return `
 LEFT JOIN recording_playback_positions pp ON pp.recording_id = r.id`
@@ -136,7 +142,7 @@ var groupDefs = []groupDef{
 		row.RecordingDrop = g
 		return []any{&g.DropPackets, &g.DropDrops, &g.DropErrors, &g.DropScrambled, &g.HasMeasuredDropSummary}
 	}},
-	{store.RecordingGroupMedia, JoinOriginal | JoinIngestProgress, func(row *store.RecordingQueryRow) []any {
+	{store.RecordingGroupMedia, JoinOriginal | JoinIngestProgress | JoinPlaybackOriginal, func(row *store.RecordingQueryRow) []any {
 		g := &store.RecordingMedia{}
 		row.RecordingMedia = g
 		return []any{&g.OriginalSizeBytes, &g.PlaybackGeneration, &g.PlaybackStore, &g.OriginalStore, &g.AvailableEncodedAssets}

@@ -101,6 +101,9 @@ LEFT JOIN media_assets a ON a.recording_id = r.id AND a.kind = 'original' AND EX
     WHERE copy.media_asset_id = a.id AND ` + q.storeClause("copy.store") + ` AND copy.state <> 'deleted')`
 }
 
+// PlaybackOriginalJoin は空を返す。MySQL はメディアの列（再生の世代と置き場、原本の置き場）を副問い合わせで求める。
+func (*recordingSQL) PlaybackOriginalJoin() string { return "" }
+
 // GroupColumns は選択グループ 1 つの SELECT の断片を返す。
 func (q *recordingSQL) GroupColumns(g store.RecordingGroups) string {
 	return recordingGroupColumns[g](q)
