@@ -17,15 +17,16 @@
  * 1. **平均ビットレートは直近の標本の外挿。** 番組の種類（ドラマ / スポーツ中継 /
  *    アニメ）でビットレートは変わるため、直近の標本の平均が今後の録画にも当てはまる
  *    保証は無い。
- * 2. **`sizeBytes` は原本 TS のみで、エンコード派生物を含まない。** `Recording.sizeBytes`
- *    は「原本の実サイズ。ingest 済みの場合のみ」（openapi.yaml）で、エンコード
- *    プロファイルを設定しているルール（`keepOriginal: always`、既定。
+ * 2. **標本の大きさは原本 TS のみで、原本を残す設定ではエンコード派生物を数えない。**
+ *    エンコードプロファイルを設定しているルール（`keepOriginal: always`、既定。
  *    [storage/retention.md](../../docs/storage/retention.md)）では実消費は
- *    原本 + 派生物なので、この見込みは**過小**に振れる。逆に `keepOriginal:
- *    until_encoded` を選んでいるルールでは、エンコード完了後に原本が削除され
- *    実消費が派生物サイズ（原本の 1/4〜1/10、同 doc）へ縮むため、原本サイズを
- *    今後も一定と仮定するこの見込みは**過大**に振れる。どちらの方向にも振れる
- *    ことを前提に見せており、一方向の保証は書かない
+ *    原本 + 派生物なので、この見込みは**過小**に振れる。`keepOriginal: until_encoded`
+ *    の予約は、エンコード完了後に原本が消えて派生物だけが残るので、派生物と
+ *    「encode を待つ原本の一時的な山」で数える（`scheduleConsumption`）。派生物の
+ *    大きさの比は、原本を消し終えた録画の実測（`estimateAverageBitrate` の
+ *    `derivedRatio`）から求める。実測が無ければ原本を全部数えるので**過大**に振れる。
+ *    山の窓（{@link encodePendingWindowMs}）より encode が遅れれば**過小**に振れる。
+ *    どちらの方向にも振れることを前提に見せており、一方向の保証は書かない
  *    （`lib/rule-cost.ts` の「見込み」と同じ立場）。
  * 3. **満杯見込み日は、重なる予約を直列（開始順に 1 本ずつ消費）として扱う。**
  *    `projectedFullAtMs` は `upcomingReservationSchedule` が `startMs` 昇順に
@@ -63,7 +64,7 @@
  * 「見込みを算出した結果 0 だった」なので区別する。
  */
 
-import type { Recording, Reservation, StorageRoot } from '@/api/generated'
+import type { Recording, ReservationScheduleItem, StorageRoot } from '@/api/generated'
 
 /**
  * forecastWindowDays は消費見込みの対象期間（今後 7 日）。
@@ -109,10 +110,58 @@ export const recentRecordingSampleLimit = 20
  */
 export const observationStaleAfterMs = 60 * 60 * 1000
 
+/**
+ * encodePendingWindowMs は、原本を消す設定の予約で「encode を待つ原本の一時的な山」を数える窓（24 時間）。
+ *
+ * 開始がこの窓に収まる予約の原本は、同時に置き場に残っているとみなす。窓の中の原本の和の最大が山になる
+ * （[容量の見込み](../../docs/storage/capacity-forecast.md) の模擬の `peakOriginals` と同じ定義）。
+ * 録画の終了から encode が済んで原本が消えるまでの時間は計測していない。24 時間は模擬で置いた仮の値で、
+ * encode がこれより遅れる運用では山を過小に数える。
+ */
+export const encodePendingWindowMs = 24 * 60 * 60 * 1000
+
 /** BitrateSample は平均ビットレート算出の入力 1 件。 */
 export type BitrateSample = {
+  /** 原本の大きさ。原本を消した録画は、取り込んだ原本の大きさ（`ingest.committedSizeBytes`）。 */
   sizeBytes: number
   durationMs: number
+  /**
+   * 原本を消す設定で、原本を消し終えた録画の派生物の大きさの和。派生物の比（`derivedRatio`）の標本で、
+   * それ以外の録画では持たない。
+   */
+  derivedBytes?: number
+}
+
+/**
+ * originalSizeBytes は録画の原本の大きさを返す。原本がいまあれば `sizeBytes`、原本を消した録画なら
+ * 取り込んだ原本の大きさ（`ingest.committedSizeBytes`）。どちらも無ければ `undefined`（未取り込み）。
+ *
+ * `sizeBytes` の意味は変えない（省略は「まだ取り込めていない」と「取り込んだ後に削除した」の両方を含む）。
+ * 消えた原本の大きさは API が別の値として渡すので、ここで 2 つを読み分ける。
+ */
+function originalSizeBytes(r: Recording): number | undefined {
+  if (r.sizeBytes !== undefined) return r.sizeBytes
+  return r.ingest?.state === 'committed' ? r.ingest.committedSizeBytes : undefined
+}
+
+/**
+ * deletedOriginalDerivedBytes は、原本を消す設定で原本を消し終えた録画の派生物の大きさの和を返す。
+ * それ以外（原本がまだある・派生物が無い・大きさの無い派生物がある）は `undefined`。
+ *
+ * 原本を消し終えたことは「`sizeBytes` が無く、取り込んだ原本の大きさがある」で読む。原本は encode が
+ * すべて済むまで消えないので、消し終えた録画の派生物は出そろっている。encode の途中の録画を混ぜると、
+ * 比が小さく偏る。
+ */
+function deletedOriginalDerivedBytes(r: Recording): number | undefined {
+  if (r.keepOriginal !== 'until_encoded' || r.sizeBytes !== undefined) return undefined
+  const assets = r.encodedAssets ?? []
+  if (assets.length === 0) return undefined
+  let total = 0
+  for (const asset of assets) {
+    if (asset.sizeBytes === undefined) return undefined
+    total += asset.sizeBytes
+  }
+  return total
 }
 
 /**
@@ -126,20 +175,29 @@ export type BitrateSample = {
  * （桁を外す近似ではないが方向が偏るため、確実に除ける失敗録画は除く）。
  * `canceled` はそもそも録画されていないので `sizeBytes` が無い。
  *
- * **`sizeBytes` が無い録画（原本削除済み。`Recording.sizeBytes` のコメント
- * 「原本の実サイズ。ingest 済みの場合のみ」参照 --- 未 ingest も含む）も除く。**
- * 実測が残っていない標本を算出に混ぜる理由が無い。
+ * **原本を消した録画も、取り込んだ原本の大きさで標本にする。** 原本を消す設定
+ * （`keepOriginal: until_encoded`）では、encode を待つ録画が無い間、直近の録画は
+ * どれも原本を消し終えている。`sizeBytes` のある録画だけを使うと標本が 0 件になり、
+ * 見込みそのものが出ない。まだ取り込めていない録画（大きさがどちらにも無い）は除く。
  *
- * **`sizeBytes` は原本 TS のみでエンコード派生物を含まない。** これがそのまま
- * 今後の見込みの近似の一部になる（モジュール doc の近似 2 参照）。
+ * **大きさは原本 TS のみでエンコード派生物を含まない。** これがそのまま
+ * 今後の見込みの近似の一部になる（モジュール doc の近似 2 参照）。原本を消し終えた
+ * 録画は、派生物の比の標本として派生物の大きさも持つ（`derivedBytes`）。
  */
 export function recentBitrateSamples(recordings: readonly Recording[]): BitrateSample[] {
-  return recordings
-    .filter(
-      (r): r is Recording & { sizeBytes: number } =>
-        r.status === 'finished' && r.sizeBytes !== undefined && r.durationMs > 0,
+  const samples: BitrateSample[] = []
+  for (const r of recordings) {
+    if (r.status !== 'finished' || r.durationMs <= 0) continue
+    const sizeBytes = originalSizeBytes(r)
+    if (sizeBytes === undefined) continue
+    const derivedBytes = deletedOriginalDerivedBytes(r)
+    samples.push(
+      derivedBytes === undefined
+        ? { sizeBytes, durationMs: r.durationMs }
+        : { sizeBytes, durationMs: r.durationMs, derivedBytes },
     )
-    .map((r) => ({ sizeBytes: r.sizeBytes, durationMs: r.durationMs }))
+  }
+  return samples
 }
 
 /** AverageBitrate は `estimateAverageBitrate` の出力。 */
@@ -148,6 +206,11 @@ export type AverageBitrate = {
   bytesPerMs: number
   /** 算出に使った標本数。 */
   sampleSize: number
+  /**
+   * 派生物の大きさの原本に対する比（Σ 派生物 / Σ 原本）。原本を消し終えた録画の標本だけから求める。
+   * 標本が無ければ `undefined` で、原本を消す設定の予約も原本を全部数える（既定の比を置かない）。
+   */
+  derivedRatio?: number
 }
 
 /**
@@ -162,16 +225,27 @@ export function estimateAverageBitrate(samples: readonly BitrateSample[]): Avera
   const totalBytes = samples.reduce((sum, s) => sum + s.sizeBytes, 0)
   const totalDurationMs = samples.reduce((sum, s) => sum + s.durationMs, 0)
   if (totalDurationMs <= 0) return undefined
-  return { bytesPerMs: totalBytes / totalDurationMs, sampleSize: samples.length }
+  const average: AverageBitrate = { bytesPerMs: totalBytes / totalDurationMs, sampleSize: samples.length }
+  let derivedTotal = 0
+  let derivedOriginalTotal = 0
+  for (const s of samples) {
+    if (s.derivedBytes === undefined) continue
+    derivedTotal += s.derivedBytes
+    derivedOriginalTotal += s.sizeBytes
+  }
+  if (derivedOriginalTotal > 0) average.derivedRatio = derivedTotal / derivedOriginalTotal
+  return average
 }
 
 /** UpcomingReservation は `upcomingReservationSchedule` の入力 1 件。 */
-export type UpcomingReservation = Pick<Reservation, 'startAt' | 'durationMs' | 'skip'>
+export type UpcomingReservation = Pick<ReservationScheduleItem, 'startAt' | 'durationMs' | 'skip' | 'keepOriginal'>
 
-/** ScheduledConsumption は 1 予約ぶんの消費イベント（開始時刻・尺）。 */
+/** ScheduledConsumption は 1 予約ぶんの消費イベント（開始時刻・尺・原本を消す設定か）。 */
 export type ScheduledConsumption = {
   startMs: number
   durationMs: number
+  /** 原本を消す設定（`keepOriginal: until_encoded`）の予約か。省略は原本を残す設定と同じに数える。 */
+  untilEncoded?: boolean
 }
 
 /**
@@ -202,7 +276,11 @@ export function upcomingReservationSchedule(
     if (r.skip) continue
     const startMs = new Date(r.startAt).getTime()
     if (startMs < windowStartMs || startMs >= windowEndMs) continue
-    events.push({ startMs, durationMs: r.durationMs })
+    events.push(
+      r.keepOriginal === 'until_encoded'
+        ? { startMs, durationMs: r.durationMs, untilEncoded: true }
+        : { startMs, durationMs: r.durationMs },
+    )
   }
   return events.sort((a, b) => a.startMs - b.startMs)
 }
@@ -224,6 +302,76 @@ export function isObservationStale(
   staleAfterMs: number = observationStaleAfterMs,
 ): boolean {
   return nowMs - new Date(observedAt).getTime() > staleAfterMs
+}
+
+/**
+ * forecastAvailableBytes は見込みに使う空きを返す。観測が古い（{@link isObservationStale}）ときは、
+ * 観測の後に Rokuban が書いた量（`writtenBytesSinceObservedAt`、消した量を引いた差）を空きから引く。
+ *
+ * 観測が新しいときは引かない。観測ループが動いている間の書き込みは次の観測に入るので、引くと
+ * 変更前の見込みが変わるだけで得るものが無い。観測と同じ時刻の書き込みはサーバーが数えない
+ * （観測に入っているので、二重に引くと早すぎる警告になる）。
+ *
+ * 差が省かれた応答（古いサーバー、観測が進んで起点が合わなかった応答）では観測の空きのまま返す。
+ * 外部の消費は引かない（観測の履歴を持たない）。
+ */
+export function forecastAvailableBytes(
+  root: Pick<StorageRoot, 'availableBytes' | 'observedAt' | 'writtenBytesSinceObservedAt'>,
+  nowMs: number,
+  staleAfterMs: number = observationStaleAfterMs,
+): number {
+  const written = root.writtenBytesSinceObservedAt
+  if (written === undefined || !isObservationStale(root.observedAt, nowMs, staleAfterMs)) return root.availableBytes
+  return root.availableBytes - written
+}
+
+/**
+ * scheduleConsumption は、予約を開始順に積んだときの各予約での消費の増え方（バイト）を、予約ごとに返す。
+ * 和が今後の消費見込みになる。
+ *
+ * 原本を残す設定の予約は、尺 × 平均ビットレートの原本を数える。原本を消す設定の予約は、
+ * 派生物（原本 × `derivedRatio`）を数え、原本は「encode を待つ一時的な山」としてだけ数える。
+ * 山は、開始が {@link encodePendingWindowMs} の窓に収まる予約の原本の和の最大で、それまでに積んだ
+ * 予約で山が高くなった分だけを、その予約の消費に足す（積み上げは単調に増え、最後は
+ * 「派生物の和 + 山」になる）。山は消えた後も下げない --- 超過だけを主張する見込みなので、
+ * 窓が過ぎた原本の分も含めて最大の山を残す。
+ *
+ * `derivedRatio` が無い（原本を消し終えた録画の実測が無い）ときは、原本を消す設定の予約も
+ * 原本を全部数える（既定の比を置かない。モジュール doc「欠損データは『0』ではなく『算出不能』」）。
+ *
+ * `schedule` は `startMs` 昇順（`upcomingReservationSchedule` の契約）が前提。
+ */
+export function scheduleConsumption(
+  schedule: readonly ScheduledConsumption[],
+  averageBitrate: AverageBitrate,
+): ScheduledBytes[] {
+  const { bytesPerMs, derivedRatio } = averageBitrate
+  const out: ScheduledBytes[] = []
+  // pending は開始が (startMs - 窓, startMs] に収まる、ここまでに積んだ原本を消す設定の予約の原本。
+  const pending: ScheduledConsumption[] = []
+  let peak = 0
+  for (const event of schedule) {
+    const original = event.durationMs * bytesPerMs
+    if (!event.untilEncoded || derivedRatio === undefined) {
+      out.push({ startMs: event.startMs, durationMs: event.durationMs, bytes: original })
+      continue
+    }
+    pending.push(event)
+    while (pending[0] !== undefined && pending[0].startMs <= event.startMs - encodePendingWindowMs) pending.shift()
+    const held = pending.reduce((sum, p) => sum + p.durationMs * bytesPerMs, 0)
+    const raised = Math.max(0, held - peak)
+    peak += raised
+    out.push({ startMs: event.startMs, durationMs: event.durationMs, bytes: original * derivedRatio + raised })
+  }
+  return out
+}
+
+/** ScheduledBytes は 1 予約ぶんの消費の増え方（`scheduleConsumption` の出力 1 件）。 */
+export type ScheduledBytes = {
+  startMs: number
+  durationMs: number
+  /** この予約で消費見込みが増える量（バイト）。 */
+  bytes: number
 }
 
 /** StorageForecast は `estimateStorageForecast` の出力。 */
@@ -259,7 +407,7 @@ export type StorageForecast = {
  *
  * **満杯見込み日は「7 日間に均等分布」という一様分布を仮定しない。**
  * `upcomingSchedule`（`upcomingReservationSchedule` の結果。`startMs` 昇順）を
- * 先頭から辿り、各予約の消費（`durationMs × bytesPerMs`）を積み上げて
+ * 先頭から辿り、各予約の消費（`scheduleConsumption`。原本を残す設定なら `durationMs × bytesPerMs`）を積み上げて
  * `availableBytes` を最初に超える瞬間を報告する（`projectedFullAtMs`）。
  * 各予約の開始時刻・尺は `GET /api/reservations` で既に取得済みなので、
  * 7 日間に均等に散らすという単純化を置く理由が無い --- 窓の後半に固まった
@@ -295,15 +443,12 @@ export function estimateStorageForecast(input: {
     }
   }
 
-  const bytesPerMs = averageBitrate.bytesPerMs
-  const projectedConsumptionBytes = upcomingSchedule.reduce(
-    (sum, event) => sum + event.durationMs * bytesPerMs,
-    0,
-  )
+  const consumption = scheduleConsumption(upcomingSchedule, averageBitrate)
+  const projectedConsumptionBytes = consumption.reduce((sum, event) => sum + event.bytes, 0)
   const exceedsAvailable = projectedConsumptionBytes > availableBytes
 
   const fullAtMs = exceedsAvailable
-    ? projectedFullAtMs(upcomingSchedule, bytesPerMs, availableBytes, nowMs)
+    ? projectedFullAtMs(consumption, availableBytes, nowMs)
     : undefined
 
   return {
@@ -319,7 +464,7 @@ export function estimateStorageForecast(input: {
  * projectedFullAtMs は実際の予約開始時刻に沿った累積消費曲線を辿り、残量
  * （`availableBytes`）を最初に超える瞬間を返す。
  *
- * `schedule` は `startMs` 昇順（`upcomingReservationSchedule` の契約）が前提。
+ * `schedule` は `scheduleConsumption` の出力で、`startMs` 昇順（`upcomingReservationSchedule` の契約）が前提。
  * 超える予約が見つかったら、その予約の途中で交差する正確な時刻を予約内で
  * 比例配分して返す（予約の消費が瞬間的ではなく尺に沿って一定速度で進むと
  * 仮定する --- 予約の中でだけ置く単純化で、予約の外（窓の一様分布）には
@@ -336,14 +481,13 @@ export function estimateStorageForecast(input: {
  * `nowMs`）にフォールバックする。
  */
 function projectedFullAtMs(
-  schedule: readonly ScheduledConsumption[],
-  bytesPerMs: number,
+  schedule: readonly ScheduledBytes[],
   availableBytes: number,
   nowMs: number,
 ): number {
   let cumulative = 0
   for (const event of schedule) {
-    const eventBytes = event.durationMs * bytesPerMs
+    const eventBytes = event.bytes
     if (cumulative + eventBytes > availableBytes) {
       const remaining = availableBytes - cumulative
       const fraction = eventBytes > 0 ? remaining / eventBytes : 0
