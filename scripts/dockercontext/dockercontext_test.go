@@ -1,5 +1,5 @@
 // ci-extra-deps: ./cmd/rokuban
-// ci-extra-files: Dockerfile .dockerignore cmd internal
+// ci-extra-files: Dockerfile Dockerfile.full .dockerignore cmd internal
 
 // Package dockercontext はテストだけを持つ。Dockerfile の Go のビルド層のステージ（backend の FROM の鎖と、その鎖を通る名前付きステージ）が
 // 取り込むファイルの集合と、本番バイナリ（cmd/rokuban）のビルド入力が一致することを `go test ./...` で検査する。
