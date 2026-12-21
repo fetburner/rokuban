@@ -403,6 +403,8 @@ preemption 対策は上記の ScaledJob で十分である。高速化とは、�
 
 Deployment 型で worker を運用するときは、SIGTERM で実行中のジョブを drain させ、Pod の終了猶予を長く取る。drain の猶予とは対で設定する。
 
+これは Rokuban のロールの drain で、mirakc 自身の止め方は [mirakc の停止と録画](mirakc-stop.md) にある。
+
 Deployment 型（またはその併用）の定石は 2 つある。1 つは、SIGTERM で drain（実行中ジョブは完走、新規 claim 停止）させ、長い `terminationGracePeriodSeconds` を取ることである。もう 1 つは、busy な worker が `controller.kubernetes.io/pod-deletion-cost` を上げて、スケールイン犠牲者から外れることである。
 
 drain の猶予は `--soft-stop-timeout`（既定 5 秒）である。SIGTERM を受けてから猶予内に終わったジョブは完走する。実バイナリでは、猶予 60 秒で SIGTERM の 40 秒後に終わるジョブは `completed` になった。猶予 5 秒では同じジョブが 5 秒で ctx を切られて `available` に戻った（`attempt=0` / `errors` は空）。停止による打ち切りは River v0.44 以降、ジョブのエラーとして記録されず試行も消費しない。

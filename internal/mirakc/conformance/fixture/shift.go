@@ -49,6 +49,37 @@ type ShiftCase struct {
 	// ReplaceEventID は、予約対象の内容が流れている間、present の event_id を
 	// ReplacementEventID に振り直す（内容は予約した番組のまま）。
 	ReplaceEventID bool
+	// Cycle / ScheduledAt / ScheduledDuration は放送周期、周期の先頭から予定の開始までの
+	// 時間、EIT schedule が告げる長さ。0 なら shiftCycle / shiftScheduledAt /
+	// ShiftScheduledDuration。録画中に mirakc を止めて起こすケースは長い番組が要る。
+	Cycle, ScheduledAt, ScheduledDuration time.Duration
+}
+
+// RestartCases は、録画中や開始の前後に mirakc を止めて起こすケース。番組は予定の開始から
+// 90 秒流れ、5 分周期の先頭から 2 分後に始まる。止めて起こす操作はテスト側が行う。
+var RestartCases = []ShiftCase{
+	{Name: "restart", TargetStart: 0, TargetEnd: 90 * time.Second, Cycle: 5 * time.Minute, ScheduledAt: 2 * time.Minute, ScheduledDuration: 90 * time.Second},
+}
+
+func (c ShiftCase) cycle() time.Duration {
+	if c.Cycle != 0 {
+		return c.Cycle
+	}
+	return shiftCycle
+}
+
+func (c ShiftCase) scheduledAt() time.Duration {
+	if c.ScheduledAt != 0 {
+		return c.ScheduledAt
+	}
+	return shiftScheduledAt
+}
+
+func (c ShiftCase) scheduledDuration() time.Duration {
+	if c.ScheduledDuration != 0 {
+		return c.ScheduledDuration
+	}
+	return ShiftScheduledDuration
 }
 
 // IdentityCases は、予約した番組と録った内容の同一性の判定に使うケース。
@@ -93,7 +124,7 @@ var ShiftCases = []ShiftCase{
 const OtherEventID = 1004
 
 func shiftCaseByName(name string) (ShiftCase, bool) {
-	for _, cases := range [][]ShiftCase{ShiftCases, IdentityCases} {
+	for _, cases := range [][]ShiftCase{ShiftCases, IdentityCases, RestartCases} {
 		for _, c := range cases {
 			if c.Name == name {
 				return c, true
@@ -111,9 +142,9 @@ func (c ShiftCase) targetName(cfg Config, now, s time.Time) string {
 	return cfg.EventName
 }
 
-// shiftScheduledStart は now を含む周期の、予定の開始時刻を返す（jstNow と同じ規約）。
-func shiftScheduledStart(now time.Time) time.Time {
-	return now.Truncate(shiftCycle).Add(shiftScheduledAt)
+// scheduledStart は now を含む周期の、予定の開始時刻を返す（jstNow と同じ規約）。
+func (c ShiftCase) scheduledStart(now time.Time) time.Time {
+	return now.Truncate(c.cycle()).Add(c.scheduledAt())
 }
 
 func (c ShiftCase) presentFrom() time.Duration {
@@ -126,9 +157,9 @@ func (c ShiftCase) presentFrom() time.Duration {
 // scheduled は now の時点で EIT schedule が告げる予約対象の開始時刻と長さを返す。
 func (c ShiftCase) scheduled(now, s time.Time) (time.Time, time.Duration) {
 	if c.ScheduleMovedAt == 0 || now.Before(s.Add(c.ScheduleMovedAt)) {
-		return s, ShiftScheduledDuration
+		return s, c.scheduledDuration()
 	}
-	d := ShiftScheduledDuration
+	d := c.scheduledDuration()
 	if c.ScheduleDurationTo != 0 {
 		d = c.ScheduleDurationTo
 	}
@@ -137,16 +168,16 @@ func (c ShiftCase) scheduled(now, s time.Time) (time.Time, time.Duration) {
 
 // shiftEvents は EIT[p/f] の present / following を返す。
 func shiftEvents(cfg Config, c ShiftCase, now time.Time) (eitEvent, eitEvent) {
-	s := shiftScheduledStart(now)
+	s := c.scheduledStart(now)
 	rel := now.Sub(s)
-	preceding := eitEvent{EventID: PrecedingEventID, Start: s.Add(-shiftScheduledAt), Duration: UndefinedDuration, Name: cfg.EventName + " (preceding)", RunningStatus: 4}
+	preceding := eitEvent{EventID: PrecedingEventID, Start: s.Add(-c.scheduledAt()), Duration: UndefinedDuration, Name: cfg.EventName + " (preceding)", RunningStatus: 4}
 	start, duration := c.scheduled(now, s)
 	target := eitEvent{EventID: cfg.EventID, Start: start, Duration: duration, Name: c.targetName(cfg, now, s), RunningStatus: 1}
 	next := eitEvent{EventID: cfg.FollowingEventID, Start: s.Add(c.TargetEnd), Duration: time.Hour, Name: cfg.EventName + " (following)", RunningStatus: 1}
 	switch {
 	case rel < c.presentFrom():
 		if c.FollowingIsOther {
-			other := eitEvent{EventID: OtherEventID, Start: s, Duration: ShiftScheduledDuration, Name: cfg.EventName + " (other)", RunningStatus: 1}
+			other := eitEvent{EventID: OtherEventID, Start: s, Duration: c.scheduledDuration(), Name: cfg.EventName + " (other)", RunningStatus: 1}
 			return preceding, other
 		}
 		return preceding, target
@@ -170,7 +201,7 @@ func shiftEvents(cfg Config, c ShiftCase, now time.Time) (eitEvent, eitEvent) {
 
 // shiftScheduleEvents は EIT schedule に載せる予約対象を返す。
 func shiftScheduleEvents(cfg Config, c ShiftCase, now time.Time) []eitEvent {
-	s := shiftScheduledStart(now)
+	s := c.scheduledStart(now)
 	start, duration := c.scheduled(now, s)
 	eventID := cfg.EventID
 	if c.ReplaceEventID && !now.Before(s.Add(c.TargetStart)) {
