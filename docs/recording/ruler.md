@@ -266,6 +266,8 @@ EPGStation#473 の要望（この番組を重複扱いにする / しないを�
 
 状態は `status = 'finished'` のみとする。`recording`（進行中）も `failed` も「録れた」とはみなさない。
 
+未解決: 完了でも、record 破損が起きた録画・原本をコミットしていない録画・検査で欠損や未復号を数えた録画が抑制元になり、次の放送を録らない。原本の有無は fulfilled の削除が「録れた」とみなす条件であり、重複排除だけがそれより弱い条件で抑制している。
+
 `deleted_at` では絞らない。ごみ箱に入れても物理削除しても行は tombstone として残り、重複排除は機能する契約である（[スキーマ](../schema.md) §5）。`deleted_at IS NULL` を足すのは契約違反であり、書き忘れの修正にはならない。
 
 時間窓は `rules.dedupe_window` が NULL なら無制限である。`rules` の CHECK は `dedupe_enabled` のとき `dedupe_threshold` だけを要求し、window は任意である。勝者は類似度最大の 1 件で、tie-break は `recordings.id ASC` とする。
@@ -274,6 +276,7 @@ EPGStation#473 の要望（この番組を重複扱いにする / しないを�
 
 - 比較対象: 同じ `rule_id` の `recordings`
 - 状態: `status = 'finished'` のみ
+- 完了でも抑制元になる状態の再現: `internal/store/pgstore` の `TestRulerDedupeQuality_DecisionTable`（`ROKUBAN_BENCH_DEDUPE_QUALITY=1` のときだけ動く）
 - 削除済みの扱い: `deleted_at` で絞らない。`deleted_at IS NULL` を足すのは契約違反
 - 時間窓: `rules.dedupe_window` が NULL なら無制限。`rules` の CHECK は `dedupe_enabled` のとき `dedupe_threshold` だけを要求する
 - 勝者: `DISTINCT ON (program_id)` で類似度最大の 1 件。tie-break は `recordings.id ASC`

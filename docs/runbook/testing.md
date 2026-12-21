@@ -296,6 +296,31 @@ flowchart TD
   D -- "rokuban の前提の誤り" --> F["実装を直す"]
 ```
 
+### 番号付きリリースの適合を測る
+
+番号付きリリースが Records API を持つようになったら、運用者にリリースを案内できるかを測り直す。pin は main のビルドのままにする（前節）。それまで運用者に案内できるのは main のビルドだけである。
+
+測るときは、リリースのイメージを上書きで渡し、設定から `records-dir` を外して起動する。リリースはこの行を unknown field として拒否するので、外さないとどの判定も設定の解析で落ち、API の差が見えない。
+
+```console
+$ ROKUBAN_CONFORMANCE_MIRAKC_IMAGE=docker.io/mirakc/mirakc:<リリースのタグ> \
+  ROKUBAN_CONFORMANCE_MIRAKC_RELEASE_CONFIG=1 \
+  ROKUBAN_CONFORMANCE_TEST_DATABASE_URL=<空の専用 DB> \
+  go test -tags conformance -p 1 ./internal/mirakc/conformance/... -timeout 60m -v
+```
+
+測り直す条件は、`records-dir` を外さずに起動し、録画の一生と取得の再開の判定が通ることである。予約・番組表・チューナーの判定だけが通っても、取り込みが成り立たないので案内しない。
+
+取得の再開の判定は録画を 1 件だけ数えるので、DB を使い回すと前の実行の録画が残って落ちる。実行のたびに空の DB を渡す。
+
+<details><summary>根拠</summary>
+
+- 設定から `records-dir` を外す処理: `internal/mirakc/conformance/harness` の `configFileYAML`
+- 録画の一生の判定: `recordlifecycle.TestRecordLifecycle`
+- 取得の再開の判定: `ingestresume.TestIngestResumesAcrossProcessesDuringRecording`
+
+</details>
+
 ### digest が取れなくなったとき
 
 pin した digest はいずれ取れなくなる。CI が pull できずに赤くなるのは pin の失効であり、conformance の回帰とは読まない。最新の digest を取り直して pin を差し替える。
