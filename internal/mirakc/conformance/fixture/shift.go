@@ -56,6 +56,7 @@ type ShiftCase struct {
 var IdentityCases = []ShiftCase{
 	{Name: "identity-same", TargetStart: 0, TargetEnd: 15 * time.Second},
 	{Name: "identity-renamed", TargetStart: 0, TargetEnd: 15 * time.Second, Rename: "renamed program", RenameAt: -30 * time.Second},
+	{Name: "identity-renamed-after-tuner-open", TargetStart: 0, TargetEnd: 15 * time.Second, Rename: "renamed program", RenameAt: -10 * time.Second},
 	{Name: "identity-substituted-renamed", TargetStart: 0, TargetEnd: 15 * time.Second, Content: MarkerOther, Rename: "substitute program", RenameAt: -30 * time.Second},
 	{Name: "identity-substituted-same-name", TargetStart: 0, TargetEnd: 15 * time.Second, Content: MarkerOther},
 	{Name: "identity-substituted-renamed-at-start", TargetStart: 0, TargetEnd: 15 * time.Second, Content: MarkerOther, Rename: "substitute program", RenameAt: 1 * time.Millisecond},

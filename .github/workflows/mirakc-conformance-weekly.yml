@@ -35,10 +35,11 @@ jobs:
       ROKUBAN_CONFORMANCE_MIRAKC_IMAGE: ${{ github.event.inputs.mirakc_image || 'docker.io/mirakc/mirakc:main-debian' }}
       ROKUBAN_CONFORMANCE_TEST_DATABASE_URL: postgres://conformance:conformance@localhost:5432/conformance_test?sslmode=disable
     # `go test` はパッケージごとに test binary を作り、-p 1 で直列実行する。
-    # -timeout は各 binary に掛かる。named wait の積算は EventIDReset 約 320s、
-    # live release 約 295s、RecordLifecycle 約 288s、ingest resume 約 280s。
-    # 4 病態パッケージと他の conformance package を直列に回すので、ジョブ全体の時間は
-    # それぞれの積算時間の合計になる。PR をブロックする ci.yml と同じ -timeout 38m を保つ。
+    # -timeout は各 binary に掛かるので、ジョブ全体の時間はパッケージの所要の合計になる。
+    # 実測では、内容の印を使わないパッケージは 1 つ 25〜70 秒で、合わせて約 5 分。
+    # 内容の印を使う startshift は約 9 分、identity は 3〜5 分（予約できる周期を
+    # 待つ時間を含む）。合計は 20 分ほどで、timeout-minutes に収まる。
+    # PR をブロックする ci.yml と同じ -timeout 38m を保つ。
     timeout-minutes: 43
     steps:
       - uses: actions/checkout@v7

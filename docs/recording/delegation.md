@@ -328,11 +328,11 @@ mirakc の放送境界の挙動は、正常系とは別コンテナで、4 つ�
 
 最初の 3 ケースでは、record のイベント ID は対象で、録画開始時刻は対象の予定より早い。前番組延長では、今回の観測は数秒から十数秒だった。present / following では、録画パイプラインが対象の予定より早く始まり、今回の観測は数秒から十数秒だった。event_id の振り直しでは、`recording.failed` にはならず、予約対象のイベント ID の record が finished まで残る。置換されたイベント ID は録らない。
 
-予約した番組と録った内容の同一性は、録画の状態と event_id では決まらない。同じ event_id のまま別の番組に差し替わっても、record は finished で、event_id も予約のままだった。番組名が変わるのは、録画を始める前に EIT の名前が変わったときだけで、名前だけの変更と差し替えを区別できない。名前が同じ差し替えと、録画を始めた後の改名は、record の番組名に現れない。そのため完了の判定に番組名の一致を足さない。
+予約した番組と録った内容の同一性は、録画の状態と event_id では決まらない。同じ event_id のまま別の番組に差し替わっても、record は finished で、event_id も予約のままだった。番組名が変わるのは、チューナーを開く前（予定の 30 秒前）に EIT の名前が変わったときだけだった。そのため名前だけの変更と差し替えを区別できない。名前が同じ差し替えと、チューナーを開いた後（予定の 10 秒前と開始直後）の改名は、record の番組名に現れない。したがって完了の判定に番組名の一致を足さない。
 
-放送中に event_id が振り直されると、結果は試行ごとに変わった。finished で内容を全部録る回と、`need-rescheduling` で失敗し何も残らない回があった。
+同一性の測定でも、放送中の event_id の振り直しを測った。上の 4 病態とは条件が 2 つ違う。EIT の版を進めることと、振り直した後も予約した番組の内容が流れ続けることである。この条件では結果は試行ごとに変わり、17 回中 13 回は `need-rescheduling` で失敗して何も残らず、4 回は finished で内容を全部録った。
 
-未解決: 4 病態のフィクスチャは EIT の版（`version_number`）を進めないので、録画中の EIT の更新は録画のフィルタに届かない。版を進めて測り直すと、event_id 振り直しは finished で終わらず、2 回の試行で failed と録画中のままが 1 回ずつだった。上の 4 病態の結果は、録画を始めた時点の EIT だけで決まった値として読む。
+未解決: 4 病態のフィクスチャは EIT の版（`version_number`）を進めないので、録画中の EIT の更新は録画のフィルタに届かない。4 病態のフィクスチャのまま版を進めて測り直すと、event_id 振り直しは finished で終わらず、2 回の試行で failed と録画中のままが 1 回ずつだった。上の 4 病態の結果は、録画を始めた時点の EIT だけで決まった値として読む。
 
 ARIB TR-B14 の「開始判定は following の `start_time` を使う」という解釈そのものは、このテストの範囲では規格根拠を確認していない（未検証）。上の結果は `mirakc 4.0.0-dev.0` 相当の pin に対する mirakc の観測であり、規格解釈の根拠としては扱わない。
 
@@ -344,9 +344,11 @@ ARIB TR-B14 の「開始判定は following の `start_time` を使う」とい�
 - 判定に使う値: `event_id` / `recording.startTime` / `startAt`
 - 内容のずれの判定: `internal/mirakc/conformance/pathology/startshift` の `TestStartShift`。ケースは `fixture.ShiftCases`
 - 内容の真値: 映像 PID に流す内容の印（前番組・予約対象・次番組と、予定の開始からの相対時刻）
-- 版を進めるのは内容のずれのケースだけ: `fixture.Run` の `eitVersion`
+- 版を進めるのは内容のずれと同一性のケースだけ: `fixture.Run` の `eitVersion`
 - 同一性の判定: `internal/mirakc/conformance/pathology/identity` の `TestContentIdentity`。ケースは `fixture.IdentityCases`
 - 比べた番組名: 予約を作ったときの `schedule.program.name` と、録画が終わったときの `record.program.name`
+- 改名した時刻: `identity-renamed`（予定の 30 秒前）、`identity-renamed-after-tuner-open`（10 秒前）、`identity-substituted-renamed-at-start`（開始直後）
+- 同一性の測定での event_id 振り直し: `identity-event-id-replaced`。録画中のまま終わらない結果も、失敗にはせずログに残す
 
 </details>
 

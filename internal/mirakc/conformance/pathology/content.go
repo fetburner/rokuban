@@ -52,7 +52,7 @@ func RunContentCase(t *testing.T, c fixture.ShiftCase) ContentResult {
 	defer stopSSE()
 	go func() { _ = client.Subscribe(sseCtx, events, nil) }()
 
-	scheduled, scheduledName := scheduleEarlyInCycle(t, ctx, client, programID)
+	scheduled, scheduledName := scheduleEarlyInCycle(t, ctx, client, programID, "conformance/"+c.Name+".ts")
 	result := ContentResult{ScheduledName: scheduledName}
 	deadline := scheduled.Add(fixture.ShiftScheduledDuration + 75*time.Second)
 	var record *mirakc.Record
@@ -81,6 +81,10 @@ func RunContentCase(t *testing.T, c fixture.ShiftCase) ContentResult {
 	if record.Recording.EndTime != nil {
 		result.RecordTo = record.Recording.EndTime.Time().Sub(scheduled)
 	}
+	if result.Status == "recording" {
+		// 録画中の record を流すと、録画が終わるまで読み続けてしまう。
+		return result
+	}
 	body, _, err := client.StreamRecord(ctx, record.ID, 0)
 	if err != nil {
 		t.Logf("streaming record %s: %v", record.ID, err)
@@ -100,7 +104,7 @@ func RunContentCase(t *testing.T, c fixture.ShiftCase) ContentResult {
 
 // scheduleEarlyInCycle は、予定の開始が 42〜58 秒先に見えている周期の先頭で予約する。
 // EIT schedule を予定の 40 秒前に更新するケースがあるので、それより前に予約を作る。
-func scheduleEarlyInCycle(t *testing.T, ctx context.Context, client *mirakc.Client, programID int64) (time.Time, string) {
+func scheduleEarlyInCycle(t *testing.T, ctx context.Context, client *mirakc.Client, programID int64, contentPath string) (time.Time, string) {
 	t.Helper()
 	deadline := time.Now().Add(harness.EPGBootstrapTimeout + 4*time.Minute)
 	for time.Now().Before(deadline) {
@@ -116,7 +120,7 @@ func scheduleEarlyInCycle(t *testing.T, ctx context.Context, client *mirakc.Clie
 				}
 				created, err := client.CreateSchedule(ctx, mirakc.ScheduleInput{
 					ProgramID: programID,
-					Options:   mirakc.Options{ContentPath: new("conformance/start-shift.ts"), Priority: 1},
+					Options:   mirakc.Options{ContentPath: new(contentPath), Priority: 1},
 					Tags:      []string{mirakc.ProgramTag(programID)},
 				})
 				if err != nil {
