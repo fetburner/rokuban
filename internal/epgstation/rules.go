@@ -43,6 +43,9 @@ type RuleSearchOption struct {
 	BS                bool   `json:"BS,omitempty"`
 	CS                bool   `json:"CS,omitempty"`
 	SKY               bool   `json:"SKY,omitempty"`
+	// BS4K は EPGStation v3 で足された 5 つ目の種別。rokuban は BS4K を受ける経路を
+	// 持たないので、import はこの種別を落として警告する。
+	BS4K bool `json:"BS4K,omitempty"`
 	// ChannelIDs は Mirakurun 互換の service id（= networkId*100000+serviceId。
 	// internal/programid.SplitServiceID で分解できる）。
 	ChannelIDs []int64          `json:"channelIds,omitempty"`

@@ -338,3 +338,24 @@ func TestBuildRuleFields_DroppedSubGenreWarns(t *testing.T) {
 		t.Errorf("warnings = %v, want one mentioning subGenre", warnings)
 	}
 }
+
+// TestBuildRuleFields_BS4K は、BS4K だけを選んだルールが種別の絞り込みの無いルールに
+// 化けず無効で取り込まれ、他の種別と一緒なら BS4K だけが落ちることを見る。
+func TestBuildRuleFields_BS4K(t *testing.T) {
+	only := epgstation.Rule{
+		ID:            7,
+		SearchOption:  epgstation.RuleSearchOption{Keyword: "4K 紀行", Name: true, BS4K: true},
+		ReserveOption: epgstation.RuleReserveOption{Enable: true},
+	}
+	f, warnings := buildRuleFields(only)
+	if f.enabled || len(f.channelTypes) != 0 || len(warnings) != 1 || !strings.Contains(warnings[0], "imported disabled") {
+		t.Fatalf("BS4K only: enabled=%v channelTypes=%v warnings=%q, want disabled with one warning", f.enabled, f.channelTypes, warnings)
+	}
+
+	mixed := only
+	mixed.SearchOption.BS = true
+	f, warnings = buildRuleFields(mixed)
+	if !f.enabled || len(f.channelTypes) != 1 || f.channelTypes[0] != "BS" || len(warnings) != 1 || !strings.Contains(warnings[0], "dropped") {
+		t.Fatalf("BS4K with BS: enabled=%v channelTypes=%v warnings=%q, want enabled BS with one warning", f.enabled, f.channelTypes, warnings)
+	}
+}
