@@ -21,6 +21,7 @@ import (
 )
 
 func TestMediaAssetsCopyColumnReadersAreDropped(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -60,6 +61,7 @@ ORDER BY ordinal_position`)
 }
 
 func TestAdoptUnassignedStoreRows(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	media := testMedia(pool, "tokyo", "")
@@ -151,6 +153,7 @@ func TestAdoptUnassignedStoreRows(t *testing.T) {
 }
 
 func TestAdoptUnassignedStoreRowsKeepsDerivedGenerationCurrent(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	media := testMedia(pool, "tokyo", "")
@@ -233,6 +236,7 @@ SELECT EXISTS (
 }
 
 func TestMediaAssetCopyTracksDeleteLifecycle(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -261,6 +265,7 @@ func TestMediaAssetCopyTracksDeleteLifecycle(t *testing.T) {
 }
 
 func TestMediaAssetDeleteIgnoresAssetWithoutCopy(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -285,6 +290,7 @@ func TestMediaAssetDeleteIgnoresAssetWithoutCopy(t *testing.T) {
 }
 
 func TestMediaAssetCopiesAcceptLeadingHyphenStoreName(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -311,6 +317,7 @@ func inPlaceEncodedInput(relPath string, size int64) store.InPlaceInput {
 }
 
 func TestRegisterInPlaceSamePathActiveReregistrationChangesNothing(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	media := testMedia(pool, dbtest.StoreName, "")
@@ -337,6 +344,7 @@ func TestRegisterInPlaceSamePathActiveReregistrationChangesNothing(t *testing.T)
 // 同じ置き場・同じ世代の生きたコピーは 1 行だけ。規則の SQL を通らない書き手（並行する 2 本の登録の
 // 2 本目）も、一意索引が拒否して ErrConflict に写る。
 func TestMediaAssetCopiesRejectSecondLiveCopyOfSameStoreAndGeneration(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -352,6 +360,7 @@ func TestMediaAssetCopiesRejectSecondLiveCopyOfSameStoreAndGeneration(t *testing
 }
 
 func TestMediaAssetCopiesRejectNewRowAtTombstonedPath(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	path := "originals/deleted-path-is-reserved.ts"
@@ -389,6 +398,7 @@ func TestMediaAssetCopiesRejectNewRowAtTombstonedPath(t *testing.T) {
 
 // 競合したコピーの upsert は state を書かない。deleting を active に戻すと、unlink 予定のファイルを公開してしまう。
 func TestUpsertMediaAssetCopyConflictKeepsState(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -415,6 +425,7 @@ func TestUpsertMediaAssetCopyConflictKeepsState(t *testing.T) {
 }
 
 func TestDerivedMediaAssetReplacementsWriteNewSHA256(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	q := sqlcgen.New(pool)
@@ -518,6 +529,7 @@ func TestDerivedMediaAssetReplacementsWriteNewSHA256(t *testing.T) {
 }
 
 func TestCatalogExportSelectsStoreCopyAndKeepsFullInventory(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	q := sqlcgen.New(pool)
@@ -584,6 +596,7 @@ func TestCatalogExportSelectsStoreCopyAndKeepsFullInventory(t *testing.T) {
 }
 
 func TestMediaServingRequiresAnActiveStoreCopy(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -615,6 +628,7 @@ func TestMediaServingRequiresAnActiveStoreCopy(t *testing.T) {
 }
 
 func TestTrashDeleteCandidatesUseActiveCopyPath(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -682,6 +696,7 @@ func assertCopyState(t *testing.T, pool *pgxpool.Pool, assetID int64, storeName,
 // profile を持つ kind（encoded は profile ごとに複数行）は単一の世代を持たない。
 // :one が任意の行を返さず「無い」を返すことを固定する。
 func TestGetDerivedMediaAssetGenerationIgnoresKindsWithProfiles(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -707,6 +722,7 @@ VALUES ($1, 'thumbnail', 1, 4)`, recordingID); err != nil {
 }
 
 func TestDerivedGenerationReadsLogicalRowsWithoutWriterCopiesAndNeverRegresses(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -769,6 +785,7 @@ VALUES ($1, 'seek_tiles', 9, 9)`, recordingID); err != nil {
 
 // 同じ世代の再試行は通り、低い世代は 0 行になり、高い世代は引き上げる。
 func TestUpsertDerivedMediaAssetGenerationGuard(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	q := sqlcgen.New(pool)
@@ -803,6 +820,7 @@ func TestUpsertDerivedMediaAssetGenerationGuard(t *testing.T) {
 // 公開の計画が見る active は現行世代のコピーだけで決める。旧世代のコピーだけが active の版を active と読むと、
 // 現行ファイルが無いのに公開を「満たし済み」として飛ばす。
 func TestEncodedPublishStateActiveRequiresCurrentGenerationCopy(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -848,6 +866,7 @@ VALUES ($1, 'always', ARRAY['h264'], false)`, recordingID); err != nil {
 }
 
 func TestDeletedCurrentGenerationCopyDoesNotExposeOldGenerationAsActiveOrPrunable(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)

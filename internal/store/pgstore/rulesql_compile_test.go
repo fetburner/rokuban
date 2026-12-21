@@ -9,6 +9,7 @@ import (
 )
 
 func TestCompile_KeywordAndGenre(t *testing.T) {
+	t.Parallel()
 	c := rulequery.Conditions{
 		Sites: []string{"default"},
 		TextMatches: []rulequery.TextMatch{
@@ -38,6 +39,7 @@ func TestCompile_KeywordAndGenre(t *testing.T) {
 }
 
 func TestCompile_ChannelTypeNeedsJoin(t *testing.T) {
+	t.Parallel()
 	out, err := compileRuleQuery(rulequery.Conditions{Sites: []string{"default"}, ChannelTypes: []string{"BS"}})
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +53,7 @@ func TestCompile_ChannelTypeNeedsJoin(t *testing.T) {
 }
 
 func TestCompile_NegateRegex(t *testing.T) {
+	t.Parallel()
 	out, err := compileRuleQuery(rulequery.Conditions{
 		Sites: []string{"default"},
 		TextMatches: []rulequery.TextMatch{
@@ -66,6 +69,7 @@ func TestCompile_NegateRegex(t *testing.T) {
 }
 
 func TestCompile_TimeWindowOvernight(t *testing.T) {
+	t.Parallel()
 	out, err := compileRuleQuery(rulequery.Conditions{
 		Sites: []string{"default"},
 		Times: []rulequery.TimeWindow{{Weekdays: 0b1111111, StartSec: 23 * 3600, EndSec: 1 * 3600}},
@@ -79,6 +83,7 @@ func TestCompile_TimeWindowOvernight(t *testing.T) {
 }
 
 func TestCompile_Period(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	end := start.Add(24 * time.Hour)
 	out, err := compileRuleQuery(rulequery.Conditions{Sites: []string{"home"}, PeriodStartAt: &start, PeriodEndAt: &end})

@@ -18,6 +18,7 @@ import (
 )
 
 func TestRecordingQueryContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunRecordingQuery(t, func(t *testing.T) contracttest.RecordingQueryFixture {
 		pool := testutil.SetupDB(t)
 		ctx := context.Background()

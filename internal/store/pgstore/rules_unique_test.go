@@ -9,6 +9,7 @@ import (
 )
 
 func TestRuleImportKeysConstraints(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := t.Context()
 	var first, second int64
@@ -45,6 +46,7 @@ func TestRuleImportKeysConstraints(t *testing.T) {
 }
 
 func TestRuleImportPreservesConcurrentMetadata(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	rules := NewRules(pool, []string{"default"})
 	ctx := t.Context()
@@ -87,6 +89,7 @@ func TestRuleImportPreservesConcurrentMetadata(t *testing.T) {
 }
 
 func TestRuleCreateStoresMetadataAsObject(t *testing.T) {
+	t.Parallel()
 	var nilMap map[string]any
 	tests := []struct {
 		name     string

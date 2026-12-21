@@ -17,6 +17,7 @@ import (
 )
 
 func TestStorageTransferStoreContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunStorageTransfer(t, func(t *testing.T) contracttest.StorageTransferFixture {
 		pool := testutil.SetupDB(t)
 		fixture := contracttest.StorageTransferFixture{

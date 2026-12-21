@@ -18,6 +18,7 @@ var mediaDeleteContractEventID atomic.Int32
 
 //nolint:funlen // 契約の各フックを 1 か所に並べる表。分割すると、フックと状態作りの対応が追えなくなる。
 func TestMediaDeleteStoreContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunMediaDelete(t, func(t *testing.T) contracttest.MediaDeleteFixture {
 		pool := testutil.SetupDB(t)
 		newRecording := func(t *testing.T) int64 {

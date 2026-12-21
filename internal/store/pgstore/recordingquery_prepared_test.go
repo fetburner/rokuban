@@ -16,6 +16,7 @@ const recordingSearchNeedle = "zxqvcanary"
 // TestRecordingSearchDoesNotPrepare は実際の一覧経路が名前付き文を残さない
 // ことを検査する。プラン選択や時間は PostgreSQL の版、統計、負荷に依存する。
 func TestRecordingSearchDoesNotPrepare(t *testing.T) {
+	t.Parallel()
 	writer := testutil.SetupDB(t)
 	wantID := dbtest.Recording(t, writer, func(p *dbtest.RecordingParams) {
 		p.Title = "fixture " + recordingSearchNeedle

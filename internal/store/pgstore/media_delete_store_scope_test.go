@@ -94,6 +94,7 @@ func stringPointer(value string) *string { return &value }
 // どう数えるかを確かめる。active_media_asset_copies（置き場あり・なし）・unencoded_desired_profiles・
 // unsatisfied_encode_rebuilds・ListEncodedMeaningEvidence の判定を、それぞれ view・関数の名前で直接読む。
 func TestDerivedReadersRequireCurrentGenerationAcrossStores(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := newStoreScopeEnv(t)
 	recordingID, _, assets := env.untilEncodedFixture(t)
@@ -176,6 +177,7 @@ VALUES ($1, 'h264', '{[0,60000)}'::int8multirange)`, recordingID); err != nil {
 // 置き場名順で先頭の active コピーを 1 件返し、deleting を候補にしないことを名前で直接読む。
 // 配信の読み手の選び方は contracttest の runServingCopySelection が見る。
 func TestPreferredActiveMediaAssetCopyFunction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := newStoreScopeEnv(t)
 	rec := env.recording(t)
@@ -208,6 +210,7 @@ func TestPreferredActiveMediaAssetCopyFunction(t *testing.T) {
 // 読める置き場の nil は SQL の NULL（全置き場が読める）、空配列は '{}'（読める置き場が無い）に対応する。
 // 取り違えると、全置き場の読み手が配れなくなるか、読める置き場の無い streamer が他の置き場のコピーを配る。
 func TestServingReadableStoresNilMeansAllAndEmptyMeansNone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := newStoreScopeEnv(t)
 	rec := env.recording(t)

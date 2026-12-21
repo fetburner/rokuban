@@ -10,6 +10,7 @@ import (
 
 // TestTransferSourceVerificationResetsStoredCheckpoint は照合の開始と終了がその場で保存値を初期化することを確かめる。
 func TestTransferSourceVerificationResetsStoredCheckpoint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, "test-store", "")
 	copyID, _ := progressTestCopy(t, pool)
@@ -31,6 +32,7 @@ func TestTransferSourceVerificationResetsStoredCheckpoint(t *testing.T) {
 
 // TestTransferSourceVerificationExpiredLeaseKeepsStoredCheckpoint は期限切れで拒まれた開始と終了が保存値を保つことを確かめる。
 func TestTransferSourceVerificationExpiredLeaseKeepsStoredCheckpoint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, "test-store", "")
 	copyID, _ := progressTestCopy(t, pool)
@@ -55,6 +57,7 @@ func TestTransferSourceVerificationExpiredLeaseKeepsStoredCheckpoint(t *testing.
 
 // TestTransferSourceVerificationUncleanHandoffResetsStoredCheckpoint はきれいでない引き継ぎが保存値を初期化することを確かめる。
 func TestTransferSourceVerificationUncleanHandoffResetsStoredCheckpoint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, "test-store", "")
 	copyID, _ := progressTestCopy(t, pool)

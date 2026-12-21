@@ -9,6 +9,7 @@ import (
 )
 
 func TestLoopMarkersContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunLoopMarkers(t, func(t *testing.T) contracttest.LoopMarkerFixture {
 		pool := testutil.SetupDB(t)
 		return contracttest.LoopMarkerFixture{

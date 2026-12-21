@@ -261,6 +261,7 @@ func (s *dedupeQualitySeed) suppressed(t testing.TB, query string, programID, ru
 // TestRulerDedupeQuality_DecisionTable は、履歴の状態ごとに各候補が次の放送を
 // 抑制するかを、実 DB の SQL で表にする。
 func TestRulerDedupeQuality_DecisionTable(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(dedupeQualityBenchEnv) != "1" {
 		t.Skipf("set %s=1 to run", dedupeQualityBenchEnv)
 	}
@@ -348,6 +349,7 @@ func (m dedupeOutcomeMix) draw(r *rand.Rand) (dedupeHistoryState, bool) {
 // 録った回の結果を合成の分布から引いて履歴に足す。各候補で完全な原本を得たシリーズ数、
 // 録画本数、完全な原本を得た後の余分な録画を数える。
 func TestRulerDedupeQuality_RebroadcastSimulation(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(dedupeQualityBenchEnv) != "1" {
 		t.Skipf("set %s=1 to run", dedupeQualityBenchEnv)
 	}
@@ -406,6 +408,7 @@ func TestRulerDedupeQuality_RebroadcastSimulation(t *testing.T) {
 // TestRulerDedupeQuality_Cost は、73,000 録画・50 ルールで各候補の SQL を実行し、
 // 実行時間と共有バッファの読みを比べる。
 func TestRulerDedupeQuality_Cost(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(dedupeQualityBenchEnv) != "1" {
 		t.Skipf("set %s=1 to run", dedupeQualityBenchEnv)
 	}

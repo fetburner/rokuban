@@ -16,6 +16,7 @@ import (
 )
 
 func TestCMDetectionContract(t *testing.T) {
+	t.Parallel()
 	contracttest.RunCMDetection(t, newCMDetectionContractFixture)
 }
 

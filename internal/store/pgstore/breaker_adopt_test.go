@@ -14,6 +14,7 @@ import (
 // TestAdoptUnassignedStoreRowsAssignsLegacyDeleteReconcileBreaker は、列の改名前に
 // 空の範囲で書かれた delete_reconcile ラッチを storage adopt が置き場へ割り当てることを確認する。
 func TestAdoptUnassignedStoreRowsAssignsLegacyDeleteReconcileBreaker(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	media := testMedia(pool, "tokyo", "")
@@ -69,6 +70,7 @@ INSERT INTO circuit_breakers (scope, name, tripped_at, pending, threshold, detai
 // TestAdoptUnassignedStoreRowsKeepsExistingStoreBreaker は、置き場の範囲の行が既にあっても
 // adopt が成功し、行が 1 つだけ残ることを確認する。置き場側の行を正とする。
 func TestAdoptUnassignedStoreRowsKeepsExistingStoreBreaker(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	media := testMedia(pool, "tokyo", "")

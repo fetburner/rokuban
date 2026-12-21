@@ -19,6 +19,7 @@ import (
 // TestRecordingSearchDoesNotPrepare だけで実行経路を保護する。
 // ROKUBAN_RECORDING_SEARCH_PLAN_PROBE=1 go test -count=1 -v -run '^TestRecordingSearchPlanProbe$' ./internal/store/pgstore
 func TestRecordingSearchPlanProbe(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("ROKUBAN_RECORDING_SEARCH_PLAN_PROBE") != "1" {
 		t.Skip("set ROKUBAN_RECORDING_SEARCH_PLAN_PROBE=1 to run")
 	}
