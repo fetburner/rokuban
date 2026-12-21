@@ -88,7 +88,24 @@ River と asynq の adapter は構築時に、登録済みのすべての kind �
 
 #### River の型付き binding
 
-型付き binding の一覧は、当面は手書きで保つ。kind の追加・削除で登録漏れか繰り返す修正負担が実際に確認され、生成器と生成物検査の保守を上回る便益が見えた時点で、単一宣言からの生成を再検討する。
+型付き binding の一覧は手書きで保ち、単一の宣言から生成しない。kind の増減で一覧を直すのは 1 行で、漏れも余分も起動時と単体テストが拒む。生成器を足しても、この 1 行と同じ検査を別の形で持ち直すだけになる。
+
+一覧を worker の登録から生成するには、登録の構文だけでは足りない。worker の登録の多くは型引数を書かず、Go の型推論に任せている。型引数を取り出すには、型検査つきでパッケージを読む生成器と、生成物の差分を CI で検査する仕組みが要る。構成によって登録しない kind（通知の掃除）も、生成器が条件ごと写す必要がある。
+
+kind の増減で登録漏れが繰り返し起きる、または一覧の修正が 1 行で済まなくなった時点で、生成を考え直す。
+
+<details><summary>根拠</summary>
+
+- 一覧と worker の登録を分けて以降の変更: kind の追加 1 回（小さいサムネイル、一覧の 1 行）と、kind の名前の付け替え 1 回（原本の検査、一覧の 2 行）
+  - どちらも worker の登録と同じ変更で一覧を直し、その変更の最初の commit で CI は通った。漏れが main に入ったことは無い
+- 漏れを拒む検査: `TestBindAllCoversEveryWorkerKind`
+  - 一覧から 1 行消すと「kinds registered without an adapter "river" worker」で落ちる
+  - worker の登録を 1 つ消すと「no worker registered for adapter kind」で落ちる
+- 起動時に拒む場所: `riveradapter.NewAdapter` と `riveradapter.Bind`
+- 型推論に任せた登録: worker の登録 24 件のうち 14 件が `jobq.Register(workers, &...)` の形。登録の構文から型引数を拾う試作は 10 件しか拾えなかった
+- 構成で登録しない kind: `NotifyPruneArgs`（一覧では `bindIfRegistered`）
+
+</details>
 
 ### ジョブの確保と再実行
 
