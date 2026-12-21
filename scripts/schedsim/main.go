@@ -155,7 +155,7 @@ func percentile(ds []time.Duration, p float64) time.Duration {
 func main() {
 	n := flag.Int("n", 200, "条件ごとの問題の数")
 	seed := flag.Uint64("seed", 2672, "乱数の種")
-	mode := flag.String("mode", "assign", "assign（再放送の枠の割当）か sites（複数サイトの冗長録画）")
+	mode := flag.String("mode", "assign", "assign（再放送の枠の割当）、sites（複数サイトの冗長録画）か drain（録画の無い時間まで待つ停止）")
 	flag.Parse()
 	switch *mode {
 	case "sites":
@@ -163,9 +163,14 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	case "drain":
+		if _, err := os.Stdout.WriteString(DrainReport(*n, *seed)); err != nil {
+			os.Exit(1)
+		}
+		return
 	case "assign":
 	default:
-		fmt.Fprintf(os.Stderr, "unknown -mode %q (assign or sites)\n", *mode)
+		fmt.Fprintf(os.Stderr, "unknown -mode %q (assign, sites or drain)\n", *mode)
 		os.Exit(2)
 	}
 	var b strings.Builder
