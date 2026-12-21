@@ -90,3 +90,44 @@ flowchart TD
 (b) は成功で飛ばす。(a) は自分の計画が古いことを意味し、他の誰かが済ませたことを意味する (b) とは別である。行が active のまま (a) だけが立つ（カット版で区間が違う）ときは、成功で飛ばすと新しいチャプター編集が気づかないうちに消える。公開せずに River の snooze で戻し、現在の keep で計画をやり直す。snooze は attempt を消費せず、失敗通知も出さない。行が active でない（ごみ箱など）ときは成功で飛ばす。
 
 (c) は成功で飛ばす。ユーザーが外した版（[retention.md](retention.md) §6「版を 1 本ずつ減らす」）を、外す前に積まれた実行中・再試行待ちのジョブが公開して復活させるのを止める。ジョブの cancel では塞げない。desired は `FOR SHARE` で読み、版を外す tx の policy 行ロックと直列化する。
+
+### 段階の間の値の受け渡し
+
+公開の段階の間で値を取り違えないことは、型ではなく、公開の tx の再確認と 1 つの手順の共有で守る。段階ごとの型を足しても、他のプロセスによる変化は防げない。古い試行、カット版の変更、Put の応答の喪失、commit の結果の不明は、どれも tx の再確認と置き場の照合が受け持つ。
+
+encode と転送の段階と、そこで渡る値は次のとおりである。
+
+| 段階 | 作る値 | 受け取る段階 | 取り違えたときに止めるもの |
+|---|---|---|---|
+| 試行の確保 | 試行回数（token） | 公開の tx | 公開の tx が試行回数と照合する |
+| 予約（pending のコピー） | キーと世代 | Put、公開の tx | 公開の tx が pending の行を探し、無ければ計画が古いとして止める |
+| 成果物 | サイズと SHA-256 | Put、公開の tx | Put だけが照合する。公開の tx は照合しない |
+| 公開の tx | 公開したか | 後片付け | 後片付けが DB に生きた行があるかを確かめる |
+| 転送の進捗の lease | 持ち主と世代 | 保存・照合・完了 | 保存のたびに lease を照合する |
+| 転送のキーの所有 | 所有・退役・先行の 3 値 | 後片付け | 3 値のまま受け取り、退役のときだけ消す |
+
+取り違えが黙って通るのは、成果物の SHA-256 だけである。公開の tx に Put と違う SHA-256 を渡すと、そのまま公開し、論理行が実体と食い違う。転送するときの照合が転送元の不一致として見つけるまで、気づかない。転送しなければ見つからない。キーや予約の取り違えは、計画が古いという誤りで止まる。encode はこの誤りを計画のやり直しに回すので、取り違えが直るまで snooze を繰り返す。
+
+段階ごとの型（試行の token、検証済みの成果物、公開の結果）で塞ぐ案は採らない。公開の入力は 4 種類あり、試験を含めて 54 か所で組み立てる。作れる場所を 1 つのパッケージに絞れないので、型を変えても取り違えは書ける。
+
+採るのは、値を 1 か所から渡す 2 つの変更である（未実装）。
+
+- 公開の手順が、予約のキーと世代、成果物のサイズと SHA-256 を 1 つの値にまとめて commit に渡す。公開の入力はこの値をそのまま持ち、4 つの値を別々に詰めない
+- 予約を経ずに active の行を書く経路（`PendingCopy` が偽）を本番の入力から外す。本番の公開の 4 か所はすべて真を渡し、偽は試験だけが使う
+
+<details><summary>根拠</summary>
+
+- 試行回数の照合: `TestEncodeWorker_LateAttemptCannotPublish`
+- カット版の変更: `TestEncodeWorker_StaleCutPlanDoesNotRewindRow`、`TestEncodeWorker_InitialCutPublishChecksCurrentChapters`
+- Put の応答の喪失: `TestPutRecoversLostMultipartResponseOnlyForThisUpload`、`TestPutEmptyRecoversLostResponseOnlyForThisUpload`
+- commit の応答の喪失でキーを消さない: `TestObjectPublishKeepsKeyWhenCommitSucceededButReportedAnError`
+- 取り違えの測定: `ROKUBAN_PROBE_PUBLISH_STAGES=1 go test ./internal/mediapublish -run StageProbe -v`
+  - キーの取り違え: `TestStageProbe_CommitKeyDiffersFromReservation`
+  - SHA-256 の取り違え: `TestStageProbe_CommitChecksumDiffersFromPut`
+  - 予約の有無の取り違え: `TestStageProbe_PreparedFlagWithoutReservation`
+- 計画が古いときの snooze: `publishEncodedObject` の `ErrStalePublishPlan`
+- 転送元の不一致の扱い: [置き場間の転送](transfer.md)「失敗と壊れた転送元」
+- 転送のキーの 3 値: `TransferObjectOwnership`
+- 入力の組み立ての数: `EncodedPublishInput`・`ThumbnailPublishInput`・`SeekTilesPublishInput`・`SmallThumbnailPublishInput` の複合リテラル。うち `PendingCopy` を書かないものが 31（本番の公開は 0）
+
+</details>
