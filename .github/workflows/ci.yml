@@ -28,44 +28,6 @@ on:
   pull_request:
 
 jobs:
-  # 計測用の一時ジョブ。PR に入れる前に消す。
-  meas-full-layers:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: docker/setup-buildx-action@v4
-        with:
-          cleanup: false
-      - name: Measure the full image rebuild after a binary change
-        shell: bash
-        run: |
-          set -euo pipefail
-          git show origin/main:Dockerfile.full > Dockerfile.full.old
-          cp Dockerfile.full Dockerfile.full.new
-          b() {
-            local start end
-            start=$(date +%s%N)
-            if ! GITHUB_ACTIONS="" docker buildx bake -f docker-bake.hcl image full --load \
-              --set '*.platform=linux/amd64' --set image.tags=rokuban:m --set full.tags=rokuban:mf \
-              --set "image.args.VERSION=$2" --set "full.dockerfile=$1" > "/tmp/b-$2.log" 2>&1; then
-              tail -80 "/tmp/b-$2.log"
-              exit 1
-            fi
-            end=$(date +%s%N)
-            echo "MEAS $1 $2 $(( (end - start) / 1000000 )) ms"
-          }
-          b Dockerfile.full.old w0
-          b Dockerfile.full.new w0
-          for i in 1 2 3; do
-            b Dockerfile.full.old "o$i"
-            b Dockerfile.full.new "n$i"
-          done
-          docker run --rm --entrypoint sh rokuban:mf -c 'id; ffmpeg -hide_banner -version | head -1; ls -ld /mnt/media; ls /usr/share/doc/rokuban; command -v chapter_exe logoframe join_logo_scp'
-          grep -E '^#[0-9]+ (\[full|DONE|CACHED)' /tmp/b-n1.log | head -80
-          grep -E '^#[0-9]+ (\[full|DONE|CACHED)' /tmp/b-o1.log | head -80
   # 計画ジョブ。browser-e2e・test・mirakc-conformance の 3 つの計画を 1 本にまとめ、checkout・base の fetch・
   # setup-go を 1 回にする。step id と job の outputs は計画ごとに分ける。
   # 計画のどれか 1 つでも失敗すると、このジョブは失敗する。3 つの集約ジョブ（browser-e2e・test・mirakc-conformance）は
