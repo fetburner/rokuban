@@ -22,7 +22,7 @@ func main() {
 	only := flag.String("scenario", "", "この名前を含むシナリオだけを走らせる")
 	flag.Parse()
 
-	policies := []Policy{Current{}, Conservative{}, Trend{}, Assign{}}
+	policies := []Policy{Current{}, Fixed{}, Conservative{}, Trend{}, Assign{}}
 	for _, build := range Scenarios() {
 		name := build(rand.New(rand.NewPCG(0, 0))).Name
 		if *only != "" && !strings.Contains(name, *only) {

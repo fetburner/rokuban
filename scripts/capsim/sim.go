@@ -124,6 +124,8 @@ type Outcome struct {
 	Stale         []bool // 評価ごとの「観測が古い」
 	FirstLost     int    // バッファ溢れで初めて録画が欠けた時刻（-1 なら無し）
 	EvalTimes     []int
+	// archiveFreeAtEnd は終わりの主の置き場の空き（試験用）
+	archiveFreeAtEnd float64
 }
 
 type ingestJob struct {
@@ -169,6 +171,7 @@ func Run(sc Scenario, pol Policy) Outcome {
 			m.out.LostRecording++
 		}
 	}
+	m.out.archiveFreeAtEnd = m.free[0]
 	return m.out
 }
 
@@ -220,11 +223,12 @@ func (m *machine) record(t int) {
 			if m.out.FirstLost < 0 {
 				m.out.FirstLost = t
 			}
-			continue
+		} else {
+			m.buffer += p.MBPerMin
+			m.recBuffered[i] += p.MBPerMin
 		}
-		m.buffer += p.MBPerMin
-		m.recBuffered[i] += p.MBPerMin
-		if t == p.Start+p.Dur-1 {
+		// 最後の 1 分が欠けても、それまでに書いた分は ingest する
+		if t == p.Start+p.Dur-1 && m.recBuffered[i] > 0 {
 			target := 0
 			if m.route && m.sc.SecondFree > 0 {
 				target = 1

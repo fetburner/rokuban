@@ -54,11 +54,7 @@ func (Conservative) Warn(s *State) bool { return conservativeShortfall(s) > 0 }
 func conservativeShortfall(s *State) float64 {
 	last := s.Obs[len(s.Obs)-1]
 	avail := last.Avail
-	for _, w := range s.SelfWritesMB {
-		if w.At >= last.At {
-			avail -= w.MB
-		}
-	}
+	avail -= selfWritesSince(s, last.At)
 	committed := s.BacklogMB + math.Min(s.TransferWaiting, transferPerMin*forecastWindow) + s.EncodePendingMB*derivedRatio
 	rates := percentileRates(s.Finished, 0.9)
 	if rates == nil {
@@ -138,6 +134,18 @@ func (Trend) Warn(s *State) bool {
 	return conservativeShortfall(s)+externalRate(s)*forecastWindow > 0
 }
 
+// selfWritesSince は時刻 at の観測の後に Rokuban が書いた量を返す。
+// 同じ分の中では観測が書き込みの後に走るので、同じ分の書き込みは観測に入っている。
+func selfWritesSince(s *State, at int) float64 {
+	n := 0.0
+	for _, w := range s.SelfWritesMB {
+		if w.At > at {
+			n += w.MB
+		}
+	}
+	return n
+}
+
 // externalRate は直近 24 時間の観測の減りから Rokuban 自身の書き込みを除いた分の速さ。
 func externalRate(s *State) float64 {
 	last := s.Obs[len(s.Obs)-1]
@@ -153,7 +161,7 @@ func externalRate(s *State) float64 {
 	}
 	self := 0.0
 	for _, w := range s.SelfWritesMB {
-		if w.At >= first.At && w.At < last.At {
+		if w.At > first.At && w.At <= last.At {
 			self += w.MB
 		}
 	}
@@ -184,4 +192,48 @@ func peakOriginals(progs []Program, rates map[Kind]float64, window int) float64 
 		best = math.Max(best, sum)
 	}
 	return best
+}
+
+// Fixed は今の見込みに 2 点の直しだけを足したもの。docs/storage/capacity-forecast.md の「採る最小の機能」に当たる。
+//   - 原本を消した録画も、消えた原本の大きさで標本にする。原本を消す設定では、今後の消費を
+//     派生物と、encode を待つ原本の一時的な山で数える
+//   - 観測の後に Rokuban 自身が書いた量を空きから引く
+//
+// 平均ビットレート・7 日の窓・派生物を数えないことは今の見込みのまま変えない。
+type Fixed struct{}
+
+func (Fixed) Name() string      { return "現行＋2 点の直し" }
+func (Fixed) Route(*State) bool { return false }
+func (Fixed) Warn(s *State) bool {
+	last := s.Obs[len(s.Obs)-1]
+	avail := last.Avail - selfWritesSince(s, last.At)
+	var size, dur float64
+	n := 0
+	for i := len(s.Finished) - 1; i >= 0 && n < sampleLimit; i-- {
+		f := s.Finished[i]
+		size += f.OriginalMB
+		dur += float64(f.Dur)
+		n++
+	}
+	if n == 0 {
+		return false
+	}
+	rate := size / dur
+	need := 0.0
+	var origs []Program
+	for _, p := range s.Known {
+		if p.Start >= s.Now+forecastWindow {
+			continue
+		}
+		if s.UntilEnc {
+			need += float64(p.Dur) * rate * derivedRatio
+			origs = append(origs, p)
+		} else {
+			need += float64(p.Dur) * rate
+		}
+	}
+	if s.UntilEnc {
+		need += peakOriginals(origs, map[Kind]float64{GR: rate, BS: rate}, minutesPerDay)
+	}
+	return need > avail
 }

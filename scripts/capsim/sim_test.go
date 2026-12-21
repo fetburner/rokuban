@@ -116,3 +116,47 @@ func TestLeadAndWarnedAt(t *testing.T) {
 		t.Fatal("時刻 130 の直前の評価は警告している")
 	}
 }
+
+// 2 点の直しだけの方針も、消えた原本を標本にし、観測の後の自分の書き込みを引く。
+func TestFixedAppliesBothCorrections(t *testing.T) {
+	s := &State{
+		Obs:      []Observation{{0, 100}},
+		UntilEnc: true,
+		Finished: []Finished{{Kind: GR, Dur: 60, OriginalMB: 6000, Deleted: true}},
+		Known:    []Program{{Start: 10, Dur: 60, Kind: GR}},
+	}
+	if !(Fixed{}).Warn(s) {
+		t.Fatal("消えた原本の大きさを標本に使わなかった")
+	}
+	s = &State{
+		Now:          600,
+		Obs:          []Observation{{0, 100}},
+		Finished:     []Finished{{Kind: GR, Dur: 60, OriginalMB: 60}},
+		SelfWritesMB: []Write{{At: 10, MB: 150}},
+	}
+	if !(Fixed{}).Warn(s) {
+		t.Fatal("観測の後の自分の書き込みを引かなかった")
+	}
+}
+
+// 観測と同じ分の書き込みは、観測に入っているので引かない。
+func TestSelfWritesSinceExcludesTheObservedMinute(t *testing.T) {
+	s := &State{SelfWritesMB: []Write{{At: 5, MB: 1}, {At: 6, MB: 2}}}
+	if got := selfWritesSince(s, 5); got != 2 {
+		t.Fatalf("selfWritesSince = %v, want 2", got)
+	}
+}
+
+// 最後の 1 分がバッファ溢れで欠けても、それまでに書いた分は ingest してバッファから出す。
+func TestRunIngestsRecordingWhoseLastMinuteOverflowed(t *testing.T) {
+	progs := []Program{{Start: 0, Dur: 3, Kind: GR, MBPerMin: 100}, {Start: 2, Dur: 1, Kind: GR, MBPerMin: 50}}
+	sc := Scenario{Horizon: 30, Programs: progs, ArchiveFree: 1e9, BufferCap: 250}
+	o := Run(sc, Current{})
+	if o.LostRecording == 0 {
+		t.Fatal("バッファが溢れなかった")
+	}
+	// 2 本とも ingest と encode が済めば、置き場に書いた量はバッファに入った 250 MB と派生物の和になる
+	if got, want := sc.ArchiveFree-o.archiveFreeAtEnd, 250*(1+derivedRatio); math.Abs(got-want) > 1e-6 {
+		t.Fatalf("置き場に書いた量 = %v, want %v", got, want)
+	}
+}
