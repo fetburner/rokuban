@@ -53,6 +53,34 @@ func TestRulerPassContract(t *testing.T) {
 			SetRecordingStartAt: func(t *testing.T, recordingID int64, start time.Time) {
 				execFixture(t, db, `UPDATE recordings SET program_start_at = ? WHERE id = ?`, start, recordingID)
 			},
+			SetRecordingStatus: func(t *testing.T, recordingID int64, status string) {
+				execFixture(t, db, `UPDATE recordings SET status = ? WHERE id = ?`, status, recordingID)
+			},
+			MarkRecordBroken: func(t *testing.T, recordingID int64) {
+				execFixture(t, db, `
+    UPDATE recordings
+    SET quality_events = JSON_ARRAY_APPEND(quality_events, '$', CAST('{"at": "2026-12-01T21:05:00+09:00", "event": "recording.record-broken", "reason": {"type": "resync"}}' AS JSON))
+    WHERE id = ?`, recordingID)
+			},
+			InspectOriginal: func(t *testing.T, recordingID int64, inspection contracttest.RulerOriginalInspection) {
+				revisionLag := 0
+				if inspection.Stale {
+					revisionLag = 1
+				}
+				execFixture(t, db, `
+    INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
+    SELECT id, size_bytes, content_revision - ?, ? FROM media_assets WHERE recording_id = ? AND kind = 'original'
+    `, revisionLag, inspection.Inspector, recordingID)
+				execFixture(t, db, `
+    INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type)
+    SELECT id, 256, 1000, ?, ?, ?, 'video' FROM media_assets WHERE recording_id = ? AND kind = 'original'
+    `, inspection.Drops, inspection.Errors, inspection.Scrambled, recordingID)
+			},
+			TrashRecording: func(t *testing.T, recordingID int64, purged bool) {
+				execFixture(t, db, `
+    UPDATE recordings SET deleted_at = CURRENT_TIMESTAMP(6), purged_at = CASE WHEN ? THEN CURRENT_TIMESTAMP(6) END WHERE id = ?
+    `, purged, recordingID)
+			},
 			FailBreakerTrip: func(t *testing.T, name string) {
 				// 各ケースに専用 DB があり、ブレーカーを書くのはこのパスだけである。
 				execFixture(t, db, `

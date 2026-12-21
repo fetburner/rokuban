@@ -20,7 +20,9 @@ import (
 // 判定条件はすべて「マッチする側」と「マッチしない側」の両方向で押さえる。片側だけ
 // 見ると条件を反転させても気付かない（docs/workflow.md「分岐は両方向で確認する」）。
 
-// insertRecording は重複排除の比較対象になる録画履歴を 1 行作る。
+// insertRecording は重複排除の比較対象になる録画履歴を 1 行作り、原本をコミットする
+// （未検査）。抑制元の品質の条件は store の契約テスト「dedupe skips only on complete
+// history」が固定しているので、ここでは原本を持つ履歴だけを作る。
 //
 // event_id は dbtest の既定値（呼び出しごとに別の値）なので、テスト対象の番組とは
 // 必ず別イベントになり、自己一致の除外に引っかからない。番組と event_id を揃えたい
@@ -41,6 +43,7 @@ func insertRecording(
 		p.ProgramDurationMs = testDurationMs
 		p.Status = status
 	})
+	dbtest.MediaAsset(t, pool, recordingID)
 	if deleted {
 		if _, err := pool.Exec(ctx, `UPDATE recordings SET deleted_at = now() WHERE id = $1`, recordingID); err != nil {
 			t.Fatalf("deleting recordings fixture: %v", err)
@@ -424,8 +427,14 @@ func TestRunPass_DedupeEvidenceClearedWhenMatchDisappears(t *testing.T) {
 	}
 	assertDedupeEvidence(t, first, &f.recordingID)
 
-	// 参照先の録画を消す（ごみ箱ではなく物理削除。FK が無いので DELETE は通る）。
-	if _, err := pool.Exec(ctx, `DELETE FROM recordings WHERE id = $1`, f.recordingID); err != nil {
+	// 参照先の録画を消す（ごみ箱ではなく物理削除。予約からの FK が無いので DELETE は通る）。
+	// 原本の行とコピーは録画への FK を持つので一緒に消す。
+	if _, err := pool.Exec(ctx, `
+WITH copies AS (
+    DELETE FROM media_asset_copies c USING media_assets a
+    WHERE c.media_asset_id = a.id AND a.recording_id = $1),
+assets AS (DELETE FROM media_assets WHERE recording_id = $1)
+DELETE FROM recordings WHERE id = $1`, f.recordingID); err != nil {
 		t.Fatalf("deleting recording: %v", err)
 	}
 
@@ -604,7 +613,7 @@ func TestRunPass_DedupeIgnoresOwnRecording(t *testing.T) {
 	insertRuleKeyword(t, pool, ctx, ruleID, "再放送テスト")
 	enableDedupe(t, pool, ctx, ruleID, 0.5, nil)
 	// この番組自身の録画（同じ network_id / service_id / event_id）。
-	dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
+	own := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
 		p.RuleID = &ruleID
 		p.Source = "rule"
 		p.Site = testSite
@@ -616,6 +625,7 @@ func TestRunPass_DedupeIgnoresOwnRecording(t *testing.T) {
 		p.ProgramDurationMs = testDurationMs
 		p.Status = "finished"
 	})
+	dbtest.MediaAsset(t, pool, own)
 
 	if err := newRuler([]string{testSite}, pool, nil).RunPass(ctx); err != nil {
 		t.Fatalf("RunPass: %v", err)
@@ -659,6 +669,7 @@ func TestRunPass_DedupeMatchesSameServiceDifferentEvent(t *testing.T) {
 		p.ProgramDurationMs = testDurationMs
 		p.Status = "finished"
 	})
+	dbtest.MediaAsset(t, pool, other)
 
 	if err := newRuler([]string{testSite}, pool, nil).RunPass(ctx); err != nil {
 		t.Fatalf("RunPass: %v", err)
@@ -869,6 +880,7 @@ VALUES ($1, $2, 'record')`,
 		p.ProgramDurationMs = testDurationMs
 		p.Status = "finished"
 	})
+	dbtest.MediaAsset(t, pool, newRec)
 
 	if err := r.RunPass(ctx); err != nil {
 		t.Fatalf("second pass: %v", err)

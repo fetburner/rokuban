@@ -252,21 +252,27 @@ EPGStation#473 の要望（この番組を重複扱いにする / しないを�
 
 ##### 判定規約
 
-判定の候補は、同じルールで録画が完了した履歴だけである。ごみ箱に入れた録画も比較に使い、時間窓が無ければ無制限に遡る。決めたことは次の表の通り。
+判定の候補は、同じルールで録画が完了した履歴のうち、完全な原本を得られなかったと分かっていない録画だけである。ごみ箱に入れた録画も比較に使い、時間窓が無ければ無制限に遡る。決めたことは次の表の通り。
 
 | 項目 | 決めたこと |
 |---|---|
 | 比較対象 | 同じルールの録画だけ |
-| 状態 | 完了のみ |
+| 状態 | 完了で、既知の欠損なし |
 | 削除済み | 絞らない |
 | 時間窓 | 未指定なら無制限 |
 | 勝者 | 類似度最大の 1 件 |
 
 実装は `internal/store/pgstore/rulerpass.go` にあり、候補の集合を jsonb で渡す集合演算 1 文である。比較対象は同じ `rule_id` の `recordings` だけにする。「同じルールが同じ番組シリーズを指している」前提に乗り、グローバルな突き合わせはしない。ルールを削除すると履歴は比較対象から外れる（下記「ルールの削除は履歴のスコープを消す」）。
 
-状態は `status = 'finished'` のみとする。`recording`（進行中）も `failed` も「録れた」とはみなさない。
+状態は `status = 'finished'` に限る。`recording`（進行中）も `failed` も「録れた」とはみなさない。完了でも、完全な原本を得られなかったと DB が知っている次の録画は抑制元にしない。
 
-未解決: 完了でも、record 破損が起きた録画・原本をコミットしていない録画・検査で欠損や未復号を数えた録画が抑制元になり、次の放送を録らない。原本の有無は fulfilled の削除が「録れた」とみなす条件であり、重複排除だけがそれより弱い条件で抑制している。
+1. 録画中に record 破損が起きた録画
+2. 原本をコミットしていない録画。fulfilled の削除が「録れた」とみなす条件と同じである
+3. 現在の内容に一致する TS の検査で、欠損・エラー・未復号のどれかを数えた録画
+
+未検査・検査が古い・TS 以外の検査の録画は抑制元に残す。良好とは扱わないが、欠損の証拠でもないからである。検査済みの良品だけを抑制元にすると、検査が遅れたり検査できない形式が続いたりする間、再放送をすべて録り直す。
+
+原本の行の状態では絞らない。絞ると、ごみ箱・物理削除・エンコード後に原本を消した良品が抑制元から外れる。容量の見込みの preview も同じ判定で重複排除の skip を除く。
 
 `deleted_at` では絞らない。ごみ箱に入れても物理削除しても行は tombstone として残り、重複排除は機能する契約である（[スキーマ](../schema.md) §5）。`deleted_at IS NULL` を足すのは契約違反であり、書き忘れの修正にはならない。
 
@@ -275,8 +281,10 @@ EPGStation#473 の要望（この番組を重複扱いにする / しないを�
 <details><summary>根拠</summary>
 
 - 比較対象: 同じ `rule_id` の `recordings`
-- 状態: `status = 'finished'` のみ
-- 完了でも抑制元になる状態の再現: `internal/store/pgstore` の `TestRulerDedupeQuality_DecisionTable`（`ROKUBAN_BENCH_DEDUPE_QUALITY=1` のときだけ動く）
+- 状態: `status = 'finished'` と、抑制元の述語 `dedupeSourceQualitySQL`（`internal/store/pgstore/rulerpass.go`・`internal/store/mysqlstore/rulerpass.go`）
+- 状態ごとの判定表: `internal/store/contracttest` の「dedupe skips only on complete history」（PostgreSQL と MySQL で実行）
+- 抑制元を絞る前と、検査済みの良品だけにする案との比較・再放送の模擬・費用: `internal/store/pgstore` の `TestRulerDedupeQuality_*`（`ROKUBAN_BENCH_DEDUPE_QUALITY=1` のときだけ動く）
+- preview の利用: `internal/api/capacity_preview.go` の `removeDedupeSkips`
 - 削除済みの扱い: `deleted_at` で絞らない。`deleted_at IS NULL` を足すのは契約違反
 - 時間窓: `rules.dedupe_window` が NULL なら無制限。`rules` の CHECK は `dedupe_enabled` のとき `dedupe_threshold` だけを要求する
 - 勝者: `DISTINCT ON (program_id)` で類似度最大の 1 件。tie-break は `recordings.id ASC`

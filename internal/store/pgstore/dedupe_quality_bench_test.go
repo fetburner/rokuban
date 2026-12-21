@@ -16,8 +16,10 @@ import (
 )
 
 // dedupeQualityBenchEnv が "1" のときだけ、品質を考慮した重複排除の判定材料を測る。
-// 製品の重複排除は変えない。候補の述語はこのファイルの中だけにあり、
-// evaluateRulerDedupeSQL の状態の条件に足して比べる。
+// 製品の重複排除は抑制元を dedupeSourceQualitySQL で絞っている。このファイルは、
+// 絞る前（状態だけで抑制する）と、採らなかった「検査済み良好のみ」を製品の SQL から
+// 組み立てて比べる。判定の契約は contracttest の「dedupe skips only on complete history」が
+// 常に検査しており、ここは真値と比べた集計・再放送の模擬・費用の測定だけを持つ。
 //
 //	ROKUBAN_BENCH_DEDUPE_QUALITY=1 go test -count=1 -v -timeout 30m \
 //	  ./internal/store/pgstore -run '^TestRulerDedupeQuality_'
@@ -27,57 +29,34 @@ const dedupeQualityBenchEnv = "ROKUBAN_BENCH_DEDUPE_QUALITY"
 
 // dedupeQualityPolicy は、履歴の録画を抑制元に数える条件の候補である。
 type dedupeQualityPolicy struct {
-	name      string
-	predicate string
+	name string
+	sql  func(t testing.TB) string
 }
 
-const (
-	// 録画中に record 破損が起きた録画を外す。
-	dedupeNotBrokenPredicate = `
-  AND NOT rec.quality_events @> '[{"event": "recording.record-broken"}]'::jsonb`
-	// 原本がコミットされていない録画を外す。原本の行は削除後も残るので、
-	// ごみ箱・物理削除・エンコード後の原本削除の録画は外れない。
-	dedupeCommittedPredicate = `
-  AND EXISTS (
-      SELECT 1 FROM media_assets a
-      WHERE a.recording_id = rec.id AND a.kind = 'original')`
-	// 現在の内容に一致する TS の検査で、欠損・エラー・未復号を数えた録画を外す。
-	dedupeNoKnownDefectPredicate = `
-  AND NOT EXISTS (
-      SELECT 1
-      FROM media_assets a
-      JOIN media_asset_inspections i
-        ON  i.media_asset_id = a.id
-        AND i.content_revision = a.content_revision
-        AND i.scanned_size_bytes = a.size_bytes
-        AND i.inspector = 'ts'
-      JOIN drop_stats d ON d.media_asset_id = a.id
-      WHERE a.recording_id = rec.id AND a.kind = 'original'
-        AND (d.drops > 0 OR d.errors > 0 OR d.scrambled > 0))`
-	// 現在の内容に一致する検査の完了を要求する（形式は問わない）。
-	dedupeInspectedPredicate = `
+// dedupeInspectedPredicate は、現在の内容に一致する検査の完了を要求する（形式は問わない）。
+// 採らなかった案で、比較のためだけに製品の SQL へ足す。
+const dedupeInspectedPredicate = `
   AND EXISTS (
       SELECT 1
       FROM media_assets a
       JOIN current_inspected_originals c ON c.media_asset_id = a.id
       WHERE a.recording_id = rec.id)`
-)
 
 var dedupeQualityPolicies = []dedupeQualityPolicy{
-	{name: "現行", predicate: ""},
-	{name: "破損を除く", predicate: dedupeNotBrokenPredicate},
-	{name: "原本コミット済み", predicate: dedupeNotBrokenPredicate + dedupeCommittedPredicate},
-	{name: "既知の欠損を除く", predicate: dedupeNotBrokenPredicate + dedupeCommittedPredicate + dedupeNoKnownDefectPredicate},
-	{name: "検査済み良好のみ", predicate: dedupeNotBrokenPredicate + dedupeCommittedPredicate + dedupeNoKnownDefectPredicate + dedupeInspectedPredicate},
+	{name: "状態のみ（変更前）", sql: func(t testing.TB) string { return replaceDedupeSourceQuality(t, "") }},
+	{name: "既知の欠損を除く（現行）", sql: func(testing.TB) string { return evaluateRulerDedupeSQL }},
+	{name: "検査済み良好のみ", sql: func(t testing.TB) string {
+		return replaceDedupeSourceQuality(t, dedupeSourceQualitySQL+dedupeInspectedPredicate)
+	}},
 }
 
-func dedupeQualitySQL(t testing.TB, policy dedupeQualityPolicy) string {
+// replaceDedupeSourceQuality は、製品の SQL の抑制元の述語を predicate に置き換える。
+func replaceDedupeSourceQuality(t testing.TB, predicate string) string {
 	t.Helper()
-	const anchor = "AND rec.status = 'finished'"
-	if strings.Count(evaluateRulerDedupeSQL, anchor) != 1 {
-		t.Fatalf("evaluateRulerDedupeSQL no longer has exactly one %q", anchor)
+	if strings.Count(evaluateRulerDedupeSQL, dedupeSourceQualitySQL) != 1 {
+		t.Fatalf("evaluateRulerDedupeSQL no longer has exactly one dedupeSourceQualitySQL")
 	}
-	return strings.Replace(evaluateRulerDedupeSQL, anchor, anchor+policy.predicate, 1)
+	return strings.Replace(evaluateRulerDedupeSQL, dedupeSourceQualitySQL, predicate, 1)
 }
 
 // dedupeHistoryState は、次の放送の判定時点での履歴の録画の状態である。
@@ -284,7 +263,7 @@ func TestRulerDedupeQuality_DecisionTable(t *testing.T) {
 		truth := map[dedupeTruth]string{truthComplete: "完全", truthDefect: "不完全", truthUnknown: "不明"}[row.truth]
 		fmt.Fprintf(&b, "| %s | %s |", row.state, truth)
 		for j, p := range dedupeQualityPolicies {
-			skip := s.suppressed(t, dedupeQualitySQL(t, p), programID, ruleID, now)
+			skip := s.suppressed(t, p.sql(t), programID, ruleID, now)
 			mark := "録る"
 			if skip {
 				mark = "skip"
@@ -367,7 +346,7 @@ func TestRulerDedupeQuality_RebroadcastSimulation(t *testing.T) {
 		for _, p := range dedupeQualityPolicies {
 			pool := testutil.SetupDB(t)
 			s := newDedupeQualitySeed(t, pool)
-			query := dedupeQualitySQL(t, p)
+			query := p.sql(t)
 			r := rand.New(rand.NewPCG(2669, 1))
 			now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 			complete, recorded, extra, lastChanceLoss := 0, 0, 0, 0
@@ -466,7 +445,7 @@ FROM media_assets a, generate_series(256, 267) AS pid WHERE a.kind = 'original'`
 			t.Fatal(err)
 		}
 		for _, p := range dedupeQualityPolicies {
-			query := dedupeQualitySQL(t, p)
+			query := p.sql(t)
 			var matches int
 			if err := conn.QueryRow(ctx, `SELECT count(*) FROM (`+query+`) q`, s.site, payload, now).Scan(&matches); err != nil {
 				t.Fatalf("counting %s: %v", p.name, err)
