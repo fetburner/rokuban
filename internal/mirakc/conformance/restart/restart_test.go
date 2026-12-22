@@ -134,6 +134,11 @@ type restartResult struct {
 // TestMirakcRestart は 4 つの止め方を別コンテナで並行に測り、結果を表にしてログに残す。
 func TestMirakcRestart(t *testing.T) {
 	t.Parallel()
+	// Rokuban の実バイナリは、どのケースも録画の後で使う。録画を待つ数分の間に組み始めておき、
+	// 録画が終わってから組む待ちを無くす。
+	if os.Getenv("ROKUBAN_CONFORMANCE_TEST_DATABASE_URL") != "" {
+		go buildRokubanBinary()
+	}
 	var c fixture.ShiftCase
 	for _, rc := range fixture.RestartCases {
 		if rc.Name == "restart" {
@@ -263,7 +268,7 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 	}
 	result.Files = readFiles(t, filepath.Join(dir, "recordings", "conformance"))
 	// EPG を保存しない設定は、record が残る場合は保存する設定と同じ止め方なので、
-	// Rokuban に通すのは保存する設定だけにする（どれも Rokuban を 1 つずつ動かすので時間がかかる）。
+	// Rokuban に通すのは保存する設定だけにする（Rokuban に通すとケースが 10〜45 秒ほど延びる）。
 	if rc.epgCache {
 		result.Rokuban, result.RokubanOK = observeWithRokuban(t, dir, container.BaseURL, rc.name)
 	}
