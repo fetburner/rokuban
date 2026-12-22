@@ -8,6 +8,7 @@ import (
 )
 
 func TestTombstoneForeignKeysUseNoAction(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 	rows, err := pool.Query(ctx, `
@@ -41,6 +42,7 @@ ORDER BY conname`)
 }
 
 func TestTombstoneDeletePreservesSatellite(t *testing.T) {
+	t.Parallel()
 	for _, parent := range []string{"recordings", "media_assets"} {
 		t.Run(parent, func(t *testing.T) {
 			pool := setupTestDB(t)

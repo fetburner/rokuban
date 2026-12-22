@@ -12,6 +12,7 @@ import (
 // 同じ時刻で写り、Down で元の 4 表へ戻ることを見る。写し間違い（loop 名や scope の取り違え）は
 // 読み手が次のパスまで 0 を出すので、移行の時点で固定する。
 func TestLoopSuccessMarkersMigrationCopiesEveryRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {

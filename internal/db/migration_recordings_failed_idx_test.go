@@ -11,6 +11,7 @@ import (
 // TestRecordingsFailedIndexMigration は、失敗の一覧の部分索引（移行 00086）が、日時・ID の降順の列と
 // 通常一覧の status=failed の述語で作られ、巻き戻すと消えることを確かめる。
 func TestRecordingsFailedIndexMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {

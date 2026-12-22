@@ -12,6 +12,7 @@ import (
 // 返す、という COMMENT の契約に空名も従うこと。00078 が無いと（空名との比較が先頭にあると）
 // FALSE になるので、マイグレーションが適用されたかをこの値で見分ける。
 func TestEncodableProfileEmptyNameMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	url := testDatabaseURL(t)
 	if err := MigrateUp(ctx, url); err != nil {

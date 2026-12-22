@@ -13,6 +13,7 @@ import (
 
 // TestTransferWriterGenerationMigrationPreservesProgress は転送中の進捗と制約・索引の継承を検証する。
 func TestTransferWriterGenerationMigrationPreservesProgress(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {

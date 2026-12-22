@@ -12,6 +12,7 @@ import (
 )
 
 func TestRecordingFailureReportedMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	url := testDatabaseURL(t)
 	if err := MigrateUp(ctx, url); err != nil {

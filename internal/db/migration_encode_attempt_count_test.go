@@ -10,6 +10,7 @@ import (
 )
 
 func TestEncodeAttemptCountMigrationBackfillsZero(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {

@@ -45,6 +45,7 @@ ORDER BY c.relname`)
 // 単列の recording_id 索引を落としても、recording_id で引く読み手は一意制約の
 // 索引の先頭列で引ける。一意制約の列順が変わればこの前提が崩れるので、それも検査する。
 func TestDropMediaAssetsRecordingIDIndexMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {

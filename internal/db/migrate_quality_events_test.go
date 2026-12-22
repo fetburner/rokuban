@@ -12,6 +12,7 @@ import (
 )
 
 func TestMigrateRemoveBCASAnomalyQualityEvents(t *testing.T) {
+	t.Parallel()
 	dbURL := testDatabaseURL(t)
 	ctx := context.Background()
 	if err := MigrateReset(ctx, dbURL); err != nil {

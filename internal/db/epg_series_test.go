@@ -44,6 +44,7 @@ func epgSeriesValue(t *testing.T, pool *pgxpool.Pool, programID int64) string {
 // その値、当たらなければ自動キー）を EPG 側で表す。ハブの「次回」はこの値と
 // recording_series の値を等号で比べるので、空間が一致していなければ何も返らない。
 func TestEpgProgramSeries_MatchesTheRecordingSideRule(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 
 	winnerID := createLabelRule(t, pool, "古典", "日本史", 1)
@@ -82,6 +83,7 @@ func TestEpgProgramSeries_MatchesTheRecordingSideRule(t *testing.T) {
 // 正規化が効く例（全角の番組名に対する半角のキーワード）を入れてあるのは、
 // この向きのずれを検出するためである。期待値はリテラルで書く。
 func TestEpgProgramSeries_LikeCoversEveryMatchTheWinnerFunctionFinds(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 
 	createLabelRule(t, pool, "進捗", "100%", 0)
@@ -140,6 +142,7 @@ WHERE p.site = $1 AND p.program_id = $2`, store.DefaultSite, tc.programID).Scan(
 // 同順位で id の小さい方、包含するキーワード、priority が id に勝つ、どれも当たらない（自動キー）、
 // 自動キーも NULL、EPG 行が無い予約。ルールは最初に全部作り、途中で変えない。
 func TestReservationSeries_QueryMatchesTheWinnerBoundaries(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 

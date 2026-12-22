@@ -13,6 +13,7 @@ import (
 )
 
 func TestStorageStoreNames(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := createScratchDatabase(t, testDatabaseURL(t), "store_names", "")
 	if err := MigrateUp(ctx, dbURL); err != nil {
@@ -56,6 +57,7 @@ func TestStorageStoreNames(t *testing.T) {
 }
 
 func TestStorageStoreNamesMigrationRefusesUnassignedRows(t *testing.T) {
+	t.Parallel()
 	for _, table := range []string{"orphan_files", "storage_sync", "recording_ingest_progress"} {
 		t.Run(table, func(t *testing.T) {
 			ctx := context.Background()

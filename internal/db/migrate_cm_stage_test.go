@@ -14,6 +14,7 @@ import (
 // ある状態でも 00019 の Down が通り、その工程だけが未記録に戻ることを確かめる。
 // 旧 CHECK は 2 値を許さず、行を残したままでは再追加が落ちる。
 func TestMigrateDown_CMStageResolutionMatch(t *testing.T) {
+	t.Parallel()
 	dbURL := testDatabaseURL(t)
 	ctx := context.Background()
 
