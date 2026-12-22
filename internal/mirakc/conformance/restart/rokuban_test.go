@@ -39,19 +39,15 @@ type rokubanResult struct {
 // ingestRunLimit は ingest の 1 回分（--once）を待つ上限。終わらなければ打ち切って数える。
 const ingestRunLimit = 45 * time.Second
 
-// rokubanMu は Rokuban の実プロセスを 1 つずつ動かす。どれも同じ HTTP ポートを開くので、
-// 並行に起こすと後のプロセスが起動に失敗する。
-var rokubanMu sync.Mutex
-
 var (
 	binaryOnce sync.Once
 	binaryPath string
 	binaryErr  error
 )
 
-// rokubanBinary は rokuban の実バイナリを 1 回だけ組む。
-func rokubanBinary(t *testing.T) string {
-	t.Helper()
+// buildRokubanBinary は rokuban の実バイナリを 1 回だけ組む。CI では 45 秒ほどかかるので、
+// TestMirakcRestart は mirakc の録画を待つ間に組み始めておく。
+func buildRokubanBinary() {
 	binaryOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "rokuban-restart-")
 		if err != nil {
@@ -65,6 +61,12 @@ func rokubanBinary(t *testing.T) string {
 			binaryErr = fmt.Errorf("go build: %w\n%s", err, out)
 		}
 	})
+}
+
+// rokubanBinary は組んだバイナリのパスを返す。まだ組んでいなければ組み終わるまで待つ。
+func rokubanBinary(t *testing.T) string {
+	t.Helper()
+	buildRokubanBinary()
 	if binaryErr != nil {
 		t.Fatalf("building rokuban: %v", binaryErr)
 	}
@@ -116,6 +118,7 @@ func observeWithRokuban(t *testing.T, dir, mirakcURL, caseName string) (rokubanR
 	if err := mediapath.WriteStoreMarker(mediaDir, "conformance"); err != nil {
 		t.Fatalf("writing media store marker: %v", err)
 	}
+	// どのケースの Rokuban も HTTP を開くので、空いたポートを OS に選ばせ、ケースどうしで同時に動かせるようにする。
 	configPath := filepath.Join(dir, "rokuban.yml")
 	config := fmt.Sprintf(`db:
   host: %s
@@ -124,6 +127,8 @@ func observeWithRokuban(t *testing.T, dir, mirakcURL, caseName string) (rokubanR
   password: %s
   database: %s
   sslmode: disable
+server:
+  listen: 127.0.0.1:0
 storage:
   media_dir: %s
   scratch_dir: %s
@@ -145,9 +150,7 @@ worker:
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatalf("writing config: %v", err)
 	}
-	t.Logf("PHASE %s rokuban binary wait", caseName)
 	bin := rokubanBinary(t)
-	t.Logf("PHASE %s rokuban binary ready", caseName)
 	result := rokubanResult{Status: "行なし", OriginalBytes: -1}
 	// run は rokuban を 1 回動かし、limit のうちに終わらなければ打ち切って false を返す。
 	run := func(limit time.Duration, args ...string) bool {
@@ -157,9 +160,7 @@ worker:
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		cmd.Stderr = &out
-		t.Logf("PHASE %s rokuban %v begin", caseName, args)
 		err := cmd.Run()
-		t.Logf("PHASE %s rokuban %v end", caseName, args)
 		if rctx.Err() != nil {
 			t.Logf("rokuban %v did not finish in %s", args, limit)
 			return false
@@ -169,8 +170,6 @@ worker:
 		}
 		return true
 	}
-	rokubanMu.Lock()
-	t.Logf("PHASE %s rokuban lock acquired", caseName)
 	run(time.Minute, "migrate", "up")
 	run(time.Minute, "enqueue", "record-sweep", "--site", "default")
 	run(time.Minute, "server", "--roles", "worker", "--sites", "default", "--queues", "watcher", "--once", "--once-idle-timeout", "5s")
@@ -181,7 +180,6 @@ worker:
 			break
 		}
 	}
-	rokubanMu.Unlock()
 
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {

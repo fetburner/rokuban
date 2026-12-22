@@ -134,6 +134,11 @@ type restartResult struct {
 // TestMirakcRestart は 4 つの止め方を別コンテナで並行に測り、結果を表にしてログに残す。
 func TestMirakcRestart(t *testing.T) {
 	t.Parallel()
+	// Rokuban の実バイナリは、どのケースも録画の後で使う。録画を待つ数分の間に組み始めておき、
+	// 録画が終わってから組む待ちを無くす。
+	if os.Getenv("ROKUBAN_CONFORMANCE_TEST_DATABASE_URL") != "" {
+		go buildRokubanBinary()
+	}
 	var c fixture.ShiftCase
 	for _, rc := range fixture.RestartCases {
 		if rc.Name == "restart" {
@@ -200,21 +205,17 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 		}
 		config = harness.MirakcConfigWithEPGCacheYAML("/fixtures/fixturetuner")
 	}
-	t.Logf("PHASE %s start", rc.name)
 	container := harness.StartMirakcWithConfig(t, dir, tunerBin, c.Name, config)
-	t.Logf("PHASE %s container up", rc.name)
 	ctx := context.Background()
 	serviceID := programid.ServiceID(fixture.NetworkID, fixture.ServiceID)
 	programID := programid.ComposeProgramID(fixture.NetworkID, fixture.ServiceID, fixture.EventID)
 	client := mirakc.NewClient(container.BaseURL, nil)
 	harness.WaitForService(t, ctx, client, serviceID)
-	t.Logf("PHASE %s service ready", rc.name)
 
 	var result restartResult
 	before := subscribe(ctx, client)
 	scheduled := scheduleAhead(t, ctx, client, programID, "conformance/"+rc.name+".ts", max(-rc.stopAt+10*time.Second, 20*time.Second))
 
-	t.Logf("PHASE %s scheduled, start in %s", rc.name, time.Until(scheduled))
 	sleepUntil(scheduled.Add(rc.stopAt))
 	if r, ok := findRecord(ctx, client, programID); ok {
 		result.BeforeStop = r.Recording.Status
@@ -228,7 +229,6 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 		sleepUntil(scheduled.Add(rc.startAt))
 	}
 	container.StartAgain(t)
-	t.Logf("PHASE %s started again", rc.name)
 	client = mirakc.NewClient(container.BaseURL, nil)
 	after := subscribe(ctx, client)
 	if s, err := client.GetSchedule(ctx, programID); err == nil {
@@ -244,7 +244,6 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 		}
 		time.Sleep(time.Second)
 	}
-	t.Logf("PHASE %s settled", rc.name)
 	time.Sleep(3 * time.Second)
 	result.EventsAfter = after.stop()
 	records, err := client.ListRecords(ctx)
@@ -269,11 +268,10 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 	}
 	result.Files = readFiles(t, filepath.Join(dir, "recordings", "conformance"))
 	// EPG を保存しない設定は、record が残る場合は保存する設定と同じ止め方なので、
-	// Rokuban に通すのは保存する設定だけにする（どれも Rokuban を 1 つずつ動かすので時間がかかる）。
+	// Rokuban に通すのは保存する設定だけにする（Rokuban に通すとケースが 10〜45 秒ほど延びる）。
 	if rc.epgCache {
 		result.Rokuban, result.RokubanOK = observeWithRokuban(t, dir, container.BaseURL, rc.name)
 	}
-	t.Logf("PHASE %s done", rc.name)
 	return result
 }
 
