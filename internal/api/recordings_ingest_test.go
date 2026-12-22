@@ -270,6 +270,7 @@ func TestListRecordingsIngestExpectedBytesOmitted(t *testing.T) {
 //     名乗らないこと
 func TestIngestProgressFromFields(t *testing.T) {
 	written := int64(42)
+	committedSize := int64(1234)
 	observed := time.Unix(1700000000, 0).UTC()
 
 	for _, tc := range []struct {
@@ -279,15 +280,15 @@ func TestIngestProgressFromFields(t *testing.T) {
 	}{
 		{
 			name:      "原本行がある",
-			fields:    store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{HasOriginalAsset: true, HasIngestableRecord: true}},
+			fields:    store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{CommittedOriginalSizeBytes: &committedSize, HasIngestableRecord: true}},
 			wantState: "committed",
 		},
 		{
 			name: "原本行と進捗行が同時にある（取り残された進捗行）",
 			fields: store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{
-				HasOriginalAsset:   true,
-				IngestWrittenBytes: &written,
-				IngestObservedAt:   &observed,
+				CommittedOriginalSizeBytes: &committedSize,
+				IngestWrittenBytes:         &written,
+				IngestObservedAt:           &observed,
 			}},
 			wantState: "committed",
 		},
@@ -327,10 +328,10 @@ func TestIngestProgressFromFields(t *testing.T) {
 			// 場合に「取り込み済み」を失わない）。
 			name: "取り消した record でも原本行があれば committed",
 			fields: store.RecordingQueryRow{RecordingIngest: &store.RecordingIngest{
-				HasOriginalAsset:         true,
-				HasAbnormallyEndedRecord: true,
-				IngestWrittenBytes:       &written,
-				IngestObservedAt:         &observed,
+				CommittedOriginalSizeBytes: &committedSize,
+				HasAbnormallyEndedRecord:   true,
+				IngestWrittenBytes:         &written,
+				IngestObservedAt:           &observed,
 			}},
 			wantState: "committed",
 		},
@@ -352,6 +353,14 @@ func TestIngestProgressFromFields(t *testing.T) {
 			}
 			if tc.wantState != "transferring" && got.WrittenBytes != nil {
 				t.Errorf("writtenBytes = %v, want nil for state %q", got.WrittenBytes, got.State)
+			}
+			// 取り込んだ原本の大きさは committed のときだけ付き、原本の行の大きさをそのまま返す。
+			if tc.wantState == "committed" {
+				if got.CommittedSizeBytes == nil || *got.CommittedSizeBytes != committedSize {
+					t.Errorf("committedSizeBytes = %v, want %d", got.CommittedSizeBytes, committedSize)
+				}
+			} else if got.CommittedSizeBytes != nil {
+				t.Errorf("committedSizeBytes = %d, want nil for state %q", *got.CommittedSizeBytes, got.State)
 			}
 		})
 	}

@@ -51,7 +51,7 @@ Rokuban は録画バッファの残量を観測しない（[ストレージ契�
 - 模擬: `scripts/capsim`。1 サイト、4 チューナー、1 日 12 本（多い場面は 24 本）、地デジ 12〜17 Mbps と BS 16〜24 Mbps、派生物は原本の 2 割、21 日を 1 分刻みで進める。方針は 1 時間ごとに評価する
 - 誤報の率: 7 日のうちに満杯にならない評価のうち、警告した割合
 - 保守的な見積もり: 種別ごとの 90 パーセンタイルのビットレート、派生物、未 ingest・転送待ち・encode 待ちを足したもの（`Conservative`）
-- 今の見込みの写し: `Current`。`web/src/lib/storage-forecast.ts` と同じく直近 20 件の平均で積む
+- 変更前の見込みの写し: `Current`。2 点の直しを入れる前の `web/src/lib/storage-forecast.ts` と同じく、直近 20 件の平均で積む。直した後の見込みに当たるのは `Fixed`
 
 </details>
 
@@ -73,7 +73,7 @@ Rokuban は録画バッファの残量を観測しない（[ストレージ契�
 <details><summary>根拠</summary>
 
 - 消えた原本の大きさ: `media_assets` の `deleted` の行が `size_bytes` を残す
-- API の `sizeBytes` は原本を消した録画で省かれる。見込みの標本は `sizeBytes` のある録画だけを使う（`recentBitrateSamples`）
+- API の `sizeBytes` は原本を消した録画で省かれる。変更前の見込みの標本は `sizeBytes` のある録画だけを使っていた（`recentBitrateSamples`）
 - 直した見込みの方針: `Fixed`。2 点を足す検査は `TestFixedAppliesBothCorrections`
 - 消えた原本を標本に使う違い: `TestUntilEncodedSamples`
 - 観測と同じ分の書き込みは観測に入っているので引かない: `TestSelfWritesSinceExcludesTheObservedMinute`
@@ -101,10 +101,14 @@ Rokuban は録画バッファの残量を観測しない（[ストレージ契�
 
 ### 採る最小の機能
 
-採るのは、見込みの入力を 2 つ直すことだけである。どちらも読み取りだけで、新しい書き込みの経路を作らない。
+採ったのは、見込みの入力を 2 つ直すことだけである。どちらも読み取りだけで、新しい書き込みの経路を作らない。
 
-1. 原本を消した録画も、消えた原本の大きさで標本にする。原本を消す設定では、今後の消費を派生物と、encode を待つ原本の一時的な山で数える
+1. 原本を消した録画も、消えた原本の大きさで標本にする。原本を消す設定の予約は、今後の消費を派生物と、encode を待つ原本の一時的な山で数える
 2. 観測が古いときは、観測の後に Rokuban が書いた量（ingest・encode・転送の公開と削除）を空きから引いて見込みを出す
+
+サーバーは 3 つの値を足して渡す。消えた原本の大きさは録画の取り込みの値に、予約ごとの実効の保持の方針は予約の一覧に、観測の後に書いた量は観測の行に載せる。どれも DB を読むたびに導き、観測の履歴は持たない。
+
+派生物の大きさは、原本を消し終えた直近の録画の実測の比で見込む。模擬で置いた 2 割は使わず、実測が無ければ原本を全部数える。山の窓は模擬と同じ 24 時間である。書いた量は観測と同じ時刻の分を数えず、観測が新しいときは引かない。数え方の詳細は [録画一覧のストレージ](../frontend/recordings/storage.md) にある。
 
 警告は読み取りから導くだけなので、複数の worker や再試行と競合しない。ingest が満杯で止まっても record を消さずに再試行する契約は変えない。
 
@@ -112,6 +116,10 @@ Rokuban は録画バッファの残量を観測しない（[ストレージ契�
 
 <details><summary>根拠</summary>
 
+- 消えた原本の大きさ: `IngestProgress.committedSizeBytes`
+- 予約の実効の保持の方針: `ReservationScheduleItem.keepOriginal`
+- 観測の後に書いた量: `StorageRoot.writtenBytesSinceObservedAt`
+- 見込みの計算: `web/src/lib/storage-forecast.ts` の `recentBitrateSamples`、`scheduleConsumption`、`forecastAvailableBytes`
 - 切断の損失: 模擬の「置き場の切断」の「欠けた録画」の列
 - 超過だけを主張する方針: [録画一覧のストレージ](../frontend/recordings/storage.md)「見込みの振れる方向」
 

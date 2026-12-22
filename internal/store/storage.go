@@ -17,6 +17,35 @@ type StorageSync struct {
 	ObservedAt     time.Time
 }
 
+// StorageWritesSinceObservation は、置き場の原本の root（media）の最新の観測の後に Rokuban が
+// その置き場へ書いた量と消した量の差（バイト）を表す。満杯見込みが、止まった観測を補うのに使う。
+//
+// 数えるのは media_asset_copies の行の時刻と、論理資産の size_bytes だけである。
+//   - 書いた量: created_at が観測より後で、pending でないコピー。ingest・encode・転送の公開を含む
+//   - 消した量: deleted_at が観測より後のコピー
+//
+// created_at は、コピーが active になった時刻である。ingest は原本を書き終えてから active の行を作り、
+// encode の公開と転送は pending を active にする文で created_at を書き直す。
+//
+// 観測と同じ時刻の行は観測に入っているとみなして数えない（境界は「観測より後」の厳密な不等号）。
+// 観測の時刻もコピーの時刻も DB の時計で書くので、同じ時計で比べる。
+//
+// 書き途中のコピーは、どの時点で数えるかがずれる。ずれは書き途中のコピーの大きさの分だけ起きる。
+//   - 観測の前に書き始め、観測の後に active にしたコピーは、全量を書いた量に数える。
+//     観測に入っていた書き途中の分を二重に引くので、早めの警告に振れる（ingest の temp・転送の pending）
+//   - いま書いている pending のコピーは数えない。遅めの警告に振れる
+//   - 観測の前から pending で、観測の後に捨てたコピーは、全量を消した量に数える。
+//     pending から消えたかは行に残らないので、観測に入っていなかった分まで空きに足し、遅めの警告に振れる
+//
+// 大きさは論理資産の size_bytes で数え、コピーの世代ごとの大きさは見ない。
+type StorageWritesSinceObservation struct {
+	Store string
+	// ObservedAt は差の起点にした観測の時刻（storage_sync の root = 'media' の observed_at）。
+	ObservedAt time.Time
+	// NetBytes は書いた量から消した量を引いた値。消した量の方が多ければ負になる。
+	NetBytes int64
+}
+
 // StorageObservationInput は storage_sync に保存する 1 root の観測値を表す。
 type StorageObservationInput struct {
 	Root           string
@@ -61,6 +90,10 @@ type StorageObservation interface {
 	UpsertStorageSync(ctx context.Context, observation StorageObservationInput) error
 	// ListStorageSync は現在の root 別観測値を返す。
 	ListStorageSync(ctx context.Context) ([]StorageSync, error)
+	// ListStorageWritesSinceObservation は、原本の root を観測した置き場ごとに、観測の後の書き込みの差を返す。
+	// 置き場名を持たない読み取りは全置き場を返す（ListStorageSync と同じ）。読み取りだけで、何も書かない。
+	// 検査: contracttest.RunStorageWritesSinceObservation。
+	ListStorageWritesSinceObservation(ctx context.Context) ([]StorageWritesSinceObservation, error)
 	// ListAllMediaAssetRelPaths は孤児との差集合に使う、この置き場の全コピーのパスを返す。
 	// 状態に関係なく全コピーを返し、パスは sites/{site}/ の接頭辞と thumbnails/ などの予約名前空間を含めたまま返す。
 	// 検査: contracttest.RunMedia の「audit lists every media asset path including reserved namespaces」（deleted のコピーを含むことを検査する。deleting のコピーを含むことは契約テストでは未検証）。

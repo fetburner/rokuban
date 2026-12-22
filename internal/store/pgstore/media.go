@@ -870,6 +870,20 @@ func (s *Media) ListStorageSync(ctx context.Context) ([]store.StorageSync, error
 	return out, nil
 }
 
+// ListStorageWritesSinceObservation は、原本の root を観測した置き場ごとに、観測の後の書き込みの差を返す。
+// 規約は store.StorageWritesSinceObservation にある。
+func (s *Media) ListStorageWritesSinceObservation(ctx context.Context) ([]store.StorageWritesSinceObservation, error) {
+	rows, err := sqlcgen.New(s.pool).ListStorageWritesSinceObservation(ctx, mediaStoreNameArg(s.storeName))
+	if err != nil {
+		return nil, fmt.Errorf("listing storage writes since observation: %w", err)
+	}
+	out := make([]store.StorageWritesSinceObservation, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, store.StorageWritesSinceObservation{Store: row.Store, ObservedAt: row.ObservedAt, NetBytes: row.NetBytes})
+	}
+	return out, nil
+}
+
 // ListAllMediaAssetRelPaths は孤児との差集合に使う、この置き場の全コピーのパスを返す。
 func (s *Media) ListAllMediaAssetRelPaths(ctx context.Context) ([]string, error) {
 	rows, err := sqlcgen.New(s.pool).ListAllMediaAssetRelPaths(ctx, s.storeName)

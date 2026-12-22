@@ -252,6 +252,8 @@ API パス配下で一致するルートが無いリクエストは、SPA に落
 
 `dedupMatchRecordingId` は持つ。ルール画面は予約の件数を予約画面と同じ判定（`reservationVerdict`）で数える。この判定は `dedupMatchRecordingId` の有無で skip の理由を「重複」と「除外」に分ける。いまの件数は両者を区別しないが、この項目が無いと重複の予約が「除外」と判定される。
 
+`keepOriginal` は `Reservation` に無い項目で、実効の保持の方針を返す。容量見込みが、原本を消す設定の予約を派生物と原本の一時的な山で数えるのに使う。取り込みが録画ごとに凍結するのと同じ規則で決める。
+
 ページ分割はしないので、件数や警告は全予約から数えてよい。`GET /api/reservations` の契約は変えない。
 
 クエリキーは `/api/reservations/schedule` で、SSE・再接続・60 秒の定期取得は `/api/reservations` の接頭辞として一緒に取り直す。予約の操作、ルールの有効切り替え、予約への復帰の直後は、このキーも指定して取り直す。[API 定義](../../openapi.yaml)

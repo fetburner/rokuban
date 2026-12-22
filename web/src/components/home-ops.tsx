@@ -31,6 +31,7 @@ import {
   estimateAverageBitrate,
   estimateStorageForecast,
   findMediaRoots,
+  forecastAvailableBytes,
   forecastWindowDays,
   isObservationStale,
   recentBitrateSamples,
@@ -637,7 +638,7 @@ function OpsStorageLine({
       {mediaRoots.map((media, index) => {
         const forecast = singleStore
           ? estimateStorageForecast({
-              availableBytes: media.availableBytes,
+              availableBytes: forecastAvailableBytes(media, nowMs),
               averageBitrate,
               upcomingSchedule,
               nowMs,

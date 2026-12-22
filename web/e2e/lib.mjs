@@ -307,6 +307,7 @@ function recordingTimelineFixture(body) {
 /**
  * reservationScheduleFixture は `GET /api/reservations` の fixture を、`GET /api/reservations/schedule` の応答の形に写す。
  * 実効シリーズ・上書き・作成時刻と更新時刻・重複排除の類似度は項目ごと持たない。`ruleId` と `dedupMatchRecordingId` は fixture にあるときだけ写す（サーバーと同じ）。
+ * 実効の保持の方針（`keepOriginal`）は `Reservation` に無いので、fixture が書いたときだけ写す（省くと容量見込みは原本を残す設定として数える）。
  */
 export function reservationScheduleFixture(body) {
   if (!Array.isArray(body)) throw new TypeError('reservation fixtures must be arrays')
@@ -322,6 +323,7 @@ export function reservationScheduleFixture(body) {
     startAt: reservation.startAt,
     durationMs: reservation.durationMs,
     skip: reservation.skip,
+    ...(reservation.keepOriginal == null ? {} : { keepOriginal: reservation.keepOriginal }),
     ...(reservation.dedupMatchRecordingId == null
       ? {}
       : { dedupMatchRecordingId: reservation.dedupMatchRecordingId }),

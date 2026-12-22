@@ -150,6 +150,31 @@ func ValidateEffectiveKeepOriginal(eff Options) error {
 	return nil
 }
 
+// FrozenKeepOriginal は、keepOriginal とエンコードプロファイルの実効値から、ingest が原本と一緒に凍結する
+// 保持の方針を返す。凍結の行の CHECK に反する組は原本を残す方へ倒す。
+//   - 未指定は always
+//   - until_encoded でもプロファイルが空なら always（原本を消す条件が恒真になるため。ValidateEffectiveKeepOriginal）
+//   - 既知でない値は always。known は false を返し、呼び出し側が記録する
+//
+// ingest の凍結と、予約の一覧が返す実効の保持の方針は、この 1 つの関数で決める。
+// 満杯見込みは予約の保持の方針で今後の消費を数えるので、凍結と食い違うと見込みが外れる。
+func FrozenKeepOriginal(keepOriginal *string, encodeProfiles *[]string) (frozen string, known bool) {
+	if keepOriginal == nil {
+		return KeepOriginalAlways, true
+	}
+	switch *keepOriginal {
+	case KeepOriginalAlways:
+		return KeepOriginalAlways, true
+	case KeepOriginalUntilEncoded:
+		if encodeProfiles == nil || len(*encodeProfiles) == 0 {
+			return KeepOriginalAlways, true
+		}
+		return KeepOriginalUntilEncoded, true
+	default:
+		return KeepOriginalAlways, false
+	}
+}
+
 // IntentRecord は「録れ」。手動予約、およびルール由来予約への上書き。
 const IntentRecord = "record"
 

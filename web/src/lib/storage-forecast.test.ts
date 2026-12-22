@@ -5,10 +5,13 @@ import type { Recording, StorageRoot } from '@/api/generated'
 import { recordingMedia } from '@/test/recording-media'
 import {
   estimateAverageBitrate,
+  encodePendingWindowMs,
   estimateStorageForecast,
   findMediaRoots,
+  forecastAvailableBytes,
   isObservationStale,
   recentBitrateSamples,
+  scheduleConsumption,
   upcomingReservationSchedule,
   type UpcomingReservation,
 } from '@/lib/storage-forecast'
@@ -58,7 +61,7 @@ describe('recentBitrateSamples', () => {
       recording({ id: 3, status: 'failed', sizeBytes: 20 }),
       // キャンセル: sizeBytes が無い
       recording({ id: 4, status: 'canceled', sizeBytes: undefined }),
-      // 完了だが原本削除済み: sizeBytes が無い
+      // 完了だが原本を取り込めていない: sizeBytes も取り込んだ原本の大きさも無い
       recording({ id: 5, status: 'finished', sizeBytes: undefined }),
       // durationMs が 0: 0 除算を避けるため除外（未文書だったガードをここで固定）
       recording({ id: 6, status: 'finished', sizeBytes: 999, durationMs: 0 }),
@@ -72,6 +75,59 @@ describe('recentBitrateSamples', () => {
 
   it('録画が 0 件なら標本も 0 件', () => {
     expect(recentBitrateSamples([])).toEqual([])
+  })
+
+  // 原本を消す設定では、encode を待つ録画が無い間、直近の録画はどれも原本を消し終えている。
+  // sizeBytes のある録画だけを使うと標本が 0 件になり、見込みそのものが出なかった。
+  it('直近の録画が原本を消した録画だけでも、取り込んだ原本の大きさで標本にする', () => {
+    const recordings = [
+      recording({
+        id: 1,
+        keepOriginal: 'until_encoded',
+        sizeBytes: undefined,
+        ingest: { state: 'committed', committedSizeBytes: 1_000 },
+        encodedAssets: [{ profile: 'h264', sizeBytes: 150 }, { profile: 'av1', sizeBytes: 50 }],
+      }),
+      recording({
+        id: 2,
+        keepOriginal: 'until_encoded',
+        sizeBytes: undefined,
+        ingest: { state: 'committed', committedSizeBytes: 3_000 },
+        encodedAssets: [{ profile: 'h264', sizeBytes: 600 }],
+      }),
+    ]
+
+    const samples = recentBitrateSamples(recordings)
+
+    expect(samples).toEqual([
+      { sizeBytes: 1_000, durationMs: 1_800_000, derivedBytes: 200 },
+      { sizeBytes: 3_000, durationMs: 1_800_000, derivedBytes: 600 },
+    ])
+    expect(estimateAverageBitrate(samples)?.sampleSize).toBe(2)
+  })
+
+  // 派生物の比の標本は、原本を消し終えた原本を消す設定の録画だけにする。原本が残っている録画は
+  // encode の途中かもしれず、比が小さく偏る。
+  it('原本がまだある録画・原本を残す設定の録画は、派生物の比の標本にしない', () => {
+    const recordings = [
+      recording({ id: 1, keepOriginal: 'until_encoded', sizeBytes: 1_000, encodedAssets: [{ profile: 'h264', sizeBytes: 10 }] }),
+      recording({
+        id: 2,
+        keepOriginal: 'always',
+        sizeBytes: undefined,
+        ingest: { state: 'committed', committedSizeBytes: 1_000 },
+        encodedAssets: [{ profile: 'h264', sizeBytes: 10 }],
+      }),
+      recording({
+        id: 3,
+        keepOriginal: 'until_encoded',
+        sizeBytes: undefined,
+        ingest: { state: 'committed', committedSizeBytes: 1_000 },
+        encodedAssets: [{ profile: 'h264' }],
+      }),
+    ]
+
+    expect(recentBitrateSamples(recordings).map((sample) => sample.derivedBytes)).toEqual([undefined, undefined, undefined])
   })
 })
 
@@ -90,6 +146,22 @@ describe('estimateAverageBitrate', () => {
     expect(estimate).toBeDefined()
     expect(estimate?.bytesPerMs).toBeCloseTo(500)
     expect(estimate?.sampleSize).toBe(2)
+  })
+})
+
+describe('estimateAverageBitrate の派生物の比', () => {
+  it('原本を消し終えた標本だけから Σ 派生物 / Σ 原本を求める', () => {
+    const estimate = estimateAverageBitrate([
+      { sizeBytes: 1_000, durationMs: 1_000, derivedBytes: 200 },
+      { sizeBytes: 3_000, durationMs: 1_000, derivedBytes: 600 },
+      { sizeBytes: 9_000, durationMs: 1_000 },
+    ])
+    expect(estimate?.bytesPerMs).toBeCloseTo(13_000 / 3_000)
+    expect(estimate?.derivedRatio).toBeCloseTo(800 / 4_000)
+  })
+
+  it('原本を消し終えた標本が無ければ比を出さない（既定の比を置かない）', () => {
+    expect(estimateAverageBitrate([{ sizeBytes: 1_000, durationMs: 1_000 }])?.derivedRatio).toBeUndefined()
   })
 })
 
@@ -141,6 +213,104 @@ describe('upcomingReservationSchedule', () => {
       windowStart + 3000,
       windowStart + 5000,
     ])
+  })
+})
+
+describe('upcomingReservationSchedule の保持の方針', () => {
+  it('原本を消す設定の予約に印を付ける。方針の無い予約は原本を残す設定と同じに扱う', () => {
+    const windowStartMs = new Date('2026-08-13T00:00:00Z').getTime()
+    const events = upcomingReservationSchedule(
+      [
+        reservation({ startAt: '2026-08-13T01:00:00Z', keepOriginal: 'until_encoded' }),
+        reservation({ startAt: '2026-08-13T02:00:00Z', keepOriginal: 'always' }),
+        reservation({ startAt: '2026-08-13T03:00:00Z' }),
+      ],
+      windowStartMs,
+      windowStartMs + 7 * 24 * 60 * 60 * 1000,
+    )
+    expect(events.map((event) => event.untilEncoded ?? false)).toEqual([true, false, false])
+  })
+})
+
+describe('scheduleConsumption', () => {
+  const hour = 60 * 60 * 1000
+  const nowMs = new Date('2026-08-13T00:00:00Z').getTime()
+  const average = { bytesPerMs: 1, sampleSize: 1, derivedRatio: 0.25 }
+
+  it('原本を残す設定の予約は原本を全部数える（変更前と同じ）', () => {
+    const consumption = scheduleConsumption([{ startMs: nowMs, durationMs: 1_000 }], average)
+    expect(consumption).toEqual([{ startMs: nowMs, durationMs: 1_000, bytes: 1_000 }])
+  })
+
+  // 窓に収まる 2 本は同時に原本が残るので山は 2 本分、窓の外の 3 本目は山を高くしない。
+  it('原本を消す設定の予約は、派生物と encode を待つ原本の一時的な山で数える', () => {
+    const consumption = scheduleConsumption(
+      [
+        { startMs: nowMs, durationMs: 1_000, untilEncoded: true },
+        { startMs: nowMs + hour, durationMs: 1_000, untilEncoded: true },
+        { startMs: nowMs + encodePendingWindowMs, durationMs: 1_000, untilEncoded: true },
+      ],
+      average,
+    )
+    expect(consumption.map((event) => event.bytes)).toEqual([250 + 1_000, 250 + 1_000, 250])
+    // 和は「派生物の和 + 山」（模擬の peakOriginals と同じ定義）。原本の全量 3_000 より小さい。
+    expect(consumption.reduce((sum, event) => sum + event.bytes, 0)).toBe(3 * 250 + 2_000)
+  })
+
+  // 窓は半開区間 (開始 - 窓, 開始]。ちょうど窓の長さだけ前の予約の原本は山に入らない（上のテストの 3 本目）。
+  it('窓の長さより 1ms 短い間隔の予約は、同じ山に入る（境界）', () => {
+    const justInside = scheduleConsumption(
+      [
+        { startMs: nowMs, durationMs: 1_000, untilEncoded: true },
+        { startMs: nowMs + encodePendingWindowMs - 1, durationMs: 1_000, untilEncoded: true },
+      ],
+      average,
+    )
+    expect(justInside.map((event) => event.bytes)).toEqual([1_250, 1_250])
+  })
+
+  it('原本を残す設定の予約は山に入らない', () => {
+    const consumption = scheduleConsumption(
+      [
+        { startMs: nowMs, durationMs: 1_000 },
+        { startMs: nowMs + hour, durationMs: 1_000, untilEncoded: true },
+      ],
+      average,
+    )
+    expect(consumption.map((event) => event.bytes)).toEqual([1_000, 1_250])
+  })
+
+  it('派生物の比が無ければ、原本を消す設定の予約も原本を全部数える', () => {
+    const consumption = scheduleConsumption(
+      [{ startMs: nowMs, durationMs: 1_000, untilEncoded: true }],
+      { bytesPerMs: 1, sampleSize: 1 },
+    )
+    expect(consumption.map((event) => event.bytes)).toEqual([1_000])
+  })
+})
+
+describe('forecastAvailableBytes', () => {
+  const nowMs = new Date('2026-08-13T12:00:00Z').getTime()
+  const root = (observedAgoMs: number, written?: number) => ({
+    availableBytes: 1_000,
+    observedAt: new Date(nowMs - observedAgoMs).toISOString(),
+    ...(written === undefined ? {} : { writtenBytesSinceObservedAt: written }),
+  })
+
+  it('観測が新しいときは観測の空きのまま（変更前の見込みと同じ）', () => {
+    expect(forecastAvailableBytes(root(60 * 60 * 1000, 300), nowMs)).toBe(1_000)
+  })
+
+  it('観測が古いときは、観測の後に書いた量を引く', () => {
+    expect(forecastAvailableBytes(root(60 * 60 * 1000 + 1, 300), nowMs)).toBe(700)
+  })
+
+  it('観測の後に消した量の方が多ければ空きが増える', () => {
+    expect(forecastAvailableBytes(root(2 * 60 * 60 * 1000, -200), nowMs)).toBe(1_200)
+  })
+
+  it('書いた量が省かれた応答では観測の空きのまま', () => {
+    expect(forecastAvailableBytes(root(2 * 60 * 60 * 1000), nowMs)).toBe(1_000)
   })
 })
 
@@ -351,6 +521,67 @@ describe('estimateStorageForecast', () => {
   // 実際に並行して録画される予約（複数チューナー構成では普通）どうしの重なりを
   // 見ない。ここでは実装を固定するのではなく、**この近似がどちらの方向にも
   // 振れることそのもの**を固定する（一方向の保証を書かないための裏付け）。
+  it('原本を消す設定の予約は、原本の全量ではなく派生物と一時的な山で満杯を判定する', () => {
+    const hour = 60 * 60 * 1000
+    const schedule = upcomingReservationSchedule(
+      [0, 30, 60, 90].map((h) =>
+        reservation({ startAt: new Date(nowMs + h * hour).toISOString(), durationMs: 1_000, keepOriginal: 'until_encoded' }),
+      ),
+      nowMs,
+      nowMs + 7 * 24 * hour,
+    )
+    const withRatio = estimateStorageForecast({
+      availableBytes: 3_000,
+      averageBitrate: { bytesPerMs: 1, sampleSize: 4, derivedRatio: 0.2 },
+      upcomingSchedule: schedule,
+      nowMs,
+    })
+    // 派生物 4 × 200 + 山 1 本分 1_000 = 1_800 < 3_000。原本の全量（4_000）なら超えていた。
+    expect(withRatio.projectedConsumptionBytes).toBe(1_800)
+    expect(withRatio.exceedsAvailable).toBe(false)
+
+    const tight = estimateStorageForecast({
+      availableBytes: 1_500,
+      averageBitrate: { bytesPerMs: 1, sampleSize: 4, derivedRatio: 0.2 },
+      upcomingSchedule: schedule,
+      nowMs,
+    })
+    // 1 本目で 1_200、2 本目の派生物 200 を積んで 1_400、3 本目の途中で 1_500 を超える。
+    expect(tight.exceedsAvailable).toBe(true)
+    expect(tight.fullAtMs).toBe(nowMs + 60 * hour + 500)
+  })
+
+  // 観測の後に書いた量を引いた空きは負になりうる（観測の停止中にディスクを増やした等）。
+  // 比例配分の割合が負になり、予約の開始より前や過去の日時を出していた。
+  it('空きが 0 以下なら、満杯の日時は今になる（予約の開始より前や過去にしない）', () => {
+    const hour = 60 * 60 * 1000
+    for (const availableBytes of [0, -40_000]) {
+      const forecast = estimateStorageForecast({
+        availableBytes,
+        averageBitrate: { bytesPerMs: 1, sampleSize: 1 },
+        upcomingSchedule: [{ startMs: nowMs + 2 * hour, durationMs: 30 * 60 * 1000 }],
+        nowMs,
+      })
+      expect(forecast.exceedsAvailable).toBe(true)
+      expect(forecast.fullAtMs).toBe(nowMs)
+    }
+  })
+
+  // 観測が止まっていても、観測の後に書いた量を引いた空きで満杯の日時を出す。
+  it('観測が古いとき、観測の後に書いた量を引いた空きで満杯の日時が出る', () => {
+    const observedAt = new Date(nowMs - 3 * 60 * 60 * 1000).toISOString()
+    const root = { availableBytes: 1_000, observedAt, writtenBytesSinceObservedAt: 700 }
+    const input = {
+      averageBitrate: { bytesPerMs: 1, sampleSize: 1 },
+      upcomingSchedule: [{ startMs: nowMs + 1_000, durationMs: 500 }],
+      nowMs,
+    }
+
+    expect(estimateStorageForecast({ ...input, availableBytes: root.availableBytes }).fullAtMs).toBeUndefined()
+    const corrected = estimateStorageForecast({ ...input, availableBytes: forecastAvailableBytes(root, nowMs) })
+    expect(corrected.fullAtMs).toBe(nowMs + 1_000 + 300)
+  })
+
   it('既知の近似: 同時開始の複数予約は直列消費として扱われ、実際より遅い満杯見込みを出す（過小警告・危険な方向）', () => {
     const sixHours = 6 * 60 * 60 * 1000
     const forecast = estimateStorageForecast({

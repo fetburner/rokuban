@@ -70,6 +70,47 @@ func (s *Media) ListStorageSync(ctx context.Context) ([]store.StorageSync, error
 	return out, nil
 }
 
+// ListStorageWritesSinceObservation は、原本の root を観測した置き場ごとに、観測の後の書き込みの差を返す。
+// 規約は store.StorageWritesSinceObservation にある。PostgreSQL の同名クエリと同じ述語で数える。
+func (s *Media) ListStorageWritesSinceObservation(ctx context.Context) ([]store.StorageWritesSinceObservation, error) {
+	query := `
+SELECT s.store,
+       s.observed_at,
+       CAST(COALESCE(SUM(CASE WHEN c.created_at > s.observed_at AND c.state <> 'pending' THEN a.size_bytes ELSE 0 END), 0)
+            - COALESCE(SUM(CASE WHEN c.deleted_at > s.observed_at THEN a.size_bytes ELSE 0 END), 0) AS SIGNED) AS net_bytes
+FROM storage_sync s
+LEFT JOIN media_asset_copies c
+    ON c.store = s.store
+   AND (c.created_at > s.observed_at OR c.deleted_at > s.observed_at)
+LEFT JOIN media_assets a ON a.id = c.media_asset_id
+WHERE s.root = 'media'`
+	var args []any
+	if s.storeName != "" {
+		query += ` AND s.store = ?`
+		args = append(args, s.storeName)
+	}
+	query += `
+GROUP BY s.store, s.observed_at
+ORDER BY s.store`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing storage writes since observation: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := []store.StorageWritesSinceObservation{}
+	for rows.Next() {
+		var row store.StorageWritesSinceObservation
+		if err := rows.Scan(&row.Store, &row.ObservedAt, &row.NetBytes); err != nil {
+			return nil, fmt.Errorf("scanning storage writes since observation: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading storage writes since observation: %w", err)
+	}
+	return out, nil
+}
+
 // ListAllMediaAssetRelPaths は孤児との差集合に使う、この置き場の全コピーのパスを状態に関係なく返す。
 func (s *Media) ListAllMediaAssetRelPaths(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT rel_path FROM media_asset_copies WHERE store = ?`, s.storeName)

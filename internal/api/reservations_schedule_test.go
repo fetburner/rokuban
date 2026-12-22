@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 	"slices"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/fetburner/rokuban/internal/api"
+	"github.com/fetburner/rokuban/internal/db/dbtest"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 	"github.com/fetburner/rokuban/internal/testutil"
@@ -25,8 +28,12 @@ func scheduleFromLegacy(r api.Reservation) api.ReservationScheduleItem {
 		ServiceName: r.ServiceName, ChannelType: api.ReservationScheduleItemChannelType(r.ChannelType),
 		StartAt: r.StartAt, DurationMs: r.DurationMs, Skip: r.Skip,
 		DedupMatchRecordingId: r.DedupMatchRecordingId,
+		// 予約の一覧は保持の方針を返さない。固定の予約はどれも base に方針を持たないので always になる。
+		KeepOriginal: &keepOriginalAlways,
 	}
 }
+
+var keepOriginalAlways = api.ReservationScheduleItemKeepOriginalAlways
 
 func sortScheduleItems(items []api.ReservationScheduleItem) {
 	sort.Slice(items, func(i, j int) bool {
@@ -105,7 +112,7 @@ func TestReservationSchedule_OmitsSeriesAndDetailFields(t *testing.T) {
 	if err := json.Unmarshal(getScheduleBody(t, srv.URL+"/api/reservations/schedule"), &rows); err != nil {
 		t.Fatalf("decoding schedule: %v", err)
 	}
-	allowed := []string{"site", "programId", "source", "ruleId", "state", "title", "serviceName", "channelType", "startAt", "durationMs", "skip", "dedupMatchRecordingId"}
+	allowed := []string{"site", "programId", "source", "ruleId", "state", "title", "serviceName", "channelType", "startAt", "durationMs", "skip", "keepOriginal", "dedupMatchRecordingId"}
 	for _, row := range rows {
 		for key := range row {
 			if !slices.Contains(allowed, key) {
@@ -130,4 +137,54 @@ func getScheduleBody(t *testing.T, url string) []byte {
 		t.Fatalf("reading %s: %v", url, err)
 	}
 	return body
+}
+
+// keepOriginal は ingest が凍結するのと同じ規則で、base と上書きをマージした実効値から決める。
+// エンコードのプロファイルが空の until_encoded は always として返す。
+func TestReservationSchedule_KeepOriginalFollowsTheFrozenPolicy(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	ctx := context.Background()
+	srv := api.NewTestServer(t, pool)
+
+	const base int64 = 1160000118000000
+	want := map[int64]api.ReservationScheduleItemKeepOriginal{}
+	start := time.Now().UTC().Truncate(time.Second).Add(48 * time.Hour)
+	for i, c := range []struct {
+		base      string
+		overrides string
+		want      api.ReservationScheduleItemKeepOriginal
+	}{
+		{base: `{}`, want: api.ReservationScheduleItemKeepOriginalAlways},
+		{base: `{"keepOriginal":"until_encoded","encodeProfiles":["h264"]}`, want: api.ReservationScheduleItemKeepOriginalUntilEncoded},
+		{base: `{"keepOriginal":"until_encoded"}`, want: api.ReservationScheduleItemKeepOriginalAlways},
+		{base: `{"keepOriginal":"until_encoded","encodeProfiles":["h264"]}`, overrides: `{"keepOriginal":"always"}`, want: api.ReservationScheduleItemKeepOriginalAlways},
+		{base: `{"encodeProfiles":["h264"]}`, overrides: `{"keepOriginal":"until_encoded"}`, want: api.ReservationScheduleItemKeepOriginalUntilEncoded},
+	} {
+		id := base + int64(i)
+		dbtest.ProgramSnapshot(t, pool, id, func(p *dbtest.ProgramSnapshotParams) {
+			p.Title = fmt.Sprintf("保持の方針 %d", i)
+			p.NetworkID = 11600
+			p.ServiceID = 1160
+			p.EventID = int32(100 + i)
+			p.StartAt = start.Add(time.Duration(i) * time.Hour)
+		})
+		if _, err := pool.Exec(ctx, `INSERT INTO reservations (site, program_id, base) VALUES ('default', $1, $2::jsonb)`, id, c.base); err != nil {
+			t.Fatalf("inserting reservation %d: %v", i, err)
+		}
+		if c.overrides != "" {
+			if _, err := pool.Exec(ctx, `INSERT INTO program_overrides (site, program_id, overrides) VALUES ('default', $1, $2::jsonb)`, id, c.overrides); err != nil {
+				t.Fatalf("inserting overrides %d: %v", i, err)
+			}
+		}
+		want[id] = c.want
+	}
+	got := api.GetJSON[[]api.ReservationScheduleItem](t, srv.URL+"/api/reservations/schedule")
+	if len(got) != len(want) {
+		t.Fatalf("schedule = %d rows, want %d", len(got), len(want))
+	}
+	for _, item := range got {
+		if item.KeepOriginal == nil || *item.KeepOriginal != want[item.ProgramId] {
+			t.Errorf("program %d: keepOriginal = %v, want %q", item.ProgramId, item.KeepOriginal, want[item.ProgramId])
+		}
+	}
 }

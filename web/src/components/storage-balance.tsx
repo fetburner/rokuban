@@ -14,6 +14,7 @@ import {
   estimateAverageBitrate,
   estimateStorageForecast,
   findMediaRoots,
+  forecastAvailableBytes,
   forecastWindowDays,
   isObservationStale,
   recentBitrateSamples,
@@ -148,7 +149,8 @@ export function StorageBalance({
     singleMedia === undefined
       ? undefined
       : estimateStorageForecast({
-          availableBytes: singleMedia.availableBytes,
+          // 観測が古いときは、観測の後に Rokuban が書いた量を引いた空きで見込む（forecastAvailableBytes）。
+          availableBytes: forecastAvailableBytes(singleMedia, nowMs),
           averageBitrate,
           upcomingSchedule,
           nowMs,
@@ -166,7 +168,7 @@ export function StorageBalance({
     forecast.projectedConsumptionBytes !== undefined &&
     forecast.projectedConsumptionBytes > 0 ? (
       <span
-        title={`直近 ${forecast.sampleSize} 件の録画実績（原本 TS の実測ビットレート。変換後のファイルは含まない）から算出した見込み`}
+        title={`直近 ${forecast.sampleSize} 件の録画実績（原本 TS の実測ビットレート。原本を残す予約は変換後のファイルを含まず、原本を消す予約は変換後のファイルと変換待ちの原本で数える）から算出した見込み`}
       >
         今後{forecastWindowDays}日の予約で約 +
         {formatBytes(forecast.projectedConsumptionBytes)} の見込み

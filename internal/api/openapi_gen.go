@@ -698,6 +698,24 @@ func (e ReservationScheduleItemChannelType) Valid() bool {
 	}
 }
 
+// Defines values for ReservationScheduleItemKeepOriginal.
+const (
+	ReservationScheduleItemKeepOriginalAlways       ReservationScheduleItemKeepOriginal = "always"
+	ReservationScheduleItemKeepOriginalUntilEncoded ReservationScheduleItemKeepOriginal = "until_encoded"
+)
+
+// Valid indicates whether the value is a known member of the ReservationScheduleItemKeepOriginal enum.
+func (e ReservationScheduleItemKeepOriginal) Valid() bool {
+	switch e {
+	case ReservationScheduleItemKeepOriginalAlways:
+		return true
+	case ReservationScheduleItemKeepOriginalUntilEncoded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReservationScheduleItemSource.
 const (
 	ReservationScheduleItemSourceManual ReservationScheduleItemSource = "manual"
@@ -1739,6 +1757,15 @@ type HealthResponse struct {
 
 // IngestProgress defines model for IngestProgress.
 type IngestProgress struct {
+	// CommittedSizeBytes 取り込んだ原本の大きさ（`media_assets.size_bytes`）。`state = committed` のときだけ付く。
+	//
+	// **`Recording.sizeBytes` とは別のフィールドである。** `sizeBytes` は原本が**いま**
+	// あるときだけ付き、原本のコピーを全部消すと省かれる（「取り込めなかった」と
+	// 「取り込んだ後に消した」はどちらも省略になる）。この値は原本の行が残る限り付くので、
+	// エンコード後に原本を消した録画でも大きさが読める。満杯見込みは、この値で
+	// 原本を消した録画も平均ビットレートの標本にする。
+	CommittedSizeBytes *int64 `json:"committedSizeBytes,omitempty"`
+
 	// ExpectedBytes 転送の分母。Work 開始時は `record_sync.content_length`（watcher が
 	// mirakc record の `content.length` として観測した値）で初期化し、追従中は
 	// 転送ループが `GetRecord` の `content.length` で更新する。mirakc が
@@ -2498,26 +2525,47 @@ type ReservationListItemSource string
 // ReservationListItemState defines model for ReservationListItem.State.
 type ReservationListItemState string
 
-// ReservationScheduleItem 予約を番組・時間帯と突き合わせるのに要る項目。`Reservation` の部分集合で、実効シリーズを持たない。
+// ReservationScheduleItem 予約を番組・時間帯と突き合わせるのに要る項目。`Reservation` の部分集合に、実効の保持の方針（`keepOriginal`）を
+// 足したもので、実効シリーズを持たない。
 type ReservationScheduleItem struct {
 	ChannelType ReservationScheduleItemChannelType `json:"channelType"`
 
 	// DedupMatchRecordingId 履歴ベース重複排除でマッチした録画の ID（マッチが無ければ省略）。`skip` の理由を「重複」と「除外」に分けるのに使う。
-	DedupMatchRecordingId *int64                        `json:"dedupMatchRecordingId,omitempty"`
-	DurationMs            int64                         `json:"durationMs"`
-	ProgramId             int64                         `json:"programId"`
-	RuleId                *int64                        `json:"ruleId,omitempty"`
-	ServiceName           string                        `json:"serviceName"`
-	Site                  string                        `json:"site"`
-	Skip                  bool                          `json:"skip"`
-	Source                ReservationScheduleItemSource `json:"source"`
-	StartAt               time.Time                     `json:"startAt"`
-	State                 ReservationScheduleItemState  `json:"state"`
-	Title                 string                        `json:"title"`
+	DedupMatchRecordingId *int64 `json:"dedupMatchRecordingId,omitempty"`
+	DurationMs            int64  `json:"durationMs"`
+
+	// KeepOriginal この予約の録画が原本を残すかの実効の方針。ルールの基本値・上書き・意図をマージした結果で、
+	// 取り込み（ingest）が録画ごとに凍結する値と同じ規則で決める --- エンコードの
+	// プロファイルが空の `until_encoded` と、既知でない値は `always` として返す。
+	// 満杯見込みが、原本を消す設定の予約を派生物と原本の一時的な山で数えるのに使う。
+	// 予約の後で上書きを変えると録画の凍結とずれうるので、凍結した値は `Recording.keepOriginal` で読む。
+	// サーバーは常に付ける。`Reservation` には無い項目なので、`Reservation` の形の
+	// 応答や fixture から写した項目では省かれる。省かれた予約は、満杯見込みが原本を全部数える
+	// （原本を残す設定と同じ扱い）。
+	KeepOriginal *ReservationScheduleItemKeepOriginal `json:"keepOriginal,omitempty"`
+	ProgramId    int64                                `json:"programId"`
+	RuleId       *int64                               `json:"ruleId,omitempty"`
+	ServiceName  string                               `json:"serviceName"`
+	Site         string                               `json:"site"`
+	Skip         bool                                 `json:"skip"`
+	Source       ReservationScheduleItemSource        `json:"source"`
+	StartAt      time.Time                            `json:"startAt"`
+	State        ReservationScheduleItemState         `json:"state"`
+	Title        string                               `json:"title"`
 }
 
 // ReservationScheduleItemChannelType defines model for ReservationScheduleItem.ChannelType.
 type ReservationScheduleItemChannelType string
+
+// ReservationScheduleItemKeepOriginal この予約の録画が原本を残すかの実効の方針。ルールの基本値・上書き・意図をマージした結果で、
+// 取り込み（ingest）が録画ごとに凍結する値と同じ規則で決める --- エンコードの
+// プロファイルが空の `until_encoded` と、既知でない値は `always` として返す。
+// 満杯見込みが、原本を消す設定の予約を派生物と原本の一時的な山で数えるのに使う。
+// 予約の後で上書きを変えると録画の凍結とずれうるので、凍結した値は `Recording.keepOriginal` で読む。
+// サーバーは常に付ける。`Reservation` には無い項目なので、`Reservation` の形の
+// 応答や fixture から写した項目では省かれる。省かれた予約は、満杯見込みが原本を全部数える
+// （原本を残す設定と同じ扱い）。
+type ReservationScheduleItemKeepOriginal string
 
 // ReservationScheduleItemSource defines model for ReservationScheduleItem.Source.
 type ReservationScheduleItemSource string
@@ -2746,6 +2794,17 @@ type StorageRoot struct {
 	// UsedBytes root 予約領域を使用済み側に数えた使用量（total - free）。
 	// `observedAt` 時点のスナップショット。
 	UsedBytes int64 `json:"usedBytes"`
+
+	// WrittenBytesSinceObservedAt `observedAt` の後に Rokuban がこの置き場へ書いた量から、消した量を引いたバイト数。
+	// `root = media` の行にだけ付く。消した量の方が多ければ負になる。
+	// 観測が止まっているあいだの空きを、`availableBytes` からこの値を引いて見積もるのに使う。
+	//
+	// DB の `media_asset_copies` の時刻と論理資産の大きさから毎回導出する読み取りで、
+	// 観測の履歴は持たない。`observedAt` と同じ時刻の書き込みは観測に入っているので数えない。
+	// Rokuban 以外の書き込み（外部の消費）は含まない。書き途中のコピー
+	// （取り込み・転送・公開）の分だけ、どちらの向きにもずれる。
+	// 算出の後に観測が進んで起点が合わなくなった応答では省く。
+	WrittenBytesSinceObservedAt *int64 `json:"writtenBytesSinceObservedAt,omitempty"`
 }
 
 // StorageRootRoot config キー（`storage.media_dir` / `storage.scratch_dir`）と 1:1。

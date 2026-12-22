@@ -1405,7 +1405,7 @@ func (w *IngestWorker) commit(ctx context.Context, staged stagedRecording, lease
 // source 別のログレベル・クランプの判断は docs/storage/retention.md §6 にある。
 func (w *IngestWorker) resolveEncodePolicy(in store.EncodePolicyInputs) (store.EncodePolicySnapshot, error) {
 	recordingID := in.RecordingID
-	keepOriginal := reservation.KeepOriginalAlways
+	var requestedKeepOriginal *string
 	encodeProfiles := []string{}
 	if in.Reservation == nil {
 		// 予約が引けなくても凍結自体はスキップせず、既定値（'always' / 空）で凍結する。
@@ -1432,9 +1432,7 @@ func (w *IngestWorker) resolveEncodePolicy(in store.EncodePolicyInputs) (store.E
 		if err != nil {
 			return store.EncodePolicySnapshot{}, fmt.Errorf("computing effective options for program %d: %w", in.Reservation.ProgramID, err)
 		}
-		if eff.KeepOriginal != nil {
-			keepOriginal = *eff.KeepOriginal
-		}
+		requestedKeepOriginal = eff.KeepOriginal
 		if eff.EncodeProfiles != nil {
 			encodeProfiles = *eff.EncodeProfiles
 		}
@@ -1442,17 +1440,11 @@ func (w *IngestWorker) resolveEncodePolicy(in store.EncodePolicyInputs) (store.E
 
 	// 入力検証を経ずに保存された JSON には不明な保持値がありうる。
 	// 不明な保持値と、マージ後に desired が空になった until_encoded は、
-	// 原本のコミットを CHECK 違反で失敗させず、原本を残す方へ倒す。
-	switch keepOriginal {
-	case reservation.KeepOriginalAlways:
-	case reservation.KeepOriginalUntilEncoded:
-		if len(encodeProfiles) == 0 {
-			keepOriginal = reservation.KeepOriginalAlways
-		}
-	default:
+	// 原本のコミットを CHECK 違反で失敗させず、原本を残す方へ倒す（reservation.FrozenKeepOriginal）。
+	keepOriginal, known := reservation.FrozenKeepOriginal(requestedKeepOriginal, &encodeProfiles)
+	if !known {
 		slog.Warn("encode policy: unknown keepOriginal; freezing as always",
-			"recording_id", recordingID, "keep_original", keepOriginal)
-		keepOriginal = reservation.KeepOriginalAlways
+			"recording_id", recordingID, "keep_original", *requestedKeepOriginal)
 	}
 	return store.EncodePolicySnapshot{
 		KeepOriginal:   keepOriginal,
