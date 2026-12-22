@@ -14,8 +14,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/fetburner/rokuban/internal/mirakc/conformance/fixture"
 )
 
 // MirakcImage は判定対象の mirakc イメージ。
@@ -252,8 +255,32 @@ func mirakcRunArgs(name, tunerBin, configPath, recBase, fixtureCase string) []st
 		// tuners[].command は mirakc 自身が有効なコマンドか検証するため、
 		// "VAR=value command" 形式を置けない。ケース切り替えはコンテナ環境へ渡す。
 		args = append(args, "-e", "ROKUBAN_FIXTURE_CASE="+fixtureCase)
+		if origin, ok := fixtureCycleOrigin(fixtureCase); ok {
+			args = append(args, "-e", fixture.CycleOriginEnv+"="+strconv.FormatInt(origin.Unix(), 10))
+		}
 	}
 	return append(args, configuredMirakcImage())
+}
+
+var (
+	cycleOriginMu sync.Mutex
+	cycleOrigins  = map[string]time.Time{}
+)
+
+// fixtureCycleOrigin は、fixtureCase の周期の起点を返す。最初に呼ばれた時刻を最初の mirakc を
+// 起こした時刻として起点を決め、同じプロセスで同じケースを起こす mirakc はどれも同じ起点を使う
+// （引き継ぎのテストの 2 つの mirakc は同じ時刻に同じ内容を流す必要がある）。
+func fixtureCycleOrigin(fixtureCase string) (time.Time, bool) {
+	cycleOriginMu.Lock()
+	defer cycleOriginMu.Unlock()
+	if origin, ok := cycleOrigins[fixtureCase]; ok {
+		return origin, true
+	}
+	origin, ok := fixture.CycleOriginFor(fixtureCase, time.Now())
+	if ok {
+		cycleOrigins[fixtureCase] = origin
+	}
+	return origin, ok
 }
 
 // MirakcConfigYAML は StartMirakc が使う既定の設定を返す。

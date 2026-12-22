@@ -53,12 +53,24 @@ type ShiftCase struct {
 	// 時間、EIT schedule が告げる長さ。0 なら shiftCycle / shiftScheduledAt /
 	// ShiftScheduledDuration。録画中に mirakc を止めて起こすケースは長い番組が要る。
 	Cycle, ScheduledAt, ScheduledDuration time.Duration
+	// CycleFromFirstStart は、周期をテストのプロセスで最初の mirakc を起こした時刻から数える
+	// （CycleOriginFor）。最初の予定の開始は起こしてから ScheduledAt 後に来る。false なら周期は
+	// 壁時計に揃い、最初の予定の開始までの待ちは 0〜1 周期でぶれる。
+	CycleFromFirstStart bool
+	// origin は周期の起点（jstNow と同じ規約）。ゼロ値なら壁時計に揃える。
+	origin time.Time
 }
 
 // RestartCases は、録画中や開始の前後に mirakc を止めて起こすケース。番組は予定の開始から
-// 90 秒流れ、5 分周期の先頭から 2 分後に始まる。止めて起こす操作はテスト側が行う。
+// 90 秒流れ、5 分半の周期の先頭から 2 分半後に始まる。止めて起こす操作はテスト側が行う。
+//
+// 周期が長いので、壁時計に揃えると最初の予定の開始までの待ちが 0〜1 周期でぶれる。そこで
+// 周期を最初の mirakc を起こした時刻から数え、起こしてから 150 秒後に最初の予定の開始を置く。
+// CI の実測では、起こしてから予約を作れるまで（EPG の収集）が 72 秒、最も早く止めるケースが
+// 要る先行きが 35 秒なので、43 秒の余裕がある。予定の開始から周期の終わりまでは 180 秒で、
+// 観測の期限（予定の開始の 165 秒後）より後に次の周期が始まる。
 var RestartCases = []ShiftCase{
-	{Name: "restart", TargetStart: 0, TargetEnd: 90 * time.Second, Cycle: 5 * time.Minute, ScheduledAt: 2 * time.Minute, ScheduledDuration: 90 * time.Second},
+	{Name: "restart", TargetStart: 0, TargetEnd: 90 * time.Second, Cycle: 330 * time.Second, ScheduledAt: 150 * time.Second, ScheduledDuration: 90 * time.Second, CycleFromFirstStart: true},
 }
 
 func (c ShiftCase) cycle() time.Duration {
@@ -123,6 +135,28 @@ var ShiftCases = []ShiftCase{
 // OtherEventID は、予約対象の代わりに following に現れる別の番組の event_id。
 const OtherEventID = 1004
 
+// CycleOriginEnv は、周期の起点を Unix 秒で偽チューナーへ渡す環境変数。
+const CycleOriginEnv = "ROKUBAN_FIXTURE_CYCLE_ORIGIN"
+
+// CycleOriginFor は、name のケースの周期の起点を返す。CycleFromFirstStart のケースは
+// firstStart（最初の mirakc を起こした時刻）を起点にし、それ以外は ok=false で、周期は
+// 壁時計に揃ったままになる。同じテストで起こす mirakc はどれも同じ起点を使う
+// （同じ時刻に同じ内容を流すため）。
+func CycleOriginFor(name string, firstStart time.Time) (origin time.Time, ok bool) {
+	c, found := shiftCaseByName(name)
+	if !found || !c.CycleFromFirstStart {
+		return time.Time{}, false
+	}
+	return firstStart, true
+}
+
+// shiftCaseFor は cfg のケースを、cfg の周期の起点を付けて返す。
+func shiftCaseFor(cfg Config) (ShiftCase, bool) {
+	c, ok := shiftCaseByName(cfg.Case)
+	c.origin = cfg.CycleOrigin
+	return c, ok
+}
+
 func shiftCaseByName(name string) (ShiftCase, bool) {
 	for _, cases := range [][]ShiftCase{ShiftCases, IdentityCases, RestartCases} {
 		for _, c := range cases {
@@ -143,8 +177,17 @@ func (c ShiftCase) targetName(cfg Config, now, s time.Time) string {
 }
 
 // scheduledStart は now を含む周期の、予定の開始時刻を返す（jstNow と同じ規約）。
+// 周期は origin から数え、origin がゼロ値なら壁時計に揃える。
 func (c ShiftCase) scheduledStart(now time.Time) time.Time {
-	return now.Truncate(c.cycle()).Add(c.scheduledAt())
+	if c.origin.IsZero() {
+		return now.Truncate(c.cycle()).Add(c.scheduledAt())
+	}
+	elapsed := now.Sub(c.origin)
+	cycles := elapsed / c.cycle()
+	if elapsed < 0 && elapsed%c.cycle() != 0 {
+		cycles--
+	}
+	return c.origin.Add(cycles * c.cycle()).Add(c.scheduledAt())
 }
 
 func (c ShiftCase) presentFrom() time.Duration {
