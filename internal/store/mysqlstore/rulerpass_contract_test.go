@@ -39,7 +39,11 @@ func TestRulerPassContract(t *testing.T) {
 				execFixture(t, db, `UPDATE rules SET enabled = ?, priority = ? WHERE id = ?`, enabled, priority, ruleID)
 			},
 			CommitOriginal: func(t *testing.T, recordingID int64) {
-				execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 1)`, recordingID)
+				assetID := fixtureID(t, execFixture(t, db, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 1)`, recordingID))
+				execFixture(t, db, `
+    INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
+    VALUES (?, 'tokyo', CONCAT('ruler-pass/', ?, '.m2ts'), 0, 'active')
+    `, assetID, assetID)
 			},
 			SetProgramStarts: func(t *testing.T, p contracttest.RulerProgram, snapshotStart, projectionStart time.Time) {
 				execFixture(t, db, `UPDATE program_snapshots SET start_at = ? WHERE site = ? AND program_id = ?`,
@@ -63,14 +67,17 @@ func TestRulerPassContract(t *testing.T) {
     WHERE id = ?`, recordingID)
 			},
 			InspectOriginal: func(t *testing.T, recordingID int64, inspection contracttest.RulerOriginalInspection) {
-				revisionLag := 0
+				revisionLag, sizeLag := 0, 0
 				if inspection.Stale {
 					revisionLag = 1
 				}
+				if inspection.SizeMismatch {
+					sizeLag = 1
+				}
 				execFixture(t, db, `
     INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
-    SELECT id, size_bytes, content_revision - ?, ? FROM media_assets WHERE recording_id = ? AND kind = 'original'
-    `, revisionLag, inspection.Inspector, recordingID)
+    SELECT id, size_bytes + ?, content_revision - ?, ? FROM media_assets WHERE recording_id = ? AND kind = 'original'
+    `, sizeLag, revisionLag, inspection.Inspector, recordingID)
 				execFixture(t, db, `
     INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type)
     SELECT id, 256, 1000, ?, ?, ?, 'video' FROM media_assets WHERE recording_id = ? AND kind = 'original'
@@ -80,6 +87,13 @@ func TestRulerPassContract(t *testing.T) {
 				execFixture(t, db, `
     UPDATE recordings SET deleted_at = CURRENT_TIMESTAMP(6), purged_at = CASE WHEN ? THEN CURRENT_TIMESTAMP(6) END WHERE id = ?
     `, purged, recordingID)
+			},
+			DeleteOriginalCopies: func(t *testing.T, recordingID int64) {
+				execFixture(t, db, `
+    UPDATE media_asset_copies c JOIN media_assets a ON a.id = c.media_asset_id
+    SET c.state = 'deleted', c.deleted_at = CURRENT_TIMESTAMP(6)
+    WHERE a.recording_id = ? AND a.kind = 'original'
+    `, recordingID)
 			},
 			FailBreakerTrip: func(t *testing.T, name string) {
 				// 各ケースに専用 DB があり、ブレーカーを書くのはこのパスだけである。

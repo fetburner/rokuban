@@ -192,7 +192,7 @@ export function RulesPage() {
  * 使えることまで書く。
  *
  * **被害の大きさを docs より強く書かない。** 過剰録画は一過性で、新しい
- * ルールの下で 1 本録れれば以降の再放送はまた弾かれる（`internal/ruler`
+ * ルールの下で欠損の無い 1 本が録れれば以降の再放送はまた弾かれる（`internal/ruler`
  * の `TestRunPass_DedupeHistoryLeavesScopeOnRuleDelete` 段階 3 で測っている）。
  * 「窓の中の再放送を録り直す」と書くと UI だけ被害が大きく読める。
  *
@@ -207,7 +207,7 @@ function deleteRuleWarning(rule: Rule): string {
   if (!rule.dedupeEnabled) return base
   return (
     `${base}このルールの重複排除の履歴も一緒に外れます。同じ条件で作り直しても引き継がれないので、` +
-    '次の再放送を録り直します（新しいルールで 1 本録れれば以降はまた弾かれます）。' +
+    '次の再放送を録り直します（新しいルールで欠損の無い 1 本が録れれば以降はまた弾かれます）。' +
     '条件を変えたいだけならルール名から編集して上書きしてください。'
   )
 }

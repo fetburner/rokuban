@@ -131,22 +131,40 @@ type rulerDedupeInput struct {
 // record 破損・原本の未コミット・現在の内容に一致する TS の検査で数えた欠損・エラー・
 // 未復号の 3 つを外す。未検査・検査が古い・TS 以外の検査は抑制元に残し、原本の行の
 // 状態では絞らない。契約は contracttest の「dedupe skips only on complete history」にある。
+// 現在の内容に一致する TS の検査は、PostgreSQL と同じく共通の view current_ts_scanned_originals で読む。
+//
+// 抑制元になれる録画の集合を、DISTINCT の派生表で 1 回だけ作ってから引く。履歴の行は候補ごとに
+// 重なって現れる（同じルールの候補の数だけ）ので、述語を行ごとに書くと MySQL は同じ録画の
+// 副問い合わせを何度も評価する。73,000 録画・候補 300 件で、行ごとの述語は変更前の 7〜9 倍、
+// 集合を先に作る形は約 2.5 倍だった（mysqlstore の TestRulerDedupeQuality_MySQLCost）。
 const dedupeSourceQualitySQL = `
-   AND NOT JSON_CONTAINS(rec.quality_events, JSON_OBJECT('event', 'recording.record-broken'))
-   AND EXISTS (
-     SELECT 1 FROM media_assets a
-     WHERE a.recording_id = rec.id AND a.kind = 'original')
-   AND NOT EXISTS (
-     SELECT 1
-     FROM media_assets a
-     JOIN media_asset_inspections i
-       ON  i.media_asset_id = a.id
-       AND i.content_revision = a.content_revision
-       AND i.scanned_size_bytes = a.size_bytes
-       AND i.inspector = 'ts'
-     JOIN drop_stats d ON d.media_asset_id = a.id
-     WHERE a.recording_id = rec.id AND a.kind = 'original'
-       AND (d.drops > 0 OR d.errors > 0 OR d.scrambled > 0))`
+   AND rec.id IN (
+     SELECT good.recording_id FROM (
+       SELECT DISTINCT a.recording_id
+       FROM media_assets a
+       JOIN recordings r ON r.id = a.recording_id
+       WHERE a.kind = 'original'
+         AND NOT JSON_CONTAINS(r.quality_events, JSON_OBJECT('event', 'recording.record-broken'))
+         AND NOT EXISTS (
+           SELECT 1
+           FROM current_ts_scanned_originals s
+           JOIN drop_stats d ON d.media_asset_id = s.media_asset_id
+           WHERE s.media_asset_id = a.id
+             AND (d.drops > 0 OR d.errors > 0 OR d.scrambled > 0))) AS good)`
+
+// evaluateDedupeSQL は候補ごとに、同じルールで録画済みの抑制元の候補を返す。類似度は Go で計算する。
+// 引数は候補の JSON・site・現在時刻の順である。
+const evaluateDedupeSQL = `
+ SELECT c.program_id, rec.id, p.name, rec.title, ru.dedupe_threshold
+ FROM JSON_TABLE(?, '$[*]' COLUMNS (
+   program_id BIGINT PATH '$.program_id', rule_id BIGINT PATH '$.rule_id'
+ )) AS c
+ JOIN rules ru ON ru.id = c.rule_id AND ru.dedupe_enabled
+ JOIN epg_programs p ON p.site = ? AND p.program_id = c.program_id
+ JOIN recordings rec ON rec.rule_id = c.rule_id AND rec.status = 'finished'` + dedupeSourceQualitySQL + `
+   AND NOT ((rec.network_id, rec.service_id, rec.event_id) <=> (p.network_id, p.service_id, p.event_id))
+   AND (ru.dedupe_window IS NULL OR rec.program_start_at >= TIMESTAMPADD(SECOND, -ru.dedupe_window, CAST(? AS DATETIME(6))))
+ `
 
 // EvaluateDedupe は候補の最良一致を Go で選ぶ。同率は録画 ID の昇順で比較する。
 // ごみ箱に入った完了済み録画も重複排除の根拠に含める。抑制元の条件は SQL の
@@ -163,17 +181,7 @@ func (s *Reservations) EvaluateDedupe(ctx context.Context, site string, candidat
 	if err != nil {
 		return nil, fmt.Errorf("encoding dedupe candidates: %w", err)
 	}
-	rows, err := s.db.QueryContext(ctx, `
- SELECT c.program_id, rec.id, p.name, rec.title, ru.dedupe_threshold
- FROM JSON_TABLE(?, '$[*]' COLUMNS (
-   program_id BIGINT PATH '$.program_id', rule_id BIGINT PATH '$.rule_id'
- )) AS c
- JOIN rules ru ON ru.id = c.rule_id AND ru.dedupe_enabled
- JOIN epg_programs p ON p.site = ? AND p.program_id = c.program_id
- JOIN recordings rec ON rec.rule_id = c.rule_id AND rec.status = 'finished'`+dedupeSourceQualitySQL+`
-   AND NOT ((rec.network_id, rec.service_id, rec.event_id) <=> (p.network_id, p.service_id, p.event_id))
-   AND (ru.dedupe_window IS NULL OR rec.program_start_at >= TIMESTAMPADD(SECOND, -ru.dedupe_window, CAST(? AS DATETIME(6))))
- `, string(payload), site, now)
+	rows, err := s.db.QueryContext(ctx, evaluateDedupeSQL, string(payload), site, now)
 	if err != nil {
 		return nil, fmt.Errorf("querying dedupe history at %q: %w", site, err)
 	}

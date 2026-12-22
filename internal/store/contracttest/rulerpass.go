@@ -46,6 +46,9 @@ type RulerPassFixture struct {
 	InspectOriginal func(t *testing.T, recordingID int64, inspection RulerOriginalInspection)
 	// TrashRecording は履歴の録画をごみ箱に入れる。purged なら物理削除済みにもする。
 	TrashRecording func(t *testing.T, recordingID int64, purged bool)
+	// DeleteOriginalCopies は CommitOriginal 済みの原本のコピーをすべて deleted にする（論理資産の行は残す）。
+	// エンコード後の原本削除や物理削除の後の状態である。
+	DeleteOriginalCopies func(t *testing.T, recordingID int64)
 }
 
 // RulerOriginalInspection は、重複排除の契約テストが原本に書く検査の結果である。
@@ -54,6 +57,8 @@ type RulerOriginalInspection struct {
 	Inspector string
 	// Stale なら検査の行の content_revision を原本の現在の版より 1 つ古くする。
 	Stale bool
+	// SizeMismatch なら検査の行の scanned_size_bytes を原本の現在の大きさより 1 大きくする（版は合わせる）。
+	SizeMismatch bool
 	// Drops・Errors・Scrambled は drop_stats に書く値である。
 	Drops, Errors, Scrambled int64
 }
@@ -67,7 +72,7 @@ func RunRulerPass(t *testing.T, newStore NewRulerPassStore) {
 	checkedStore := func(t *testing.T) RulerPassFixture {
 		f := newStore(t)
 		if f.Pass == nil || f.Bumper == nil || f.Reservations == nil || f.Breakers == nil || f.NewProgram == nil || f.NewRule == nil || f.NewFinishedRecording == nil || f.SetProgramStarts == nil || f.SetDedupeWindow == nil || f.SetRecordingStartAt == nil || f.FailBreakerTrip == nil || f.SetRuleOrder == nil || f.CommitOriginal == nil ||
-			f.SetRecordingStatus == nil || f.MarkRecordBroken == nil || f.InspectOriginal == nil || f.TrashRecording == nil {
+			f.SetRecordingStatus == nil || f.MarkRecordBroken == nil || f.InspectOriginal == nil || f.TrashRecording == nil || f.DeleteOriginalCopies == nil {
 			t.Fatal("incomplete ruler pass fixture")
 		}
 		return f
@@ -338,6 +343,8 @@ func runRulerDedupeSourceQuality(t *testing.T, newStore NewRulerPassStore) {
 		broken     bool
 		trashed    bool
 		purged     bool
+		// copiesGone なら原本のコピーをすべて deleted にする。
+		copiesGone bool
 		wantSkip   bool
 	}
 	inspect := func(i RulerOriginalInspection) *RulerOriginalInspection { return &i }
@@ -350,6 +357,10 @@ func runRulerDedupeSourceQuality(t *testing.T, newStore NewRulerPassStore) {
 		// 古い検査・TS 以外の検査に欠損の詳細が残っていても、欠損の根拠にしない。
 		{name: "完了・コミット・検査が古い", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", Stale: true, Drops: 3}), wantSkip: true},
 		{name: "完了・コミット・TS 以外の検査済み", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "mmt", Drops: 3}), wantSkip: true},
+		{name: "完了・コミット・検査の大きさが今の原本と違う", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", SizeMismatch: true, Drops: 3}), wantSkip: true},
+		// 原本のコピーの状態では絞らない（エンコード後の原本削除でも良品は抑制元のまま）。
+		{name: "原本のコピーが deleted（完了・良好）", status: "finished", commit: true, inspection: &good, copiesGone: true, wantSkip: true},
+		{name: "原本のコピーが deleted（完了・欠損あり）", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", Drops: 3}), copiesGone: true},
 		{name: "完了・原本未コミット", status: "finished"},
 		{name: "完了・record 破損あり", status: "finished", commit: true, inspection: &good, broken: true},
 		{name: "失敗", status: "failed", commit: true, inspection: &good},
@@ -379,6 +390,9 @@ func runRulerDedupeSourceQuality(t *testing.T, newStore NewRulerPassStore) {
 		}
 		if row.trashed {
 			f.TrashRecording(t, id, row.purged)
+		}
+		if row.copiesGone {
+			f.DeleteOriginalCopies(t, id)
 		}
 		if row.status != "finished" {
 			f.SetRecordingStatus(t, id, row.status)

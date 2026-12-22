@@ -121,6 +121,9 @@ type rulerDedupeInput struct {
 // 現在の内容に一致する TS の検査で数えた欠損・エラー・未復号の 3 つを外す。
 // 未検査・検査が古い・TS 以外の検査は欠損の証拠ではないので抑制元に残す。
 // 原本の行の状態では絞らない（ごみ箱・物理削除・エンコード後の原本削除でも行は残る）。
+// 「現在の内容に一致する TS の検査」は共通の view current_ts_scanned_originals で読む。
+// 検査の行へ JOIN して `scanned_size_bytes = size_bytes` を結合条件に書くと、PostgreSQL が
+// 行数を少なく見積もって二乗の計画になる（docs/storage/retention.md「検査の完了の判定の書き方」）。
 // 判定表は docs/recording/ruler.md §3.1「判定規約」、契約は contracttest の
 // 「dedupe skips only on complete history」にある。
 const dedupeSourceQualitySQL = `
@@ -131,13 +134,9 @@ const dedupeSourceQualitySQL = `
   AND NOT EXISTS (
       SELECT 1
       FROM media_assets a
-      JOIN media_asset_inspections i
-        ON  i.media_asset_id = a.id
-        AND i.content_revision = a.content_revision
-        AND i.scanned_size_bytes = a.size_bytes
-        AND i.inspector = 'ts'
+      JOIN current_ts_scanned_originals s ON s.media_asset_id = a.id
       JOIN drop_stats d ON d.media_asset_id = a.id
-      WHERE a.recording_id = rec.id AND a.kind = 'original'
+      WHERE a.recording_id = rec.id
         AND (d.drops > 0 OR d.errors > 0 OR d.scrambled > 0))`
 
 // evaluateRulerDedupeSQL は候補番組ごとに、同じルールで録画済みの番組を 1 文で探す。

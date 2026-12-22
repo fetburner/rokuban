@@ -79,6 +79,12 @@ WHERE id = $1`, recordingID)
 				testutil.MustExec(t, pool, "trashing ruler pass recording", `
 UPDATE recordings SET deleted_at = now(), purged_at = CASE WHEN $2 THEN now() END WHERE id = $1`, recordingID, purged)
 			},
+			DeleteOriginalCopies: func(t *testing.T, recordingID int64) {
+				testutil.MustExec(t, pool, "deleting ruler pass original copies", `
+UPDATE media_asset_copies c SET state = 'deleted', deleted_at = now()
+FROM media_assets a
+WHERE a.id = c.media_asset_id AND a.recording_id = $1 AND a.kind = 'original'`, recordingID)
+			},
 		}
 	})
 }
@@ -122,14 +128,17 @@ INSERT INTO epg_programs (
 
 func inspectRulerPassOriginal(t *testing.T, pool *pgxpool.Pool, recordingID int64, inspection contracttest.RulerOriginalInspection) {
 	t.Helper()
-	revisionLag := 0
+	revisionLag, sizeLag := 0, 0
 	if inspection.Stale {
 		revisionLag = 1
 	}
+	if inspection.SizeMismatch {
+		sizeLag = 1
+	}
 	testutil.MustExec(t, pool, "seeding ruler pass inspection", `
 INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
-SELECT id, size_bytes, content_revision - $2, $3 FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,
-		recordingID, revisionLag, inspection.Inspector)
+SELECT id, size_bytes + $4, content_revision - $2, $3 FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,
+		recordingID, revisionLag, inspection.Inspector, sizeLag)
 	testutil.MustExec(t, pool, "seeding ruler pass drop stats", `
 INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type)
 SELECT id, 256, 1000, $2, $3, $4, 'video' FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,

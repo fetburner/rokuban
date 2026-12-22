@@ -384,13 +384,60 @@ func TestRulerDedupeQuality_RebroadcastSimulation(t *testing.T) {
 	}
 }
 
+// dedupeJoinedInspectionPredicate は、検査の行へ JOIN して大きさの一致を結合条件に書いた、前の版の述語である。
+// 比較のためだけに残す。PostgreSQL は異なる表の列どうしの等号を独立と見なして行数を少なく見積もり、
+// 原本の大きさが録画ごとに違うと二乗の計画になる（docs/storage/retention.md「検査の完了の判定の書き方」）。
+const dedupeJoinedInspectionPredicate = `
+  AND NOT rec.quality_events @> '[{"event": "recording.record-broken"}]'::jsonb
+  AND EXISTS (
+      SELECT 1 FROM media_assets a
+      WHERE a.recording_id = rec.id AND a.kind = 'original')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM media_assets a
+      JOIN media_asset_inspections i
+        ON  i.media_asset_id = a.id
+        AND i.content_revision = a.content_revision
+        AND i.scanned_size_bytes = a.size_bytes
+        AND i.inspector = 'ts'
+      JOIN drop_stats d ON d.media_asset_id = a.id
+      WHERE a.recording_id = rec.id AND a.kind = 'original'
+        AND (d.drops > 0 OR d.errors > 0 OR d.scrambled > 0))`
+
+// dedupeCostShape は費用の測定に使うデータの形である。
+type dedupeCostShape struct {
+	name string
+	// sizeSQL は原本の大きさの式（id は media_assets.id ではなく録画の id）。
+	sizeSQL string
+	// defectEvery は、欠損のある録画の間隔（n 件に 1 件）。
+	defectEvery int
+}
+
+// dedupeCostShapes は、原本の大きさが一定のデータと、録画ごとに違うデータを並べる。
+// 大きさが一定だと、大きさの一致を結合条件に書いた述語の見積もりの誤りが表に出ない。
+var dedupeCostShapes = []dedupeCostShape{
+	{name: "大きさ一定・欠損 5%", sizeSQL: "188000", defectEvery: 20},
+	{name: "大きさばらばら・欠損 5%", sizeSQL: "150000000 + (id * 7919) % 90000000", defectEvery: 20},
+	{name: "大きさばらばら・欠損 33%", sizeSQL: "150000000 + (id * 7919) % 90000000", defectEvery: 3},
+}
+
 // TestRulerDedupeQuality_Cost は、73,000 録画・50 ルールで各候補の SQL を実行し、
-// 実行時間と共有バッファの読みを比べる。
+// 実行時間と共有バッファの読みを比べる。データの形は dedupeCostShapes の 3 つ。
 func TestRulerDedupeQuality_Cost(t *testing.T) {
 	t.Parallel()
 	if os.Getenv(dedupeQualityBenchEnv) != "1" {
 		t.Skipf("set %s=1 to run", dedupeQualityBenchEnv)
 	}
+	policies := append(slices.Clone(dedupeQualityPolicies), dedupeQualityPolicy{
+		name: "既知の欠損を除く（検査を JOIN した前の版）",
+		sql:  func(t testing.TB) string { return replaceDedupeSourceQuality(t, dedupeJoinedInspectionPredicate) },
+	})
+	for _, shape := range dedupeCostShapes {
+		t.Run(shape.name, func(t *testing.T) { measureDedupeCost(t, shape, policies) })
+	}
+}
+
+func measureDedupeCost(t *testing.T, shape dedupeCostShape, policies []dedupeQualityPolicy) {
 	pool := testutil.SetupDB(t)
 	ctx := t.Context()
 	s := newDedupeQualitySeed(t, pool)
@@ -412,14 +459,14 @@ SELECT r.ids[1 + (g % $2)], 'rule', $1, 32736, 1024, 100000 + g, 'dedupe quality
 FROM generate_series(1, $3::int) AS g, (SELECT $4::bigint[] AS ids) r`, s.site, rules, recordings, ruleIDs)
 	testutil.MustExec(t, pool, "seeding originals", `
 INSERT INTO media_assets (recording_id, kind, size_bytes, content_revision)
-SELECT id, 'original', 188000, 1 FROM recordings WHERE site = $1 AND status = 'finished'`, s.site)
+SELECT id, 'original', `+shape.sizeSQL+`, 1 FROM recordings WHERE site = $1 AND status = 'finished'`, s.site)
 	testutil.MustExec(t, pool, "seeding inspections", `
 INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
 SELECT id, size_bytes, content_revision, 'ts' FROM media_assets WHERE kind = 'original'`)
 	testutil.MustExec(t, pool, "seeding drop stats", `
 INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled)
-SELECT a.id, pid, 100000, CASE WHEN a.id % 20 = 0 AND pid = 256 THEN 3 ELSE 0 END, 0, 0
-FROM media_assets a, generate_series(256, 267) AS pid WHERE a.kind = 'original'`)
+SELECT a.id, pid, 100000, CASE WHEN a.id % $1 = 0 AND pid = 256 THEN 3 ELSE 0 END, 0, 0
+FROM media_assets a, generate_series(256, 267) AS pid WHERE a.kind = 'original'`, shape.defectEvery)
 	testutil.MustExec(t, pool, "analyze", `ANALYZE`)
 	// 候補は各ルールの最新回と同じタイトルの再放送。
 	input := make([]rulerDedupeInput, 0, candidates)
@@ -444,7 +491,7 @@ FROM media_assets a, generate_series(256, 267) AS pid WHERE a.kind = 'original'`
 		if _, err := conn.Exec(ctx, fmt.Sprintf("SET max_parallel_workers_per_gather = %d", workers)); err != nil {
 			t.Fatal(err)
 		}
-		for _, p := range dedupeQualityPolicies {
+		for _, p := range policies {
 			query := p.sql(t)
 			var matches int
 			if err := conn.QueryRow(ctx, `SELECT count(*) FROM (`+query+`) q`, s.site, payload, now).Scan(&matches); err != nil {
@@ -452,7 +499,7 @@ FROM media_assets a, generate_series(256, 267) AS pid WHERE a.kind = 'original'`
 			}
 			var times []float64
 			var hits int64
-			for range 7 {
+			for range 5 {
 				var plan []map[string]any
 				if err := conn.QueryRow(ctx, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+query, s.site, payload, now).Scan(&plan); err != nil {
 					t.Fatalf("explaining %s: %v", p.name, err)
@@ -461,8 +508,8 @@ FROM media_assets a, generate_series(256, 267) AS pid WHERE a.kind = 'original'`
 				hits = int64(plan[0]["Plan"].(map[string]any)["Shared Hit Blocks"].(float64))
 			}
 			slices.Sort(times)
-			t.Logf("parallel_workers=%d policy=%s matches=%d median=%.1fms min=%.1fms max=%.1fms shared_hit=%d",
-				workers, p.name, matches, times[len(times)/2], times[0], times[len(times)-1], hits)
+			t.Logf("shape=%s parallel_workers=%d policy=%s matches=%d median=%.1fms min=%.1fms max=%.1fms shared_hit=%d",
+				shape.name, workers, p.name, matches, times[len(times)/2], times[0], times[len(times)-1], hits)
 		}
 	}
 }
