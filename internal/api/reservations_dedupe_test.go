@@ -62,6 +62,7 @@ INSERT INTO reservations (
 // skip = true と根拠 2 列を返すことを確認する。一覧でも同じ値が出る
 // （表示経路が reservationFromRow の 1 箇所に集約されていることの確認）。
 func TestGetReservation_DedupeSkipExposed(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -117,6 +118,7 @@ func TestGetReservation_DedupeSkipExposed(t *testing.T) {
 // action='record' があれば skip = false になる。根拠 2 列は残る --- 「重複と
 // 判定されたが録る」を UI で説明できる必要がある。
 func TestGetReservation_RecordIntentClearsDedupeSkip(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -155,6 +157,7 @@ func TestGetReservation_RecordIntentClearsDedupeSkip(t *testing.T) {
 // TestGetReservation_NoDedupeEvidenceOmitsFields は根拠が無い予約で 2 列が
 // 省略され skip = false になることを確認する（上の 2 テストの反対方向）。
 func TestGetReservation_NoDedupeEvidenceOmitsFields(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -180,6 +183,7 @@ func TestGetReservation_NoDedupeEvidenceOmitsFields(t *testing.T) {
 // program_intents.action='skip' なら skip = true になることを確認する
 // （skip が「列」ではなく effective の結果であることの確認）。
 func TestGetReservation_SkipIntentSetsSkip(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -203,6 +207,7 @@ func TestGetReservation_SkipIntentSetsSkip(t *testing.T) {
 // skip = false を返して黙って進むと「mirakc に同期されないのに理由が UI から
 // 読めない」という一番説明しにくい状態になるため、500 で鳴らす。
 func TestGetReservation_BrokenBaseJSONFails(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

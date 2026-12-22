@@ -177,6 +177,7 @@ func (e *postCommitCheckingEnqueuer) Enqueue(ctx context.Context, args jobq.Args
 }
 
 func TestAddRecordingEncodeProfiles_EnqueuesAfterCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -218,6 +219,7 @@ func TestAddRecordingEncodeProfiles_EnqueuesAfterCommit(t *testing.T) {
 }
 
 func TestAddRecordingEncodeProfiles_DoesNotEnqueueWhenStoreFails(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -240,6 +242,7 @@ func TestAddRecordingEncodeProfiles_DoesNotEnqueueWhenStoreFails(t *testing.T) {
 }
 
 func TestAddRecordingEncodeProfiles_EnqueueFailureLeavesCommittedState(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -295,6 +298,7 @@ const wantKeepOriginal409Message = "cannot set keepOriginal=until_encoded withou
 // encode_profiles は変わらないことを確認する。同じ値への PATCH は 204 で、
 // 保持ポリシー変更が encode_reconcile を投入しないことも確認する（issue #697）。
 func TestSetRecordingEncodePolicy_SuccessPreservesProfilesAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -357,6 +361,7 @@ func TestSetRecordingEncodePolicy_SuccessPreservesProfilesAndIsIdempotent(t *tes
 // until_encoded は desired なプロファイルが空なら 409 を返し、ポリシーを
 // 変更しない。recording_processing_policy 行が無い場合も同じ扱いにする（issue #697）。
 func TestSetRecordingEncodePolicy_UntilEncodedWithoutProfiles_Returns409(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -411,6 +416,7 @@ func TestSetRecordingEncodePolicy_UntilEncodedWithoutProfiles_Returns409(t *test
 // コミットされなかった）。行を作らないことに加え、ingest 相当の
 // FreezeRecordingEncodePolicy が実際に成功することまで確認する。
 func TestSetRecordingEncodePolicy_BeforeIngest_NoOpAndDoesNotBlockFreeze(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -447,6 +453,7 @@ func TestSetRecordingEncodePolicy_BeforeIngest_NoOpAndDoesNotBlockFreeze(t *test
 // /api/recordings/{id}（RecordingQuery.Get（purged_at IS NULL））との非対称を
 // このハンドラで埋める）。
 func TestSetRecordingEncodePolicy_Purged_ReturnsNotFoundAndDoesNotWrite(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -472,6 +479,7 @@ func TestSetRecordingEncodePolicy_Purged_ReturnsNotFoundAndDoesNotWrite(t *testi
 }
 
 func TestSetRecordingEncodePolicy_NotFound(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -484,6 +492,7 @@ func TestSetRecordingEncodePolicy_NotFound(t *testing.T) {
 }
 
 func TestSetRecordingEncodePolicy_InvalidValueReturns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -506,6 +515,7 @@ func TestSetRecordingEncodePolicy_InvalidValueReturns400(t *testing.T) {
 // 次の削除 reconcile パスが原本を削除する（issue #697）。API 自身はファイルにも
 // River にも触れず、既存のレベルトリガーだけが削除を行う。
 func TestSetRecordingEncodePolicy_UntilEncoded_DeletesOnReconcile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -580,6 +590,7 @@ func TestSetRecordingEncodePolicy_UntilEncoded_DeletesOnReconcile(t *testing.T) 
 // until_encoded の判定から外れた deleting 行を、ファイルが残っている限り active に
 // 戻す（issue #105 / #697）。
 func TestSetRecordingEncodePolicy_AlwaysWhileDeleting_RevertsOnReconcile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -631,6 +642,7 @@ func TestSetRecordingEncodePolicy_AlwaysWhileDeleting_RevertsOnReconcile(t *test
 // encode_reconcile ヒントジョブが同一トランザクションで投入されること
 // （issue #133 の受け入れ 1 個目）。
 func TestAddRecordingEncodeProfiles_NoReservation_Success(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -683,6 +695,7 @@ func TestAddRecordingEncodeProfiles_NoReservation_Success(t *testing.T) {
 // （issue #133 の受け入れ 2 個目）。事後追加の実装は reservations の有無を
 // 一切見ないが、受け入れ基準の文言どおり明示的に固定する。
 func TestAddRecordingEncodeProfiles_WithReservation_Success(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -761,6 +774,7 @@ func TestAddRecordingEncodeProfiles_WithReservation_Success(t *testing.T) {
 // 「原本が active = 凍結済みとみなす」を適用し既定値 keep_original='always' で
 // 行を新規に作りながら追記する。
 func TestAddRecordingEncodeProfiles_NoPolicyRowButOriginalActive_Returns204(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -809,6 +823,7 @@ func TestAddRecordingEncodeProfiles_NoPolicyRowButOriginalActive_Returns204(t *t
 // running は生きた試行の fencing token なので消さない。desired に既にある profile の
 // 再 POST でも同じで、ヒントも投入される。
 func TestAddRecordingEncodeProfiles_ResetsFailedAttemptsOnly(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -889,6 +904,7 @@ func decodeErrorResponse(t *testing.T, resp *http.Response) ErrorResponse {
 // deleting でもないので、旧文言 "deleted or being deleted" はこのケースに
 // 対して不正確だった。
 func TestAddRecordingEncodeProfiles_NoOriginal_Returns409(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -919,6 +935,7 @@ func TestAddRecordingEncodeProfiles_NoOriginal_Returns409(t *testing.T) {
 // 原本削除済み（original のコピーが state='deleted'）の録画も同様に 409。
 // until_encoded でエンコード完了後に retention reconcile が原本を消した状態を模す。
 func TestAddRecordingEncodeProfiles_OriginalDeleted_Returns409(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -955,6 +972,7 @@ func TestAddRecordingEncodeProfiles_OriginalDeleted_Returns409(t *testing.T) {
 // 読む）ので、409 にして UI にエラーを見せるのが正しい。判定を
 // `state <> 'deleted'` に緩めるとこのテストが落ちる。
 func TestAddRecordingEncodeProfiles_OriginalDeleting_Returns409(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -986,6 +1004,7 @@ func TestAddRecordingEncodeProfiles_OriginalDeleting_Returns409(t *testing.T) {
 
 // 存在しない録画 ID には 404。
 func TestAddRecordingEncodeProfiles_NotFound(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -1000,6 +1019,7 @@ func TestAddRecordingEncodeProfiles_NotFound(t *testing.T) {
 
 // 空配列は 400（追加する意味が無い依頼を弾く）。
 func TestAddRecordingEncodeProfiles_Empty_Returns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -1023,6 +1043,7 @@ func TestAddRecordingEncodeProfiles_Empty_Returns400(t *testing.T) {
 // config.encode.profiles に無い名前は 400（既存の validateEncodeProfiles を
 // ルール/overrides と共有していることの固定。issue #64 と同じ検査）。
 func TestAddRecordingEncodeProfiles_UnknownProfile_Returns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -1046,6 +1067,7 @@ func TestAddRecordingEncodeProfiles_UnknownProfile_Returns400(t *testing.T) {
 // api の要求が encode_reconcile を依頼し、その引数を worker が処理して
 // 不足分の encode を依頼するところまで確認する。
 func TestAddRecordingEncodeProfiles_EndToEnd_EnqueuesEncodeJob(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	enqueuer := newRecordingEnqueuer()
@@ -1107,6 +1129,7 @@ func TestAddRecordingEncodeProfiles_EndToEnd_EnqueuesEncodeJob(t *testing.T) {
 // TestAddRecordingEncodeProfiles_DoesNotRebuildStaleCut は、別のプロファイルを足しても
 // active な古いカット版は完了扱いのままで、明示的な作り直し要求だけがその版を置き換えることを固定する。
 func TestAddRecordingEncodeProfiles_DoesNotRebuildStaleCut(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	enqueuer := newRecordingEnqueuer()

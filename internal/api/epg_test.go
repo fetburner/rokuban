@@ -90,6 +90,7 @@ func programsURL(base string, start, end time.Time, extra ...string) string {
 }
 
 func TestListServices(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -123,6 +124,7 @@ func TestListServices(t *testing.T) {
 // hasPrograms は射影全体で 1 件でも番組を持つかであり、絞り込み前の全サービス
 // を返す ListServices 自体はこのフラグで行を落とさない（番組ゼロの局も返る）。
 func TestListServices_HasPrograms(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -151,6 +153,7 @@ func TestListServices_HasPrograms(t *testing.T) {
 }
 
 func TestListPrograms_Window(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -238,6 +241,7 @@ func TestListPrograms_Window(t *testing.T) {
 }
 
 func TestListPrograms_ServiceFilter(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -298,6 +302,7 @@ func TestListPrograms_ServiceFilter(t *testing.T) {
 
 // 広すぎる窓・逆順の窓は無言で切り詰めず 400 で拒否する。
 func TestListPrograms_InvalidWindow(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -338,6 +343,7 @@ func TestListPrograms_InvalidWindow(t *testing.T) {
 }
 
 func TestGetProgram(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 

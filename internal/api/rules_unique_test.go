@@ -13,6 +13,7 @@ import (
 )
 
 func TestRulesMetadataDoesNotIdentifyImport(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	rules := pgstoretest.Rules(pool, "default")
 	router := NewRouter(RouterConfig{Ready: pool.Ping, RuleStore: rules, ProgramSearch: pgstoretest.EPG(pool)})

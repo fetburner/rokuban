@@ -21,6 +21,7 @@ import (
 // `Site: r.Site` を落としてもコンパイルは通り、`""` が返るだけになる。
 // 一覧・単体の両経路を見る（片方だけ埋めた実装で通らないようにする）。
 func TestReservation_SiteExposed(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

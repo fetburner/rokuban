@@ -16,6 +16,7 @@ import (
 )
 
 func TestAPIInputWritesBumpRulerInputRevisionWithoutEnqueuer(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {

@@ -65,6 +65,7 @@ func seedIngestedScan(t *testing.T, pool *pgxpool.Pool, recordingID, size int64,
 }
 
 func TestListRecordings(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -138,6 +139,7 @@ func TestListRecordings(t *testing.T) {
 
 // dropSummary は原本の存在ではなく、保存サイズに一致した TS 計測記録がある場合だけ返す。
 func TestRecordingDropSummary_RequiresCurrentTSScan(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -209,6 +211,7 @@ func TestRecordingDropSummary_RequiresCurrentTSScan(t *testing.T) {
 // TestListRecordings_FailedFilterExcludesSuperseded は `?status=failed` から
 // supersede 済み行だけを除き、無条件一覧には置換前後の履歴を残すことを固定する。
 func TestListRecordings_FailedFilterExcludesSuperseded(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -248,6 +251,7 @@ func TestListRecordings_FailedFilterExcludesSuperseded(t *testing.T) {
 // ため、射影が `state = 'active'` に絞られてこのテストが落ちたら、その docs も
 // 合わせて直す必要がある。
 func TestListRecordings_DeletingOriginal_StillShowsSizeBytes(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -271,6 +275,7 @@ func TestListRecordings_DeletingOriginal_StillShowsSizeBytes(t *testing.T) {
 // 観測結果を返すことを固定する。sizeBytes は従来どおり省略し、ingest は
 // committed のままにする（docs/storage/retention.md §6「安全性」）。
 func TestRecordingDropHistorySurvivesOriginalDeletion(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -353,6 +358,7 @@ func TestRecordingDropHistorySurvivesOriginalDeletion(t *testing.T) {
 // ごみ箱 API は動的 SQL の RecordingQuery.List/recordingsql.List を通り、原本の
 // media_asset が deleted になった後も dropSummary を保つ（issue #737）。
 func TestListTrashRecordings_DropSummarySurvivesOriginalDeletion(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -396,6 +402,7 @@ func TestListTrashRecordings_DropSummarySurvivesOriginalDeletion(t *testing.T) {
 // ListRecordings は active な encoded 派生物（プロファイル名 + サイズ）を返すこと
 // （ブラウザ再生用。issue #236 M7-3 で単なる名前の配列からサイズ付きに変わった）。
 func TestListRecordings_EncodedProfiles(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -460,6 +467,7 @@ func TestListRecordings_EncodedProfiles(t *testing.T) {
 }
 
 func TestListRecordings_QualityEvents(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -505,6 +513,7 @@ func TestListRecordings_QualityEvents(t *testing.T) {
 }
 
 func TestListRecordingDropStats(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -551,6 +560,7 @@ func TestListRecordingDropStats(t *testing.T) {
 
 // PID 種別（M2-13）。値がある行は pidType が付き、無い行では省略される。
 func TestListRecordingDropStats_PIDType(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -612,6 +622,7 @@ func TestListRecordingDropStats_PIDType(t *testing.T) {
 }
 
 func TestListRecordingDropStats_Positions(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -673,6 +684,7 @@ func doRecordingMethod(t *testing.T, method, url string) *http.Response {
 // soft delete → 通常一覧から消え → ごみ箱に出る → restore → 通常一覧に戻る。
 // ファイル I/O は伴わない（api ロールは DB のみ）。
 func TestRecordingTrash_SoftDeleteRestoreRoundTrip(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -735,6 +747,7 @@ func TestRecordingTrash_SoftDeleteRestoreRoundTrip(t *testing.T) {
 
 // soft delete は冪等。既に削除済みでも 204。存在しない id は 404。
 func TestDeleteRecording_IdempotentAndNotFound(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -759,6 +772,7 @@ func TestDeleteRecording_IdempotentAndNotFound(t *testing.T) {
 
 // restore は論理削除を解除し、即時 purge 要求も取り下げる。
 func TestRestoreRecording_Success(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -798,6 +812,7 @@ func TestRestoreRecording_Success(t *testing.T) {
 
 // restore はごみ箱に無い行に対して 404。
 func TestRestoreRecording_NotInTrash(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -819,6 +834,7 @@ func TestRestoreRecording_NotInTrash(t *testing.T) {
 // purge は recording_purge_requests に行を入れ、必要なら soft-delete も兼ねる。
 // ファイルは消さない。
 func TestPurgeRecording_MarksPurgeRequested(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -918,6 +934,7 @@ func TestPurgeRecording_MarksPurgeRequested(t *testing.T) {
 // 失敗したのに要求だけ取り消すと、purge 済み tombstone で「消してと言った事実」
 // が消える。
 func TestRestoreRecording_NotInTrash_KeepsPurgeRequest(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -955,6 +972,7 @@ func TestRestoreRecording_NotInTrash_KeepsPurgeRequest(t *testing.T) {
 
 // restore は同一イベントに生きている録画があると 409。
 func TestRestoreRecording_ConflictWhenActiveExists(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -986,6 +1004,7 @@ func TestRestoreRecording_ConflictWhenActiveExists(t *testing.T) {
 // また、GET /api/recordings?trash=true にも出ない（trash 一覧も
 // purged_at IS NULL を要求する）。
 func TestRestoreRecording_PurgedNotFound(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -1038,6 +1057,7 @@ func TestRestoreRecording_PurgedNotFound(t *testing.T) {
 
 // GetRecording は一覧要素と同形の 1 件を返す（issue #232 M6-4）。
 func TestGetRecording_Found(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -1076,6 +1096,7 @@ func TestGetRecording_Found(t *testing.T) {
 
 // 存在しない id は 404。
 func TestGetRecording_NotFound(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -1090,6 +1111,7 @@ func TestGetRecording_NotFound(t *testing.T) {
 // 一覧の trash=true と同じく省略する（プレイヤーを出さないので揃える必要が
 // 無い。docs/frontend/recordings.md）。
 func TestGetRecording_Trash(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -1124,6 +1146,7 @@ func TestGetRecording_Trash(t *testing.T) {
 // ファイルが既に無く、通常一覧・ごみ箱一覧のどちらにも現れない行なので、
 // 単体 GET だけ見える形にしない。
 func TestGetRecording_Purged(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -1158,6 +1181,7 @@ func TestGetRecording_Purged(t *testing.T) {
 // 本物のオラクル。原本・エンコード派生物・ドロップ統計・品質イベントを
 // 一通り持つ録画で、両エンドポイントがまったく同じ形を返すことを見る。
 func TestGetRecording_MatchesListElement(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 

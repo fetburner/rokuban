@@ -15,6 +15,7 @@ import (
 // 絞り込みの無い棚を写しから返し、写しがまだ無ければ毎回の集計を返すことを確かめる。
 // 写しから返す棚は、写しを渡さない API（毎回の集計）と同じでなければならない。
 func TestListRecordingShelves_SnapshotServesUnfilteredRequests(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	snapshots := pgstore.NewShelfSnapshots(pool)
 	withSnapshot := NewTestServer(t, pool, func(cfg *RouterConfig) { cfg.ShelfSnapshots = snapshots })

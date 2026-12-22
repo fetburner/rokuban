@@ -134,6 +134,7 @@ func postCapacityPreview(t *testing.T, srv *httptest.Server, body map[string]any
 }
 
 func TestPreviewCapacityOverages_AddsDistinctSearchCandidate(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -152,6 +153,7 @@ func TestPreviewCapacityOverages_AddsDistinctSearchCandidate(t *testing.T) {
 
 // 放送済みの番組は epg_programs に retention_grace の間残るが録れないので需要に数えない。
 func TestPreviewCapacityOverages_ExcludesAlreadyBroadcastCandidates(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(-3 * time.Hour)
@@ -165,6 +167,7 @@ func TestPreviewCapacityOverages_ExcludesAlreadyBroadcastCandidates(t *testing.T
 }
 
 func TestPreviewCapacityOverages_SamePhysicalChannelDoesNotAddDemand(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -178,6 +181,7 @@ func TestPreviewCapacityOverages_SamePhysicalChannelDoesNotAddDemand(t *testing.
 }
 
 func TestPreviewCapacityOverages_ExcludesReservedSkippedAndFulfilledCandidates(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -217,6 +221,7 @@ VALUES ('default', $1, 'skip')`, skipped.ID); err != nil {
 }
 
 func TestPreviewCapacityOverages_UsesRulerDedupeForEditedRule(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -250,6 +255,7 @@ func TestPreviewCapacityOverages_UsesRulerDedupeForEditedRule(t *testing.T) {
 }
 
 func TestPreviewCapacityOverages_DedupeKeepsExplicitRecordIntent(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -290,6 +296,7 @@ VALUES ('default', $1, 'record')`, candidate.ID); err != nil {
 }
 
 func TestPreviewCapacityOverages_ExcludesNeverScheduledEditedReservation(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -310,6 +317,7 @@ func TestPreviewCapacityOverages_ExcludesNeverScheduledEditedReservation(t *test
 }
 
 func TestPreviewCapacityOverages_RuleIdReservationCanBeReevaluatedAsCandidate(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -334,6 +342,7 @@ func TestPreviewCapacityOverages_RuleIdReservationCanBeReevaluatedAsCandidate(t 
 
 // 存在しないルールの編集プレビューは 404 になる（契約の ErrNotFound を API が写す）。
 func TestPreviewCapacityOverages_UnknownRuleIsNotFound(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 

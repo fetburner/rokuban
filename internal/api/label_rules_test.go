@@ -73,6 +73,7 @@ func getShelves(t *testing.T, srvURL string, query url.Values) []RecordingShelf 
 // value は画面のシリーズ名になる実効キーで、title は副見出しの生タイトル。
 // count は生きている録画全体、playableCount はそのうち再生できる録画だけを数える。
 func TestListRecordingShelves_GroupsByEffectiveSeries(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -109,6 +110,7 @@ func TestListRecordingShelves_GroupsByEffectiveSeries(t *testing.T) {
 // 棚の母集団は生きている録画全体。ごみ箱・superseded は外し、再生できない録画も
 // 棚には残す。再生できる件数は別列で返す。
 func TestListRecordingShelves_IncludesLivePopulation(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -150,6 +152,7 @@ func TestListRecordingShelves_IncludesLivePopulation(t *testing.T) {
 // 棚は生きている録画を数える。ごみ箱・superseded は外れるが、録画中・取り込み待ち・
 // 失敗の録画も棚の母集団に残し、再生可能件数を別に返す。encoded だけの録画も再生できる。
 func TestListRecordingShelves_PopulationAndRepresentative(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -216,6 +219,7 @@ func TestListRecordingShelves_PopulationAndRepresentative(t *testing.T) {
 
 // 未視聴は放送イベント単位で数え、別拠点・ごみ箱・supersede 済み・purge 済みの録画の視聴済み印も束ねる。
 func TestListRecordingShelves_CountsUnwatchedBroadcastEvents(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -336,6 +340,7 @@ func TestListRecordingShelves_CountsUnwatchedBroadcastEvents(t *testing.T) {
 // 視聴済み印を束ねる CTE が DISTINCT でないと、印が 2 行ある放送の live 行が複製され、
 // 件数が水増しされる（自動 PUT は行ごとに印を付けるので実際に起きる）。
 func TestListRecordingShelves_WatchedOnEveryRowDoesNotInflateCounts(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -361,6 +366,7 @@ func TestListRecordingShelves_WatchedOnEveryRowDoesNotInflateCounts(t *testing.T
 
 // key が未知の値なら 400（黙って 0 件にしない。docs/api/rest.md の規約）。
 func TestListRecordingShelves_RejectsUnknownKey(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -387,6 +393,7 @@ func TestListRecordingShelves_RejectsUnknownKey(t *testing.T) {
 // **これが無いと、作成の直後に既にコミット済みの録画が古い棚のまま残る**
 // （トリガーは自分の行しか見ない）。docs/data/series.md §8「評価結果の持ち方」。
 func TestCreateLabelRule_EnqueuesReconcileAfterCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	baseEnqueuer := newRecordingEnqueuer()
 	enqueuer := &labelRuleCommitCheckingEnqueuer{recordingEnqueuer: baseEnqueuer, pool: pool}
@@ -430,6 +437,7 @@ func (e *labelRuleCommitCheckingEnqueuer) Enqueue(ctx context.Context, args jobq
 }
 
 func TestCreateLabelRule_StoreFailureDoesNotEnqueue(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) { c.Enqueuer = enqueuer })
@@ -455,6 +463,7 @@ func TestCreateLabelRule_StoreFailureDoesNotEnqueue(t *testing.T) {
 // 削除も全件再評価を投入する。当たりの表は勝者しか持たないので、CASCADE だけ
 // では次点のルールに移らない（docs/data/series.md §8）。
 func TestDeleteLabelRule_EnqueuesReconcile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) { c.Enqueuer = enqueuer })
@@ -489,6 +498,7 @@ func TestDeleteLabelRule_EnqueuesReconcile(t *testing.T) {
 
 // 2 回続けて編集すると、API が再評価の投入を 2 回依頼する。
 func TestCreateLabelRule_TwoEditsEnqueueTwoJobs(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) { c.Enqueuer = enqueuer })
@@ -503,6 +513,7 @@ func TestCreateLabelRule_TwoEditsEnqueueTwoJobs(t *testing.T) {
 
 // PATCH は上書きで、keyword の変更も再評価を投入する。存在しない id は 404。
 func TestUpdateLabelRule_EnqueuesReconcileAndReports404(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) { c.Enqueuer = enqueuer })
@@ -546,6 +557,7 @@ func TestUpdateLabelRule_EnqueuesReconcileAndReports404(t *testing.T) {
 // 何も主張しないルールは 400 で拒否する（不変条件 10）。値が正規化で空になる
 // 場合と、キーワードが空の場合。
 func TestCreateLabelRule_RejectsMeaninglessRules(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) { c.Enqueuer = newRecordingEnqueuer() })
 
@@ -570,6 +582,7 @@ func TestCreateLabelRule_RejectsMeaninglessRules(t *testing.T) {
 
 // 一覧・単体の Recording に実効シリーズが載る。分類ルールを当てると値が変わる。
 func TestListRecordings_ExposesEffectiveSeries(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -662,6 +675,7 @@ func getRecordingsSeries(t *testing.T, srvURL string) []Recording {
 // （valueKey）を返し、食い違いが UI に見えるようにする。`NHK高校講座 数学I` と
 // `NHK高校講座 化学` は同じ棚キーになる（割るつもりのルールが同じ棚に落ちる）。
 func TestLabelRule_ValueKeyIsTheTruncatedShelfKey(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) { c.Enqueuer = newRecordingEnqueuer() })
 
@@ -693,6 +707,7 @@ func TestLabelRule_ValueKeyIsTheTruncatedShelfKey(t *testing.T) {
 // DB の CHECK は btrim(keyword) <> ”。空白だけのキーワードは 500 ではなく 400。
 // priority が int32 を外れる値も黙って折り返さず 400。
 func TestCreateLabelRule_RejectsBlankKeywordAndOutOfRangePriority(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) { c.Enqueuer = newRecordingEnqueuer() })
 
@@ -730,6 +745,7 @@ func ptrStr(p *string) string {
 // time.Local を書き換えると同じパッケージで並行する goroutine と data race になるので、
 // この pool だけ timestamptz を JST で decode させる（UTC() を外すと +09:00 で返って落ちる）。
 func TestListRecordingShelves_LatestStartAtIsUTC(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	jst := time.FixedZone("JST", 9*60*60)
 	cfg := pool.Config().Copy()
@@ -776,6 +792,7 @@ func shelfByValue(shelves []RecordingShelf, value string) (RecordingShelf, bool)
 
 // ジャンルで絞ると、そのジャンルでない回は棚の件数から除かれ、該当する回が 0 件の棚は返らない。
 func TestListRecordingShelves_FilterByGenreCountsOnlyMatchingEpisodes(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -808,6 +825,7 @@ func TestListRecordingShelves_FilterByGenreCountsOnlyMatchingEpisodes(t *testing
 
 // 2 つのクールにまたがるシリーズは、どちらの期間で絞っても返り、件数・代表・最新はその期間内の回から出す。
 func TestListRecordingShelves_FilterByPeriodSplitsSeriesAcrossCours(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	jst := time.FixedZone("JST", 9*60*60)
@@ -844,6 +862,7 @@ func TestListRecordingShelves_FilterByPeriodSplitsSeriesAcrossCours(t *testing.T
 // site で絞っても、別 site の録画に付いた視聴済み印でその回を既読として数える。
 // 絞り込みは束ねる側の母集団にだけ当て、視聴済み印の参照には当てない。
 func TestListRecordingShelves_FilterKeepsWatchedMarksFromOutsideTheFilter(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -871,6 +890,7 @@ func TestListRecordingShelves_FilterKeepsWatchedMarksFromOutsideTheFilter(t *tes
 // 棚の絞り込みは録画一覧と同じ意味を持つ。条件ごとに、棚の件数の合計が録画一覧の件数と一致する。
 // パラメータを詰め替える経路（recordingsFilterFromShelvesParams）で 1 つ落とすとここで落ちる。
 func TestListRecordingShelves_FiltersMatchListRecordings(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
@@ -924,6 +944,7 @@ func TestListRecordingShelves_FiltersMatchListRecordings(t *testing.T) {
 
 // 不正な絞り込みは録画一覧と同じく 400 にする。
 func TestListRecordingShelves_RejectsInvalidFilters(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	for _, q := range []string{"genre=16", "status=bogus", "qTarget=bogus", "channelType=XX", "source=bogus"} {

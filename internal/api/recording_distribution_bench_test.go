@@ -224,6 +224,7 @@ func (p recordingDistributionPath) expected(rows []recordingDistributionRow) []i
 // 状態別の検索が返す ID を固定する。測定用の大きい seed と同じ生成関数を使うので、
 // 測定の前提（どの行が何件できるか）が変わればここで落ちる。
 func TestRecordingDistribution_SmallSeed(t *testing.T) {
+	t.Parallel()
 	spec := recordingDistributionSpec{history: 2_000, failRate: 0.01, inProgress: 2, seed: 2645}
 	rows := generateRecordingDistribution(spec)
 	if again := generateRecordingDistribution(spec); !slices.Equal(rows, again) {
@@ -326,6 +327,7 @@ func TestRecordingDistribution_SmallSeed(t *testing.T) {
 // 棚のハーネスと同じく ROKUBAN_BENCH_DATABASE_URL を渡したときだけ動き、渡された DB を TRUNCATE する。
 // 破棄してよい専用の DB だけを渡す（docs/api/rest.md「履歴の件数と失敗率を変えても状態別の検索は返す件数で止まる」）。
 func TestRecordingQuery_DistributionBenchmark(t *testing.T) {
+	t.Parallel()
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
 	if benchURL == "" {
 		t.Skip(shelfBenchmarkDatabaseURL + " not set")

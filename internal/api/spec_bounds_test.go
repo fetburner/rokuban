@@ -32,6 +32,7 @@ const specPath = "../../openapi.yaml"
 //
 // spec 側を書き換えたらこのテストが落ちる。落ちたら Go の定数も直す。
 func TestSpecServiceBoundsMatchGo(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Clean(specPath))
 	if err != nil {
 		t.Fatalf("reading %s: %v", specPath, err)

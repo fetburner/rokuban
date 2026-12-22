@@ -40,6 +40,7 @@ VALUES ('default', $1, '{}'::jsonb)`, programID); err != nil {
 // 見逃す。'BS' はこのテストでしか使わない値なので、そうした変異は確実に
 // 失敗する。
 func TestReservation_ChannelTypeExposed(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

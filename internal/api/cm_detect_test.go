@@ -102,6 +102,7 @@ func patchCMDetection(t *testing.T, url string, enabled bool) *http.Response {
 }
 
 func TestSetRecordingEncodePolicy_CMDetectionFreezesOnlyWithActiveOriginal(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -161,6 +162,7 @@ func TestSetRecordingEncodePolicy_CMDetectionFreezesOnlyWithActiveOriginal(t *te
 }
 
 func TestSetRecordingEncodePolicy_DisableLeavesCMDetectionAttemptForReconcile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -225,6 +227,7 @@ func TestSetRecordingEncodePolicy_DisableLeavesCMDetectionAttemptForReconcile(t 
 }
 
 func TestRetryRecordingCMDetectionClearsFailureAndEnqueues(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	analysisStore := pgstoretest.Analysis(pool)
@@ -299,6 +302,7 @@ func TestRetryRecordingCMDetectionClearsFailureAndEnqueues(t *testing.T) {
 }
 
 func TestCMLogoAPIListsFailuresAndForgetsLogo(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.CMStationStore = pgstoretest.Analysis(pool)
@@ -361,6 +365,7 @@ func TestCMLogoAPIListsFailuresAndForgetsLogo(t *testing.T) {
 }
 
 func TestRecordingsHideCMFailuresFromPreviousPolicyGeneration(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.CMStationStore = pgstoretest.Analysis(pool)
@@ -427,6 +432,7 @@ func TestRecordingsHideCMFailuresFromPreviousPolicyGeneration(t *testing.T) {
 // 枠を教えると、学習済みロゴを残したまま候補解析を依頼する。
 // 一覧は教えた枠と候補の無い待ち状態を返す（このテストは River 無し）。
 func TestCMLogoAreaAPIForgetsLogoAndRequeuesFailures(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.CMStationStore = pgstoretest.Analysis(pool)
@@ -578,6 +584,7 @@ func fetchCMLogos(t *testing.T, baseURL string) []CMLogoState {
 }
 
 func TestCMLogoCandidateAPIAdoptsAndRedetectsOnlyWhenRequested(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	id1 := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -720,6 +727,7 @@ func TestCMLogoCandidateAPIAdoptsAndRedetectsOnlyWhenRequested(t *testing.T) {
 }
 
 func TestCMLogoMutationsEnqueueReconcile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -817,6 +825,7 @@ func TestCMLogoMutationsEnqueueReconcile(t *testing.T) {
 }
 
 func TestCMDetectionRejectedWhenDeploymentDisablesIt(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -880,6 +889,7 @@ func cmLogoRequest(t *testing.T, method, url, body string) *http.Response {
 
 // 採用できない候補（無い・running・failed・解析中に枠が変わった）は 409 で、ロゴを差し替えない。
 func TestCMLogoCandidateAdoptRejectsUnadoptableCandidates(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -936,6 +946,7 @@ func TestCMLogoCandidateAdoptRejectsUnadoptableCandidates(t *testing.T) {
 
 // 候補の破棄は候補だけを消し、枠と採用済みのロゴは残す。
 func TestCMLogoCandidateDiscardKeepsAreaAndLogo(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -980,6 +991,7 @@ func TestCMLogoCandidateDiscardKeepsAreaAndLogo(t *testing.T) {
 
 // 枠の削除（自動に戻す）は、その局の adopt 待ち attempt だけを消す。別の局の adopt 待ちは残す。
 func TestCMLogoAreaDeleteClearsOnlyThisStationsAdoptAttempts(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	here := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {

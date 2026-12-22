@@ -51,6 +51,7 @@ func getRecordingsTitles(t *testing.T, srvURL string, params url.Values) []strin
 // 全角キーワードが normalize_search_text 経由で半角番組名に当たる
 // （EPG 検索 /search と同じ揺れ吸収。docs/data.md §5）。
 func TestListRecordings_KeywordSearch(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -88,6 +89,7 @@ func TestListRecordings_KeywordSearch(t *testing.T) {
 }
 
 func TestListRecordings_KeywordSearchTreatsLikeMetacharactersLiterally(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -107,6 +109,7 @@ func TestListRecordings_KeywordSearchTreatsLikeMetacharactersLiterally(t *testin
 
 // genre（genre_lv1 の重なり）で絞り込める。recordings.genre_lv1 は生成列。
 func TestListRecordings_GenreFilter(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -144,6 +147,7 @@ func TestListRecordings_GenreFilter(t *testing.T) {
 
 // channelType / service は複数指定可。
 func TestListRecordings_ChannelTypeAndServiceID(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -186,6 +190,7 @@ func TestListRecordings_ChannelTypeAndServiceID(t *testing.T) {
 }
 
 func TestListRecordings_ServiceCrossNetwork(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -267,6 +272,7 @@ func TestListRecordings_ServiceCrossNetwork(t *testing.T) {
 // 放送エリアを 2 サイトで受けていて組が両サイトで一致していても、選んだ site の
 // 録画だけを返す（site を跨がない。issue #283）。
 func TestListRecordings_ServiceCrossSite(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -312,6 +318,7 @@ func TestListRecordings_ServiceCrossSite(t *testing.T) {
 
 // status / source / ruleId は録画自身の観測・出自での絞り込み。
 func TestListRecordings_StatusSourceRuleID(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -359,6 +366,7 @@ func TestListRecordings_StatusSourceRuleID(t *testing.T) {
 
 // from / to は program_start_at の範囲（from 以上 to 未満）。
 func TestListRecordings_FromTo(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -410,6 +418,7 @@ func TestListRecordings_FromTo(t *testing.T) {
 // trash と絞り込み条件は直交する。deleted_at IS NOT NULL の行は既定の一覧に
 // 出ず、ごみ箱一覧では条件が同じように効く。
 func TestListRecordings_TrashOrthogonal(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -456,6 +465,7 @@ func TestListRecordings_TrashOrthogonal(t *testing.T) {
 // 一致する）と**位置まで含めて**一致することを確認する。これにより
 // タイ群の位置に依存しない検証になる。
 func TestListRecordings_KeysetPagination_DuplicateStartAt(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -531,6 +541,7 @@ func equalInt64Slices(a, b []int64) bool {
 
 // 入力検証: before / beforeId は両方揃って初めて有効。limit は 1..200。
 func TestListRecordings_ValidationErrors(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 

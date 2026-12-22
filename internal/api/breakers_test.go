@@ -79,6 +79,7 @@ func existsCircuitBreakerForSite(t *testing.T, pool *pgxpool.Pool, ctx context.C
 
 // 1. 発動しているブレーカーが一覧に現れ、detail の中身（total と programs）が読める。
 func TestListCircuitBreakers_ReturnsTrippedBreakerWithDetail(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -111,6 +112,7 @@ func TestListCircuitBreakers_ReturnsTrippedBreakerWithDetail(t *testing.T) {
 
 // 2. 何も発動していなければ空配列（null ではない）が返る。
 func TestListCircuitBreakers_EmptyWhenNoneTripped(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool, withBreakers(pool))
@@ -144,6 +146,7 @@ func TestListCircuitBreakers_EmptyWhenNoneTripped(t *testing.T) {
 
 // 3. resume で行が消え 204。
 func TestResumeCircuitBreaker_DeletesRowAnd204(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -170,6 +173,7 @@ func TestResumeCircuitBreaker_DeletesRowAnd204(t *testing.T) {
 
 // 4. 発動していないブレーカーへの resume は 404。
 func TestResumeCircuitBreaker_404WhenNotTripped(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool, withBreakers(pool))
@@ -190,6 +194,7 @@ func TestResumeCircuitBreaker_404WhenNotTripped(t *testing.T) {
 
 // 5. 未知の name への resume は 400。
 func TestResumeCircuitBreaker_400WhenUnknownName(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool, withBreakers(pool))
@@ -210,6 +215,7 @@ func TestResumeCircuitBreaker_400WhenUnknownName(t *testing.T) {
 
 // 6. 複数発動しているとき、resume は指定した 1 つだけを消す（他を巻き込まない）。
 func TestResumeCircuitBreaker_OnlyDeletesTargetedBreaker(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -252,6 +258,7 @@ func TestResumeCircuitBreaker_OnlyDeletesTargetedBreaker(t *testing.T) {
 // 「見えているのに再開できないのに 404 で『発動していない』と誤読させる」
 // ことはなくなり、意図が明確な 400 になる。
 func TestResumeCircuitBreaker_400WhenSiteMismatch(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -304,6 +311,7 @@ VALUES ('other-site', 'ruler_deletes', 10, 50, '{"total":10}'::jsonb)`); err != 
 // （go/parser で internal/breaker パッケージのエクスポート済み文字列定数を
 // 直接読み、All と突き合わせる）に委ねている。
 func TestCircuitBreaker_TripListResumeRoundTripForEveryKnownName(t *testing.T) {
+	t.Parallel()
 	for _, name := range breaker.All {
 		t.Run(name, func(t *testing.T) {
 			pool := testutil.SetupDB(t)
@@ -370,6 +378,7 @@ func TestCircuitBreaker_TripListResumeRoundTripForEveryKnownName(t *testing.T) {
 // TestBreakerAllNamesAreValidCircuitBreakerNameEnumMembers（本ファイル内、
 // DB も HTTP も使わない純ユニットテスト）に閉じている。
 func TestListCircuitBreakers_PassesThroughNameNotInEnumInsteadOfFailingWholeList(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -407,6 +416,7 @@ func TestListCircuitBreakers_PassesThroughNameNotInEnumInsteadOfFailingWholeList
 // のコメント参照）。そのため検知は DB も HTTP も使わないこの純ユニット
 // テストに閉じ、ハンドラは値をそのまま通す。
 func TestBreakerAllNamesAreValidCircuitBreakerNameEnumMembers(t *testing.T) {
+	t.Parallel()
 	for _, name := range breaker.All {
 		if !api.CircuitBreakerName(name).Valid() {
 			t.Errorf("breaker.All contains %q, which CircuitBreakerName.Valid() rejects — openapi.yaml's CircuitBreakerName enum is out of sync with internal/breaker.All (regenerate internal/api/openapi_gen.go after adding it to the enum)", name)

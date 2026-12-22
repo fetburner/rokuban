@@ -31,6 +31,7 @@ import (
 // 棚のハーネスと同じく ROKUBAN_BENCH_DATABASE_URL を渡したときだけ動き、渡された DB を TRUNCATE する。
 // 破棄してよい専用の DB だけを渡す（docs/api/rest.md「録画中が少ないときも履歴の全体を読まない」）。
 func TestRecordingQuery_SparseStatusScanBenchmark(t *testing.T) {
+	t.Parallel()
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
 	if benchURL == "" {
 		t.Skip(shelfBenchmarkDatabaseURL + " not set")

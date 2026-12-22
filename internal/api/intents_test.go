@@ -21,6 +21,7 @@ import (
 // api は reservations に一切触れない —— 導出行の削除は ruler の次パスに委ねる
 // （issue #29 の決定: reservations の書き手は ruler だけにする）。
 func TestPutProgramIntent_SkipDoesNotTouchOverrides(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -131,6 +132,7 @@ func TestPutProgramIntent_SkipDoesNotTouchOverrides(t *testing.T) {
 // 撤去済み）。program_intents は program_snapshots への FK が ON DELETE CASCADE
 // なので、番組終了 + 猶予経過の program_snapshots 行が消えれば一緒に落ちる。
 func TestDeleteEndedProgramIntents(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

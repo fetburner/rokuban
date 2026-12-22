@@ -11,6 +11,7 @@ import (
 // 集合が一致することを固定する。片方だけにフィールドを足すと、reset が 400 になるか、
 // store で未知のフィールドとして落ちる。
 func TestOverridesFieldsMatchReservation(t *testing.T) {
+	t.Parallel()
 	var apiFields, domainFields []string
 	for _, f := range overridesFields {
 		apiFields = append(apiFields, string(f))

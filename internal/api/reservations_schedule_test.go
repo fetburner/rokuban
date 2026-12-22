@@ -59,6 +59,7 @@ func (s seriesFreeReservations) ListReservations(context.Context) ([]store.Reser
 // GET /api/reservations/schedule は、GET /api/reservations と同じ予約を、同じ state・source・skip・
 // channelType で返す。実効シリーズを評価する読み取りは呼ばない。
 func TestReservationSchedule_MatchesLegacyProjection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	legacySrv := api.NewTestServer(t, pool)
@@ -99,6 +100,7 @@ func TestReservationSchedule_MatchesLegacyProjection(t *testing.T) {
 // schedule は実効シリーズや上書きを null で埋めず、項目ごと持たない。
 // 空の予約一覧も null ではなく空の配列で返す。
 func TestReservationSchedule_OmitsSeriesAndDetailFields(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool)
@@ -142,6 +144,7 @@ func getScheduleBody(t *testing.T, url string) []byte {
 // keepOriginal は ingest が凍結するのと同じ規則で、base と上書きをマージした実効値から決める。
 // エンコードのプロファイルが空の until_encoded は always として返す。
 func TestReservationSchedule_KeepOriginalFollowsTheFrozenPolicy(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool)

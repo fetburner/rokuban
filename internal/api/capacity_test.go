@@ -75,6 +75,7 @@ func getOverages(t *testing.T, baseURL string, start, end time.Time) (int, []api
 
 // GR 1 本しかない構成で、別チャンネル 2 予約の区間が不足本数と詰まった種別つきで返る。
 func TestListCapacityOverages_ReturnsShortfallAndJammedTypes(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -108,6 +109,7 @@ func TestListCapacityOverages_ReturnsShortfallAndJammedTypes(t *testing.T) {
 // 収まる構成では何も返らない。**沈黙が「収まる」の主張ではない**（返さないことで
 // 「収まります」と言わないのが正しい）ので、レスポンスは空配列でしかない。
 func TestListCapacityOverages_SaysNothingWhenNotExceeded(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -128,6 +130,7 @@ func TestListCapacityOverages_SaysNothingWhenNotExceeded(t *testing.T) {
 
 // 窓は範囲検索。地平線全体を 1 回解いた結果を交差で切り出す。
 func TestListCapacityOverages_FiltersByWindow(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -164,6 +167,7 @@ func TestListCapacityOverages_FiltersByWindow(t *testing.T) {
 
 // 不正な窓は 400。
 func TestListCapacityOverages_RejectsInvalidWindow(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 	now := time.Now().UTC()
@@ -192,6 +196,7 @@ func TestListCapacityOverages_RejectsInvalidWindow(t *testing.T) {
 // GR/BS 両対応 1 本に対する「GR 1 + BS 2」は総本数（2）が足りているのに
 // {BS}: 2 ≤ 1 が破れる。素朴な「重なり数 vs 総本数」では検出できないケース。
 func TestListCapacityOverages_DetectsJamThatTotalCountMisses(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)
@@ -227,6 +232,7 @@ func TestListCapacityOverages_DetectsJamThatTotalCountMisses(t *testing.T) {
 
 // 同一物理チャンネルの複数予約は 1 本のチューナーに相乗りできるので需要 1。
 func TestListCapacityOverages_SamePhysicalChannelSharesOneTuner(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 	start := time.Now().UTC().Truncate(time.Hour).Add(24 * time.Hour)

@@ -29,6 +29,7 @@ VALUES ('test-store', $1, $2, $3, $4, $5)`, root, path, total, used, available);
 // api.StorageRoot は GET /api/storage のレスポンス要素。
 // 1. 観測済みの root が一覧に現れ、バイト数と observedAt が読める。
 func TestGetStorage_ReturnsObservedRoots(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -78,6 +79,7 @@ func TestGetStorage_ReturnsObservedRoots(t *testing.T) {
 
 // 3. 観測の後に置き場へ書いたコピーの大きさが、原本の root の行に差として付く。
 func TestGetStorage_ReportsWritesSinceObservation(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool)
@@ -98,6 +100,7 @@ func TestGetStorage_ReportsWritesSinceObservation(t *testing.T) {
 // 2. 何も観測されていなければ空配列（null ではない）が返る --- worker がまだ
 // 1 パスも回っていない、または全 root が observe に失敗し続けている状態。
 func TestGetStorage_EmptyWhenNoObservation(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool)

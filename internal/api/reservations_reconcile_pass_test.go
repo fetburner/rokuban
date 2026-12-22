@@ -22,6 +22,7 @@ import (
 // 意図・上書きの書き込みが commit した後に ruler_pass のヒントを best effort で投入する。
 // ruler_pass が予約の実体化を検出すると reconcile_pass を連鎖投入する。
 func TestPutProgramIntent_EnqueuesRulerPassHint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	enqueuer := jobqtestutil.NewRecordingEnqueuer()
@@ -57,6 +58,7 @@ func TestPutProgramIntent_EnqueuesRulerPassHint(t *testing.T) {
 }
 
 func TestPutProgramIntent_EnqueuesAfterCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const programID int64 = 500000700031235
@@ -80,6 +82,7 @@ func TestPutProgramIntent_EnqueuesAfterCommit(t *testing.T) {
 }
 
 func TestPatchProgramOverrides_EnqueuesAfterCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const programID int64 = 500000700031236
@@ -104,6 +107,7 @@ func TestPatchProgramOverrides_EnqueuesAfterCommit(t *testing.T) {
 }
 
 func TestPatchProgramOverrides_StoreFailureDoesNotEnqueue(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := jobqtestutil.NewRecordingEnqueuer()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -124,6 +128,7 @@ func TestPatchProgramOverrides_StoreFailureDoesNotEnqueue(t *testing.T) {
 // 番組が EPG プロジェクションにも凍結スナップショットにも無い場合は意図が失敗し、
 // ruler_pass のヒントも投入しない。
 func TestPutProgramIntent_ProgramNotInProjection_DoesNotEnqueueRulerPassHint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := jobqtestutil.NewRecordingEnqueuer()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -142,6 +147,7 @@ func TestPutProgramIntent_ProgramNotInProjection_DoesNotEnqueueRulerPassHint(t *
 }
 
 func TestDeleteProgramIntent_EnqueuesAfterCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const programID int64 = 500000700031237
@@ -170,6 +176,7 @@ func TestDeleteProgramIntent_EnqueuesAfterCommit(t *testing.T) {
 }
 
 func TestDeleteProgramOverrides_EnqueuesAfterCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const programID int64 = 500000700031238
@@ -199,6 +206,7 @@ func TestDeleteProgramOverrides_EnqueuesAfterCommit(t *testing.T) {
 }
 
 func TestPutProgramIntent_EnqueueFailureDoesNotFailCommittedWrite(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const programID int64 = 500000700031239

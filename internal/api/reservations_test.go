@@ -14,6 +14,7 @@ import (
 // PutProgramIntent はチャンネル識別情報を EPG プロジェクションからスナップショットする
 // （mirakc の programId 内部構造への依存を予約行から消すための列。issue #21 の前提でもある）。
 func TestPutProgramIntent_SnapshotsChannelIdentity(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -63,6 +64,7 @@ func TestPutProgramIntent_SnapshotsChannelIdentity(t *testing.T) {
 // （program_snapshots.start_at + duration_ms）がクライアントの申告に引きずられ、
 // ユーザーの skip 意図が早すぎる GC で消えることがあった（#27 が挙げる壊れ方）。
 func TestPutProgramIntent_SnapshotsProgramFactsFromProjection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -120,6 +122,7 @@ func TestPutProgramIntent_SnapshotsProgramFactsFromProjection(t *testing.T) {
 // 番組が EPG プロジェクションに存在しない場合、programId から算術で推測せず 400 を返す。
 // program_intents / reservations のどちらにも行を作らない。
 func TestPutProgramIntent_ProgramNotInProjection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

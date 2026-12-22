@@ -632,6 +632,7 @@ func measureColdBench(t *testing.T, ctx context.Context, h coldBenchHarness, row
 // TestRecordingColdFetch_SmallSeed は、冷えたキャッシュの測定と同じ手順を、再起動の代わりにプールの作り直しで流す。
 // 初回と再取得、同時の取得が同じ応答を返し、どれも生成した行から求めた ID と一致することを、通常のテストの DB で確かめる。
 func TestRecordingColdFetch_SmallSeed(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	rows := generateRecordingDistribution(recordingDistributionSpec{history: 2_000, failRate: 0.05, inProgress: 2, seed: 2646})
@@ -676,6 +677,7 @@ func TestRecordingColdFetch_SmallSeed(t *testing.T) {
 // TestColdBenchTarget_RefusesSharedDatabases は、専用の印が無いクラスタや、通常のテストの DB を指す URL では、
 // 測定が初期化も再起動もしないことを確かめる。
 func TestColdBenchTarget_RefusesSharedDatabases(t *testing.T) {
+	t.Parallel()
 	marked := t.TempDir()
 	if err := os.WriteFile(filepath.Join(marked, coldBenchMarkerFile), []byte(coldBenchMarkerContent), 0o600); err != nil {
 		t.Fatal(err)
@@ -736,6 +738,7 @@ func TestColdBenchTarget_RefusesSharedDatabases(t *testing.T) {
 // OS のページキャッシュは残る。ここで測る「冷えた」は共有バッファが空の状態で、ディスクからの物理的な読み込みではない。
 // 読み込みがどちらから来たかは、track_io_timing の読み込み時間で見分ける。実時間は判定に使わない。
 func TestRecordingQuery_ColdCacheBenchmark(t *testing.T) {
+	t.Parallel()
 	databaseURL := os.Getenv(coldBenchDatabaseURL)
 	pgdata := os.Getenv(coldBenchPGData)
 	if databaseURL == "" || pgdata == "" {

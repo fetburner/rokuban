@@ -114,6 +114,7 @@ func sortListItems(items []api.ReservationListItem) {
 // GET /api/reservations/compact は、GET /api/reservations と同じ予約を、同じ state・source・skip で返す。
 // grouping=time は実効シリーズを評価せず常に null、grouping=series は legacy の series と一致する。
 func TestReservationsCompact_MatchesLegacyProjection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool)
@@ -160,6 +161,7 @@ func TestReservationsCompact_MatchesLegacyProjection(t *testing.T) {
 
 // series は必須かつ nullable なので、grouping=time でも省略せず null で出す。
 func TestReservationsCompact_TimeKeepsSeriesFieldNull(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool)
@@ -176,6 +178,7 @@ func TestReservationsCompact_TimeKeepsSeriesFieldNull(t *testing.T) {
 }
 
 func TestReservationsCompact_RejectsUnknownGrouping(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 	if got := api.GetStatus(t, srv.URL+"/api/reservations/compact?grouping=day"); got != http.StatusBadRequest {

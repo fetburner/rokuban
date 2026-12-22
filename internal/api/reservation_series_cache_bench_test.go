@@ -28,6 +28,7 @@ import (
 //
 // どの形も、予約の順の series が現行と一致することを判定する。時間は t.Logf に出す。
 func TestReservationSeriesCache_Benchmark(t *testing.T) {
+	t.Parallel()
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
 	if benchURL == "" {
 		t.Skip(shelfBenchmarkDatabaseURL + " not set")

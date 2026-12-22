@@ -23,6 +23,7 @@ import (
 // 量子化して作る。**量子化前の値どうしで比べる形に壊すと、1 フレーム以内のずれを
 // 見逃す**（下の (c) がその向きを押さえる）。
 func TestGetRecording_EncodedAssetCutAndStale(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodeProfileNames = []string{"h264", "cut"}

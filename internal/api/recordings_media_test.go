@@ -13,6 +13,7 @@ import (
 // 原本とコマは置き場の URL、派生物（サムネイル・シークタイル・encoded）は置き場の無い URL。
 // コピーが無ければ原本とコマの URL は省く。
 func TestRecordingMediaURLsUseTheStoreHoldingTheOriginal(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 

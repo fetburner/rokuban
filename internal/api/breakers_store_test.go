@@ -15,6 +15,7 @@ import (
 // TestListCircuitBreakers_ReturnsStoreScopes は、同名の行が 2 つの置き場にあっても
 // store で区別できること（行の公開上の同一性）を固定する。
 func TestListCircuitBreakers_ReturnsStoreScopes(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -62,6 +63,7 @@ func TestListCircuitBreakers_ReturnsStoreScopes(t *testing.T) {
 // TestResumeStoreCircuitBreaker_OnlyDeletesRequestedStore は、パスの store が DELETE の
 // キーまで届くことを示す。req.Store を設定上の FS 置き場名に差し替えるとこのテストは落ちる。
 func TestResumeStoreCircuitBreaker_OnlyDeletesRequestedStore(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -98,6 +100,7 @@ func TestResumeStoreCircuitBreaker_OnlyDeletesRequestedStore(t *testing.T) {
 
 // TestResumeStoreCircuitBreaker_400WhenStoreIsNotConfigured は、設定に無い置き場名は 400 になる。
 func TestResumeStoreCircuitBreaker_400WhenStoreIsNotConfigured(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
 		c.BreakerAdmin = pgstoretest.Breakers(pool)
@@ -116,6 +119,7 @@ func TestResumeStoreCircuitBreaker_400WhenStoreIsNotConfigured(t *testing.T) {
 
 // TestResumeStoreCircuitBreaker_400WhenNameIsNotStoreScoped は、site の範囲の名前を store 経路で再開しようとすると 400 になり、行は消えない。
 func TestResumeStoreCircuitBreaker_400WhenNameIsNotStoreScoped(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -140,6 +144,7 @@ func TestResumeStoreCircuitBreaker_400WhenNameIsNotStoreScoped(t *testing.T) {
 // TestResumeCircuitBreaker_400WhenNameIsStoreScoped は、置き場の範囲の名前を site 経路で
 // 再開しようとすると 400 になり、store 経路への案内が返ることを確かめる。
 func TestResumeCircuitBreaker_400WhenNameIsStoreScoped(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -173,6 +178,7 @@ func TestResumeCircuitBreaker_400WhenNameIsStoreScoped(t *testing.T) {
 
 // TestResumeStoreCircuitBreaker_400WhenNameIsUnknown は、未知のブレーカー名は 400 になる。
 func TestResumeStoreCircuitBreaker_400WhenNameIsUnknown(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
 		c.BreakerAdmin = pgstoretest.Breakers(pool)
@@ -191,6 +197,7 @@ func TestResumeStoreCircuitBreaker_400WhenNameIsUnknown(t *testing.T) {
 
 // TestResumeStoreCircuitBreaker_404WhenNotTripped は、発動していないブレーカーの再開は 404 になる。
 func TestResumeStoreCircuitBreaker_404WhenNotTripped(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
 		c.BreakerAdmin = pgstoretest.Breakers(pool)
@@ -209,6 +216,7 @@ func TestResumeStoreCircuitBreaker_404WhenNotTripped(t *testing.T) {
 
 // TestResumeLegacySitelessCircuitBreakerRouteIsRemoved は、site を持たない旧経路 /api/breakers/{name}/resume は 404 になる。
 func TestResumeLegacySitelessCircuitBreakerRouteIsRemoved(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
 		c.BreakerAdmin = pgstoretest.Breakers(pool)

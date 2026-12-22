@@ -26,6 +26,7 @@ func getReservationJSON(t *testing.T, srv *httptest.Server, programID int64) api
 // 書き換えていた）をそのまま返していたため、手動予約でも表示が 'rule' に
 // 化けていた。修正後は source 列自体が無く、program_intents の有無だけを見る。
 func TestGetReservation_SourceManualDespiteRuleMatch(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -52,6 +53,7 @@ func TestGetReservation_SourceManualDespiteRuleMatch(t *testing.T) {
 // TestGetReservation_SourceRuleWithoutIntent は「ルール由来の予約（program_intents
 // 行なし）」の表示が 'rule' になることを確認する対照テスト。
 func TestGetReservation_SourceRuleWithoutIntent(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

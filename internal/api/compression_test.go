@@ -28,6 +28,7 @@ func largeEncodeProfileNames() []string {
 }
 
 func TestAbsentAcceptEncodingGetsIdentity(t *testing.T) {
+	t.Parallel()
 	js := []byte(strings.Repeat("console.log('rokuban');\n", 200))
 	dist := fstest.MapFS{"assets/app-Abc12345.js": {Data: js}}
 	server := compressionServer(t, RouterConfig{EncodeProfileNames: largeEncodeProfileNames(), DistFS: dist})
@@ -46,6 +47,7 @@ func TestAbsentAcceptEncodingGetsIdentity(t *testing.T) {
 }
 
 func TestJSONGzipNegotiation(t *testing.T) {
+	t.Parallel()
 	server := compressionServer(t, RouterConfig{EncodeProfileNames: largeEncodeProfileNames()})
 	client := compressionClient(t)
 	url := server.URL + "/api/encode-profiles"
@@ -85,6 +87,7 @@ func TestJSONGzipNegotiation(t *testing.T) {
 
 // JSON の最小サイズの境界。1023 B は圧縮せず、1024 B は圧縮する。
 func TestJSONMinimumSizeBoundary(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		size     int
 		wantGzip bool
@@ -115,6 +118,7 @@ func TestJSONMinimumSizeBoundary(t *testing.T) {
 
 // compressStatic は Content-Type ごとに対象かどうかを決める。本文は 2000 B で、最小サイズは超えている。
 func TestStaticCompressionByContentType(t *testing.T) {
+	t.Parallel()
 	body := []byte(strings.Repeat("rokuban ", 250))
 	tests := []struct {
 		contentType string
@@ -151,6 +155,7 @@ func TestStaticCompressionByContentType(t *testing.T) {
 }
 
 func TestSPAGzip(t *testing.T) {
+	t.Parallel()
 	js := []byte(strings.Repeat("console.log('rokuban');\n", 200))
 	dist := fstest.MapFS{
 		"index.html":             {Data: []byte("<html>rokuban</html>")},
@@ -197,6 +202,7 @@ func TestSPAGzip(t *testing.T) {
 }
 
 func TestCompressionLeavesSSEAndMediaRangeAlone(t *testing.T) {
+	t.Parallel()
 	media := []byte("0123456789")
 	releaseEvents := make(chan struct{})
 	var releaseOnce sync.Once
@@ -266,6 +272,7 @@ func TestCompressionLeavesSSEAndMediaRangeAlone(t *testing.T) {
 
 // 圧縮ミドルウェアの内側で panic しても、recoverPanic が従来どおり働く。
 func TestCompressionPanicHandling(t *testing.T) {
+	t.Parallel()
 	request := func() *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "/api/test", nil)
 		r.Header.Set("Accept-Encoding", "gzip")

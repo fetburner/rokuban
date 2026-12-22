@@ -16,6 +16,7 @@ import (
 )
 
 func TestRuleKeepOriginalEnumValidatedAtHTTPBoundary(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	rules := &keepOriginalRuleStore{Rules: pgstoretest.Rules(pool)}
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {

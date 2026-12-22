@@ -99,6 +99,7 @@ ON CONFLICT (recording_id) DO UPDATE SET cm_detect = true`, id); err != nil {
 }
 
 func TestGetRecordingChapters_AutoLayerReturnsCMAsCutSpans(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 
@@ -122,6 +123,7 @@ func TestGetRecordingChapters_AutoLayerReturnsCMAsCutSpans(t *testing.T) {
 }
 
 func TestGetRecordingChapterReview_ReturnsMaterialsAndLatestAutoLayerAfterAdoption(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 	ctx := context.Background()
@@ -180,6 +182,7 @@ func TestGetRecordingChapterReview_ReturnsMaterialsAndLatestAutoLayerAfterAdopti
 }
 
 func TestGetRecordingChapterReview_OldDetectionHasNoMaterials(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
@@ -201,6 +204,7 @@ func TestGetRecordingChapterReview_OldDetectionHasNoMaterials(t *testing.T) {
 }
 
 func TestGetRecordingChapterReview_EmptyCandidateSetHasMaterials(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 	ctx := context.Background()
@@ -228,6 +232,7 @@ func TestGetRecordingChapterReview_EmptyCandidateSetHasMaterials(t *testing.T) {
 }
 
 func TestGetRecordingChapters_DropsImplausibleAutoLayer(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 
@@ -249,6 +254,7 @@ func TestGetRecordingChapters_DropsImplausibleAutoLayer(t *testing.T) {
 }
 
 func TestPutRecordingChapterEdits_AdoptsAndIgnoresRedetection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 
@@ -283,6 +289,7 @@ func TestPutRecordingChapterEdits_AdoptsAndIgnoresRedetection(t *testing.T) {
 }
 
 func TestPutRecordingChapterEdits_RejectsWhileDetectionIsPending(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 
@@ -307,6 +314,7 @@ func TestPutRecordingChapterEdits_RejectsWhileDetectionIsPending(t *testing.T) {
 }
 
 func TestPutRecordingChapterEdits_WaitsAfterQuickCMDetectionReenable(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 	ctx := context.Background()
@@ -353,6 +361,7 @@ func TestPutRecordingChapterEdits_WaitsAfterQuickCMDetectionReenable(t *testing.
 }
 
 func TestPutRecordingChapterEdits_AllowsEditWhenDeploymentHasNoCMDetection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	// cm_detect.enabled=false のデプロイ。誰も検出ジョブを積まないので、終端に
 	// 達しないことを理由に編集を封じない。
@@ -377,6 +386,7 @@ func TestPutRecordingChapterEdits_AllowsEditWhenDeploymentHasNoCMDetection(t *te
 // **ロックを外すと PUT は待たずに「検出中」と判断して 409 を返す**（このテストが
 // 落ちる形）。
 func TestPutRecordingChapterEdits_WaitsForDetectionResultTransaction(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 
@@ -500,6 +510,7 @@ func waitForRecordingLockWaiter(t *testing.T, pool *pgxpool.Pool) {
 // 版の比較を外すと、検出が commit された後の PUT が 204 になり、検出された CM を
 // 空の層で消す（このテストが落ちる形）。
 func TestPutRecordingChapterEdits_RejectsVersionFromBeforeDetectionCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 
@@ -547,6 +558,7 @@ func TestPutRecordingChapterEdits_RejectsVersionFromBeforeDetectionCommit(t *tes
 // 自動層を読まないので検出状態は無関係。`!Owned` を条件から外すと 409 になる。
 // ただし版の比較は所有済みでも効く。
 func TestPutRecordingChapterEdits_OwnedRecordingIgnoresRedetection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 
@@ -585,6 +597,7 @@ func TestPutRecordingChapterEdits_OwnedRecordingIgnoresRedetection(t *testing.T)
 
 // TestChapterEdits_RejectTrashedRecording はごみ箱の録画が編集できないことを確かめる。
 func TestChapterEdits_RejectTrashedRecording(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, false))
 
@@ -611,6 +624,7 @@ func TestChapterEdits_RejectTrashedRecording(t *testing.T) {
 }
 
 func TestDeleteRecordingChapterEdits_ReturnsToAutoLayer(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, true))
 
@@ -655,6 +669,7 @@ func TestDeleteRecordingChapterEdits_ReturnsToAutoLayer(t *testing.T) {
 }
 
 func TestPutRecordingChapterEdits_RejectsInvalidSpans(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, false))
 
@@ -692,6 +707,7 @@ func TestPutRecordingChapterEdits_RejectsInvalidSpans(t *testing.T) {
 // 同じ版による 2 回目の PUT が弾かれることを確かめる（2 タブの後勝ちで前の編集が
 // 黙って消えない）。版のハッシュから spans を外すと 2 回目も 204 になり落ちる。
 func TestPutRecordingChapterEdits_OwnedVersionChangesWithEachEdit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withChapters(pool, false))
 
