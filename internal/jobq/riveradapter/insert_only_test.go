@@ -12,6 +12,7 @@ import (
 )
 
 func TestNewInsertOnlyEnqueuerDoesNotStartWorkers(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	adapter, err := NewInsertOnlyEnqueuer(pool, testQueueFor)
 	if err != nil {

@@ -139,6 +139,7 @@ func (w *onceEventControlWorker) Work(_ context.Context, job *river.Job[onceEven
 // --- それが本番で唯一効いている購読だから。subscribeOnceEvents のコメント
 // 参照）。
 func TestSubscribeOnceEvents_AllTerminalKindsEndWaitViaEventsWithoutMiddleware(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		outcomeArg string
 		wantKind   river.EventKind

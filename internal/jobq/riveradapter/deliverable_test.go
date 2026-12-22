@@ -114,6 +114,7 @@ func requireDeliverable(t *testing.T, adapter *Adapter, queue string, want int64
 }
 
 func TestCountDeliverableCountsAvailableJobs(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	adapter := newCountEnqueuer(t, pool, time.Now())
 	for _, value := range []string{"a", "b", "c"} {
@@ -127,6 +128,7 @@ func TestCountDeliverableCountsAvailableJobs(t *testing.T) {
 }
 
 func TestCountDeliverablePagesThroughEveryJob(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	adapter := newCountEnqueuer(t, pool, time.Now())
 	adapter.deliverablePageSize = 2
@@ -141,6 +143,7 @@ func TestCountDeliverablePagesThroughEveryJob(t *testing.T) {
 }
 
 func TestCountDeliverableExcludesRunningJobs(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	worker := countWorker{started: make(chan struct{}, 1), release: make(chan struct{})}
 	running := newCountWorkerAdapter(t, pool, deliverableTestQueue, worker)
@@ -158,6 +161,7 @@ func TestCountDeliverableExcludesRunningJobs(t *testing.T) {
 }
 
 func TestCountDeliverableScheduledOnlyAfterDue(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	dueAt := time.Now().Add(time.Hour)
 	riverClient := riveradaptertest.NewRiverClient(t, pool)
@@ -170,6 +174,7 @@ func TestCountDeliverableScheduledOnlyAfterDue(t *testing.T) {
 }
 
 func TestCountDeliverableRetryableOnlyAfterDue(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	worker := countWorker{started: make(chan struct{}, 1), release: make(chan struct{})}
 	failing := newCountWorkerAdapter(t, pool, deliverableTestQueue, worker)
@@ -193,6 +198,7 @@ func TestCountDeliverableRetryableOnlyAfterDue(t *testing.T) {
 }
 
 func TestCountDeliverableReturnsErrorWhenDatabaseIsUnreachable(t *testing.T) {
+	t.Parallel()
 	pool, err := pgxpool.New(t.Context(), "postgres://127.0.0.1:1/unreachable?sslmode=disable&connect_timeout=1")
 	if err != nil {
 		t.Fatalf("pgxpool.New() error = %v", err)

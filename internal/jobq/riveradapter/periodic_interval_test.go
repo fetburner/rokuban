@@ -18,6 +18,7 @@ import (
 //     RunOnStart を外すと 0 行で落ちる）
 //   - 周期が 300ms のジョブは 3 行以上入る（Interval を写し損ねて 1 時間に化けると落ちる）
 func TestPeriodicJobsRunOnStartAndEveryInterval(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	registry := jobq.NewRegistry()
 	Register(registry, nopWorker[jobs.LabelRuleReconcileArgs]{})

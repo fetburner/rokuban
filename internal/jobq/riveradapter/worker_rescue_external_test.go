@@ -58,6 +58,7 @@ func (w *encodeRescueTestWorker) Work(ctx context.Context, job *river.Job[jobs.E
 // from the per-worker Timeout and that a retry starts after the previous deadline,
 // using a live PostgreSQL client.
 func TestEncodeWorker_RiverRescuesAfterWorkerTimeout(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	const workerTimeout = 5 * time.Second
 	executions := make(chan encodeRescueExecution, 2)
