@@ -336,6 +336,18 @@ func (m *mock) events(w http.ResponseWriter, r *http.Request) {
 	frames := m.records.subscribe()
 	defer m.records.unsubscribe(frames)
 
+	// 実 mirakc は接続のたびに、既存の全 record の record-saved を再送する
+	// （internal/mirakc/conformance/recordlifecycle の RecordSavedResentOnConnect）。
+	// 無いと、切断中に終わった録画の回収が定期の突き合わせ頼みになり、実物より遅くなる。
+	// 購読を先に始めるので、間に注入された録画は 2 回届きうる（実物も at-least-once）。
+	for _, rec := range m.records.list() {
+		if err := writeRecordSaved(w, rec.ID); err != nil {
+			slog.Error("replaying record-saved", "recordId", rec.ID, "err", err)
+			return
+		}
+	}
+	flusher.Flush()
+
 	// keepalive を送るのは、切断を検出するためではなく（それは Done で分かる）、
 	// 経路上のプロキシに idle で切られないようにするため。
 	ticker := time.NewTicker(15 * time.Second)

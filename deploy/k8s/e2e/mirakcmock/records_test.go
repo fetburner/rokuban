@@ -240,6 +240,36 @@ func TestRecordSavedEventReachesTheProductClient(t *testing.T) {
 	}
 }
 
+// TestEventsReplaySavedRecordsOnConnect は、購読を始める前に注入した録画の record-saved が、
+// 接続した購読者に届くことを見る（実 mirakc は接続時に既存の record を再送する）。
+func TestEventsReplaySavedRecordsOnConnect(t *testing.T) {
+	m, client, srv := newTestServer(t)
+	rec := injectRecord(t, srv.URL, m.programs(m.now())[0].ID, sampleBody(16))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	events := make(chan mirakc.Event, 64)
+	go func() { _ = client.Subscribe(ctx, events, nil) }()
+	for {
+		select {
+		case ev := <-events:
+			if ev.Type != "recording.record-saved" {
+				continue
+			}
+			var data mirakc.RecordSavedData
+			if err := jsonDecode(bytes.NewReader(ev.Data), &data); err != nil {
+				t.Fatalf("decoding event data: %v", err)
+			}
+			if data.RecordID != rec.ID {
+				t.Errorf("recordId = %q, want %q", data.RecordID, rec.ID)
+			}
+			return
+		case <-ctx.Done():
+			t.Fatalf("record %q was not replayed on connect", rec.ID)
+		}
+	}
+}
+
 // TestResetClearsInjectedRecords は、周回の掃除（POST /mock/reset）が注入した録画を消すことを見る。
 // 消さないと、前の周回の録画が今回の判定の根拠に残る。
 func TestResetClearsInjectedRecords(t *testing.T) {
