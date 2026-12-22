@@ -155,7 +155,6 @@ type RecordingPlaybackProps = {
   onRecordingPlaybackError?: (
     recordingPositionSeconds: number | undefined,
     wasPlaying: boolean,
-    allowSameSourceRetry?: boolean,
   ) => boolean | Promise<boolean>
   recordingDurationMs: number
   chapters?: ChapterSpan[]

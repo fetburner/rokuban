@@ -509,6 +509,9 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	// 件数取得を実装する adapter だけを公開する。River と asynq のどちらも件数を HTTP で出す。
 	counter, _ := insertOnly.(jobq.DeliverableCounter)
 	// watcher と、全ロールに登録される生成ルートは、worker の adapter があればそれで、無ければ insert-only で積む。
+	// worker の adapter を優先するのは、どちらで積んでも投入が変わらないから。両者は同じ adapter 型の Enqueue で、
+	// 投入先も同じ jobs.PhysicalQueueFor で決まる（newJobAdapter）。既にある worker の adapter を使うので、
+	// notifier を兼ねない worker のプロセスは insert-only の client を作らずに済む（上の条件）。
 	enqueuer := insertOnly
 	if workerAdapter != nil {
 		enqueuer = workerAdapter

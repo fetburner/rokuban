@@ -280,7 +280,6 @@ export function RecordingDetail({
     positionSeconds: number | undefined,
     wasPlaying: boolean,
     selection: ReturnType<typeof playbackSelectionFor>,
-    allowSameSourceRetry: boolean,
     resumePositionMs = recording.resumePositionMs,
   ) => {
     const current = playbackStateRef.current
@@ -289,7 +288,6 @@ export function RecordingDetail({
       selection,
       positionSeconds: positionSeconds ?? recordingPositionSecondsRef.current,
       wasPlaying,
-      allowSameSourceRetry,
       retry: sourceRetryRef.current,
       resumePositionMs,
     })
@@ -301,7 +299,6 @@ export function RecordingDetail({
   const reselectPlaybackSource = (
     positionSeconds: number | undefined,
     wasPlaying: boolean,
-    allowSameSourceRetry = true,
   ): boolean | Promise<boolean> => {
     const requestedRecordingId = recording.id
     const requestedPlayback = playbackStateRef.current
@@ -323,7 +320,6 @@ export function RecordingDetail({
           positionSeconds,
           wasPlaying,
           playbackSelectionFor(latest),
-          allowSameSourceRetry,
           latest.resumePositionMs,
         )
       })
@@ -659,9 +655,7 @@ export function RecordingDetail({
               audio={audio}
               onAudioChange={onSelectAudio}
               onRecordingPositionChange={reportRecordingPosition}
-              onRecordingPlaybackError={(seconds, playing, allowSameSourceRetry) =>
-                reselectPlaybackSource(seconds, playing, allowSameSourceRetry)
-              }
+              onRecordingPlaybackError={reselectPlaybackSource}
             />
           )}
 
@@ -703,9 +697,7 @@ export function RecordingDetail({
               reencodePending={reencode.isPending}
               autoPlay={playbackState.autoPlay}
               onRecordingPositionChange={reportRecordingPosition}
-              onRecordingPlaybackError={(seconds, playing, allowSameSourceRetry) =>
-                reselectPlaybackSource(seconds, playing, allowSameSourceRetry)
-              }
+              onRecordingPlaybackError={reselectPlaybackSource}
             />
           )}
 

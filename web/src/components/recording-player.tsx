@@ -65,7 +65,6 @@ type RecordingPlayerProps = {
   onRecordingPlaybackError?: (
     recordingPositionSeconds: number | undefined,
     wasPlaying: boolean,
-    allowSameSourceRetry?: boolean,
   ) => boolean | Promise<boolean>
   /** 最初の読み込みが終わったら再生を始める（再生元を替えた直後に、再生中だった続きを見る）。 */
   autoPlay?: boolean

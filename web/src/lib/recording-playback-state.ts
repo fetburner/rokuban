@@ -237,7 +237,6 @@ export function transitionPlaybackSourceError(
     selection: RecordingPlaybackSourceInput
     positionSeconds: number | undefined
     wasPlaying: boolean
-    allowSameSourceRetry: boolean
     retry: PlaybackRetryState
     resumePositionMs?: number
   },
@@ -257,7 +256,7 @@ export function transitionPlaybackSourceError(
     }
   }
 
-  if (!input.allowSameSourceRetry || current.source !== 'recording-ts' || input.retry.count >= 2) {
+  if (current.source !== 'recording-ts' || input.retry.count >= 2) {
     return { state: current }
   }
 
