@@ -3,7 +3,6 @@ package thumbnail
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -157,14 +156,13 @@ func (w *SmallThumbnailWorker) publishVariant(ctx context.Context, log *slog.Log
 		RecordingID: recordingID, Kind: variant.kind, RelPath: relPath,
 		DerivedGeneration: generation, ReserveNewGeneration: true,
 	}
-	size, published, err := mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, outputPath, mediapublish.ObjectContentType(relPath), false,
+	size, published, err := mediapublish.PublishGeneratedObject(ctx, w.DerivedTarget, pending, outputPath, mediapublish.ObjectContentType(relPath),
 		func(operation string) error {
 			return w.Mount.RequireMarker(operation)
 		},
-		func(size int64, sum [sha256.Size]byte) (bool, error) {
+		func(object store.PublishedObject) (bool, error) {
 			return w.DerivedTarget.Publisher().PublishSmallThumbnail(ctx, store.SmallThumbnailPublishInput{
-				RecordingID: recordingID, Kind: variant.kind, RelPath: relPath, SizeBytes: size,
-				DerivedGeneration: generation, SHA256: sum[:], SourceGeneration: args.SourceGeneration, PendingCopy: true,
+				RecordingID: recordingID, Kind: variant.kind, Object: object, SourceGeneration: args.SourceGeneration,
 			}, func() error { return nil })
 		})
 	if err != nil {

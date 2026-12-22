@@ -176,6 +176,9 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 	if publish == nil {
 		return false, errors.New("publishing encoded media: publisher is nil")
 	}
+	if err := in.Object.Validate(); err != nil {
+		return false, fmt.Errorf("publishing encoded media: %w", err)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning encoded asset commit: %w", err)
@@ -187,7 +190,7 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 		// cut の公開はごみ箱の録画にも許す。消去済みと行なしだけ公開しない。
 		locked, err := lockRecordingState(ctx, q, in.RecordingID)
 		if errors.Is(err, store.ErrNotFound) || (err == nil && locked.IsPurged) {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
 		if err != nil {
 			return false, fmt.Errorf("locking recording %d before encoded publish: %w", in.RecordingID, err)
@@ -199,7 +202,7 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 		Profile:     in.Profile,
 	})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (attempt.State != "running" || attempt.AttemptCount != in.Attempt)) {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	}
 	if err != nil {
 		return false, fmt.Errorf("loading current encode attempt: %w", err)
@@ -258,29 +261,29 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 
 	plan := store.PlanEncodedPublish(in, state, true)
 	if plan.Stale {
-		return false, stalePublishPlanAfterPendingCopyCheck(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, stalePublishPlanAfterPendingCopyCheck(ctx, q, s.storeName, in.Object.RelPath())
 	}
 	if plan.Skip {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	}
 
-	derivedGeneration := in.DerivedGeneration
+	derivedGeneration := in.Object.DerivedGeneration()
 	assetID, err := q.UpsertDerivedMediaAsset(ctx, sqlcgen.UpsertDerivedMediaAssetParams{
 		RecordingID:       in.RecordingID,
 		Kind:              "encoded",
 		Profile:           &in.Profile,
-		SizeBytes:         in.SizeBytes,
+		SizeBytes:         in.Object.SizeBytes(),
 		DerivedGeneration: derivedGeneration,
-		Sha256:            in.SHA256,
+		Sha256:            in.Object.SHA256(),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// 論理行の世代がこの公開より新しい。計画を立て直す。
-		return false, stalePublishPlanAfterPendingCopyCheck(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, stalePublishPlanAfterPendingCopyCheck(ctx, q, s.storeName, in.Object.RelPath())
 	}
 	if err != nil {
 		return false, fmt.Errorf("upserting encoded media asset: %w", mapDatabaseError(err))
 	}
-	if err := s.recordCopy(ctx, q, assetID, in.RelPath, in.DerivedGeneration, in.PendingCopy); err != nil {
+	if err := activatePendingCopy(ctx, q, assetID, s.storeName, in.Object.RelPath(), in.Object.DerivedGeneration()); err != nil {
 		if errors.Is(err, store.ErrStalePublishPlan) {
 			return false, err
 		}
@@ -376,6 +379,9 @@ func (s *Media) PublishThumbnail(ctx context.Context, in store.ThumbnailPublishI
 	if publish == nil {
 		return false, errors.New("publishing thumbnail: publisher is nil")
 	}
+	if err := in.Object.Validate(); err != nil {
+		return false, fmt.Errorf("publishing thumbnail: %w", err)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning thumbnail commit: %w", err)
@@ -385,12 +391,12 @@ func (s *Media) PublishThumbnail(ctx context.Context, in store.ThumbnailPublishI
 	locked, err := lockRecordingState(ctx, q, in.RecordingID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
 		return false, err
 	}
 	if locked.IsTrashed || locked.IsPurged {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	}
 
 	var assetID int64
@@ -398,7 +404,7 @@ func (s *Media) PublishThumbnail(ctx context.Context, in store.ThumbnailPublishI
 		if _, err := q.GetActiveThumbnailMediaAssetID(ctx, sqlcgen.GetActiveThumbnailMediaAssetIDParams{
 			RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
 		}); err == nil {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return false, fmt.Errorf("checking active thumbnail: %w", err)
 		}
@@ -406,18 +412,18 @@ func (s *Media) PublishThumbnail(ctx context.Context, in store.ThumbnailPublishI
 			RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.originalStore),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
 		if err != nil {
 			return false, fmt.Errorf("loading active original: %w", err)
 		}
 		if original.ID != in.InputAssetID {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
-		derivedGeneration := in.DerivedGeneration
+		derivedGeneration := in.Object.DerivedGeneration()
 		assetID, err = q.UpsertDerivedMediaAsset(ctx, sqlcgen.UpsertDerivedMediaAssetParams{
-			RecordingID: in.RecordingID, Kind: "thumbnail", SizeBytes: in.SizeBytes,
-			DerivedGeneration: derivedGeneration, Sha256: in.SHA256,
+			RecordingID: in.RecordingID, Kind: "thumbnail", SizeBytes: in.Object.SizeBytes(),
+			DerivedGeneration: derivedGeneration, Sha256: in.Object.SHA256(),
 		})
 		if err != nil {
 			return false, fmt.Errorf("upserting thumbnail media asset: %w", mapStaleDerivedGeneration(err))
@@ -431,14 +437,14 @@ func (s *Media) PublishThumbnail(ctx context.Context, in store.ThumbnailPublishI
 			RecordingID: in.RecordingID, StoreName: observedStore,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
 		if err != nil {
 			return false, fmt.Errorf("locking active thumbnail: %w", err)
 		}
 		if current.ID != in.Expected.ID || current.RelPath != in.Expected.RelPath ||
 			current.DerivedGeneration != in.Expected.DerivedGeneration || !sameOptionalInt64(current.SeekMs, in.Expected.SeekMs) {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
 		inputStore := in.InputStore
 		if inputStore == "" {
@@ -454,18 +460,18 @@ func (s *Media) PublishThumbnail(ctx context.Context, in store.ThumbnailPublishI
 			return false, fmt.Errorf("checking thumbnail input asset: %w", err)
 		}
 		if !active {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
 		assetID = current.ID
-		derivedGeneration := in.DerivedGeneration
+		derivedGeneration := in.Object.DerivedGeneration()
 		if _, err := q.UpsertDerivedMediaAsset(ctx, sqlcgen.UpsertDerivedMediaAssetParams{
-			RecordingID: in.RecordingID, Kind: "thumbnail", SizeBytes: in.SizeBytes,
-			DerivedGeneration: derivedGeneration, Sha256: in.SHA256,
+			RecordingID: in.RecordingID, Kind: "thumbnail", SizeBytes: in.Object.SizeBytes(),
+			DerivedGeneration: derivedGeneration, Sha256: in.Object.SHA256(),
 		}); err != nil {
 			return false, fmt.Errorf("updating thumbnail media asset: %w", mapStaleDerivedGeneration(err))
 		}
 	}
-	if err := s.recordCopy(ctx, q, assetID, in.RelPath, in.DerivedGeneration, in.PendingCopy); err != nil {
+	if err := activatePendingCopy(ctx, q, assetID, s.storeName, in.Object.RelPath(), in.Object.DerivedGeneration()); err != nil {
 		return false, fmt.Errorf("recording thumbnail media asset copy: %w", err)
 	}
 	if err := q.UpsertMediaAssetThumbnailSeek(ctx, sqlcgen.UpsertMediaAssetThumbnailSeekParams{
@@ -495,6 +501,9 @@ func (s *Media) PublishSeekTiles(ctx context.Context, in store.SeekTilesPublishI
 	if publish == nil {
 		return false, errors.New("publishing seek tiles: publisher is nil")
 	}
+	if err := in.Object.Validate(); err != nil {
+		return false, fmt.Errorf("publishing seek tiles: %w", err)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning seek tiles commit: %w", err)
@@ -504,36 +513,36 @@ func (s *Media) PublishSeekTiles(ctx context.Context, in store.SeekTilesPublishI
 	locked, err := lockRecordingState(ctx, q, in.RecordingID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
 		return false, err
 	}
 	if locked.IsTrashed || locked.IsPurged {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	}
 	if _, err := q.GetActiveSeekTilesMediaAssetID(ctx, sqlcgen.GetActiveSeekTilesMediaAssetIDParams{
 		RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
 	}); err == nil {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return false, fmt.Errorf("checking active seek tiles: %w", err)
 	}
 	if _, err := q.GetActiveOriginalMediaAsset(ctx, sqlcgen.GetActiveOriginalMediaAssetParams{
 		RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.originalStore),
 	}); errors.Is(err, pgx.ErrNoRows) {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	} else if err != nil {
 		return false, fmt.Errorf("loading active original for seek tiles: %w", err)
 	}
-	derivedGeneration := in.DerivedGeneration
+	derivedGeneration := in.Object.DerivedGeneration()
 	assetID, err := q.UpsertDerivedMediaAsset(ctx, sqlcgen.UpsertDerivedMediaAssetParams{
-		RecordingID: in.RecordingID, Kind: "seek_tiles", SizeBytes: in.SizeBytes,
-		DerivedGeneration: derivedGeneration, Sha256: in.SHA256,
+		RecordingID: in.RecordingID, Kind: "seek_tiles", SizeBytes: in.Object.SizeBytes(),
+		DerivedGeneration: derivedGeneration, Sha256: in.Object.SHA256(),
 	})
 	if err != nil {
 		return false, fmt.Errorf("upserting seek tiles media asset: %w", mapStaleDerivedGeneration(err))
 	}
-	if err := s.recordCopy(ctx, q, assetID, in.RelPath, in.DerivedGeneration, in.PendingCopy); err != nil {
+	if err := activatePendingCopy(ctx, q, assetID, s.storeName, in.Object.RelPath(), in.Object.DerivedGeneration()); err != nil {
 		return false, fmt.Errorf("recording seek tiles media asset copy: %w", err)
 	}
 	if err := publish(); err != nil {
@@ -644,15 +653,6 @@ func mapStaleDerivedGeneration(err error) error {
 	return mapDatabaseError(err)
 }
 
-// recordCopy は公開の tx でコピーを現行にする。pendingCopy なら先に commit した pending を active にし、
-// そうでなければ active の行を書く。
-func (s *Media) recordCopy(ctx context.Context, q *sqlcgen.Queries, assetID int64, relPath string, generation int64, pendingCopy bool) error {
-	if pendingCopy {
-		return activatePendingCopy(ctx, q, assetID, s.storeName, relPath, generation)
-	}
-	return upsertMediaAssetCopy(ctx, q, assetID, s.storeName, relPath, generation)
-}
-
 func upsertMediaAssetCopy(
 	ctx context.Context,
 	q *sqlcgen.Queries,
@@ -713,6 +713,9 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 	if publish == nil {
 		return false, errors.New("publishing small thumbnail: publisher is nil")
 	}
+	if err := in.Object.Validate(); err != nil {
+		return false, fmt.Errorf("publishing small thumbnail: %w", err)
+	}
 	if !store.IsSmallThumbnailKind(in.Kind) {
 		return false, fmt.Errorf("publishing small thumbnail: kind %q is not a small thumbnail", in.Kind)
 	}
@@ -725,19 +728,19 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 	locked, err := lockRecordingState(ctx, q, in.RecordingID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+			return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 		}
 		return false, err
 	}
 	if locked.IsTrashed || locked.IsPurged {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	}
 	thumbGeneration, err := q.GetActiveThumbnailGeneration(ctx, sqlcgen.GetActiveThumbnailGenerationParams{
 		RecordingID: in.RecordingID, StoreName: mediaStoreNameArg(s.derivedStoreName()), StagingStores: s.derivedStagingStores(),
 	})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && thumbGeneration != in.SourceGeneration) {
 		// 本体が無い、または作り直されて入力と違う世代（別のコマ）。
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	} else if err != nil {
 		return false, fmt.Errorf("loading active thumbnail generation for small thumbnail: %w", err)
 	}
@@ -749,11 +752,11 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 		return false, fmt.Errorf("checking active small thumbnail: %w", err)
 	}
 	if has {
-		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.PendingCopy, in.RelPath)
+		return false, pendingMediaAssetCopyMissingIfAbsent(ctx, q, s.storeName, in.Object.RelPath())
 	}
 	assetID, err := q.UpsertSmallThumbnailMediaAsset(ctx, sqlcgen.UpsertSmallThumbnailMediaAssetParams{
-		RecordingID: in.RecordingID, Kind: in.Kind, SizeBytes: in.SizeBytes, DerivedGeneration: in.DerivedGeneration,
-		Sha256: in.SHA256,
+		RecordingID: in.RecordingID, Kind: in.Kind, SizeBytes: in.Object.SizeBytes(), DerivedGeneration: in.Object.DerivedGeneration(),
+		Sha256: in.Object.SHA256(),
 	})
 	if err != nil {
 		return false, fmt.Errorf("upserting small thumbnail media asset: %w", mapStaleDerivedGeneration(err))
@@ -763,7 +766,7 @@ func (s *Media) PublishSmallThumbnail(ctx context.Context, in store.SmallThumbna
 	}); err != nil {
 		return false, fmt.Errorf("recording small thumbnail source generation: %w", err)
 	}
-	if err := s.recordCopy(ctx, q, assetID, in.RelPath, in.DerivedGeneration, in.PendingCopy); err != nil {
+	if err := activatePendingCopy(ctx, q, assetID, s.storeName, in.Object.RelPath(), in.Object.DerivedGeneration()); err != nil {
 		return false, fmt.Errorf("recording small thumbnail media asset copy: %w", err)
 	}
 	if err := publish(); err != nil {

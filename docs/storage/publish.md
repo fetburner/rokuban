@@ -93,27 +93,26 @@ flowchart TD
 
 ### 段階の間の値の受け渡し
 
-公開の段階の間で値を取り違えないことは、型ではなく、公開の tx の再確認と 1 つの手順の共有で守る。段階ごとの型を足しても、他のプロセスによる変化は防げない。古い試行、カット版の変更、Put の応答の喪失、commit の結果の不明は、どれも tx の再確認と置き場の照合が受け持つ。
+公開の段階の間で値を取り違えないことは、1 つの手順の共有と、段階をまたぐ値を 1 つにまとめることで守る。他のプロセスによる変化は値をまとめても防げないので、古い試行、カット版の変更、Put の応答の喪失、commit の結果の不明は、引き続き公開の tx の再確認と置き場の照合が受け持つ。
 
 encode と転送の段階と、そこで渡る値は次のとおりである。
 
 | 段階 | 作る値 | 受け取る段階 | 取り違えたときに止めるもの |
 |---|---|---|---|
 | 試行の確保 | 試行回数（token） | 公開の tx | 公開の tx が試行回数と照合する |
-| 予約（pending のコピー） | キーと世代 | Put、公開の tx | 公開の tx が pending の行を探し、無ければ計画が古いとして止める |
-| 成果物 | サイズと SHA-256 | Put、公開の tx | Put だけが照合する。公開の tx は照合しない |
+| 予約（pending のコピー） | 予約の証拠 | Put、公開の tx | 証拠の無い公開は Put の前に止まる |
+| 成果物 | 公開の値 | 公開の tx | 値は公開の手順だけが作る |
 | 公開の tx | 公開したか | 後片付け | 後片付けが DB に生きた行があるかを確かめる |
 | 転送の進捗の lease | 持ち主と世代 | 保存・照合・完了 | 保存のたびに lease を照合する |
 | 転送のキーの所有 | 所有・退役・先行の 3 値 | 後片付け | 3 値のまま受け取り、退役のときだけ消す |
 
-取り違えが黙って通るのは、成果物の SHA-256 だけである。公開の tx に Put と違う SHA-256 を渡すと、そのまま公開し、論理行が実体と食い違う。転送するときの照合が転送元の不一致として見つけるまで、気づかない。転送しなければ見つからない。キーや予約の取り違えは、計画が古いという誤りで止まる。encode はこの誤りを計画のやり直しに回すので、取り違えが直るまで snooze を繰り返す。
+予約のキーと世代、成果物のサイズと SHA-256 は、公開の値 1 つにまとめて公開の tx に渡す。値は公開の手順が予約と Put した内容から作り、公開の入力はこの値をそのまま持つ。4 つを別々に詰めると、Put と違う SHA-256 を渡しても公開の tx が気づかず、論理行が実体と食い違ったまま公開される。
 
-段階ごとの型（試行の token、検証済みの成果物、公開の結果）で塞ぐ案は採らない。公開の入力は 4 種類あり、試験を含めて 54 か所で組み立てる。作れる場所を 1 つのパッケージに絞れないので、型を変えても取り違えは書ける。
+値を作れる場所は、本番では公開の手順だけに限る。公開の tx は渡された値が Put と一致するかを確かめられないので、ほかの場所で値を作れば今も黙って通る。この限定は常に走る試験が固定する。
 
-採るのは、値を 1 か所から渡す 2 つの変更である（未実装）。
+予約済みかどうかは、予約の関数が返す証拠の値で渡す。真偽値で渡すと、予約していないのに予約済みと渡せて、Put の後に計画が古いという誤りで止まるまで気づかない。証拠の無い公開は Put の前に止まる。予約を経ずに active の行を書く経路は無い。
 
-- 公開の手順が、予約のキーと世代、成果物のサイズと SHA-256 を 1 つの値にまとめて commit に渡す。公開の入力はこの値をそのまま持ち、4 つの値を別々に詰めない
-- 予約を経ずに active の行を書く経路（`PendingCopy` が偽）を本番の入力から外す。本番の公開の 4 か所はすべて真を渡し、偽は試験だけが使う
+段階ごとの型をさらに足す案（試行の token、公開の結果）は採らない。試行回数と公開の結果は、受け取る側が DB と照合するので、取り違えても黙っては通らない。
 
 <details><summary>根拠</summary>
 
@@ -121,6 +120,10 @@ encode と転送の段階と、そこで渡る値は次のとおりである。
 - カット版の変更: `TestEncodeWorker_StaleCutPlanDoesNotRewindRow`、`TestEncodeWorker_InitialCutPublishChecksCurrentChapters`
 - Put の応答の喪失: `TestPutRecoversLostMultipartResponseOnlyForThisUpload`、`TestPutEmptyRecoversLostResponseOnlyForThisUpload`
 - commit の応答の喪失でキーを消さない: `TestObjectPublishKeepsKeyWhenCommitSucceededButReportedAnError`
+- 公開の値: `store.PublishedObject`。作るのは `mediapublish.PublishGeneratedObject` と `PublishPreparedObject`
+- 値を作る場所の限定: `TestPublishedObjectIsBuiltOnlyByThePublishStep`
+- 値のゼロ値を拒む: 契約テスト「publish rejects an object not built from a reservation」
+- 予約の証拠: `mediapublish.PrepareGeneratedObject` が返す `PreparedCopy`
 - 取り違えの測定: `ROKUBAN_PROBE_PUBLISH_STAGES=1 go test ./internal/mediapublish -run StageProbe -v`
   - キーの取り違え: `TestStageProbe_CommitKeyDiffersFromReservation`
   - SHA-256 の取り違え: `TestStageProbe_CommitChecksumDiffersFromPut`
@@ -128,6 +131,5 @@ encode と転送の段階と、そこで渡る値は次のとおりである。
 - 計画が古いときの snooze: `publishEncodedObject` の `ErrStalePublishPlan`
 - 転送元の不一致の扱い: [置き場間の転送](transfer.md)「失敗と壊れた転送元」
 - 転送のキーの 3 値: `TransferObjectOwnership`
-- 入力の組み立ての数: `EncodedPublishInput`・`ThumbnailPublishInput`・`SeekTilesPublishInput`・`SmallThumbnailPublishInput` の複合リテラル。うち `PendingCopy` を書かないものが 31（本番の公開は 0）
 
 </details>

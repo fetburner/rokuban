@@ -438,6 +438,7 @@ func testStaleCutPlan(t *testing.T, rowState string) {
 			},
 		}, w.DerivedTarget.Publisher())
 	}
+	prepared := prepareEncodedObject(t, w, recordingID, "cut", g2, observed.generation)
 	type result struct {
 		published bool
 		err       error
@@ -446,7 +447,7 @@ func testStaleCutPlan(t *testing.T, rowState string) {
 	never := make(chan error)
 	go func() {
 		_, published, err := w.publishEncoded(ctx, encodePublishInput{
-			recordingID: recordingID, profile: "cut", attempt: attempt, relPath: g2,
+			recordingID: recordingID, profile: "cut", attempt: attempt, prepared: prepared,
 			scratchOut: scratchOut, observed: observed, cut: cut, expectedKeep: cutKeep,
 		})
 		res <- result{published, err}
@@ -528,16 +529,17 @@ func newRebuildPublishScene(t *testing.T, pool *pgxpool.Pool, name string) rebui
 	scratchOut := filepath.Join(scratchDir, "rebuild.mp4")
 	testutil.RequireNoError(t, os.WriteFile(scratchOut, []byte("rebuilt cut"), 0o644), "os.WriteFile")
 	finalRel := "rebuild/" + name + "_cut.g2.mp4"
+	w := newH264Worker(pool, mediaDir, scratchDir, "")
 	finalPath := filepath.Join(mediaDir, filepath.FromSlash(finalRel))
 	return rebuildPublishScene{
 		recordingID: recordingID, assetID: assetID, requestedKeep: requestedKeep,
 		finalRel: finalRel, finalPath: finalPath,
-		w: newH264Worker(pool, mediaDir, scratchDir, ""),
+		w: w,
 		in: encodePublishInput{
 			recordingID:  recordingID,
 			profile:      "cut",
 			attempt:      attempt,
-			relPath:      finalRel,
+			prepared:     prepareEncodedObject(t, w, recordingID, "cut", finalRel, observed.generation),
 			scratchOut:   scratchOut,
 			observed:     observed,
 			cut:          cut,
@@ -675,6 +677,8 @@ func TestEncodeWorker_InitialCutPublishChecksCurrentChapters(t *testing.T) {
 			in := sc.in
 			in.expectedKeep = nil
 			in.observed = observed
+			// 場面の予約は消した論理行と一緒に消えたので、初回の観測の世代で予約し直す。
+			in.prepared = prepareEncodedObject(t, sc.w, sc.recordingID, "cut", sc.finalRel, observed.generation)
 			if tc.edit {
 				testutil.MustExec(t, pool, "updating recording_chapter_spans", `UPDATE recording_chapter_spans SET span = int8range(500000, 900000) WHERE recording_id = $1`, sc.recordingID)
 			}
@@ -712,7 +716,7 @@ func TestEncodeWorker_LateAttemptCannotPublish(t *testing.T) {
 		recordingID: recordingID,
 		profile:     "h264",
 		attempt:     oldAttempt.Count,
-		relPath:     relPath,
+		prepared:    prepareEncodedObject(t, w, recordingID, "h264", relPath, observed.generation),
 		scratchOut:  scratchOut,
 		observed:    observed,
 	}); err != nil || published {
@@ -800,7 +804,8 @@ func TestEncodeWorker_PutPrecedesActiveCommit(t *testing.T) {
 	}
 	if _, published, err := worker.publishEncoded(ctx, encodePublishInput{
 		recordingID: recordingID, profile: "h264", attempt: attempt,
-		relPath: relPath, scratchOut: scratchOut, observed: observed,
+		prepared:   prepareEncodedObject(t, worker, recordingID, "h264", relPath, observed.generation),
+		scratchOut: scratchOut, observed: observed,
 	}); err != nil || !published {
 		t.Fatalf("publishEncoded = published %t, err %v; want committed publication", published, err)
 	}
@@ -838,18 +843,20 @@ func TestEncodeWorker_PublishSkipLeavesSatisfiedRebuildRequest(t *testing.T) {
 		t.Fatalf("observed plan = %+v, err %v; want a replacement", observed, err)
 	}
 	attempt := beginEncodeAttemptForProfilePublishTest(t, pool, recordingID, "cut")
-	// 観測の後に、別の公開が要求どおりの版へ置き換えた状況を作る。
-	dbtest.ReplaceDerivedMediaAssetCopy(t, pool, assetID, dbtest.StoreName, "rebuild/txskip_cut.g2.mp4", 2)
+	finalRel := "rebuild/txskip_cut.g2.mp4"
+	w := newH264Worker(pool, mediaDir, scratchDir, "")
+	// runEncode と同じく、ffmpeg の前に自分の世代を予約する。
+	prepared := prepareEncodedObject(t, w, recordingID, "cut", finalRel, observed.generation)
+	// 予約の後に、別の公開が次の世代で要求どおりの版へ置き換えた状況を作る。
+	dbtest.ReplaceDerivedMediaAssetCopy(t, pool, assetID, dbtest.StoreName, "rebuild/txskip_cut.g3.mp4", observed.generation+1)
 	dbtest.SetMediaAssetCuts(t, pool, assetID, keep)
 	scratchOut := filepath.Join(scratchDir, "rebuild.mp4")
 	testutil.RequireNoError(t, os.WriteFile(scratchOut, []byte("late"), 0o644), "os.WriteFile")
-	finalRel := "rebuild/txskip_cut.g2.mp4"
-	w := newH264Worker(pool, mediaDir, scratchDir, "")
 	if _, published, err := w.publishEncoded(ctx, encodePublishInput{
 		recordingID:  recordingID,
 		profile:      "cut",
 		attempt:      attempt,
-		relPath:      finalRel,
+		prepared:     prepared,
 		scratchOut:   scratchOut,
 		observed:     observed,
 		cut:          cut,

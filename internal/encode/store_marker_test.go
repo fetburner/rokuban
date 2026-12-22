@@ -59,7 +59,7 @@ func TestPublishEncodedRechecksStoreMarkerImmediatelyBeforePut(t *testing.T) {
 			metricBefore := promtestutil.ToFloat64(metrics.StoreMarkerMismatch.WithLabelValues("tokyo"))
 
 			_, published, err := w.publishEncoded(context.Background(), encodePublishInput{
-				relPath: relPath, scratchOut: scratch,
+				prepared: prepareEncodedObject(t, w, 1, "h264", relPath, 0), scratchOut: scratch,
 			})
 			if !errors.Is(err, mediapath.ErrStoreMarkerMismatch) || published {
 				t.Fatalf("publishEncoded() = published:%t err:%v, want marker mismatch", published, err)

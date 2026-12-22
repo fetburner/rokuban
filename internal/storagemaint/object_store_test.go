@@ -86,11 +86,11 @@ func (e objectEnv) publishThumbnail(
 		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key,
 		DerivedGeneration: generation, ReserveNewGeneration: true,
 	}
-	_, published, err := mediapublish.PublishGeneratedObject(context.Background(), mustTestDerivedPublishTarget(objectStoreName, e.objects, e.media), pending, scratch, "image/jpeg", false, nil,
-		func(size int64, sum [sha256.Size]byte) (bool, error) {
+	_, published, err := mediapublish.PublishGeneratedObject(context.Background(), mustTestDerivedPublishTarget(objectStoreName, e.objects, e.media), pending, scratch, "image/jpeg", nil,
+		func(object store.PublishedObject) (bool, error) {
 			return e.media.PublishThumbnail(context.Background(), store.ThumbnailPublishInput{
-				RecordingID: recordingID, RelPath: key, SizeBytes: size, SeekMs: 1000, InputAssetID: originalID,
-				DerivedGeneration: generation, Expected: expected, SHA256: sum[:], PendingCopy: true,
+				RecordingID: recordingID, SeekMs: 1000, InputAssetID: originalID,
+				Expected: expected, Object: object,
 			}, func() error { return nil })
 		})
 	if err != nil || !published {
@@ -306,8 +306,8 @@ func TestFilesystemDerivedPendingReclaimAfterPutFailure(t *testing.T) {
 		scratch := filepath.Join(t.TempDir(), "thumbnail.jpg")
 		writeFile(t, scratch, []byte("uploaded before publication failed"))
 		_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(dbtest.StoreName, objects, media), store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key},
-			scratch, "image/jpeg", false, nil,
-			func(int64, [sha256.Size]byte) (bool, error) {
+			scratch, "image/jpeg", nil,
+			func(store.PublishedObject) (bool, error) {
 				return false, errors.New("injected DB publication failure")
 			},
 		)
@@ -482,9 +482,9 @@ func TestObjectPublishFailsWhenPendingCopyWasReclaimed(t *testing.T) {
 	recordingID := dbtest.Recording(t, env.pool)
 	originalID := dbtest.MediaAsset(t, env.pool, recordingID)
 	key := "thumbnails/poster.jpg"
-	testutil.RequireNoError(t, env.media.PreparePendingMediaAssetCopy(ctx, store.PendingMediaAssetCopy{
-		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key,
-	}), "reserving pending copy")
+	pending := store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key, SizeBytes: 1}
+	testutil.RequireNoError(t, env.media.PreparePendingMediaAssetCopy(ctx, pending), "reserving pending copy")
+	object := store.NewPublishedObject(pending, 1, [32]byte{})
 	var copyID int64
 	testutil.RequireNoError(t, env.pool.QueryRow(ctx, `SELECT id FROM media_asset_copies WHERE store = $1 AND rel_path = $2`, objectStoreName, key).Scan(&copyID), "loading copy")
 	testutil.MustExec(t, env.pool, "aging the copy", `UPDATE media_asset_copies SET created_at = now() - interval '30 days' WHERE id = $1`, copyID)
@@ -493,8 +493,7 @@ func TestObjectPublishFailsWhenPendingCopyWasReclaimed(t *testing.T) {
 		t.Fatalf("reclaiming pending copy = (%t, %v), want (true, nil)", reclaimed, err)
 	}
 	published, err := env.media.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-		RecordingID: recordingID, RelPath: key, SizeBytes: 1, SeekMs: 1000, InputAssetID: originalID,
-		PendingCopy: true,
+		RecordingID: recordingID, SeekMs: 1000, InputAssetID: originalID, Object: object,
 	}, func() error { return nil })
 	if published || !errors.Is(err, store.ErrStalePublishPlan) || !errors.Is(err, store.ErrPendingMediaAssetCopyMissing) {
 		t.Fatalf("publishing a reclaimed pending copy = (%t, %v), want stale-plan and missing-copy errors", published, err)

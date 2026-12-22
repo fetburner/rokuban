@@ -114,7 +114,7 @@ func activatePendingCopy(ctx context.Context, q *sqlcgen.Queries, assetID int64,
 		return mapDatabaseError(err)
 	}
 	if updated != 1 {
-		missingErr := pendingMediaAssetCopyMissingIfAbsent(ctx, q, storeName, true, relPath)
+		missingErr := pendingMediaAssetCopyMissingIfAbsent(ctx, q, storeName, relPath)
 		if errors.Is(missingErr, store.ErrPendingMediaAssetCopyMissing) {
 			return fmt.Errorf("activating pending copy %q of asset %d generation %d: %w", relPath, assetID, generation,
 				errors.Join(store.ErrStalePublishPlan, missingErr))
@@ -127,10 +127,9 @@ func activatePendingCopy(ctx context.Context, q *sqlcgen.Queries, assetID int64,
 	return nil
 }
 
-func pendingMediaAssetCopyMissingIfAbsent(ctx context.Context, q *sqlcgen.Queries, storeName string, pending bool, relPath string) error {
-	if !pending {
-		return nil
-	}
+// pendingMediaAssetCopyMissingIfAbsent は、公開を飛ばすときに、予約した pending の行がまだ生きているかを確かめる。
+// 行が無ければ ErrPendingMediaAssetCopyMissing を返し、公開の手順は自分の Put したキーを片付ける。
+func pendingMediaAssetCopyMissingIfAbsent(ctx context.Context, q *sqlcgen.Queries, storeName string, relPath string) error {
 	_, err := q.LockMediaAssetCopyByPhysicalPath(ctx, sqlcgen.LockMediaAssetCopyByPhysicalPathParams{
 		Store: storeName, RelPath: relPath,
 	})
@@ -143,8 +142,8 @@ func pendingMediaAssetCopyMissingIfAbsent(ctx context.Context, q *sqlcgen.Querie
 	return fmt.Errorf("checking pending copy %q after skipped publish: %w", relPath, mapDatabaseError(err))
 }
 
-func stalePublishPlanAfterPendingCopyCheck(ctx context.Context, q *sqlcgen.Queries, storeName string, pending bool, relPath string) error {
-	err := pendingMediaAssetCopyMissingIfAbsent(ctx, q, storeName, pending, relPath)
+func stalePublishPlanAfterPendingCopyCheck(ctx context.Context, q *sqlcgen.Queries, storeName string, relPath string) error {
+	err := pendingMediaAssetCopyMissingIfAbsent(ctx, q, storeName, relPath)
 	if errors.Is(err, store.ErrPendingMediaAssetCopyMissing) {
 		return errors.Join(store.ErrStalePublishPlan, err)
 	}

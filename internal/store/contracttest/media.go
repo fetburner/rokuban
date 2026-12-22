@@ -189,6 +189,7 @@ func RunMediaPublish(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("encoded pending copy adopts its matching observed generation", func(t *testing.T) { runEncodedPendingCopyAdoption(t, newFixture) })
 	t.Run("encoded pending copy with a different generation skips", func(t *testing.T) { runEncodedPendingCopyDifferentGenerationSkips(t, newFixture) })
 	t.Run("encoded callback failure rolls back asset", func(t *testing.T) { runEncodedPublicationRollback(t, newFixture) })
+	t.Run("publish rejects an object not built from a reservation", func(t *testing.T) { runPublishRejectsUnbuiltObject(t, newFixture) })
 	t.Run("thumbnail and seek tiles publish through one callback", func(t *testing.T) { runDerivedPublication(t, newFixture) })
 	t.Run("thumbnail replacement requires a present input", func(t *testing.T) { runThumbnailReplacementPresence(t, newFixture) })
 	t.Run("preparation commits one live copy per store and generation", func(t *testing.T) {
@@ -313,7 +314,7 @@ func runEncodedPublicationRechecks(t *testing.T, newFixture NewMediaFixture) {
 	attempt := f.BeginEncodeAttempt(t, id, "h264")
 	input := store.EncodedPublishInput{
 		RecordingID: id, Profile: "h264", Attempt: attempt + 1,
-		RelPath: fmt.Sprintf("sites/%s/%d/encoded.mp4", f.Site, id), SizeBytes: 1,
+		Object: reservedObject(t, f.Publisher, encodedPending(id, "h264", fmt.Sprintf("sites/%s/%d/encoded.mp4", f.Site, id), 0), nil),
 	}
 	publishCalls := 0
 	published, err := f.Publisher.PublishEncoded(ctx, input, func() error { publishCalls++; return nil })
@@ -330,7 +331,7 @@ func runEncodedPublicationRechecks(t *testing.T, newFixture NewMediaFixture) {
 	noPolicyID := f.NewRecording(t)
 	noPolicyInput := input
 	noPolicyInput.RecordingID = noPolicyID
-	noPolicyInput.RelPath = fmt.Sprintf("sites/%s/%d/encoded.mp4", f.Site, noPolicyID)
+	noPolicyInput.Object = reservedObject(t, f.Publisher, encodedPending(noPolicyID, "h264", fmt.Sprintf("sites/%s/%d/encoded.mp4", f.Site, noPolicyID), 0), nil)
 	noPolicyInput.Attempt = f.BeginEncodeAttempt(t, noPolicyID, "h264")
 	published, err = f.Publisher.PublishEncoded(ctx, noPolicyInput, func() error { publishCalls++; return nil })
 	if err != nil || published || publishCalls != 0 {
@@ -356,7 +357,7 @@ func runEncodedPublicationRollback(t *testing.T, newFixture NewMediaFixture) {
 	publishCalls := 0
 	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
 		RecordingID: id, Profile: "h264", Attempt: attempt,
-		RelPath: fmt.Sprintf("sites/%s/%d/encoded.mp4", f.Site, id), SizeBytes: 1,
+		Object: reservedObject(t, f.Publisher, encodedPending(id, "h264", fmt.Sprintf("sites/%s/%d/encoded.mp4", f.Site, id), 0), nil),
 	}, func() error { publishCalls++; return wantErr })
 	if published || !errors.Is(err, wantErr) || publishCalls != 1 {
 		t.Fatalf("encoded publish with callback failure = (%v, %v), callback calls %d; want rollback after one callback", published, err, publishCalls)
@@ -374,7 +375,8 @@ func runDerivedPublication(t *testing.T, newFixture NewMediaFixture) {
 	thumbnailCalls := 0
 	thumbnailPath := fmt.Sprintf("thumbnails/%d.jpg", id)
 	published, err := f.Publisher.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-		RecordingID: id, RelPath: thumbnailPath, SizeBytes: 10, InputAssetID: originalID,
+		RecordingID: id, InputAssetID: originalID,
+		Object: reservedObject(t, f.Publisher, thumbnailPending(id, thumbnailPath, 10, 0), nil),
 	}, func() error { thumbnailCalls++; return nil })
 	if err != nil || !published || thumbnailCalls != 1 {
 		t.Fatalf("thumbnail publish = (%v, %v), callback calls %d; want one committed callback", published, err, thumbnailCalls)
@@ -385,7 +387,7 @@ func runDerivedPublication(t *testing.T, newFixture NewMediaFixture) {
 
 	seekCalls := 0
 	published, err = f.Publisher.PublishSeekTiles(ctx, store.SeekTilesPublishInput{
-		RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d_tiles.jpg", id), SizeBytes: 20,
+		RecordingID: id, Object: reservedObject(t, f.Publisher, seekTilesPending(id, fmt.Sprintf("thumbnails/%d_tiles.jpg", id), 0), nil),
 	}, func() error { seekCalls++; return nil })
 	if err != nil || !published || seekCalls != 1 {
 		t.Fatalf("seek tiles publish = (%v, %v), callback calls %d; want one committed callback", published, err, seekCalls)
@@ -403,7 +405,8 @@ func runDerivedPublicationRollback(t *testing.T, newFixture NewMediaFixture) {
 	wantErr := errors.New("publish failed")
 	thumbnailCalls := 0
 	published, err := f.Publisher.PublishThumbnail(ctx, store.ThumbnailPublishInput{
-		RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d.jpg", id), SizeBytes: 10, InputAssetID: originalID,
+		RecordingID: id, InputAssetID: originalID,
+		Object: reservedObject(t, f.Publisher, thumbnailPending(id, fmt.Sprintf("thumbnails/%d.jpg", id), 10, 0), nil),
 	}, func() error { thumbnailCalls++; return wantErr })
 	if published || !errors.Is(err, wantErr) || thumbnailCalls != 1 {
 		t.Fatalf("thumbnail publish with callback failure = (%v, %v), callback calls %d; want rollback after one callback", published, err, thumbnailCalls)
@@ -414,7 +417,7 @@ func runDerivedPublicationRollback(t *testing.T, newFixture NewMediaFixture) {
 
 	seekCalls := 0
 	published, err = f.Publisher.PublishSeekTiles(ctx, store.SeekTilesPublishInput{
-		RecordingID: id, RelPath: fmt.Sprintf("thumbnails/%d_tiles.jpg", id), SizeBytes: 20,
+		RecordingID: id, Object: reservedObject(t, f.Publisher, seekTilesPending(id, fmt.Sprintf("thumbnails/%d_tiles.jpg", id), 0), nil),
 	}, func() error { seekCalls++; return wantErr })
 	if published || !errors.Is(err, wantErr) || seekCalls != 1 {
 		t.Fatalf("seek tiles publish with callback failure = (%v, %v), callback calls %d; want rollback after one callback", published, err, seekCalls)
