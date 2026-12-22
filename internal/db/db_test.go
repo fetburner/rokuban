@@ -2,14 +2,11 @@ package db
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,79 +15,24 @@ import (
 	"github.com/fetburner/rokuban/internal/config"
 )
 
-// invalidTestDBNameChar はデータベース識別子に使えない文字（英数と `_` 以外）にマッチする。
-var invalidTestDBNameChar = regexp.MustCompile(`[^A-Za-z0-9_]`)
+// testDatabaseSeq は、テストごとの使い捨て DB の名前を分ける通し番号。
+var testDatabaseSeq atomic.Int64
 
-// postgresIdentifierMaxBytes は Postgres の識別子長の上限（バイト）。
-const postgresIdentifierMaxBytes = 63
-
-// dbPkgTestDB は db パッケージのテスト専用データベースの状態を保持する。
-// プロセス（db.test バイナリ）につき 1 回だけ用意する。
-var dbPkgTestDB struct {
-	once sync.Once
-	url  string
-	err  error
-}
-
-// testDatabaseURL は db パッケージのマイグレーションテスト専用データベースの URL を返す。
+// testDatabaseURL は、このテストだけが使う空の DB を作り、その URL を返す。DB は cleanup で DROP する。
 // ROKUBAN_TEST_DATABASE_URL が未設定ならテストを落とす（理由は testutil の envDatabaseURL と同じ）。
 //
 // internal/testutil はマイグレーション適用済みのデータベースを前提に db パッケージへ
 // 依存しており、db パッケージのテストから testutil を使うと循環インポートになる。
-// そのため testutil.SetupDB と同じ考え方（テストバイナリ名から導出した専用データベースを
-// 用意する）をここで独自に実装する。ここで作るデータベースは他パッケージのテスト DB とは
-// バイナリ名（db.test）で名前が分かれるため衝突しない。マイグレーション自体を検証する
-// テストなので、testutil のように TRUNCATE では済ませず、各テストが直接
-// MigrateUp / MigrateDown / MigrateReset を呼ぶ。
+// そのためここで独自に用意する。マイグレーション自体を検証するテストなので、testutil の
+// ように TRUNCATE では済ませず、各テストが直接 MigrateUp / MigrateDown / MigrateReset を呼ぶ。
+// テストごとに DB を分けるので、テストは並行に走れる。
 func testDatabaseURL(t *testing.T) string {
 	t.Helper()
 	base := os.Getenv("ROKUBAN_TEST_DATABASE_URL")
 	if base == "" {
 		t.Fatal("ROKUBAN_TEST_DATABASE_URL is required (local: postgres://localhost:5432/postgres?sslmode=disable)")
 	}
-
-	dbPkgTestDB.once.Do(func() {
-		dbPkgTestDB.url, dbPkgTestDB.err = createTestDatabase(context.Background(), base)
-	})
-	if dbPkgTestDB.err != nil {
-		t.Fatalf("preparing test database: %v", dbPkgTestDB.err)
-	}
-	return dbPkgTestDB.url
-}
-
-// createTestDatabase は base の DB へ接続し、db パッケージのテスト専用データベースを
-// DROP → CREATE してその URL を返す。データベース名はプレースホルダで渡せないため、
-// 正規化済みの名前だけを使い pgx.Identifier で引用してから埋め込む。
-func createTestDatabase(ctx context.Context, base string) (string, error) {
-	baseURL, err := url.Parse(base)
-	if err != nil {
-		return "", fmt.Errorf("parsing base database url: %w", err)
-	}
-
-	binary := strings.TrimSuffix(filepath.Base(os.Args[0]), ".test")
-	name := strings.TrimPrefix(baseURL.Path, "/") + "_" + binary
-	name = invalidTestDBNameChar.ReplaceAllString(name, "_")
-	if len(name) > postgresIdentifierMaxBytes {
-		name = name[:postgresIdentifierMaxBytes]
-	}
-	quoted := pgx.Identifier{name}.Sanitize()
-
-	conn, err := pgx.Connect(ctx, base)
-	if err != nil {
-		return "", fmt.Errorf("connecting to base database: %w", err)
-	}
-	defer func() { _ = conn.Close(ctx) }()
-
-	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+quoted); err != nil {
-		return "", fmt.Errorf("dropping test database: %w", err)
-	}
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+quoted); err != nil {
-		return "", fmt.Errorf("creating test database: %w", err)
-	}
-
-	dbURL := *baseURL
-	dbURL.Path = "/" + name
-	return dbURL.String(), nil
+	return createScratchDatabase(t, base, "dbtest_"+strconv.FormatInt(testDatabaseSeq.Add(1), 10), "")
 }
 
 // createScratchDatabase は base と同じサーバーに空の使い捨て DB を作り、cleanup で DROP する。
@@ -139,6 +81,7 @@ func createScratchDatabase(t *testing.T, base, suffix, opts string) string {
 }
 
 func TestMigrateUpDown(t *testing.T) {
+	t.Parallel()
 	dbURL := testDatabaseURL(t)
 	ctx := context.Background()
 
@@ -152,6 +95,7 @@ func TestMigrateUpDown(t *testing.T) {
 }
 
 func TestNewPool(t *testing.T) {
+	t.Parallel()
 	dbURL := testDatabaseURL(t)
 	ctx := context.Background()
 
@@ -222,6 +166,7 @@ func TestNewPool(t *testing.T) {
 }
 
 func TestNewPoolRejectsUnsupportedLocale(t *testing.T) {
+	t.Parallel()
 	baseURL := testDatabaseURL(t)
 	dbURL := createScratchDatabase(t, baseURL, "ctype_c", "TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'")
 	ctx := context.Background()
@@ -255,6 +200,7 @@ func TestNewPoolRejectsUnsupportedLocale(t *testing.T) {
 }
 
 func TestNewPoolRejectsUnmigratedDatabase(t *testing.T) {
+	t.Parallel()
 	baseURL := testDatabaseURL(t)
 	dbURL := createScratchDatabase(t, baseURL, "empty", "TEMPLATE template0")
 
@@ -271,6 +217,7 @@ func TestNewPoolRejectsUnmigratedDatabase(t *testing.T) {
 }
 
 func TestNewPool_ConnectionFailure(t *testing.T) {
+	t.Parallel()
 	cfg := config.DBConfig{
 		Host:     "localhost",
 		Port:     59999,
@@ -291,6 +238,7 @@ func TestNewPool_ConnectionFailure(t *testing.T) {
 // クエリを打ち切ることを、pg_sleep で意図的に超過させて確認する
 // （docs/workflow.md §テスト: 設定値を読んだだけのテストにしない）。
 func TestNewPool_APIStatementTimeout_Enforced(t *testing.T) {
+	t.Parallel()
 	dbURL := testDatabaseURL(t)
 	ctx := context.Background()
 

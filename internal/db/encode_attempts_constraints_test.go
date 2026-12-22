@@ -11,6 +11,7 @@ import (
 )
 
 func TestRecordingEncodeAttemptCountConstraint(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	recordingID := dbtest.Recording(t, pool)
 	ctx := context.Background()

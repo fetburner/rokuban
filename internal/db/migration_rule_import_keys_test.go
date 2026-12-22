@@ -9,6 +9,7 @@ import (
 )
 
 func TestRuleImportKeysMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dbURL := createScratchDatabase(t, testDatabaseURL(t), "rule_import_keys", "TEMPLATE template0")
 	migrateUpTo(t, dbURL, 71)
@@ -82,6 +83,7 @@ func TestRuleImportKeysMigration(t *testing.T) {
 }
 
 func TestRuleImportKeysMigrationRejectsDuplicates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dbURL := createScratchDatabase(t, testDatabaseURL(t), "duplicate_rule_keys", "TEMPLATE template0")
 	migrateUpTo(t, dbURL, 71)

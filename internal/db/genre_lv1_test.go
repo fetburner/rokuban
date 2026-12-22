@@ -22,6 +22,7 @@ import (
 // `(e->>'lv1')::numeric BETWEEN 0 AND 15`（rule_genres.genre_lv1 の CHECK と同じ
 // ドメイン）の範囲チェックを足して閉じた後もこの回帰が起きないことをここで固定する。
 func TestGenreLv1_EdgeCasesDoNotFailInsert(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 

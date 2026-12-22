@@ -11,6 +11,7 @@ import (
 )
 
 func TestPurgedRequiresDeletedMigrationsPreserveUnvalidatedConstraint(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dbURL := createScratchDatabase(t, testDatabaseURL(t), "purged_requires_deleted", "TEMPLATE template0")
 	migrateUpTo(t, dbURL, 68)

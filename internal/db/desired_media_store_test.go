@@ -10,6 +10,7 @@ import (
 )
 
 func TestDesiredMediaStore(t *testing.T) {
+	t.Parallel()
 	dbURL := testDatabaseURL(t)
 	ctx := context.Background()
 	if err := MigrateUp(ctx, dbURL); err != nil {

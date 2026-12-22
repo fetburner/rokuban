@@ -14,6 +14,7 @@ import (
 // 拒否することを確かめる。アプリ側の Validate と二重に持つのは、素の INSERT が
 // 直接来ても壊れないようにするため。
 func TestRecordingChapterSpansConstraints(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -80,6 +81,7 @@ VALUES ($1, int8range($2, $3), $4, $5)`, recordingID, startMs, endMs, label, cut
 // ことを確かめる。所有の行の存在そのものが「ユーザーが確認済み」の主張なので、
 // 区間だけが浮いた状態を作れない。
 func TestRecordingChapterSpansRequireOwnership(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 

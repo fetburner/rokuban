@@ -11,6 +11,7 @@ import (
 )
 
 func TestRecordingsPurgedRequiresDeleted(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := t.Context()
 	for _, operation := range []string{"insert", "update", "clear_deleted_at"} {

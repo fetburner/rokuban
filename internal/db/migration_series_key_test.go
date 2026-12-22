@@ -11,6 +11,7 @@ import (
 // TestSeriesKeyMigrations_RecomputeStoredValues は生成列導入後に作った行を
 // 最新まで移行し、関数だけを差し替えて既存行を置き去りにする migration を検出する。
 func TestSeriesKeyMigrations_RecomputeStoredValues(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := createScratchDatabase(t, testDatabaseURL(t), "series_key", "TEMPLATE template0")
 	// 00015_epg_series.sql で 3 表の生成列が揃った時点で止める。

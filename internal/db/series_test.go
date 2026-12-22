@@ -31,6 +31,7 @@ func ptr[T any](v T) *T { return &v }
 //
 // 期待値はリテラルで書く（実装と同じ式を書き写すと何も主張しなくなる）。
 func TestSeriesKey_ShelfKey(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 
 	cases := []struct {
@@ -75,6 +76,7 @@ func TestSeriesKey_ShelfKey(t *testing.T) {
 // like_escape は LIKE の特殊文字（\ % _）を文字として扱えるようにする。
 // これが無いと `100%` が 54 件の棚に当たり、`アニメ_` が全件に当たる。
 func TestLikeEscape_EscapesLikeMetacharacters(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -129,6 +131,7 @@ func createLabelRule(t *testing.T, pool *pgxpool.Pool, value, keyword string, pr
 // 勝者は priority DESC, id ASC の先頭。同順位で勝者が不定だと、評価のたびに棚が
 // 入れ替わる。
 func TestLabelRuleWinner_PriorityThenIDOrder(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 
 	// 同じキーワードに当たる 2 本。id の小さい方が勝つ。
@@ -165,6 +168,7 @@ func TestLabelRuleWinner_PriorityThenIDOrder(t *testing.T) {
 // **これは pgstore の keywordClause と同じ dialect であることの検査でもある**: Go 側だけ
 // エスケープして SQL 側の like_escape を壊すと、ここが落ちる。
 func TestLabelRuleWinner_KeywordMetacharactersAreLiteral(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 
 	percent := createLabelRule(t, pool, "進捗", "100%", 0)
@@ -199,6 +203,7 @@ func TestLabelRuleWinner_KeywordMetacharactersAreLiteral(t *testing.T) {
 // label_rule_match は、当たる番組名に対して勝者の id と value_key を 1 行返す。
 // 当たらない番組名には 0 行を返す。境界の表は epg_series_test.go の予約の表が持つ。
 func TestLabelRuleMatch_ReturnsWinnerRowOrNone(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -240,6 +245,7 @@ func TestLabelRuleMatch_ReturnsWinnerRowOrNone(t *testing.T) {
 // 正規化で NULL になる値は CHECK で弾く。何も主張しないルールを作らせない
 // （不変条件 10）。
 func TestLabelRules_ValueThatNormalizesToNullIsRejected(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -265,6 +271,7 @@ func TestLabelRules_ValueThatNormalizesToNullIsRejected(t *testing.T) {
 // recording_series は分類ルールが当たればその値、当たらなければ自動キー。
 // ルールの値ではなく id を当たりに持つので、値の変更は JOIN で即座に効く。
 func TestRecordingSeries_ViewPrefersWinner(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -323,6 +330,7 @@ func TestRecordingSeries_ViewPrefersWinner(t *testing.T) {
 // トリガーは「既存の当たりを消す → 勝者がいれば入れる」の 2 段。upsert だけに
 // すると、当たらなくなった録画に古い当たりが残る。
 func TestRecordingsLabelRuleTrigger_FollowsTitleUpdates(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -365,6 +373,7 @@ func TestRecordingsLabelRuleTrigger_FollowsTitleUpdates(t *testing.T) {
 // 全件再評価は差分だけ適用する。変化が無ければ何も書かない（デッドタプルを
 // 毎パス作らない）。
 func TestApplyLabelRuleReevaluation_AppliesOnlyDifferences(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 	q := sqlcgen.New(pool)
@@ -465,6 +474,7 @@ func labelRuleHits(t *testing.T, pool *pgxpool.Pool, recordingID int64) []int64 
 // title があれば値が同じでも発火するので、トリガーの WHEN で止める。
 // 行が書き直されたかは xmin（DELETE → INSERT なら新しい tx の xid になる）で見る。
 func TestRecordingsLabelRuleTrigger_SkipsUpdatesThatKeepTheTitle(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 

@@ -25,6 +25,7 @@ func testDBConfig() config.DBConfig {
 }
 
 func TestBuildPoolConfig_MaxConnsFromRoles(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cfg  config.DBConfig
@@ -94,6 +95,7 @@ func TestBuildPoolConfig_MaxConnsFromRoles(t *testing.T) {
 
 // TestBuildPoolConfig_MaxConnsFromRoles_MultiStore は、マウントした FS 置き場の数が worker の予算だけに効くことを固定する。
 func TestBuildPoolConfig_MaxConnsFromRoles_MultiStore(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		roles     []string
@@ -124,6 +126,7 @@ func TestBuildPoolConfig_MaxConnsFromRoles_MultiStore(t *testing.T) {
 // perSiteConnBudget が上乗せされる。**worker は上乗せされない** --- worker の
 // 予算は site 数に依存しない。
 func TestBuildPoolConfig_MaxConnsFromRoles_MultiSite(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		roles    []string
@@ -165,6 +168,7 @@ func TestBuildPoolConfig_MaxConnsFromRoles_MultiSite(t *testing.T) {
 // db.max_conns が未指定なら pgxpool 自身の既定値（ParseConfig が埋める値）が
 // そのまま使われ、roleConnBudget による上書きが起きないことを確認する。
 func TestBuildPoolConfig_NoRoles_UsesPgxDefault(t *testing.T) {
+	t.Parallel()
 	baseline, err := pgxpool.ParseConfig(testDBConfig().DSN())
 	if err != nil {
 		t.Fatalf("baseline ParseConfig: %v", err)
@@ -186,6 +190,7 @@ func TestBuildPoolConfig_NoRoles_UsesPgxDefault(t *testing.T) {
 // （issue #90 レビュー指摘）。専有分だけでプールが埋まると、同じプロセスの他の仕事が
 // 「二度と解放されないコネクション」を待ち続けて無症状にデッドロックする。
 func TestBuildPoolConfig_ExplicitMaxConnsTooSmall(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		maxConns int
@@ -257,6 +262,7 @@ func TestBuildPoolConfig_ExplicitMaxConnsTooSmall(t *testing.T) {
 // 依存する専有」だけで、床を混ぜると「まだデッドロックしない構成」まで
 // 起動時に弾くことになる。
 func TestMinRequiredConns(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		roles     []string
@@ -289,6 +295,7 @@ func TestMinRequiredConns(t *testing.T) {
 // watcher は advisory lock 用に 2 本を専有するので、2 本しか無いプールでは
 // 他の仕事（record 処理クエリ等）が二度と進めない無症状デッドロックになる。
 func TestBuildPoolConfig_ExplicitMaxConnsTooSmall_MultiSite(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		maxConns int
@@ -343,6 +350,7 @@ func TestBuildPoolConfig_ExplicitMaxConnsTooSmall_MultiSite(t *testing.T) {
 }
 
 func TestBuildPoolConfig_APIStatementTimeout(t *testing.T) {
+	t.Parallel()
 	t.Run("api role: unset uses the built-in default", func(t *testing.T) {
 		poolCfg, err := buildPoolConfig(testDBConfig(), []string{"api"}, 1, 0)
 		if err != nil {

@@ -35,6 +35,7 @@ func migrateUpTo(t *testing.T, dbURL string, version int64) {
 }
 
 func TestTSScanMigrationBackfillsOnlyOriginalsWithDropStats(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {
@@ -132,6 +133,7 @@ func TestTSScanMigrationBackfillsOnlyOriginalsWithDropStats(t *testing.T) {
 }
 
 func TestUntilEncodedMigrationBackfillsMissingOriginalScanMarkers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {
@@ -258,6 +260,7 @@ FROM media_assets`)
 // 00084 で inspector = 'ts' の検査の完了として残り、現在の内容に一致する行だけが
 // 削除可否の述語に現れることを固定する。サイズや内容のリビジョンが古い行は現れない。
 func TestOriginalInspectionsMigrationKeepsTSCompletions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {

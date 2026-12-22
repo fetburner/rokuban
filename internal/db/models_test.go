@@ -54,6 +54,7 @@ func assertPgError(t *testing.T, err error, sqlstate string) {
 }
 
 func TestSchemaV1_Tables(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -77,6 +78,7 @@ func TestSchemaV1_Tables(t *testing.T) {
 }
 
 func TestMarkPurgedRecordings_IsIdempotent(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 	recordingID := dbtest.Recording(t, pool)
@@ -124,6 +126,7 @@ func insertTestProgramSnapshot(t *testing.T, pool *pgxpool.Pool, site string, pr
 }
 
 func TestSchemaV1_ReservationCRUD(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -156,6 +159,7 @@ func TestSchemaV1_ReservationCRUD(t *testing.T) {
 }
 
 func TestSchemaV1_ReservationUniqueSiteProgramID(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 	now := time.Now()
@@ -186,6 +190,7 @@ func TestSchemaV1_ReservationUniqueSiteProgramID(t *testing.T) {
 }
 
 func TestSchemaV1_RecordingInsert(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Microsecond)
@@ -218,6 +223,7 @@ func TestSchemaV1_RecordingInsert(t *testing.T) {
 }
 
 func TestSchemaV1_RecordingChannelTypeCheck(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -239,6 +245,7 @@ func TestSchemaV1_RecordingChannelTypeCheck(t *testing.T) {
 // （issue 本文）。この 6 列を NOT NULL 化した後、各列を個別に NULL にした
 // INSERT がすべて 23502 で落ち、6 列すべて揃えた INSERT は成功することを確認する。
 func TestSchemaV1_ProgramSnapshotChannelIdentityNotNull(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -293,6 +300,7 @@ func TestSchemaV1_ProgramSnapshotChannelIdentityNotNull(t *testing.T) {
 // 23514 で弾かれることだけを確認する（NULL の弾かれ方は上の
 // TestSchemaV1_ProgramSnapshotChannelIdentityNotNull が担当）。
 func TestSchemaV1_ProgramSnapshotChannelTypeCheckSimplified(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -305,6 +313,7 @@ func TestSchemaV1_ProgramSnapshotChannelTypeCheckSimplified(t *testing.T) {
 }
 
 func TestSchemaV1_MediaAssetProfileKindCheck(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -338,6 +347,7 @@ func TestSchemaV1_MediaAssetProfileKindCheck(t *testing.T) {
 }
 
 func TestSchemaV1_MediaAssetCopyUniqueStoreRelPath(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -379,6 +389,7 @@ VALUES ($1, $2, 'other/path.m2ts', 0, 'active')`, secondAssetID, dbtest.StoreNam
 }
 
 func TestSchemaV1_MediaAssetUniqueNullsNotDistinct(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 	recID := dbtest.Recording(t, pool)
@@ -397,6 +408,7 @@ func TestSchemaV1_MediaAssetUniqueNullsNotDistinct(t *testing.T) {
 }
 
 func TestSchemaV1_DropStats(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -429,6 +441,7 @@ func TestSchemaV1_DropStats(t *testing.T) {
 }
 
 func TestSchemaV1_RecordSyncFK(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 
@@ -474,6 +487,7 @@ func TestSchemaV1_RecordSyncFK(t *testing.T) {
 // CASCADE で落ちることを固定する。反対方向として、別サイトの終わっていない
 // 番組の 3 表が GC されずに残ることも確認する。
 func TestSchemaV1_ProgramSnapshotGCCascadesToReservationIntentAndOverrides(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 	q := sqlcgen.New(pool)
@@ -571,6 +585,7 @@ func TestSchemaV1_ProgramSnapshotGCCascadesToReservationIntentAndOverrides(t *te
 // ション回帰テストが使っていたのと同じ information_schema / pg_catalog の
 // 引き方で確認する。
 func TestSchemaV1_DroppedColumnsAndIndexesStayDropped(t *testing.T) {
+	t.Parallel()
 	pool := setupTestDB(t)
 	ctx := context.Background()
 

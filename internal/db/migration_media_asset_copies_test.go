@@ -14,6 +14,7 @@ import (
 )
 
 func TestMediaAssetCopiesMigrationBackfillsCopiesAndGenerations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {
@@ -193,6 +194,7 @@ SELECT EXISTS (
 }
 
 func TestDropMediaAssetCopyColumnsRefusesUnadoptedAssets(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbURL := testDatabaseURL(t)
 	if err := MigrateUp(ctx, dbURL); err != nil {
@@ -263,6 +265,7 @@ SELECT EXISTS (
 
 // 1 つの論理資産に置き場違い・世代違いのコピーが並ぶ状態は正常で、旧列には現行世代のコピー 1 つを写す。
 func TestDropMediaAssetCopyColumnsDownRestoresRepresentativeCopy(t *testing.T) {
+	t.Parallel()
 	ctx, dbURL, pool := prepareMediaAssetCopyColumnDropAtVersion42(t)
 	defer pool.Close()
 
@@ -371,6 +374,7 @@ VALUES ($1, $2, $3, $4, $5, $6)`, assets[i], c.store, c.path, c.generation, c.st
 }
 
 func TestDropMediaAssetCopyColumnsDownRefusesUnrepresentableState(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		assetCount int
