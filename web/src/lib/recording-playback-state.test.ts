@@ -139,7 +139,6 @@ describe('recording playback state transitions', () => {
       selection: gap,
       positionSeconds: 40,
       wasPlaying: true,
-      allowSameSourceRetry: true,
       retry: { count: 0, position: 0 },
       resumePositionMs: 12_500,
     })
@@ -158,7 +157,6 @@ describe('recording playback state transitions', () => {
       selection: availability({ status: 'finished', ingestState: 'committed' }),
       positionSeconds: 40,
       wasPlaying: true,
-      allowSameSourceRetry: true,
       retry: { count: 0, position: 0 },
       resumePositionMs: 12_500,
     })
@@ -178,7 +176,6 @@ describe('recording playback state transitions', () => {
         selection,
         positionSeconds: 20 + attempt,
         wasPlaying: false,
-        allowSameSourceRetry: true,
         retry,
       })
       current = autoStart(result.state)
@@ -191,7 +188,6 @@ describe('recording playback state transitions', () => {
       selection,
       positionSeconds: 22,
       wasPlaying: true,
-      allowSameSourceRetry: true,
       retry,
     })
     expect(exhausted.state).toBe(current)
@@ -279,7 +275,6 @@ describe('recording playback state transitions', () => {
       selection: latest,
       positionSeconds,
       wasPlaying,
-      allowSameSourceRetry: true,
       retry: { count: 0, position: 0 },
       resumePositionMs: 12_500,
     })
@@ -297,7 +292,6 @@ describe('recording playback state transitions', () => {
       selection: availability({ status: 'finished', hasEncoded: true, hasNonCutEncoded: true }),
       positionSeconds: 40,
       wasPlaying: true,
-      allowSameSourceRetry: true,
       retry: { count: 0, position: 0 },
     })
 

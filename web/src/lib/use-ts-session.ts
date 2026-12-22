@@ -281,7 +281,6 @@ export function useTsSession(options: {
           lastObservedSeconds ?? media?.currentTime ?? null,
         ),
         wasPlaying: lastObservedPlaying ?? undefined,
-        allowSameSourceRetry: true,
       })
     }
 

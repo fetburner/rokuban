@@ -23,7 +23,6 @@ export function usePlaybackRecovery(options: {
   onRecordingPlaybackError?: (
     recordingPositionSeconds: number | undefined,
     wasPlaying: boolean,
-    allowSameSourceRetry?: boolean,
   ) => boolean | Promise<boolean>
 }) {
   const activeSessionRef = useRef<PlaybackRecoverySession | null>(null)
@@ -36,6 +35,8 @@ export function usePlaybackRecovery(options: {
     sourceURL: string
     result: Promise<boolean>
   } | null>(null)
+  // Effect Event にしない。この callback を呼ぶ handoffRecordingError は戻り値として別の hook（use-ts-session.ts）へ渡り、
+  // そこから呼ばれる。Effect Event は宣言した component の Effect の中からだけ呼べ、他の hook へ渡せない（React の規則）。
   const onRecordingPlaybackErrorRef = useRef(options.onRecordingPlaybackError)
 
   useLayoutEffect(() => {
@@ -116,7 +117,6 @@ export function usePlaybackRecovery(options: {
      * media を error の後で読むと再生中でも停止中に見えるので、error の前の観測を使う。
      */
     wasPlaying?: boolean
-    allowSameSourceRetry?: boolean
   }): boolean | Promise<boolean> => {
     const current = activeSessionRef.current
     if (!current || current.key !== input.key || current.mode !== 'recording-ts') return false
@@ -148,7 +148,6 @@ export function usePlaybackRecovery(options: {
     const handedOff = onRecordingPlaybackErrorRef.current?.(
       input.positionSeconds,
       wasPlaying,
-      input.allowSameSourceRetry,
     ) ?? false
     if (typeof handedOff === 'boolean') {
       const handled = clearUnclaimedRecovery(handedOff)

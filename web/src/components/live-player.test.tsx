@@ -481,7 +481,7 @@ describe('LivePlayer playback routes', () => {
     tsPlayerInstances().at(-1)!.emit('error')
 
     expect(onRecordingPlaybackError).toHaveBeenCalledTimes(1)
-    expect(onRecordingPlaybackError).toHaveBeenCalledWith(9.8, true, true)
+    expect(onRecordingPlaybackError).toHaveBeenCalledWith(9.8, true)
     resolveRecovery!(true)
     rerender(<LivePlayer {...props} recordingTsUrl={second} recordingStartPositionSeconds={9.8} />)
     await waitFor(() => expect(tsPlayerInstances()[1]?.load).toHaveBeenCalledWith(second))
