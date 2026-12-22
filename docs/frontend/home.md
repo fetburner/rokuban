@@ -80,7 +80,7 @@ URL の有効な `mode` を読み、無い / 未知の値なら `localStorage` �
 - 日付をまたいだ管理モード復帰: `web/e2e/lazy-routes.mjs`「日付をまたいだ管理モード復帰は旧時間軸を保って新窓へ進む」
 - 見るモードで管理の取得を要求しないこと: `pages/home.test.tsx`「ホーム見るモード: 管理だけの取得はしない」
 - 管理モードで見るモード用の取得をしないこと: 同ファイル「録画中の無条件一覧と続きからを取らない（見るモードでは取る）」
-- 購読を残した切替で前の窓を表示すること: 同ファイル「管理のクエリ購読を保って切り替えると、新しい窓の取得中も前の時間軸を表示する」
+- 購読を残した切替で前の窓を表示すること: `pages/home-timeline-window.integration.test.tsx`「管理のクエリ購読を保って切り替えると、新しい窓の取得中も前の時間軸を表示する」
 
 </details>
 
@@ -273,7 +273,7 @@ desktop では、サムネイルの下端までに入る行だけを出し、入
 
 - 録画の取得を分ける状態: `status=recording|finished|failed`
 - 失敗の取得条件: `status=failed`
-- 録画と予約の取得: 時間軸は `GET /api/recordings/timeline`、警告は `GET /api/recordings`、予約は `GET /api/reservations/schedule`。`pages/home.test.tsx`「0 時をまたぐ録画は…」
+- 録画と予約の取得: 時間軸は `GET /api/recordings/timeline`、警告は `GET /api/recordings`、予約は `GET /api/reservations/schedule`。`pages/home-timeline-window.integration.test.tsx`「0 時をまたぐ録画は…」
 
 </details>
 
