@@ -551,6 +551,22 @@ describe('estimateStorageForecast', () => {
     expect(tight.fullAtMs).toBe(nowMs + 60 * hour + 500)
   })
 
+  // 観測の後に書いた量を引いた空きは負になりうる（観測の停止中にディスクを増やした等）。
+  // 比例配分の割合が負になり、予約の開始より前や過去の日時を出していた。
+  it('空きが 0 以下なら、満杯の日時は今になる（予約の開始より前や過去にしない）', () => {
+    const hour = 60 * 60 * 1000
+    for (const availableBytes of [0, -40_000]) {
+      const forecast = estimateStorageForecast({
+        availableBytes,
+        averageBitrate: { bytesPerMs: 1, sampleSize: 1 },
+        upcomingSchedule: [{ startMs: nowMs + 2 * hour, durationMs: 30 * 60 * 1000 }],
+        nowMs,
+      })
+      expect(forecast.exceedsAvailable).toBe(true)
+      expect(forecast.fullAtMs).toBe(nowMs)
+    }
+  })
+
   // 観測が止まっていても、観測の後に書いた量を引いた空きで満杯の日時を出す。
   it('観測が古いとき、観測の後に書いた量を引いた空きで満杯の日時が出る', () => {
     const observedAt = new Date(nowMs - 3 * 60 * 60 * 1000).toISOString()

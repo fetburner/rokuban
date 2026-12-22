@@ -5,7 +5,8 @@ import (
 	"sort"
 )
 
-// Current はホームの今の見込み（web/src/lib/storage-forecast.ts）を写したもの。
+// Current は 2 点の直しを入れる前のホームの見込み（web/src/lib/storage-forecast.ts）を写したもの。
+// 直した後の見込みに当たるのは Fixed である。
 // 直近 20 件の平均ビットレートで 7 日の予約を積み、最新の観測の空きを超えたら
 // 警告する。観測が古くても見込みは出す（「観測が古い」は模擬の側で別に数える）。
 type Current struct{}

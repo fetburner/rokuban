@@ -2461,7 +2461,7 @@ export const GetStorageResponseItem = zod.object({
   "usedBytes": zod.int().describe('root 予約領域を使用済み側に数えた使用量（total - free）。\n`observedAt` 時点のスナップショット。\n'),
   "availableBytes": zod.int().describe('非特権プロセスが実際に書き込める残量（statfs の Bavail）。\n「残高」として UI に出すべき数字はこちら。`observedAt` 時点の\nスナップショット。\n'),
   "observedAt": zod.iso.datetime({"offset":true}).describe('この行を最後に観測できた時刻。観測ループが止まっていても行は\n消えないため、この値の鮮度だけが異常の手がかりになる。\n'),
-  "writtenBytesSinceObservedAt": zod.int().optional().describe('`observedAt` の後に Rokuban がこの置き場へ書いた量から、消した量を引いたバイト数。\n`root = media` の行にだけ付く。消した量の方が多ければ負になる。\n観測が止まっているあいだの空きを、`availableBytes` からこの値を引いて見積もるのに使う。\n\nDB の `media_asset_copies` の時刻と論理資産の大きさから毎回導出する読み取りで、\n観測の履歴は持たない。`observedAt` と同じ時刻の書き込みは観測に入っているので数えない。\nRokuban 以外の書き込み（外部の消費）は含まない。観測の瞬間に途中だったコピー\n（書き途中の取り込み・転送・公開）の分だけ、どちらの向きにもずれる。\n算出の後に観測が進んで起点が合わなくなった応答では省く。\n')
+  "writtenBytesSinceObservedAt": zod.int().optional().describe('`observedAt` の後に Rokuban がこの置き場へ書いた量から、消した量を引いたバイト数。\n`root = media` の行にだけ付く。消した量の方が多ければ負になる。\n観測が止まっているあいだの空きを、`availableBytes` からこの値を引いて見積もるのに使う。\n\nDB の `media_asset_copies` の時刻と論理資産の大きさから毎回導出する読み取りで、\n観測の履歴は持たない。`observedAt` と同じ時刻の書き込みは観測に入っているので数えない。\nRokuban 以外の書き込み（外部の消費）は含まない。書き途中のコピー\n（取り込み・転送・公開）の分だけ、どちらの向きにもずれる。\n算出の後に観測が進んで起点が合わなくなった応答では省く。\n')
 }).describe('1 つのストレージ root（`storage.media_dir` または `storage.scratch_dir`）の\n容量観測 1 件（`storage_sync` 行そのもの。issue #238 M7-5）。\n置き場（`store`）ごとに root の数だけ行が並ぶ。同じ `store` と `root` の組は 1 行だけ。\n')
 export const GetStorageResponse = zod.array(GetStorageResponseItem)
 

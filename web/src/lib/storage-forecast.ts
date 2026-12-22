@@ -475,6 +475,11 @@ export function estimateStorageForecast(input: {
  * doc の近似 3。両方向に振れることは同 doc と `lib/storage-forecast.test.ts`
  * の「既知の近似」テストで固定してある）。
  *
+ * 空きが既に 0 以下なら、満杯は今である（`nowMs` を返す）。観測の後に書いた量を引いた空き
+ * （`forecastAvailableBytes`）は負になりうる --- 観測の停止中にディスクを増やした・Rokuban 以外が
+ * ファイルを消した・書き途中の分を二重に数えた、のどれでも起きる。そのまま比例配分すると
+ * 割合が負になり、予約の開始より前（過去を含む）の日時を出す。
+ *
  * 呼び出し側（`estimateStorageForecast`）は `exceedsAvailable` を確認した
  * 後にだけこれを呼ぶが、`schedule` が空、または浮動小数点誤差で 1 件も
  * 超えなかった場合の保険として、最後の予約の終了時刻（`schedule` が空なら
@@ -485,6 +490,7 @@ function projectedFullAtMs(
   availableBytes: number,
   nowMs: number,
 ): number {
+  if (availableBytes <= 0) return nowMs
   let cumulative = 0
   for (const event of schedule) {
     const eventBytes = event.bytes

@@ -11,9 +11,11 @@ import (
 type StorageWritesFixture struct {
 	// Open は storeName の置き場に束縛した観測の読み書きを返す。"" は置き場で絞らない読み手。
 	Open func(storeName string) store.StorageObservation
-	// AddCopy は新しい録画に原本の論理資産（大きさ sizeBytes）を作り、その置き場に 1 行のコピーを作る。
+	// AddCopy は新しい録画に原本の論理資産（大きさ sizeBytes）を作り、その置き場に 1 行のコピーを作って、その ID を返す。
 	// コピーの状態と時刻はそのまま書く（公開や削除の遷移は通さない）。
-	AddCopy func(t *testing.T, storeName, state string, sizeBytes int64, createdAt time.Time, deletedAt *time.Time)
+	AddCopy func(t *testing.T, storeName, state string, sizeBytes int64, createdAt time.Time, deletedAt *time.Time) int64
+	// ActivatePending は pending のコピーを、派生物の公開と同じ文で active にする（公開の tx の時刻で created_at を書き直す）。
+	ActivatePending func(t *testing.T, copyID int64)
 	// SetObservedAt は storage_sync の行の観測時刻だけを書き換える。
 	SetObservedAt func(t *testing.T, storeName, root string, at time.Time)
 }
@@ -53,6 +55,9 @@ func RunStorageWritesSinceObservation(t *testing.T, newFixture NewStorageWritesF
 			}
 			f.SetObservedAt(t, row.place, row.root, row.at)
 		}
+
+		// 観測の前に pending で作り、観測の後に公開したコピー。公開の文が created_at を書き直すので、全量を書いた量に数える。
+		reservedBefore := f.AddCopy(t, "tokyo", "pending", 2048, before, nil)
 
 		for _, c := range []struct {
 			place     string
@@ -96,5 +101,10 @@ func RunStorageWritesSinceObservation(t *testing.T, newFixture NewStorageWritesF
 		check("", []string{"nagoya", "takamatsu", "tokyo"})
 		check("tokyo", []string{"tokyo"})
 		check("osaka", nil)
+
+		// 公開する前の pending は数えず、公開した後は全量を数える。
+		f.ActivatePending(t, reservedBefore)
+		want["tokyo"] += 2048
+		check("tokyo", []string{"tokyo"})
 	})
 }

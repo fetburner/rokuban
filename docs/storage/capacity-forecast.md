@@ -51,7 +51,7 @@ Rokuban は録画バッファの残量を観測しない（[ストレージ契�
 - 模擬: `scripts/capsim`。1 サイト、4 チューナー、1 日 12 本（多い場面は 24 本）、地デジ 12〜17 Mbps と BS 16〜24 Mbps、派生物は原本の 2 割、21 日を 1 分刻みで進める。方針は 1 時間ごとに評価する
 - 誤報の率: 7 日のうちに満杯にならない評価のうち、警告した割合
 - 保守的な見積もり: 種別ごとの 90 パーセンタイルのビットレート、派生物、未 ingest・転送待ち・encode 待ちを足したもの（`Conservative`）
-- 今の見込みの写し: `Current`。`web/src/lib/storage-forecast.ts` と同じく直近 20 件の平均で積む
+- 変更前の見込みの写し: `Current`。2 点の直しを入れる前の `web/src/lib/storage-forecast.ts` と同じく、直近 20 件の平均で積む。直した後の見込みに当たるのは `Fixed`
 
 </details>
 
@@ -73,7 +73,7 @@ Rokuban は録画バッファの残量を観測しない（[ストレージ契�
 <details><summary>根拠</summary>
 
 - 消えた原本の大きさ: `media_assets` の `deleted` の行が `size_bytes` を残す
-- API の `sizeBytes` は原本を消した録画で省かれる。見込みの標本は `sizeBytes` のある録画だけを使う（`recentBitrateSamples`）
+- API の `sizeBytes` は原本を消した録画で省かれる。変更前の見込みの標本は `sizeBytes` のある録画だけを使っていた（`recentBitrateSamples`）
 - 直した見込みの方針: `Fixed`。2 点を足す検査は `TestFixedAppliesBothCorrections`
 - 消えた原本を標本に使う違い: `TestUntilEncodedSamples`
 - 観測と同じ分の書き込みは観測に入っているので引かない: `TestSelfWritesSinceExcludesTheObservedMinute`

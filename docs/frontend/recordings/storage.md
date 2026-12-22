@@ -180,12 +180,13 @@ flowchart TD
 
 書いた量はサーバーが DB から導く。取り込み・encode・転送で作ったコピーの大きさを足し、消したコピーの大きさを引いた差で、観測の履歴は持たない。観測と同じ時刻の書き込みは観測に入っているので数えない。二重に引くと、早すぎる警告になる。
 
-Rokuban 以外の書き込みは引かない。観測の瞬間に途中だったコピーの分だけ、どちらの向きにもずれる。
+Rokuban 以外の書き込みは引かない。書き途中のコピーの分だけ、どちらの向きにもずれる。観測の前に書き始めて後で書き終えたコピーは全量を引くので早めに、いま書いているコピーは引かないので遅めに振れる。
 
 <details><summary>根拠</summary>
 
 - 書いた量: `StorageRoot.writtenBytesSinceObservedAt`（原本の root の行だけ）。導出は `ListStorageWritesSinceObservation`（PostgreSQL と MySQL の契約は `contracttest.RunStorageWritesSinceObservation`）
 - 観測と同じ時刻を数えない境界: コピーの `created_at`・`deleted_at` が `observed_at` より後の行だけを数える。どちらも DB の時計で書く
+- `created_at` は active になった時刻: 公開と転送は pending を active にする文で書き直す（契約試験の「公開する前の pending は数えず、公開した後は全量を数える」）
 - 古いときだけ引く: `lib/storage-forecast.ts` の `forecastAvailableBytes`
 - 2 つの読み取りの間に観測が進んだ応答では値を省く: `internal/api/storage.go` の `GetStorage`
 
