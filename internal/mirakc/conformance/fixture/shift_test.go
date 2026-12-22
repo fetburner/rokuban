@@ -181,3 +181,38 @@ func TestShiftCaseNamesAreUnique(t *testing.T) {
 		}
 	}
 }
+
+// TestCycleOriginPlacesFirstScheduledStart は、周期の起点を渡したケースの最初の予定の開始が、
+// 最初の mirakc を起こしてから ScheduledAt 後に来て、その後は周期ごとに来ることを確かめる。
+func TestCycleOriginPlacesFirstScheduledStart(t *testing.T) {
+	firstStart := time.Date(2026, 12, 22, 23, 11, 7, 0, time.UTC)
+	origin, ok := CycleOriginFor("restart", firstStart)
+	if !ok {
+		t.Fatal("CycleOriginFor(restart) ok = false, want the restart case to move its origin")
+	}
+	c, _ := shiftCaseByName("restart")
+	c.origin = origin
+	want := firstStart.Add(c.scheduledAt())
+	for _, tt := range []struct {
+		name string
+		now  time.Time
+		want time.Time
+	}{
+		{"at the first start", firstStart, want},
+		{"just before the first scheduled start", want.Add(-time.Second), want},
+		{"after the first scheduled start", want.Add(time.Minute), want},
+		{"in the next cycle", origin.Add(c.cycle()), want.Add(c.cycle())},
+		{"before the origin", origin.Add(-time.Second), want.Add(-c.cycle())},
+	} {
+		if got := c.scheduledStart(tt.now); !got.Equal(tt.want) {
+			t.Errorf("%s: scheduledStart(%s) = %s, want %s", tt.name, tt.now, got, tt.want)
+		}
+	}
+	if _, ok := CycleOriginFor("identity-same", firstStart); ok {
+		t.Error("CycleOriginFor(identity-same) ok = true, want cases without CycleFromFirstStart to stay on the wall clock")
+	}
+	c.origin = time.Time{}
+	if got, want := c.scheduledStart(firstStart), firstStart.Truncate(c.cycle()).Add(c.scheduledAt()); !got.Equal(want) {
+		t.Errorf("without an origin: scheduledStart = %s, want the wall-clock cycle %s", got, want)
+	}
+}

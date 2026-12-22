@@ -92,6 +92,9 @@ type Config struct {
 	EventDuration    time.Duration
 	// Case が空なら既存の正常系。値がある場合は conformance の放送病態を表す。
 	Case string
+	// CycleOrigin は内容の印を流すケースの周期の起点（jstNow と同じ規約）。ゼロ値なら
+	// 周期は壁時計に揃う。
+	CycleOrigin time.Time
 }
 
 // NewConfig は「呼び出された瞬間の EventLeadIn 秒前に始まり EventDuration 秒続く」番組を
@@ -199,7 +202,7 @@ func (d *due) fire(t time.Time) bool {
 //nolint:gocognit // 送出する表（PAT/PMT/SDT/NIT/TOT/EIT と PCR）の周期を 1 つの select で回す。分けると周期の対応が 2 箇所に散る。
 func Run(ctx context.Context, w io.Writer, cfg Config) error {
 	var ccPAT, ccPMT, ccSDT, ccNIT, ccTOT, ccEIT, ccVideo uint8
-	shift, isShift := shiftCaseByName(cfg.Case)
+	shift, isShift := shiftCaseFor(cfg)
 	// 版を進めるのは、内容の印を流すケース（ShiftCases と IdentityCases）だけにする。
 	// 既存の病態ケースは版を 0 に固定したまま測ってあり、版を進めると event_id 振り直しの
 	// 結果が変わる（docs/recording/delegation.md「放送境界の conformance」の未解決）。
@@ -297,7 +300,7 @@ func Run(ctx context.Context, w io.Writer, cfg Config) error {
 // そのまま使う。病態ケースでは、別プロセスとして起動される EPG 収集と録画が同じ壁時計
 // 上のイベントを見られることが重要なので、毎回現在時刻から状態を導出する。
 func currentEvents(cfg Config, now time.Time) (eitEvent, eitEvent) {
-	if c, ok := shiftCaseByName(cfg.Case); ok {
+	if c, ok := shiftCaseFor(cfg); ok {
 		return shiftEvents(cfg, c, now)
 	}
 	if cfg.Case == "" {
@@ -361,7 +364,7 @@ func precedingEvent(cfg Config, start time.Time) eitEvent {
 // scheduleEvents は EIT schedule に載せるイベントを返す。前番組も一緒に載せることで、
 // mirakc のスケジュール更新が present/following だけに依存していないことも検査できる。
 func scheduleEvents(cfg Config, now time.Time) []eitEvent {
-	if c, ok := shiftCaseByName(cfg.Case); ok {
+	if c, ok := shiftCaseFor(cfg); ok {
 		return shiftScheduleEvents(cfg, c, now)
 	}
 	if cfg.Case == "" {

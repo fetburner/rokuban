@@ -13,7 +13,9 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/fetburner/rokuban/internal/mirakc/conformance/fixture"
 )
@@ -31,6 +33,12 @@ func main() {
 	}
 	if name := os.Getenv("ROKUBAN_FIXTURE_CASE"); name != "" {
 		cfg.Case = name
+	}
+	// 周期の起点は Unix 秒で受け取り、fixture の時刻の規約（JST の暦値）に直す。
+	if v := os.Getenv(fixture.CycleOriginEnv); v != "" {
+		if sec, err := strconv.ParseInt(v, 10, 64); err == nil {
+			cfg.CycleOrigin = time.Unix(sec, 0).UTC().Add(9 * time.Hour)
+		}
 	}
 	_ = fixture.Run(ctx, os.Stdout, cfg)
 }
