@@ -200,17 +200,21 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 		}
 		config = harness.MirakcConfigWithEPGCacheYAML("/fixtures/fixturetuner")
 	}
+	t.Logf("PHASE %s start", rc.name)
 	container := harness.StartMirakcWithConfig(t, dir, tunerBin, c.Name, config)
+	t.Logf("PHASE %s container up", rc.name)
 	ctx := context.Background()
 	serviceID := programid.ServiceID(fixture.NetworkID, fixture.ServiceID)
 	programID := programid.ComposeProgramID(fixture.NetworkID, fixture.ServiceID, fixture.EventID)
 	client := mirakc.NewClient(container.BaseURL, nil)
 	harness.WaitForService(t, ctx, client, serviceID)
+	t.Logf("PHASE %s service ready", rc.name)
 
 	var result restartResult
 	before := subscribe(ctx, client)
 	scheduled := scheduleAhead(t, ctx, client, programID, "conformance/"+rc.name+".ts", max(-rc.stopAt+10*time.Second, 20*time.Second))
 
+	t.Logf("PHASE %s scheduled, start in %s", rc.name, time.Until(scheduled))
 	sleepUntil(scheduled.Add(rc.stopAt))
 	if r, ok := findRecord(ctx, client, programID); ok {
 		result.BeforeStop = r.Recording.Status
@@ -224,6 +228,7 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 		sleepUntil(scheduled.Add(rc.startAt))
 	}
 	container.StartAgain(t)
+	t.Logf("PHASE %s started again", rc.name)
 	client = mirakc.NewClient(container.BaseURL, nil)
 	after := subscribe(ctx, client)
 	if s, err := client.GetSchedule(ctx, programID); err == nil {
@@ -239,6 +244,7 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 		}
 		time.Sleep(time.Second)
 	}
+	t.Logf("PHASE %s settled", rc.name)
 	time.Sleep(3 * time.Second)
 	result.EventsAfter = after.stop()
 	records, err := client.ListRecords(ctx)
@@ -267,6 +273,7 @@ func runRestartCase(t *testing.T, c fixture.ShiftCase, rc restartCase) restartRe
 	if rc.epgCache {
 		result.Rokuban, result.RokubanOK = observeWithRokuban(t, dir, container.BaseURL, rc.name)
 	}
+	t.Logf("PHASE %s done", rc.name)
 	return result
 }
 

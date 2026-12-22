@@ -769,7 +769,7 @@ jobs:
           JSONFILE: mirakc-conformance-timing-${{ matrix.id }}.json
         run: |
           read -r -a pkgs <<< "$PACKAGES"
-          go tool gotestsum --jsonfile "$JSONFILE" -- -tags conformance -p 1 -parallel 12 -count=1 -timeout 38m -v "${pkgs[@]}"
+          go tool gotestsum --format standard-verbose --jsonfile "$JSONFILE" -- -tags conformance -p 1 -parallel 12 -count=1 -timeout 38m -v "${pkgs[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

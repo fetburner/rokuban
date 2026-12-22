@@ -145,7 +145,9 @@ worker:
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatalf("writing config: %v", err)
 	}
+	t.Logf("PHASE %s rokuban binary wait", caseName)
 	bin := rokubanBinary(t)
+	t.Logf("PHASE %s rokuban binary ready", caseName)
 	result := rokubanResult{Status: "行なし", OriginalBytes: -1}
 	// run は rokuban を 1 回動かし、limit のうちに終わらなければ打ち切って false を返す。
 	run := func(limit time.Duration, args ...string) bool {
@@ -155,7 +157,9 @@ worker:
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		cmd.Stderr = &out
+		t.Logf("PHASE %s rokuban %v begin", caseName, args)
 		err := cmd.Run()
+		t.Logf("PHASE %s rokuban %v end", caseName, args)
 		if rctx.Err() != nil {
 			t.Logf("rokuban %v did not finish in %s", args, limit)
 			return false
@@ -166,6 +170,7 @@ worker:
 		return true
 	}
 	rokubanMu.Lock()
+	t.Logf("PHASE %s rokuban lock acquired", caseName)
 	run(time.Minute, "migrate", "up")
 	run(time.Minute, "enqueue", "record-sweep", "--site", "default")
 	run(time.Minute, "server", "--roles", "worker", "--sites", "default", "--queues", "watcher", "--once", "--once-idle-timeout", "5s")
