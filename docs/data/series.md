@@ -430,7 +430,8 @@ ruler のパスの書き直しは、パスの tx に入れない。予約への 
 - 全件の再評価から呼ぶ所: `reevaluateLabelRulesTx`。ruler のパスの後に呼ぶ所: `refreshReservationSeriesCache`
 - 新しい世代を上書きしない条件: `reservation_series_cache.generation <= EXCLUDED.generation`
 - 契約テスト: `RunRulerPass` の「reservation series winners are kept per reservation」。名前か世代を見ない読み取りで落ちることを確かめた
-- 外れの無い書き直しの費用: 予約 2,000 件で約 20 ms（PostgreSQL 16.15、4 CPU）
+- 入れた後の測定: 予約 2,000 件・EPG 135,980 件・分類ルール 50 本、並列 1 の p50。PostgreSQL 16.15（4 CPU）で持つ前 40.1 ms・本番 10.8 ms だった。世代が進んだ直後は 41.3 ms と 60.9 ms だった。MySQL は [MySQL の予約の実効シリーズ](mysql-reservation-series.md#勝者を予約ごとに持つ案)
+- 書き直しの費用: 全件 65 ms、外れの無い書き直し約 20 ms（PostgreSQL 16.15、4 CPU）
 
 </details>
 
