@@ -51,6 +51,7 @@ type failedRecordingBenchCase struct {
 //
 // 棚のハーネスと同じく ROKUBAN_BENCH_DATABASE_URL を渡したときだけ動き、渡された DB を TRUNCATE する。
 func TestRecordingQuery_FailedScanBenchmark(t *testing.T) {
+	t.Parallel()
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
 	if benchURL == "" {
 		t.Skip(shelfBenchmarkDatabaseURL + " not set")

@@ -14,6 +14,7 @@ import (
 // 束ねの母集団は live な行に絞らない。印が付いた行をごみ箱 / supersede に入れても、
 // 同じ放送イベントのもう 1 行は視聴済みのまま読め、「続きから」にも戻らない。
 func TestWatchedGroupingSurvivesMarkedRowLeavingLiveSet(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, set string }{
 		{"ごみ箱", "deleted_at = now()"},
 		{"supersede", "superseded_at = now()"},

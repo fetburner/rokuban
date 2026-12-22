@@ -53,6 +53,7 @@ func getTimelineRaw(t *testing.T, rawURL string) []map[string]json.RawMessage {
 // 時間軸は一覧と同じ絞り込み・並びで、同じ録画の同名の項目を同じ値で返す。
 // 項目は時間軸が描くものだけで、dropSummary は一覧と同じく計測済みの行にだけ付く。
 func TestListRecordingTimeline_MatchesListFields(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -154,6 +155,7 @@ func TestListRecordingTimeline_MatchesListFields(t *testing.T) {
 
 // 時間軸の引数は一覧と同じ検証を通る。status は必須で、時間軸が描く 3 種だけを受ける。
 func TestListRecordingTimeline_RejectsInvalidParams(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 

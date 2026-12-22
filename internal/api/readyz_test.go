@@ -34,6 +34,7 @@ func readyzStatus(t *testing.T, overrides ...func(*RouterConfig)) (int, string) 
 
 // DB に繋がっていれば 200。
 func TestReadyz_DBReachable(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	code, status := readyzStatus(t, func(c *RouterConfig) { c.Ready = pool.Ping })
@@ -51,6 +52,7 @@ func TestReadyz_DBReachable(t *testing.T) {
 // 「/readyz が DB 断で 503 になる」に手順を置いてある。ここは同じ判定を
 // 到達不能なアドレスで再現する（CI に postgres の停止権限が無くても回るように）。
 func TestReadyz_DBUnreachable(t *testing.T) {
+	t.Parallel()
 	// **確実に閉じているアドレスを取る。** 固定ポート（`127.0.0.1:1` 等）だと、
 	// そこで何かが listen している環境では「接続拒否」ではなく「応答しない」を
 	// 測ることになり、このテストが別のものを見てしまう。
@@ -84,6 +86,7 @@ func TestReadyz_DBUnreachable(t *testing.T) {
 // ここでは accept はするが 1 バイトも返さないリスナーを立てて、pgx の
 // ハンドシェイクを止める。readyzTimeout を伸ばすとこのテストは落ちる。
 func TestReadyz_HangingDBTimesOut(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -171,6 +174,7 @@ func TestReadyz_HangingDBTimesOut(t *testing.T) {
 // 確認関数が未設定なら fail-closed（503）。DB の応答を確かめていないプロセスを
 // Service の後ろに入れないため。
 func TestReadyz_NoReadyFunc(t *testing.T) {
+	t.Parallel()
 	code, status := readyzStatus(t)
 	if code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", code)
@@ -183,6 +187,7 @@ func TestReadyz_NoReadyFunc(t *testing.T) {
 // /readyz は Host allowlist を免除する。免除し忘れると probe が 400 で落ち、
 // Pod は永久に Service の後ろに入らない。
 func TestReadyz_HostAllowlistExempt(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})

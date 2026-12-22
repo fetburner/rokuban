@@ -48,6 +48,7 @@ VALUES ('default', $1, '{}'::jsonb)`, programID); err != nil {
 // `ServiceName: snap.ServiceName` を落としてもコンパイルは通り空文字が返るだけ
 // になる --- 空文字が返らないことを見るのが要点。
 func TestReservation_ServiceNameExposed(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -79,6 +80,7 @@ func TestReservation_ServiceNameExposed(t *testing.T) {
 // 区別できることを確認する。programId で行を引き、それぞれの serviceName が
 // 期待どおりであることを見る（タイトルが同一なので title では区別できない）。
 func TestReservation_ServiceNameDistinguishesSameTitle(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

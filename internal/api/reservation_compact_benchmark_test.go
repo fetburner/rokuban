@@ -61,6 +61,7 @@ type reservationCompactBenchmarkSample struct {
 // 判定はしない。50 ms の合否は summary.txt の「50 ms 超」の件数が 0 かどうかで、中央値では判定しない。
 // 計測の手順と条件は docs/data/reservation-list-benchmark.md。
 func TestReservationCompactBenchmark(t *testing.T) {
+	t.Parallel()
 	outDir := os.Getenv(reservationCompactBenchmarkOutDir)
 	if outDir == "" {
 		t.Skip(reservationCompactBenchmarkOutDir + " not set")

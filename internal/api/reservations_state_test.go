@@ -42,6 +42,7 @@ func getReservationStateJSON(t *testing.T, srv *httptest.Server, programID int64
 // rule_id を外す）と「削除」（DELETE /api/rules/{id} が実際に rules 行を
 // 消し、FK が rule_id を外す）の両方で detached になることを固定する。
 func TestGetReservation_DetachedViaRuleEditOrRuleDelete(t *testing.T) {
+	t.Parallel()
 	t.Run("ルールを編集してマッチしなくなる経路", func(t *testing.T) {
 		pool := testutil.SetupDB(t)
 		ctx := context.Background()

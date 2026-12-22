@@ -52,6 +52,7 @@ func setEncodeProfiles(t *testing.T, pool *pgxpool.Pool, recordingID int64, prof
 //     にある）
 //   - 試行行があるプロファイルはその state（running/failed）をそのまま出す
 func TestListRecordingsEncodeStatus(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -163,6 +164,7 @@ func TestListRecordingsEncodeStatus(t *testing.T) {
 // 省略する（削除後にその試行が本当に終わるかは api ロールには分からない
 // --- api は worker の状態を問い合わせない。不変条件 1）。
 func TestListRecordingsEncodeStatus_TrashOmitsEncodeStatus(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	base := time.Now().Truncate(time.Second)
@@ -217,6 +219,7 @@ func TestListRecordingsEncodeStatus_TrashOmitsEncodeStatus(t *testing.T) {
 // 試行行が既にある（削除前に始まっていた失敗）なら、設定に残っていなくても
 // そのまま出す --- それは断定ではなく観測なので規律の対象外。
 func TestListRecordingsEncodeStatus_UnknownProfileOmittedWhenConfigured(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodeProfileNames = []string{"h264"}
@@ -270,6 +273,7 @@ func TestListRecordingsEncodeStatus_UnknownProfileOmittedWhenConfigured(t *testi
 // プロファイル）も、DB を経由せず直接 store.RecordingQueryRow を組み立てて
 // 固定する（trash / unknownProfiles ケース参照）。
 func TestEncodeJobStatusesFromFields(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		desired       []string
@@ -438,6 +442,7 @@ func TestEncodeJobStatusesFromFields(t *testing.T) {
 // 名前順にソートする実装でも落ちる（desired をアルファベット順でない並びに
 // してある）。
 func TestEncodeJobStatusesFromFields_PreservesDesiredOrder(t *testing.T) {
+	t.Parallel()
 	desired := []string{"zzz", "aaa", "mmm", "done", "bbb", "yyy", "ccc", "xxx", "ddd"}
 	attempt := map[string]string{
 		"zzz": "running", "aaa": "failed", "mmm": "running", "bbb": "failed",

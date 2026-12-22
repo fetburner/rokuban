@@ -5,6 +5,7 @@ import (
 )
 
 func TestListEncodeProfiles(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.EncodeProfileNames = []string{"h264", "hevc"}
 	})
@@ -19,6 +20,7 @@ func TestListEncodeProfiles(t *testing.T) {
 }
 
 func TestListEncodeProfiles_EmptyWhenNotConfigured(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil)
 
 	body := GetJSON[[]EncodeProfileSummary](t, srv.URL+"/api/encode-profiles")

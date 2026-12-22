@@ -22,6 +22,7 @@ import (
 // 受け入れ: 同一条件で検索 API と ProgramSearch の集合が一致する。site はレジストリを明示した RouterConfig から取り、
 // レジストリ既定値の "default" に頼らない（含むもの 6）。
 func TestSearchPrograms_MatchesRulerPath(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const site = "siteX"
@@ -181,6 +182,7 @@ func postSearchPrograms(t *testing.T, srv *httptest.Server, body map[string]any)
 // 最小限の番組情報が含まれることを確認する。これが `{site, programId}` だけへ
 // 戻ると、検索画面が番組詳細 GET の N+1 に戻る。
 func TestSearchPrograms_IncludesDisplayFields(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const (
@@ -221,6 +223,7 @@ func TestSearchPrograms_IncludesDisplayFields(t *testing.T) {
 // 2 サイトでマッチすれば畳まずに 2 行返る（受け入れ「[{site, programId}] を返し、
 // 同一放送が 2 サイトでマッチしたら 2 行出る」）。
 func TestSearchPrograms_SitesOmittedDefaultsToAllRegisteredSites(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const programID int64 = 6001
@@ -250,6 +253,7 @@ func TestSearchPrograms_SitesOmittedDefaultsToAllRegisteredSites(t *testing.T) {
 // site の行を絞ることを確認する。旧実装はパスの {site} を常に使い body の sites を
 // 実質無視していたため（#530 の罠）、この経路が正しく直っていないと壊れる。
 func TestSearchPrograms_SitesFilterExcludesOtherSites(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	const programID int64 = 6002
@@ -273,6 +277,7 @@ func TestSearchPrograms_SitesFilterExcludesOtherSites(t *testing.T) {
 // TestSearchPrograms_UnknownSiteReturns400 は sites に未知の site 名を入れると 400 に
 // なることを確認する（validateRuleSites と同じ規律。#530 含むもの 2）。
 func TestSearchPrograms_UnknownSiteReturns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.Sites = []string{"siteA"}
@@ -295,6 +300,7 @@ func TestSearchPrograms_UnknownSiteReturns400(t *testing.T) {
 // TestSearchPrograms_InvalidRegexKeepsPostgresDetail は不正な正規表現の 400 本文に
 // Postgres のエラー詳細が付くことを確認する（store 契約の移設前と同じ本文）。
 func TestSearchPrograms_InvalidRegexKeepsPostgresDetail(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.Sites = []string{"default"}
@@ -331,6 +337,7 @@ func TestSearchPrograms_InvalidRegexKeepsPostgresDetail(t *testing.T) {
 // ここで閉じるのは「旧パスでは検索が実行されない」ことだけ（= 200 で
 // SearchMatchRow の一覧が返ってこない）。
 func TestSearchPrograms_LegacySitePathIsGone(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.Sites = []string{"siteA"}

@@ -41,6 +41,7 @@ import (
 // 判定は、系列・行数・NULL 数の一致と、計画の読み行数と、ハブが返す行の有無だけである。
 // SQL・HTTP・確保量は t.Logf に別の行で出す。
 func TestReservationSeries_PlanAndHTTPBenchmark(t *testing.T) {
+	t.Parallel()
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
 	if benchURL == "" {
 		t.Skip(shelfBenchmarkDatabaseURL + " not set")

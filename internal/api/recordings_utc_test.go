@@ -40,6 +40,7 @@ import (
 // フィールドのどれを外しても既存テストは気付かない」を個別に塞ぐため、
 // assertUTCSuffix で 1 フィールドずつ検証する。
 func TestRecordingFromListFields_NormalizesTimestampsToUTC(t *testing.T) {
+	t.Parallel()
 	jst := time.FixedZone("JST", 9*3600)
 	// UTC の壁時計と異なる instant にしておく（Location だけでなく壁時計の
 	// 値も JST 由来であることをはっきりさせる）。
@@ -103,6 +104,7 @@ func TestRecordingFromListFields_NormalizesTimestampsToUTC(t *testing.T) {
 }
 
 func TestRecordingFromListFields_PreservesCMDetectionAttemptDetails(t *testing.T) {
+	t.Parallel()
 	stage := "area"
 	errorMessage := "the taught logo area is for 1440x1080 but this recording is 1920x1080"
 	state := "failed"
@@ -194,6 +196,7 @@ func nonLocalPostgresTimeZone() string {
 // reflect.DeepEqual では拾えるが、この比較はより issue の意図（wire
 // representation の一致）に忠実な形にする）。
 func TestGetRecording_MatchesListElement_AcrossSessionTimeZone(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	zone := nonLocalPostgresTimeZone()
@@ -290,6 +293,7 @@ func recordingRowWithAllGroups(base store.RecordingBase) store.RecordingQueryRow
 // 写さないことを固定する。写そうとすると、読んでいないグループの項目を読んだところで panic する。その前に、
 // 足りないグループを名指しするエラーで止める。
 func TestRecordingFromListFields_RejectsPartialRow(t *testing.T) {
+	t.Parallel()
 	row := recordingRowWithAllGroups(store.RecordingBase{ID: 3, ProgramStartAt: time.Now(), Status: "finished"})
 	row.RecordingViewing = nil
 	_, err := recordingFromListFields(row, false, profileSets{})
@@ -301,6 +305,7 @@ func TestRecordingFromListFields_RejectsPartialRow(t *testing.T) {
 // TestRecordingFromListFields_TrashedRowKeepsCallerAssets は、ごみ箱の録画を変換しても呼び出し元の行を
 // 書き換えないことを固定する。行の RecordingMedia は埋め込みのポインタで、行の値コピーの間で共有される。
 func TestRecordingFromListFields_TrashedRowKeepsCallerAssets(t *testing.T) {
+	t.Parallel()
 	deletedAt := time.Now()
 	row := recordingRowWithAllGroups(store.RecordingBase{ID: 4, ProgramStartAt: time.Now(), Status: "finished", DeletedAt: &deletedAt})
 	assets := json.RawMessage(`[{"profile":"h264","sizeBytes":1000}]`)

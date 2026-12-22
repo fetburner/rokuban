@@ -18,6 +18,7 @@ import (
 // API が返すこと、取り消し・失敗・削除の行では返さないことを固定する。
 // 壊し方: recordingPlaybackInput の HasAbnormallyEndedRecord の判定を外すと、canceled / failed の行が落ちる。
 func TestRecordingsPlaybackURL(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	for _, tc := range []struct {
@@ -127,6 +128,7 @@ func TestRecordingsPlaybackURL(t *testing.T) {
 // プレイヤーを作るので、未対応の形式で URL を返すと TS として demux させてしまう。
 // 壊し方: recordingPlaybackURL の Playback の判定を外すと、第二形式の行で URL が返って落ちる。
 func TestRecordingPlaybackURLFollowsFormatPlayback(t *testing.T) {
+	t.Parallel()
 	storeName := "local"
 	generation := int64(37)
 	row := store.RecordingQueryRow{

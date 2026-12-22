@@ -119,6 +119,7 @@ func assertReservationSeries(t *testing.T, got *string, want string) {
 // 予約の series は EPG の実効シリーズを読む。ルール削除後は自動キーへ戻り、
 // EPG 行が無い予約は null のまま返す。一覧・単体取得の両 API を確認する。
 func TestReservationSeries_FollowsEPGEffectiveSeries(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {

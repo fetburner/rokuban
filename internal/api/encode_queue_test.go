@@ -148,6 +148,7 @@ func withEncodeQueueProfiles(c *RouterConfig) {
 }
 
 func TestGetEncodeQueueSummaryFromDomainState(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	queuedTitles, runningTitles := encodeQueueFixture(t, pool)
 	srv := NewTestServer(t, pool, withEncodeQueueProfiles)
@@ -178,6 +179,7 @@ func TestGetEncodeQueueSummaryFromDomainState(t *testing.T) {
 
 // cut プロファイルが 1 つも無い構成でも、cut 以外のプロファイルは待機列に数える。
 func TestGetEncodeQueueCountsWithoutCutProfiles(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
 		p.Title, p.ProgramStartAt, p.Status, p.EventID = "cut 無し構成", time.Now().Truncate(time.Second), "finished", 951
@@ -199,6 +201,7 @@ func TestGetEncodeQueueCountsWithoutCutProfiles(t *testing.T) {
 // 作られることを固定する（api の配線）。ListAwaitingReviewRecordingIDs と ListCutAwaitingReview の
 // 一致は contracttest の runAwaitingReviewRecordingIDs が見る。
 func TestAwaitingReviewCountAndFilterUseRecordingLevelPredicate(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	base := time.Now().Truncate(time.Second)
@@ -289,6 +292,7 @@ func TestAwaitingReviewCountAndFilterUseRecordingLevelPredicate(t *testing.T) {
 // 待機列の行を handler で録画 ID に写すことを固定する（api の配線）。待機列の述語そのものは
 // contracttest の runEncodePendingAgreement が見る（running の印も同じ契約で確かめる）。
 func TestListRecordingsEncodeStateMatchesQueueCounts(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	wantQueued, wantRunning := encodeQueueFixture(t, pool)
 	srv := NewTestServer(t, pool, withEncodeQueueProfiles)
@@ -304,6 +308,7 @@ func TestListRecordingsEncodeStateMatchesQueueCounts(t *testing.T) {
 }
 
 func TestListRecordingsRejectsUnknownEncodeState(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -338,6 +343,7 @@ func TestListRecordingsRejectsUnknownEncodeState(t *testing.T) {
 // SQL だけで数えるので、keep の導出を持てず数え続ける。導出を SQL に複製すると Go と
 // SQL の 2 か所になるので、揃えずに残す。
 func TestEncodeReconcileAndQueueAgreeOnPendingSet(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	exec := func(sql string, args ...any) {
@@ -489,6 +495,7 @@ func assertEncodeQueueMatchesReconcile(t *testing.T, pool *pgxpool.Pool, profile
 // TestChapterEditsRemoveRecordingFromAwaitingReview は、実際の PUT chapter-edits で
 // 録画が確認待ちの件数と絞り込みの両方から消えることを固定する。
 func TestChapterEditsRemoveRecordingFromAwaitingReview(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	id := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
 		p.Title, p.ProgramStartAt, p.Status, p.EventID = "確認待ち", time.Now().Truncate(time.Second), "finished", 1601

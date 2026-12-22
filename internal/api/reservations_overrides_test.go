@@ -111,6 +111,7 @@ func doDelete(t *testing.T, srv *httptest.Server, path string) *http.Response {
 // **program_intents には行ができない**（これが分離の核心。1 表だった頃は
 // action='record' が立っていた。docs/recording.md §4.2）。
 func TestPatchProgramOverrides_CreatesOverrideForRuleReservation_NotIntent(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -160,6 +161,7 @@ func TestPatchProgramOverrides_CreatesOverrideForRuleReservation_NotIntent(t *te
 // 分離後は DELETE /overrides が program_intents に一切触れないので、
 // この経路は構造的に存在しない。
 func TestDeleteProgramOverrides_DoesNotTouchProgramIntents_ManualReservationSurvives(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -211,6 +213,7 @@ func TestDeleteProgramOverrides_DoesNotTouchProgramIntents_ManualReservationSurv
 // 3. 何も指定しない PATCH {} が program_intents を変更しない
 // （分離前は掃除規則が発火して意図を消しえた）。
 func TestPatchProgramOverrides_EmptyPatch_DoesNotTouchProgramIntents(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -257,6 +260,7 @@ func TestPatchProgramOverrides_EmptyPatch_DoesNotTouchProgramIntents(t *testing.
 
 // 7. 部分更新（指定していないフィールドの override が保たれる）。
 func TestPatchProgramOverrides_PartialUpdatePreservesOtherFields(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -294,6 +298,7 @@ func TestPatchProgramOverrides_PartialUpdatePreservesOtherFields(t *testing.T) {
 
 // 8. reset でフィールド単位に override が消え、他は残る。
 func TestPatchProgramOverrides_ResetRemovesOnlyThatField(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -327,6 +332,7 @@ func TestPatchProgramOverrides_ResetRemovesOnlyThatField(t *testing.T) {
 
 // 9. reset で最後の override が消えたら program_overrides の行自体が消える。
 func TestPatchProgramOverrides_ResetLastField_DeletesOverridesRow(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -361,6 +367,7 @@ func TestPatchProgramOverrides_ResetLastField_DeletesOverridesRow(t *testing.T) 
 
 // 10. DELETE /overrides が全部消す。
 func TestDeleteProgramOverrides_ClearsAll(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -386,6 +393,7 @@ func TestDeleteProgramOverrides_ClearsAll(t *testing.T) {
 // 11. 400 群: 値と reset の衝突 / 未知の reset フィールド名 / 不正な keepOriginal /
 // 不正な filenameTemplate / 負の priority。
 func TestPatchProgramOverrides_ValueAndResetConflict_Returns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -407,6 +415,7 @@ func TestPatchProgramOverrides_ValueAndResetConflict_Returns400(t *testing.T) {
 }
 
 func TestPatchProgramOverrides_UnknownResetField_Returns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -432,6 +441,7 @@ func TestPatchProgramOverrides_UnknownResetField_Returns400(t *testing.T) {
 // config に無い encodeProfiles は overrides でも 400 にする（issue #64）。
 // 既知名が通ることも両方向で確認する。
 func TestPatchProgramOverrides_UnknownEncodeProfile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -480,6 +490,7 @@ func TestPatchProgramOverrides_UnknownEncodeProfile(t *testing.T) {
 }
 
 func TestPatchProgramOverrides_InvalidFields_Returns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -523,6 +534,7 @@ func TestPatchProgramOverrides_InvalidFields_Returns400(t *testing.T) {
 // 「同じ PATCH が reconcile パスとの競走で結果が時刻で変わる」契約劣化が起きる
 // （issue #312 の方針決定）。
 func TestPatchProgramOverrides_ContentPathWithoutExistingSchedule_Succeeds(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool)
@@ -557,6 +569,7 @@ func TestPatchProgramOverrides_ContentPathWithoutExistingSchedule_Succeeds(t *te
 // 「予約の有無」という概念が無くなった。issue #29）。
 // DELETE は行の有無を問わず冪等に 204 を返す（DeleteRecording と同じ規律）。
 func TestPatchProgramOverrides_ProgramNotInProjection_Returns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool)
@@ -571,6 +584,7 @@ func TestPatchProgramOverrides_ProgramNotInProjection_Returns400(t *testing.T) {
 }
 
 func TestDeleteProgramOverrides_NoRow_IsIdempotent(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool)
@@ -586,6 +600,7 @@ func TestDeleteProgramOverrides_NoRow_IsIdempotent(t *testing.T) {
 
 // 13. PATCH の結果が reservation.EffectiveOptions を通して期待どおりの effective になる。
 func TestPatchProgramOverrides_EffectiveOptionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -630,6 +645,7 @@ func TestPatchProgramOverrides_EffectiveOptionsRoundTrip(t *testing.T) {
 // 再現条件を満たす。リクエスト単体では見えない組み合わせ（reset で
 // encodeProfiles を消す経路）も同じく弾かれることを確認する。
 func TestPatchProgramOverrides_UntilEncodedWithoutProfiles_Returns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -658,6 +674,7 @@ func TestPatchProgramOverrides_UntilEncodedWithoutProfiles_Returns400(t *testing
 }
 
 func TestPatchProgramOverrides_UntilEncodedResetEncodeProfiles_Returns400(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -693,6 +710,7 @@ func TestPatchProgramOverrides_UntilEncodedResetEncodeProfiles_Returns400(t *tes
 // 反対方向: base がプロファイルを持っていれば、override 側は keepOriginal
 // だけを立てても通る（base を通じて実効値が満たされる）。
 func TestPatchProgramOverrides_UntilEncodedWithProfilesFromBase_Succeeds(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -733,6 +751,7 @@ func TestPatchProgramOverrides_UntilEncodedWithProfilesFromBase_Succeeds(t *test
 // には行なし）」という M2-4 で新たに可能になった状態のとき、投資を見落として
 // 物理削除してしまう欠陥があった。
 func TestDeleteRule_ReservationWithOnlyOverridesSurvivesDetached(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -778,6 +797,7 @@ func TestDeleteRule_ReservationWithOnlyOverridesSurvivesDetached(t *testing.T) {
 // ruler パスで導出削除される数秒だけの行を「detached になった」と数える
 // 不整合があった。揃えた後は削除側に数えられ、行も同一トランザクションで消える。
 func TestDeleteRule_ReservationWithOnlySkipIntentIsDeleted(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -826,6 +846,7 @@ INSERT INTO program_intents (site, program_id, action) VALUES ('default', $1, 's
 // 反対方向（#162）: program_intents に action='record' がある予約は
 // program_investments に含まれるので、ルール削除後も detached で残る。
 func TestDeleteRule_ReservationWithOnlyRecordIntentSurvivesDetached(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

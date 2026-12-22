@@ -45,6 +45,7 @@ func (textMatchCapacityStore) ReadAllSites(context.Context) (store.CapacityInput
 }
 
 func TestSearchTextMatchHTTPValidation(t *testing.T) {
+	t.Parallel()
 	const valid = `{"textMatches":[{"target":"name","mode":"keyword","value":"news"}]}`
 	cases := []struct {
 		name      string

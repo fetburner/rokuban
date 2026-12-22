@@ -38,6 +38,7 @@ func programReservationPath(programID int64) string {
 // internal/reconciler/never_scheduled_identity_test.go）を踏んでいる。ここでは
 // 読み取り API がその identity 問題を持ち込んでいないことを確認する。
 func TestGetProgramReservation_SurvivesRematerialization(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -73,6 +74,7 @@ func TestGetProgramReservation_SurvivesRematerialization(t *testing.T) {
 
 // 指定した (site, programId) に予約が無ければ 404。
 func TestGetProgramReservation_NoReservation_Returns404(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool)
@@ -93,6 +95,7 @@ func TestGetProgramReservation_NoReservation_Returns404(t *testing.T) {
 // site がプロセスの設定と一致しなければ 404（他の GET 系エンドポイントと同じ
 // 規約。GetProgram / GetProgramOverlaps 等）。
 func TestGetProgramReservation_UnknownSite_Returns404(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	srv := api.NewTestServer(t, pool)

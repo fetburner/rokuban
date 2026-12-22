@@ -78,6 +78,7 @@ const recordingScanLargeTable = 10_000
 // 棚のハーネスと同じく ROKUBAN_BENCH_DATABASE_URL を渡したときだけ動き、渡された DB を TRUNCATE する。
 // 通常の CI では動かない（docs/api/rest.md「SELECT リストの EXISTS に OFFSET 0 を置く」）。
 func TestRecordingQuery_ScanVolumeBenchmark(t *testing.T) {
+	t.Parallel()
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
 	if benchURL == "" {
 		t.Skip(shelfBenchmarkDatabaseURL + " not set")

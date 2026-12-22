@@ -121,6 +121,7 @@ func listedEncodedProfiles(t *testing.T, base string, id int64) []string {
 // 原本ありで h264 を外すと 204。desired から外れ、要求行が入り、応答直後の取得から
 // h264 が消える。もう一度外しても 204（冪等）。足し直すと要求行も消える。
 func TestRemoveRecordingEncodedAsset_WithOriginal_Returns204(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -173,6 +174,7 @@ func TestRemoveRecordingEncodedAsset_WithOriginal_Returns204(t *testing.T) {
 }
 
 func TestRemoveRecordingEncodedAsset_AllowsTrashedRecording(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -201,6 +203,7 @@ func TestRemoveRecordingEncodedAsset_AllowsTrashedRecording(t *testing.T) {
 
 // 原本なしでも、外していない版が残るなら 204。最後の 1 本は 409 で、何も書かない。
 func TestRemoveRecordingEncodedAsset_WithoutOriginal(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -242,6 +245,7 @@ func TestRemoveRecordingEncodedAsset_WithoutOriginal(t *testing.T) {
 
 // 該当する active な版が無い・録画が無いのはいずれも 404。
 func TestRemoveRecordingEncodedAsset_NotFound(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -267,6 +271,7 @@ func TestRemoveRecordingEncodedAsset_NotFound(t *testing.T) {
 // until_encoded で最後の desired を外すと、CHECK を満たすよう always に倒す。
 // 残る desired があるときは until_encoded のまま。
 func TestRemoveRecordingEncodedAsset_UntilEncodedClampsToAlways(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -304,6 +309,7 @@ func TestRemoveRecordingEncodedAsset_UntilEncodedClampsToAlways(t *testing.T) {
 // 確かめる。待つのは policy 行のロックで、FOR UPDATE を外しても後続の UPDATE が同じ行を
 // 待つのでこのテストは通る（変異で確認）。
 func TestRemoveRecordingEncodedAsset_ConcurrentRemovalsLeaveOneCopy(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -362,6 +368,7 @@ func TestRemoveRecordingEncodedAsset_ConcurrentRemovalsLeaveOneCopy(t *testing.T
 // encode 公開側も録画行を先に取るため、逆順で policy を持ったまま録画行の FK
 // 検査を待つ循環を作らない。
 func TestRemoveRecordingEncodedAssetLocksRecordingBeforePolicy(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -470,6 +477,7 @@ func TestRemoveRecordingEncodedAssetLocksRecordingBeforePolicy(t *testing.T) {
 // 外す tx が要求行を書いて commit する前に足し直しが走っても、commit 後に要求行が残らない。
 // 足し直し側は policy 行のロックを待ち、外す側の commit 後のスナップショットで要求行を消す。
 func TestAddRecordingEncodeProfiles_WaitsForConcurrentRemovalAndClearsRequest(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -534,6 +542,7 @@ func policyRowCount(t *testing.T, pool *pgxpool.Pool, id int64) int {
 // catalog 無しの rescue は encoded を作っても policy 行を作らない。active な encoded が
 // あれば凍結済みとみなし、always / 空 desired で行を作ってから外す。
 func TestRemoveRecordingEncodedAsset_NoPolicyRowFreezesAndRemoves(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -569,6 +578,7 @@ func TestRemoveRecordingEncodedAsset_NoPolicyRowFreezesAndRemoves(t *testing.T) 
 
 // policy 行が無く最後の版を外そうとして 409 になると、作りかけの policy 行も残らない。
 func TestRemoveRecordingEncodedAsset_NoPolicyRowLastCopyRollsBackFreeze(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.EncodePolicyStore = pgstoretest.Media(pool)
@@ -605,6 +615,7 @@ func withCutRemoval(pool *pgxpool.Pool) func(*RouterConfig) {
 
 // 外した後の desired がカット版だけになる削除も 204 で通る（cut だけの選択を拒む規則は無い）。
 func TestRemoveRecordingEncodedAsset_CutOnlyResultAccepted(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, withCutRemoval(pool))
 

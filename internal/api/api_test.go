@@ -57,6 +57,7 @@ func TestRouterRecoversPanicAsJSONError(t *testing.T) {
 }
 
 func TestRouterPanicNilReturnsJSONError(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.Mounter = testMounter(func(r chi.Router) {
 			r.Get("/api/test-panic-nil", func(http.ResponseWriter, *http.Request) {
@@ -86,6 +87,7 @@ func TestRouterPanicNilReturnsJSONError(t *testing.T) {
 // 正常完了に見える。Flush がラップ越しに届くことも、panic 前の部分本文が
 // クライアントへ届くことで確かめる。
 func TestRouterPanicAfterHeaderSentAbortsConnection(t *testing.T) {
+	t.Parallel()
 	release := make(chan struct{})
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.Mounter = testMounter(func(r chi.Router) {
@@ -140,6 +142,7 @@ func TestRouterPanicAfterHeaderSentAbortsConnection(t *testing.T) {
 // ヘッダー送信済みの判定は WriteHeader 以外の書き込み経路でも立つ。
 // 暗黙の 200 を送る Write と、sendfile を保つための ReadFrom が対象。
 func TestRouterPanicAfterImplicitHeaderAbortsConnection(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.Mounter = testMounter(func(r chi.Router) {
 			r.Get("/api/test-write", func(w http.ResponseWriter, _ *http.Request) {
@@ -174,6 +177,7 @@ func TestRouterPanicAfterImplicitHeaderAbortsConnection(t *testing.T) {
 }
 
 func TestJSONBodyLimitAndExcludedRoutes(t *testing.T) {
+	t.Parallel()
 	largeBody := io.MultiReader(strings.NewReader(`{"name":"`), strings.NewReader(strings.Repeat("x", int(maxJSONBodyBytes))), strings.NewReader(`"}`))
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.MetricsRegistry = prometheus.NewRegistry()
@@ -240,6 +244,7 @@ func TestJSONBodyLimitAndExcludedRoutes(t *testing.T) {
 }
 
 func TestHealthz(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil)
 
 	body := GetJSON[HealthResponse](t, srv.URL+"/healthz")
@@ -249,6 +254,7 @@ func TestHealthz(t *testing.T) {
 }
 
 func TestGetVersion(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil)
 
 	body := GetJSON[VersionResponse](t, srv.URL+"/api/version")
@@ -258,6 +264,7 @@ func TestGetVersion(t *testing.T) {
 }
 
 func TestAllowedHosts_ValidHost(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"localhost"}
 	})
@@ -280,6 +287,7 @@ func TestAllowedHosts_ValidHost(t *testing.T) {
 }
 
 func TestAllowedHosts_InvalidHost(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"localhost"}
 	})
@@ -309,6 +317,7 @@ func TestAllowedHosts_InvalidHost(t *testing.T) {
 // allowlist の比較には "rokuban.local" だけが渡って一致し、
 // allowlist を素通りする（issue #344）。
 func TestAllowedHosts_NonNumericPortRejected(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -334,6 +343,7 @@ func TestAllowedHosts_NonNumericPortRejected(t *testing.T) {
 // （非数値ポートで allowlist を欺く経路は Host 単体には限らない。実際に
 // 転送経路側の穴が起きた事例がある。issue #216）。
 func TestAllowedHosts_ForwardedHostNonNumericPortRejected(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -359,6 +369,7 @@ func TestAllowedHosts_ForwardedHostNonNumericPortRejected(t *testing.T) {
 
 // 正当な数値ポート付きの Host は従来どおり通す（fail-closed 化の回帰確認）。
 func TestAllowedHosts_NumericPortStillAllowed(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -384,6 +395,7 @@ func TestAllowedHosts_NumericPortStillAllowed(t *testing.T) {
 // 入力として入力をそのまま返す必要がある（alwaysAllowedHosts の
 // "::1" / "[::1]" 両立を前提にしている）。
 func TestStripPort(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in   string
 		want string
@@ -411,6 +423,7 @@ func TestStripPort(t *testing.T) {
 // が allowlist 内なら r.Host が allowlist 外（プロキシのホスト名）でも通す
 // （docs/api.md §リバースプロキシ・フレンドリー要件、issue #89 / #216）。
 func TestAllowedHosts_ForwardedHostValidPassesEvenIfHostInvalid(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -439,6 +452,7 @@ func TestAllowedHosts_ForwardedHostValidPassesEvenIfHostInvalid(t *testing.T) {
 // 外なら r.Host の値に関わらず 400 にする（プロキシが外来のヘッダーを
 // 上書きする前提の構成なので、ここに来る値はプロキシ自身が付けた値）。
 func TestAllowedHosts_ForwardedHostInvalidRejectsEvenIfHostValid(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -466,6 +480,7 @@ func TestAllowedHosts_ForwardedHostInvalidRejectsEvenIfHostValid(t *testing.T) {
 // X-Forwarded-Host ヘッダーが無いリクエストは従来通り r.Host で検証する
 // （前段にリバースプロキシが居ない直接アクセス構成の回帰確認）。
 func TestAllowedHosts_NoForwardedHostFallsBackToHost(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -495,6 +510,7 @@ func TestAllowedHosts_NoForwardedHostFallsBackToHost(t *testing.T) {
 // 意図せず通ってしまう（レビュー指摘）。先頭カンマ要素を切り出してから
 // stripPort する実装であることを確認する。
 func TestAllowedHosts_ForwardedHostCommaSeparatedWithPortUsesFirstElement(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -525,6 +541,7 @@ func TestAllowedHosts_ForwardedHostCommaSeparatedWithPortUsesFirstElement(t *tes
 // 要素であっても一致せず 400 になっていた（ポートの有無で結果が変わる
 // 一貫性の無さそのもの）。
 func TestAllowedHosts_ForwardedHostCommaSeparatedNoPortUsesFirstElement(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -552,6 +569,7 @@ func TestAllowedHosts_ForwardedHostCommaSeparatedNoPortUsesFirstElement(t *testi
 // allowlist 内の値が含まれていても拒否する。「いずれかの要素が一致すれば通す」
 // という誤った実装（更なる抜け道）になっていないことを確認する。
 func TestAllowedHosts_ForwardedHostCommaSeparatedRejectsWhenFirstElementInvalid(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -578,6 +596,7 @@ func TestAllowedHosts_ForwardedHostCommaSeparatedRejectsWhenFirstElementInvalid(
 // X-Forwarded-Host が複数のヘッダー行に分かれて送られた場合も、最初の行を
 // 権威として使う（複数行は連結した1つの値と等価に扱う。RFC 9110 §5.3）。
 func TestAllowedHosts_ForwardedHostMultipleHeaderLinesUsesFirstLine(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -605,6 +624,7 @@ func TestAllowedHosts_ForwardedHostMultipleHeaderLinesUsesFirstLine(t *testing.T
 // 上のテストの行の順序を逆にすると結果も反転すること（最初の行が権威である
 // ことの両方向確認）。
 func TestAllowedHosts_ForwardedHostMultipleHeaderLinesRejectsWhenFirstLineInvalid(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -635,6 +655,7 @@ func TestAllowedHosts_ForwardedHostMultipleHeaderLinesRejectsWhenFirstLineInvali
 // X-Forwarded-Host: localhost を送るだけで allowlist を素通りできてしまう
 // バグ（レビュー指摘）の回帰を防ぐ。
 func TestAllowedHosts_ForwardedHostLocalhostDoesNotBypassAllowlist(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -662,6 +683,7 @@ func TestAllowedHosts_ForwardedHostLocalhostDoesNotBypassAllowlist(t *testing.T)
 // r.Host が直接 localhost の場合（前段にプロキシが居ない直接アクセス）は
 // 従来通り常時許可する（回帰確認）。
 func TestAllowedHosts_DirectLocalhostStillBypassesAllowlist(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -685,6 +707,7 @@ func TestAllowedHosts_DirectLocalhostStillBypassesAllowlist(t *testing.T) {
 }
 
 func TestAllowedHosts_EmptyAllowsAll(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil)
 
 	req, err := http.NewRequest("GET", srv.URL+"/healthz", nil)
@@ -711,6 +734,7 @@ func TestAllowedHosts_EmptyAllowsAll(t *testing.T) {
 // allowlist を素通りできてしまう（issue #216）。r.Host には DNS rebinding
 // された攻撃者ドメインが来る想定。
 func TestAllowedHosts_UntrustedForwardedHostDoesNotBypassAllowlist(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -739,6 +763,7 @@ func TestAllowedHosts_UntrustedForwardedHostDoesNotBypassAllowlist(t *testing.T)
 // （プロキシが外来の X-Forwarded-Host を上書きする）では、従来どおり
 // X-Forwarded-Host を検証対象にして通す（上のテストとの両方向確認）。
 func TestAllowedHosts_TrustedForwardedHostStillPasses(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -772,6 +797,7 @@ func newTestDistFS() fstest.MapFS {
 }
 
 func TestSPA_IndexHTML(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.DistFS = newTestDistFS()
 	})
@@ -791,6 +817,7 @@ func TestSPA_IndexHTML(t *testing.T) {
 }
 
 func TestSPA_FallbackToIndex(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.DistFS = newTestDistFS()
 	})
@@ -810,6 +837,7 @@ func TestSPA_FallbackToIndex(t *testing.T) {
 }
 
 func TestSPA_DirectIndexHTMLNoCache(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.DistFS = newTestDistFS()
 	})
@@ -832,6 +860,7 @@ func TestSPA_DirectIndexHTMLNoCache(t *testing.T) {
 // 差し替えても URL が変わらず、immutable を付けると古いファビコンが出続ける。
 // icon-settings.svg は普通の単語だが、拡張子の直前 8 文字の前が - なので immutable になる（既知の誤判定）。
 func TestSPA_CacheControlByAssetName(t *testing.T) {
+	t.Parallel()
 	const immutable = "public, max-age=31536000, immutable"
 	dist := newTestDistFS()
 	dist["assets/Inter-latin-400-normal-ab_c-d12.woff2"] = &fstest.MapFile{Data: []byte("b")}
@@ -870,6 +899,7 @@ func TestSPA_CacheControlByAssetName(t *testing.T) {
 }
 
 func TestSPA_APITakesPrecedence(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.DistFS = newTestDistFS()
 	})
@@ -882,6 +912,7 @@ func TestSPA_APITakesPrecedence(t *testing.T) {
 
 // /metrics は registry を渡したときだけ公開されること。
 func TestMetrics_Endpoint(t *testing.T) {
+	t.Parallel()
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "rokuban_test_metric_total",
@@ -915,6 +946,7 @@ func TestMetrics_Endpoint(t *testing.T) {
 }
 
 func TestMetrics_DisabledWithoutRegistry(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil)
 
 	resp, err := http.Get(srv.URL + "/metrics")
@@ -934,6 +966,7 @@ func TestMetrics_DisabledWithoutRegistry(t *testing.T) {
 // これによって初めて docs/overview.md が既に謳っていた
 // 「api ロールは scale-to-zero 可能」が名実ともに成立する。
 func TestEvents_NotMountedForAPIOnly(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil)
 
 	resp, err := http.Get(srv.URL + "/api/events")
@@ -954,6 +987,7 @@ func TestEvents_NotMountedForAPIOnly(t *testing.T) {
 // （IP は動的）。allowlist の内側に置くと k8s の liveness probe と
 // Prometheus の scrape が 400 で落ちる。
 func TestAllowedHosts_InfraPathsAreExempt(t *testing.T) {
+	t.Parallel()
 	reg := prometheus.NewRegistry()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
@@ -999,6 +1033,7 @@ func TestAllowedHosts_InfraPathsAreExempt(t *testing.T) {
 // localhost 系は allowlist の設定に関わらず許可すること
 // （docs/configuration.md の記述に合わせる）。
 func TestAllowedHosts_LocalhostAlwaysAllowed(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -1028,6 +1063,7 @@ func TestAllowedHosts_LocalhostAlwaysAllowed(t *testing.T) {
 // 固定する。正規化を通した結果が自分自身と一致しなければ、
 // alwaysAllowedHosts への一致判定がこの表の意図どおりに働かない。
 func TestAllowedHosts_AlwaysAllowedHostsAreNormalizeHostFixedPoints(t *testing.T) {
+	t.Parallel()
 	for _, host := range alwaysAllowedHosts {
 		if got := normalizeHost(host); got != host {
 			t.Errorf("normalizeHost(%q) = %q, want %q (fixed point)", host, got, host)
@@ -1038,6 +1074,7 @@ func TestAllowedHosts_AlwaysAllowedHostsAreNormalizeHostFixedPoints(t *testing.T
 // Host ヘッダーの大文字・小文字の違いは allowlist の一致に影響しない
 // （DNS/HTTP のホスト名は case-insensitive）。
 func TestAllowedHosts_CaseInsensitiveMatch(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -1066,6 +1103,7 @@ func TestAllowedHosts_CaseInsensitiveMatch(t *testing.T) {
 // （設定側の正規化。片側だけ正規化すると運用者が大文字で書いた
 // だけで全リクエストが 400 になる）。
 func TestAllowedHosts_ConfigSideCaseIsNormalized(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"Rokuban.local"}
 	})
@@ -1088,6 +1126,7 @@ func TestAllowedHosts_ConfigSideCaseIsNormalized(t *testing.T) {
 
 // 末尾ドット（絶対 FQDN 表記）は DNS 上同じ名前なので許可する。
 func TestAllowedHosts_TrailingDotIsNormalized(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -1111,6 +1150,7 @@ func TestAllowedHosts_TrailingDotIsNormalized(t *testing.T) {
 // trust_forwarded_host: true の経路でも同じ正規化が効く
 // （片側だけ直すと、同じホスト名がプロキシ有無で結果が変わってしまう）。
 func TestAllowedHosts_ForwardedHostIsNormalized(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -1137,6 +1177,7 @@ func TestAllowedHosts_ForwardedHostIsNormalized(t *testing.T) {
 // 部分文字列として含むだけの別ホストは、正規化を足しても引き続き拒否する
 // （fail-open にしていないことの回帰確認。両方向で確認する）。
 func TestAllowedHosts_SuffixAndPrefixStillRejected(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -1177,6 +1218,7 @@ func TestAllowedHosts_SuffixAndPrefixStillRejected(t *testing.T) {
 // の経路では実際に normalizeHost まで到達する（この経路の end-to-end 確認は
 // TestAllowedHosts_ForwardedHostNonASCIICaseFoldingDoesNotBypassAllowlist）。
 func TestNormalizeHost_NonASCIICaseFoldingIsNotFolded(t *testing.T) {
+	t.Parallel()
 	// 'k' の代わりに U+212A (KELVIN SIGN) を使う。strings.ToLower はこれを
 	// 'k' に畳み込むが、ASCII のみの正規化では畳み込まれてはいけない。
 	nonASCII := "ro\u212Auban.local"
@@ -1199,6 +1241,7 @@ const nonASCIIForwardedHost = "roKuban.local"
 // （TestNormalizeHost_NonASCIICaseFoldingIsNotFolded だけでは検出できない
 // 経路の end-to-end 確認）。
 func TestAllowedHosts_ForwardedHostNonASCIICaseFoldingDoesNotBypassAllowlist(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 		c.TrustForwardedHost = true
@@ -1230,6 +1273,7 @@ func TestAllowedHosts_ForwardedHostNonASCIICaseFoldingDoesNotBypassAllowlist(t *
 // 書くだけで検証をすり抜けられてしまう。この経路を無条件 400 で塞いで
 // いることを、実際に生の HTTP バイト列を送って確認する（nc と等価）。
 func TestAllowedHosts_AbsoluteFormRequestTargetRejected(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.AllowedHosts = []string{"rokuban.local"}
 	})
@@ -1263,6 +1307,7 @@ func TestAllowedHosts_AbsoluteFormRequestTargetRejected(t *testing.T) {
 // 落とすと「無い」が「200 の HTML」になる。実害の出た経路が下の
 // TestSPA_LivePlaylistNotFoundWhenLiveDisabled で、こちらはその一般形。
 func TestSPA_APIPathsNotFallback(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.DistFS = newTestDistFS()
 	})
@@ -1290,6 +1335,7 @@ func TestSPA_APIPathsNotFallback(t *testing.T) {
 
 // SPA を配らないロールでも /api/ 配下の未マッチは JSON 404 にする。
 func TestAPIPathsNotFoundWithoutSPA(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil)
 
 	resp, err := http.Get(srv.URL + "/api/does-not-exist")
@@ -1329,6 +1375,7 @@ func TestAPIPathsNotFoundWithoutSPA(t *testing.T) {
 // TestLiveMount_DisabledDoesNotFallBackToSPA が持つ（あちらは有効時に同じ
 // パスが 404 でなくなることまで見る）。
 func TestSPA_LivePlaylistNotFoundWhenLiveDisabled(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.DistFS = newTestDistFS()
 	})
@@ -1357,6 +1404,7 @@ func TestSPA_LivePlaylistNotFoundWhenLiveDisabled(t *testing.T) {
 // クライアントルートは従来どおり index.html に落ちる（/api/ の 404 化で
 // SPA のディープリンクを壊していないこと。/live 直リンクを含む）。
 func TestSPA_ClientRoutesStillFallback(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.DistFS = newTestDistFS()
 	})
@@ -1384,6 +1432,7 @@ func TestSPA_ClientRoutesStillFallback(t *testing.T) {
 // 有無で「404」と「HTML 200」に分かれ、docs の「`/api/` 配下は 404」という
 // 記述の境界が 1 文字ぶんずれる（issue #209 のレビュー指摘）。
 func TestSPA_APIRootNotFallback(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.DistFS = newTestDistFS()
 	})

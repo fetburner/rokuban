@@ -17,6 +17,7 @@ import (
 
 // ルールの commit 後に ruler_pass をヒントとして投入する。
 func TestRuleCRUD_EnqueuesRulerPassHint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -90,6 +91,7 @@ func TestRuleCRUD_EnqueuesRulerPassHint(t *testing.T) {
 
 // ルール書き込みが失敗（存在しない ID の削除で 404）すると、投入要求も行われない。
 func TestDeleteRule_NotFound_DoesNotEnqueueRulerPassHint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -117,6 +119,7 @@ func TestDeleteRule_NotFound_DoesNotEnqueueRulerPassHint(t *testing.T) {
 }
 
 func TestRuleHintEnqueueFollowsStoreCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := &ruleCommitCheckingEnqueuer{recordingEnqueuer: newRecordingEnqueuer()}
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -151,6 +154,7 @@ func TestRuleHintEnqueueFollowsStoreCommit(t *testing.T) {
 }
 
 func TestRuleHintEnqueueFailureDoesNotUndoCommit(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := &ruleCommitCheckingEnqueuer{recordingEnqueuer: newRecordingEnqueuer()}
 	enqueuer.check = func(context.Context) error { return fmt.Errorf("forced enqueue failure") }
@@ -178,6 +182,7 @@ func TestRuleHintEnqueueFailureDoesNotUndoCommit(t *testing.T) {
 
 // Enqueuer が nil の部分構成でもルールを保存できる。
 func TestCreateRule_WithoutEnqueuer_StillSucceeds(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)
@@ -215,6 +220,7 @@ func (e *ruleCommitCheckingEnqueuer) Enqueue(ctx context.Context, args jobq.Args
 
 // store が失敗した書き込み（子条件の主キー違反で 500）では、ヒントを投入しない。
 func TestRuleWriteFailure_DoesNotEnqueueRulerPassHint(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := newRecordingEnqueuer()
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
@@ -267,6 +273,7 @@ func (f failingRegexSearch) ValidateRegex(context.Context, string) error { retur
 
 // ルールの正規表現検査は、不正なパターンだけを 400 にし、それ以外の失敗は 500 にする。
 func TestRuleRegexValidation_ClassifiesErrors(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	body := `{"name":"re","textMatches":[{"target":"name","mode":"regex","value":"x"}]}`
 	for _, tc := range []struct {

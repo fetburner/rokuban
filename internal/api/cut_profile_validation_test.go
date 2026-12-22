@@ -23,6 +23,7 @@ import (
 // 4 経路目の ingest の凍結は internal/ingest の TestIngestWorker_FreezesCutOnlyProfileSelection が見る。
 // 壊し方: 旧規則（cut だけを 400 で拒む）を api のいずれかの経路に戻すと、その経路のサブテストが落ちる。
 func TestCutProfileSelection_AcceptedOnEveryAPIPath(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, nil, func(c *api.RouterConfig) {
@@ -97,6 +98,7 @@ func seedDesiredEncodeProfiles(t *testing.T, pool *pgxpool.Pool, ctx context.Con
 // TestReencodeRecordingProfile_StatusCodes は cut の作り直し endpoint が本番構成
 // （CutProfileNames あり）で 204 になり、未知名・cut でない名前は 400 になることを固定する。
 func TestReencodeRecordingProfile_StatusCodes(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -139,6 +141,7 @@ func TestReencodeRecordingProfile_StatusCodes(t *testing.T) {
 }
 
 func TestReencodeRecordingProfile_AllowsTrashedRecording(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -183,6 +186,7 @@ func TestReencodeRecordingProfile_AllowsTrashedRecording(t *testing.T) {
 }
 
 func TestReencodeRecordingProfile_RecordsRequestAndHintsReconcile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	enqueuer := jobqtestutil.NewRecordingEnqueuer()
@@ -277,6 +281,7 @@ func TestReencodeRecordingProfile_RecordsRequestAndHintsReconcile(t *testing.T) 
 // 録画にしか 204 を返さないことを固定する。未確認・全区間カットで 204 を返すと、worker が
 // 投入しないのでボタンが黙って効かず cutStale も残る。
 func TestReencodeRecordingProfile_NeedsKeepRanges(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -334,6 +339,7 @@ func TestReencodeRecordingProfile_NeedsKeepRanges(t *testing.T) {
 // TestReencodeRecordingProfile_NotDesiredIs409 は desired に無い cut profile の作り直しが
 // 409 で、要求行を残さないことを固定する。policy 行が無い録画も同じ。
 func TestReencodeRecordingProfile_NotDesiredIs409(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	enqueuer := jobqtestutil.NewRecordingEnqueuer()
@@ -383,6 +389,7 @@ func TestReencodeRecordingProfile_NotDesiredIs409(t *testing.T) {
 // 試行上限に達した作り直し要求を待機列に数えず（worker が作らないため）、押し直し
 // （API が failed 試行行を消す）の後は数えることを両方向で固定する。
 func TestEncodeQueue_ExhaustedRebuildRequestIsNotCountedUntilReencodeResetsBudget(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -440,6 +447,7 @@ func TestEncodeQueue_ExhaustedRebuildRequestIsNotCountedUntilReencodeResetsBudge
 // TestEncodeQueue_RebuildRequestWithoutActiveOriginalIsNotCounted は、原本が active でない録画の
 // 作り直し要求を待機列に数えず、active なら数えることを固定する。
 func TestEncodeQueue_RebuildRequestWithoutActiveOriginalIsNotCounted(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {

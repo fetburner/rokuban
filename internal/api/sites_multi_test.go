@@ -25,6 +25,7 @@ import (
 
 // GET /api/sites はレジストリを定義順のまま返す。
 func TestListSites_ReturnsConfiguredRegistry(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
 		c.Sites = []string{"tokyo", "osaka"}
@@ -40,6 +41,7 @@ func TestListSites_ReturnsConfiguredRegistry(t *testing.T) {
 // Sites 未設定（テストの部分構成）は store.DefaultSite の 1 要素になる
 // （既存の「site が空なら store.DefaultSite」規約を集合に持ち上げただけ）。
 func TestListSites_DefaultsToDefaultSiteWhenUnconfigured(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 
@@ -99,6 +101,7 @@ ON CONFLICT (site, program_id) DO NOTHING`,
 //
 //nolint:funlen // 全登録 site を横断する結合テスト。分割は epic #585 のスコープ外（既存超過分を一括では直さない）
 func TestMultiSiteRegistry_HandlesAllRegisteredSites(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -322,6 +325,7 @@ func TestMultiSiteRegistry_HandlesAllRegisteredSites(t *testing.T) {
 // 述語を「h.site 一致」に戻すと、2 サイト目のデータが一覧から消えて
 // このテストが落ちる。
 func TestListRecordings_ReturnsRowsFromAllSites(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := api.NewTestServer(t, pool)
 
@@ -350,6 +354,7 @@ func siteRecordingOptions(site string, eventID int32) func(*dbtest.RecordingPara
 }
 
 func TestListReservations_ReturnsRowsFromAllSites(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := api.NewTestServer(t, pool)
@@ -385,6 +390,7 @@ VALUES ($1, $2, '{}'::jsonb)`, site, programID); err != nil {
 // internal/capacity.Compute は site ごとに独立に判定するので、2 サイト分の
 // 需要・チューナーを別々に用意し、両方の超過が結果に出ることを確認する。
 func TestListCapacityOverages_ReturnsOveragesFromAllSites(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	tunerStore := pgstoretest.Tuners(pool)
@@ -445,6 +451,7 @@ INSERT INTO reservations (site, program_id, base) VALUES ($1, $2, '{}')`,
 // ルール作成時に対象サイトを指定しない（省略 = 全サイト）と、レジストリの
 // 全サイトに ruler_pass ヒントが投入される（issue #184 M4-12「含むもの」3）。
 func TestCreateRule_NoSitesSpecified_EnqueuesHintForEveryRegistrySite(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := jobqtestutil.NewRecordingEnqueuer()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -471,6 +478,7 @@ func TestCreateRule_NoSitesSpecified_EnqueuesHintForEveryRegistrySite(t *testing
 
 // ルール作成時に対象サイトを明示すると、そのサイトにだけヒントが投入される。
 func TestCreateRule_SitesSpecified_EnqueuesHintOnlyForThoseSites(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := jobqtestutil.NewRecordingEnqueuer()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {
@@ -499,6 +507,7 @@ func TestCreateRule_SitesSpecified_EnqueuesHintOnlyForThoseSites(t *testing.T) {
 // 「指定なし = 全サイト」のフォールバックが誤って発動して、削除対象ではなかった
 // サイトにまで ruler_pass が飛ぶ（過剰投入）。
 func TestDeleteRule_EnqueuesHintOnlyForRuleTargetSites_NotAllRegistrySites(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	enqueuer := jobqtestutil.NewRecordingEnqueuer()
 	srv := api.NewTestServer(t, pool, func(c *api.RouterConfig) {

@@ -24,6 +24,7 @@ func (s *ruleEnumBoundaryStore) Update(context.Context, int64, store.RuleInput) 
 }
 
 func TestRuleTextMatchEnumsAtAPI(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		invalid RuleTextMatch

@@ -84,6 +84,7 @@ const shelfBenchmarkDatabaseURL = "ROKUBAN_BENCH_DATABASE_URL"
 // recordings / media_assets / recording_watched / label_rules / label_rule_hits を無条件に TRUNCATE する。
 // CASCADE で program_intents / program_overrides も消える（必ず専用 DB を渡す）。
 func TestListRecordingShelves_PlanBenchmark(t *testing.T) {
+	t.Parallel()
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
 	if benchURL == "" {
 		t.Skip(shelfBenchmarkDatabaseURL + " not set")

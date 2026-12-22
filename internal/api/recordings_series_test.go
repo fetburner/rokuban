@@ -52,6 +52,7 @@ func listRecordingsForSeries(t *testing.T, baseURL string, query string) []int64
 // ハブ（`?seriesOf=`）は起点の実効シリーズと同じ録画だけを返す。同じ放送が
 // 2 拠点から録れていれば 2 行のまま並ぶ（行の同一性を変えない）。
 func TestListRecordings_SeriesOfReturnsTheSameSeries(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -102,6 +103,7 @@ func TestListRecordings_SeriesOfReturnsTheSameSeries(t *testing.T) {
 // 外す。無条件一覧が履歴として両方残すのとは別の判断である（ハブは「同じシリーズの
 // 録画」の一覧で、枠を譲った行はその回の録画ではない）。
 func TestListRecordings_SeriesOfExcludesSuperseded(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -133,6 +135,7 @@ func TestListRecordings_SeriesOfExcludesSuperseded(t *testing.T) {
 // purge 済みの tombstone を起点にしても、`recording_series` は `purged_at` で
 // 絞らないので、そのシリーズの生きている行を返す（openapi.yaml の `seriesOf`）。
 func TestListRecordings_SeriesOfFromPurgedTombstoneReturnsTheSeries(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -158,6 +161,7 @@ func TestListRecordings_SeriesOfFromPurgedTombstoneReturnsTheSeries(t *testing.T
 // 0 件。**NULL 同士を等しいと見なしてはならない** --- 見なすと「棚の無い録画を
 // 全部集めたハブ」が返る。存在しない id も同じく 0 件。
 func TestListRecordings_SeriesOfWithNoSeriesIsEmpty(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -187,6 +191,7 @@ func TestListRecordings_SeriesOfWithNoSeriesIsEmpty(t *testing.T) {
 // 2 つを同じ棚（NHK高校講座）に併合するが、キーワードが片方にしか当たらない
 // ルールがそれを割る（docs/data/series.md §8「2 層: 分類ルール → 自動キー」）。
 func TestListRecordings_SeriesOfUsesTheLabelRuleValue(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -211,6 +216,7 @@ func TestListRecordings_SeriesOfUsesTheLabelRuleValue(t *testing.T) {
 
 // キーセットページングは `seriesOf` を付けても動く（カーソル軸は変わらない）。
 func TestListRecordings_SeriesOfKeepsKeysetPaging(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -251,6 +257,7 @@ func recordingIDs(recs []Recording) []int64 {
 // ハブの「次回」は、起点の実効シリーズと同じ実効シリーズで、まだ始まっていない
 // EPG の番組を返す。site は畳まない（同じ放送が 2 拠点にあれば 2 行）。
 func TestListRecordingUpcoming_ReturnsFutureProgramsOfTheSeries(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -287,6 +294,7 @@ func TestListRecordingUpcoming_ReturnsFutureProgramsOfTheSeries(t *testing.T) {
 // purge 済みの tombstone を起点にしても、`recording_series` は `purged_at` で
 // 絞らないので、そのシリーズの未来の番組を 200 で返す（ハブは purged の起点でも開く）。
 func TestListRecordingUpcoming_FromPurgedTombstoneReturnsTheSeries(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -308,6 +316,7 @@ func TestListRecordingUpcoming_FromPurgedTombstoneReturnsTheSeries(t *testing.T)
 
 // 起点の実効シリーズが NULL、または行が無ければ空配列（null ではなく `[]`）。
 func TestListRecordingUpcoming_EmptySeriesIsAnEmptyArray(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -328,6 +337,7 @@ func TestListRecordingUpcoming_EmptySeriesIsAnEmptyArray(t *testing.T) {
 // 分類ルールで棚が割れているときは、EPG 側も同じ値で引ける（録画と EPG の
 // 実効シリーズが同じ空間であることの検査。ここがずれると「次回」が常に空になる）。
 func TestListRecordingUpcoming_UsesTheLabelRuleValue(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 

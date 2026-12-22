@@ -44,6 +44,7 @@ func seedIngestProgress(t *testing.T, pool *pgxpool.Pool, recordingID, written i
 // 主題 --- 両者は以前どちらも「sizeBytes の省略」でしか表せず、UI が
 // 未 ingest の録画に「削除済み」と読める表示を出していた（issue #211）。
 func TestListRecordingsIngestState(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -161,6 +162,7 @@ func TestListRecordingsIngestState(t *testing.T) {
 // 根拠にすると、来ない未来を UI が永久に断定し続け、進捗ポーリングも止まらない
 // --- issue #211 が潰したのと同じ形の誤りになる。
 func TestListRecordingsIngestNoJobComing(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -234,6 +236,7 @@ func TestListRecordingsIngestNoJobComing(t *testing.T) {
 // 返さない構成（record_sync.content_length が NULL）で、分母をでっち上げずに
 // 省略することを固定する。
 func TestListRecordingsIngestExpectedBytesOmitted(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -269,6 +272,7 @@ func TestListRecordingsIngestExpectedBytesOmitted(t *testing.T) {
 //     進捗行 DELETE が失敗しても、二度と取り込まれない録画が「取り込み中」を
 //     名乗らないこと
 func TestIngestProgressFromFields(t *testing.T) {
+	t.Parallel()
 	written := int64(42)
 	committedSize := int64(1234)
 	observed := time.Unix(1700000000, 0).UTC()

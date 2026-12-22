@@ -68,6 +68,7 @@ VALUES ($1, $2, $3, $4, $5)`, site, networkID, serviceID, eventID, programStartA
 // 重なる予約（同時間帯に別の予約がある）は件数に数え、重ならない予約
 // （時間がずれている）は数えない。
 func TestGetProgramOverlaps_CountsOverlapping(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool)
@@ -95,6 +96,7 @@ func TestGetProgramOverlaps_CountsOverlapping(t *testing.T) {
 // 連続しているため、これが漏れると隣接番組がすべて重なりになってしまう
 // （閉区間ではなく半開区間で判定する必要がある核心のテスト）。
 func TestGetProgramOverlaps_AdjacentProgramNotCounted(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool)
@@ -119,6 +121,7 @@ func TestGetProgramOverlaps_AdjacentProgramNotCounted(t *testing.T) {
 // 自分自身（同じ programId の既存予約）は重なりに数えない。既にその番組を
 // 予約済みの場合に「自分と重なっている」と出るのは無意味なので除外する。
 func TestGetProgramOverlaps_ExcludesSelf(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool)
@@ -139,6 +142,7 @@ func TestGetProgramOverlaps_ExcludesSelf(t *testing.T) {
 // 一度も観測されなかった」という reconciler の観測）がある予約は重なりの相手に
 // ならない。reconciler.recordNeverScheduled が実際に書く欠測行を模す。
 func TestGetProgramOverlaps_ExcludesNeverScheduled(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool)
@@ -161,6 +165,7 @@ func TestGetProgramOverlaps_ExcludesNeverScheduled(t *testing.T) {
 // あっても重なりから除外する。state ベースの述語ならこの予約は数えられるため、
 // overlaps API の権威が never_scheduled_events 単独であることを固定する。
 func TestGetProgramOverlaps_NeverScheduledExclusionWinsOverRecording(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool)
@@ -186,6 +191,7 @@ func TestGetProgramOverlaps_NeverScheduledExclusionWinsOverRecording(t *testing.
 // 重なり判定でも数える。TestGetProgramOverlaps_ExcludesNeverScheduled と対になる
 // 反転テスト。
 func TestGetProgramOverlaps_MidRecordingFailureNotExcluded(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool)
@@ -235,6 +241,7 @@ func TestGetProgramOverlaps_MidRecordingFailureNotExcluded(t *testing.T) {
 // 最終的に作る DB 状態（reservations 行 + program_intents.action='skip' +
 // program_overrides 行）を直接組み立てて、api 層の判定だけを確かめる。
 func TestGetProgramOverlaps_ExcludesSkippedIntent(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool)
@@ -277,6 +284,7 @@ INSERT INTO reservations (site, program_id) VALUES ('default', $1)`,
 // 内訳（title と時刻）が返ること。件数だけでは「何と重なっているか」が
 // 分からずユーザーが判断できない。
 func TestGetProgramOverlaps_ReturnsBreakdown(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	srv := NewTestServer(t, pool)
@@ -309,6 +317,7 @@ func TestGetProgramOverlaps_ReturnsBreakdown(t *testing.T) {
 
 // 番組が EPG プロジェクションに無ければ 404。
 func TestGetProgramOverlaps_ProgramNotInProjection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 

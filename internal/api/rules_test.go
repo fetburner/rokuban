@@ -14,6 +14,7 @@ import (
 
 //nolint:funlen // ルール CRUD の一連のシナリオを 1 本の結合テストにしている。分割は epic #585 のスコープ外（既存超過分を一括では直さない）
 func TestRulesCRUD(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)
@@ -231,6 +232,7 @@ func TestRulesCRUD(t *testing.T) {
 // 既知名は通ることも両方向で確認する。EncodeProfileNames が nil なら検証を省き、
 // non-nil の空一覧ならどの名前も未知として 400 になることも、この関数で区別して固定する。
 func TestCreateRule_UnknownEncodeProfile(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)
@@ -319,6 +321,7 @@ func TestCreateRule_UnknownEncodeProfile(t *testing.T) {
 // （issue #315。書き込み時のレジストリ照合が無いと、タイポがログを読まないと原因に
 // 辿り着けない「意図したサイトで録られない」に化ける）。
 func TestRuleSites_UnknownSiteRejected(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)
@@ -418,6 +421,7 @@ func TestRuleSites_UnknownSiteRejected(t *testing.T) {
 // 空文字列を黙って無視すると「絞り込みたい」意図が黙って「全サイト」に反転する。
 // validateEncodeProfiles が空名を拒否する流儀に揃える）。
 func TestRuleSites_EmptyElementRejected(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)
@@ -446,6 +450,7 @@ func TestRuleSites_EmptyElementRejected(t *testing.T) {
 // 免除し、**新しく足された未知の名前だけ** 400 にすることを両方向で確認する
 // （docs/schema/rules.md の rule_sites 節）。
 func TestRuleSites_RegistryDriftAllowsRoundTripUpdate(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	// tokyo がまだレジストリにある間に作成する。
@@ -563,6 +568,7 @@ func TestRuleSites_RegistryDriftAllowsRoundTripUpdate(t *testing.T) {
 // docs/schema/rules.md の rule_sites 節と docs/frontend/search.md が同じことを書いている。
 // 挙動を測らずに docs に書かないためのテストなので、そちらを変えるならここも落ちる。
 func TestRuleSites_RegistryDriftRejectsFork(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 
 	// tokyo がまだレジストリにある間に「フォーク元」を作る。
@@ -638,6 +644,7 @@ func TestRuleSites_RegistryDriftRejectsFork(t *testing.T) {
 // が空集合になることに依存しているので、この順序には意味がある（順序を入れ替えるなら、
 // 404 を先に返す実装として意識的にやること）。UpdateRule のコメントと対になるテスト。
 func TestUpdateRule_UnknownSiteBeatsNotFound(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool, func(c *RouterConfig) {
 		c.RuleStore = pgstoretest.Rules(pool, []string{"default"}...)

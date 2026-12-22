@@ -16,6 +16,7 @@ func getCapabilities(t *testing.T, overrides ...func(*RouterConfig)) Capabilitie
 // live は config の live.enabled をそのまま映す。**両方向を見る** ---
 // 片方だけだと定数を返す実装（常に true / 常に false）が通ってしまう。
 func TestGetCapabilities_LiveFollowsConfig(t *testing.T) {
+	t.Parallel()
 	if got := getCapabilities(t, func(c *RouterConfig) { c.LiveEnabled = true }); !got.Live {
 		t.Errorf("live = false, want true (LiveEnabled: true)")
 	}
@@ -27,6 +28,7 @@ func TestGetCapabilities_LiveFollowsConfig(t *testing.T) {
 // 未注入（テストの部分構成）は「すべて無効」に倒す。無効な機能の導線が
 // 出る側に倒れると issue #209 の壊れ方（機能しない導線）を再演する。
 func TestGetCapabilities_DefaultsToDisabled(t *testing.T) {
+	t.Parallel()
 	if got := getCapabilities(t); got.Live {
 		t.Errorf("live = true, want false (未注入の既定)")
 	}
@@ -35,6 +37,7 @@ func TestGetCapabilities_DefaultsToDisabled(t *testing.T) {
 // JSON のキー名は契約。フロント（orval 生成物）がこの名前で読むので、
 // Go の構造体だけ見るテストでは守れない。
 func TestGetCapabilities_JSONShape(t *testing.T) {
+	t.Parallel()
 	srv := NewTestServer(t, nil, func(c *RouterConfig) {
 		c.LiveEnabled = true
 	})
@@ -65,6 +68,7 @@ func TestGetCapabilities_JSONShape(t *testing.T) {
 // 同じ値を返すことを固定する。cmd 側の代入位置は cmd/rokuban の
 // TestServerRouterConfig_LiveEnabledIsRoleIndependent が見る。
 func TestGetCapabilities_IndependentOfSPAServing(t *testing.T) {
+	t.Parallel()
 	withSPA := getCapabilities(t, func(c *RouterConfig) { c.LiveEnabled = true; c.DistFS = newTestDistFS() })
 	withoutSPA := getCapabilities(t, func(c *RouterConfig) { c.LiveEnabled = true })
 
@@ -77,6 +81,7 @@ func TestGetCapabilities_IndependentOfSPAServing(t *testing.T) {
 }
 
 func TestGetCapabilities_CMDetectFollowsConfig(t *testing.T) {
+	t.Parallel()
 	if got := getCapabilities(t, func(c *RouterConfig) { c.CMDetectEnabled = true }); !got.CmDetect {
 		t.Errorf("cmDetect = false, want true (CMDetectEnabled: true)")
 	}

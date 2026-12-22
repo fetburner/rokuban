@@ -42,6 +42,7 @@ func playbackRequest(t *testing.T, method, url string, body any) *http.Response 
 }
 
 func TestPlaybackPositionAndWatchedAPI(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -148,6 +149,7 @@ func TestPlaybackPositionAndWatchedAPI(t *testing.T) {
 }
 
 func TestListContinueWatchingOrderLimitAndWatchedGrouping(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()

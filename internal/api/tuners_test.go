@@ -29,6 +29,7 @@ func seedTunerSync(t *testing.T, pool *pgxpool.Pool, site string, index int32, n
 }
 
 func TestListTuners(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 	ctx := context.Background()
@@ -100,6 +101,7 @@ func TestListTuners(t *testing.T) {
 // 返すことを確かめる（docs/data/capacity.md §6.5「射影が 1 行も無いサイトは
 // 何も主張しない」。空配列そのものがその主張）。
 func TestListTuners_EmptyProjection(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
@@ -110,6 +112,7 @@ func TestListTuners_EmptyProjection(t *testing.T) {
 }
 
 func TestListTuners_UnknownSite_Returns404(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	srv := NewTestServer(t, pool)
 
