@@ -7,6 +7,7 @@ import (
 
 // RecoveryGrace は River の救済閾値（0 なら JobTimeout + 1h か既定 1h）に 2 分を足した値を返す。
 func TestConfigRecoveryGrace(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		cfg  Config

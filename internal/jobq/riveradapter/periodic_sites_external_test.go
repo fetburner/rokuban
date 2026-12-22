@@ -54,6 +54,7 @@ func (worker recordSweepSiteRecorder) Work(_ context.Context, args jobs.RecordSw
 // TestPeriodicSiteJobsRunOnStartWithBoundArgs verifies that each registered site job is
 // inserted, decoded, and delivered with its own Args.Site on startup.
 func TestPeriodicSiteJobsRunOnStartWithBoundArgs(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	sites := []string{"tokyo", "takamatsu"}
 	kinds := []string{"epg_sync", "tuner_sync", "ruler_pass", "reconcile_pass", "record_sweep"}

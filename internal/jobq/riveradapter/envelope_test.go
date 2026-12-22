@@ -9,6 +9,7 @@ import (
 )
 
 func TestRiverEnvelopePreservesLegacyPayloadShape(t *testing.T) {
+	t.Parallel()
 	args := jobs.EncodeJobArgs{RecordingID: 42, Profile: "h264"}
 
 	want, err := json.Marshal(args)

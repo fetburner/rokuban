@@ -57,6 +57,7 @@ func waitOutcome(t *testing.T, g *onceGate, idleTimeout time.Duration, events <-
 // waitOutcome が `Wait が 7s 以内に戻らない` で落ちる（1 件消化モードの Job が
 // 終了しない = 判定 2.4 が永久に FAIL する形そのもの）。
 func TestOnceGate_WaitReturnsJobDoneAfterOneJob(t *testing.T) {
+	t.Parallel()
 	g := newOnceGate()
 	work := onceWorkFunc(t, g)
 
@@ -73,6 +74,7 @@ func TestOnceGate_WaitReturnsJobDoneAfterOneJob(t *testing.T) {
 // このテストが検出すべき変異: タイマー分岐を削る / claim 前でも waitDone へ
 // 落とす（Wait が戻らなくなり、テストがタイムアウトで落ちる）。
 func TestOnceGate_WaitReturnsIdleTimeoutWhenNothingClaimed(t *testing.T) {
+	t.Parallel()
 	g := newOnceGate()
 
 	if got := waitOutcome(t, g, 20*time.Millisecond, nil); got != jobq.OnceOutcomeIdleTimeout {
@@ -93,6 +95,7 @@ func TestOnceGate_WaitReturnsIdleTimeoutWhenNothingClaimed(t *testing.T) {
 // started と timeout の両方が準備できているので select はランダムに選び、
 // 1 回だけでは約半分の確率で通ってしまう。
 func TestOnceGate_IdleTimeoutDoesNotCutRunningJob(t *testing.T) {
+	t.Parallel()
 	for i := range 20 {
 		g := newOnceGate()
 		work := onceWorkFunc(t, g)
@@ -136,6 +139,7 @@ func TestOnceGate_IdleTimeoutDoesNotCutRunningJob(t *testing.T) {
 // あわせて、失敗でも「1 件消化した」として Wait が job_done を返すことも見る
 // （失敗ジョブで Job が終わらないと、KEDA が起こした Job が居座る）。
 func TestOnceGate_MiddlewarePropagatesWorkerError(t *testing.T) {
+	t.Parallel()
 	g := newOnceGate()
 	work := onceWorkFunc(t, g)
 
@@ -152,6 +156,7 @@ func TestOnceGate_MiddlewarePropagatesWorkerError(t *testing.T) {
 // ctx 終了（SIGTERM / ノード退避）で Wait が canceled を返すこと。
 // claim 前と claim 後の両方向を見る。
 func TestOnceGate_WaitReturnsCanceledOnContextDone(t *testing.T) {
+	t.Parallel()
 	t.Run("claim 前", func(t *testing.T) {
 		g := newOnceGate()
 		ctx, cancel := context.WithCancel(context.Background())
@@ -191,6 +196,7 @@ func TestOnceGate_WaitReturnsCanceledOnContextDone(t *testing.T) {
 // このテストが検出すべき変異: wait から events の case を削る（Wait が
 // idleTimeout まで戻らず、waitOutcome が打ち切って落ちる）。
 func TestOnceGate_TerminalEventEndsWaitWithoutMiddleware(t *testing.T) {
+	t.Parallel()
 	g := newOnceGate()
 	events := make(chan struct{}, 1)
 	events <- struct{}{}
@@ -214,6 +220,7 @@ func TestOnceGate_TerminalEventEndsWaitWithoutMiddleware(t *testing.T) {
 // 20 回繰り返すのは、その再確認を削る変異を落とすため --- done / started /
 // events の 3 つが同時に準備できており、select はランダムに選ぶ。
 func TestOnceGate_WorkedJobIsNotReportedAsUnhandled(t *testing.T) {
+	t.Parallel()
 	for i := range 20 {
 		g := newOnceGate()
 		work := onceWorkFunc(t, g)
@@ -238,6 +245,7 @@ func TestOnceGate_WorkedJobIsNotReportedAsUnhandled(t *testing.T) {
 //
 // 閉じたチャネル + 短い idleTimeout なら idle_timeout が正解。
 func TestOnceGate_ClosedEventChannelIsNotAJob(t *testing.T) {
+	t.Parallel()
 	g := newOnceGate()
 	events := make(chan struct{})
 	close(events)
@@ -257,6 +265,7 @@ func TestOnceGate_ClosedEventChannelIsNotAJob(t *testing.T) {
 // select が `events` を選んだ場合は `wait` 側のガードが先に効いて
 // `waitDone` に nil が渡る（そのとき変異は見えない）。
 func TestOnceGate_ClosedEventChannelDoesNotEndARunningJob(t *testing.T) {
+	t.Parallel()
 	for i := range 20 {
 		g := newOnceGate()
 		work := onceWorkFunc(t, g)
@@ -291,6 +300,7 @@ func TestOnceGate_ClosedEventChannelDoesNotEndARunningJob(t *testing.T) {
 // 購読が閉じても、その後 middleware から観測できるジョブでは job_done を返すこと
 // （第 2 の観測点を失っただけで、第 1 の観測点は生きている）。
 func TestOnceGate_ClosedEventChannelStillObservesMiddleware(t *testing.T) {
+	t.Parallel()
 	g := newOnceGate()
 	work := onceWorkFunc(t, g)
 	events := make(chan struct{})
@@ -306,6 +316,7 @@ func TestOnceGate_ClosedEventChannelStillObservesMiddleware(t *testing.T) {
 // 購読はしているが何も起きない場合、従来どおり idle timeout で戻ること
 // （events の case が「常に戻る」に化けていないことの反対方向）。
 func TestOnceGate_EmptyEventChannelStillTimesOut(t *testing.T) {
+	t.Parallel()
 	g := newOnceGate()
 	events := make(chan struct{})
 	if got := waitOutcome(t, g, 20*time.Millisecond, events); got != jobq.OnceOutcomeIdleTimeout {
@@ -317,6 +328,7 @@ func TestOnceGate_EmptyEventChannelStillTimesOut(t *testing.T) {
 // 関わらず 1 になること（KEDA 側が「1 Job = 1 アイテム」で数を合わせている）。
 // middleware が 1 本入ることもここで見る（入らないと終了の契機が無い）。
 func TestBuildRiverConfig_OnceModeForcesSingleWorker(t *testing.T) {
+	t.Parallel()
 	riverCfg, err := buildConfig(river.NewWorkers(), testQueueFor, Config{
 		Spec:   siteSpec(4, "tokyo"),
 		Queues: []string{jobs.IngestQueue},
@@ -340,6 +352,7 @@ func TestBuildRiverConfig_OnceModeForcesSingleWorker(t *testing.T) {
 // 反対方向: 1 件消化モードでなければ concurrency はそのまま効き、middleware も
 // 入らないこと（once モードの強制が常時 1 に潰していないことの確認）。
 func TestBuildRiverConfig_WithoutOnceMode_KeepsConcurrency(t *testing.T) {
+	t.Parallel()
 	riverCfg, err := buildConfig(river.NewWorkers(), testQueueFor, Config{
 		Spec:   siteSpec(4, "tokyo"),
 		Queues: []string{jobs.IngestQueue},
@@ -361,6 +374,7 @@ func TestBuildRiverConfig_WithoutOnceMode_KeepsConcurrency(t *testing.T) {
 // 成立しない。**既定（空 = 全キュー）も弾く**のが要点 --- 弾かないと
 // `--queues` を書き忘れた ScaledJob が全キューを引く。
 func TestBuildRiverConfig_OnceModeRejectsNonSingleQueue(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name   string
 		queues []string
@@ -392,6 +406,7 @@ func TestBuildRiverConfig_OnceModeRejectsNonSingleQueue(t *testing.T) {
 // 作るので、`--once --queues ingest --sites tokyo,takamatsu` は「同時 claim は
 // 1 件」の前提を壊す --- 起動エラーにしなければならない。
 func TestBuildRiverConfig_OnceModeRejectsMultiSitePhysicalExpansion(t *testing.T) {
+	t.Parallel()
 	_, err := buildConfig(river.NewWorkers(), testQueueFor, Config{
 		Spec:   siteSpec(1, "tokyo", "takamatsu"),
 		Queues: []string{jobs.IngestQueue},
@@ -409,6 +424,7 @@ func TestBuildRiverConfig_OnceModeRejectsMultiSitePhysicalExpansion(t *testing.T
 // 1 件で終わる Job がリーダーになると、定期投入の間隔が KEDA のスケール挙動
 // （Job の起動回数）で決まってしまう。
 func TestBuildRiverConfig_OnceModeRejectsPeriodicJobs(t *testing.T) {
+	t.Parallel()
 	_, err := buildConfig(river.NewWorkers(), testQueueFor, Config{
 		Spec:                 siteSpec(1, "tokyo"),
 		Queues:               []string{jobs.IngestQueue},
@@ -426,6 +442,7 @@ func TestBuildRiverConfig_OnceModeRejectsPeriodicJobs(t *testing.T) {
 // config の worker.queues は重複を畳まずに届く。同じ名前を重ねても 1 キューとして
 // 数え、--once が起動する（重複なしでも同じ）。2 キューは引き続き拒む。
 func TestBuildRiverConfig_OnceModeFoldsDuplicateQueueNames(t *testing.T) {
+	t.Parallel()
 	for _, queues := range [][]string{{jobs.RulerQueue}, {jobs.RulerQueue, jobs.RulerQueue}} {
 		riverCfg, err := buildConfig(river.NewWorkers(), testQueueFor, Config{
 			Spec: siteSpec(1, "tokyo"), Queues: queues, Once: true,
@@ -456,6 +473,7 @@ func TestBuildRiverConfig_OnceModeFoldsDuplicateQueueNames(t *testing.T) {
 // あわせて、stopRiver に渡る ctx が cancel 済みでないことも見る。cancel 済みの
 // ctx を渡すと River の Stop は即座に戻り（ctx.Err()）、実行中を待たない。
 func TestFinishOnce(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	// 呼び出し側の ctx が既に終わっていても、graceful stop は待てなければならない。
 	cancel()

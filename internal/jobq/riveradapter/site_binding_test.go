@@ -29,6 +29,7 @@ func (recordSweepRegistrationWorker) Work(context.Context, jobs.RecordSweepArgs)
 // site 単位のキューに載る Args が QueueSite を持たないことは、Register ではなく
 // NewAdapter（の worker 構築）が、注入された queueFor で拒む。
 func TestNewAdapterRejectsSiteBoundArgsWithoutQueueSite(t *testing.T) {
+	t.Parallel()
 	if _, err := makeInsertOpts(testQueueFor, argsMissingQueueSite{}); err == nil {
 		t.Fatal("makeInsertOpts() error = nil, want missing QueueSite error")
 	}
@@ -43,6 +44,7 @@ func TestNewAdapterRejectsSiteBoundArgsWithoutQueueSite(t *testing.T) {
 // 起動時の検査は注入された queueFor を通る（製品の規則を adapter が持っていない証拠）。
 // 通る queueFor なら起動できる --- 反対方向。
 func TestNewAdapterChecksRegisteredKindsWithInjectedQueueFor(t *testing.T) {
+	t.Parallel()
 	registry := jobq.NewRegistry()
 	Register(registry, missingQueueSiteWorker{})
 	spec := siteSpec(1, "tokyo")
@@ -58,6 +60,7 @@ func TestNewAdapterChecksRegisteredKindsWithInjectedQueueFor(t *testing.T) {
 }
 
 func TestRegisterAcceptsRecordSweepAndRulerArgs(t *testing.T) {
+	t.Parallel()
 	t.Run("record_sweep has QueueSite", func(t *testing.T) {
 		registry := jobq.NewRegistry()
 		Register(registry, recordSweepRegistrationWorker{})

@@ -20,6 +20,7 @@ import (
 const riverContractRescueAfter = 6 * time.Second
 
 func TestMapWorkerError(t *testing.T) {
+	t.Parallel()
 	t.Run("snooze maps to River snooze", func(t *testing.T) {
 		got := mapWorkerError(jobq.Snooze(250 * time.Millisecond))
 		var snooze *river.JobSnoozeError
@@ -51,10 +52,12 @@ func TestMapWorkerError(t *testing.T) {
 }
 
 func TestContract(t *testing.T) {
-	contracttest.Run(t, newRiverContractFixture)
+	t.Parallel()
+	contracttest.RunParallel(t, newRiverContractFixture)
 }
 
 func TestStopAllowsActiveWorkToEnqueue(t *testing.T) {
+	t.Parallel()
 	var adapter *Adapter
 	started := make(chan struct{}, 1)
 	enqueued := make(chan error, 1)
@@ -91,6 +94,7 @@ func TestStopAllowsActiveWorkToEnqueue(t *testing.T) {
 }
 
 func TestStartAfterSuccessfulStopUsesNewClient(t *testing.T) {
+	t.Parallel()
 	adapter := newLifecycleTestAdapter(t, riverContractWorkerFunc(func(context.Context, contracttest.Args) error { return nil }), time.Second)
 	startAdapter(t, adapter)
 	first := adapter.clientSnapshot()
@@ -106,6 +110,7 @@ func TestStartAfterSuccessfulStopUsesNewClient(t *testing.T) {
 }
 
 func TestStartAfterStopBeforeStartDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	adapter := newLifecycleTestAdapter(t, riverContractWorkerFunc(func(context.Context, contracttest.Args) error { return nil }), time.Second)
 	if err := adapter.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop() before Start error = %v", err)
@@ -118,6 +123,7 @@ func TestStartAfterStopBeforeStartDoesNotBlock(t *testing.T) {
 }
 
 func TestRestartAfterTimedOutStopAllowsActiveWorkToEnqueue(t *testing.T) {
+	t.Parallel()
 	var adapter *Adapter
 	started := make(chan struct{}, 1)
 	cancelled := make(chan struct{}, 1)

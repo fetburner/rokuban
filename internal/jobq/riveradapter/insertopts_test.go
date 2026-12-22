@@ -11,6 +11,7 @@ import (
 )
 
 func TestMakeInsertOptsQueueAndUnique(t *testing.T) {
+	t.Parallel()
 	bound, err := makeInsertOpts(testQueueFor, jobs.IngestJobArgs{Site: "tokyo", RecordID: "r1"})
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +68,7 @@ func TestMakeInsertOptsQueueAndUnique(t *testing.T) {
 // 投入先の物理キューは注入された queueFor が決める（adapter は命名規則を持たない）。
 // nil の queueFor は、論理名にそのまま倒さず拒む。
 func TestQueueForIsInjected(t *testing.T) {
+	t.Parallel()
 	custom := func(jobq.Args) (string, error) { return "injected_queue", nil }
 	opts, err := makeInsertOpts(custom, jobs.IngestJobArgs{Site: "tokyo", RecordID: "r1"})
 	if err != nil {

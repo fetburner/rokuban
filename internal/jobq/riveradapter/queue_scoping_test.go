@@ -52,6 +52,7 @@ import (
 //
 // 各変異を実際に注入して落ちることを確認済み（PR 本文に貼った失敗出力を参照）。
 func TestMultiSiteWorker_OnlyDequeuesOwnSiteQueues(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
@@ -251,6 +252,7 @@ func waitForNotAvailable(t *testing.T, ctx context.Context, client interface {
 // （`UniqueSkippedAsDuplicate == false` を期待する）が
 // `true` に反転して落ちる。実際に注入して確認済み（PR 本文の失敗出力を参照）。
 func TestIngestQueueRename_ByQueuePreventsStaleQueueFromBlockingNewInsert(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 

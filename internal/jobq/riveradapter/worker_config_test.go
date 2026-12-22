@@ -57,6 +57,7 @@ func periodicTestSpec(sites ...string) jobq.WorkerSpec {
 }
 
 func TestWorkerBuildConfigRejectsUnknownQueue(t *testing.T) {
+	t.Parallel()
 	_, err := buildRegistryConfig(configTestRegistry(), testQueueFor, Config{Spec: siteSpec(1, "tokyo"), Queues: []string{"bogus"}})
 	if err == nil || !strings.Contains(err.Error(), `worker.queues: unknown queue "bogus"`) {
 		t.Fatalf("buildRegistryConfig error = %v, want unknown queue error", err)
@@ -66,6 +67,7 @@ func TestWorkerBuildConfigRejectsUnknownQueue(t *testing.T) {
 // 仕様が不正なら起動時に拒む（Validate の各条件は jobq の TestWorkerSpecValidate が見る。
 // ここは adapter が Validate を呼ぶことだけを固定する）。
 func TestWorkerBuildConfigRejectsInvalidSpec(t *testing.T) {
+	t.Parallel()
 	spec := siteSpec(1, "tokyo")
 	spec.Queues[0].MaxWorkers = 0
 	_, err := buildRegistryConfig(configTestRegistry(), testQueueFor, Config{Spec: spec})
@@ -76,6 +78,7 @@ func TestWorkerBuildConfigRejectsInvalidSpec(t *testing.T) {
 
 // 定期ジョブの kind が registry で解決できなければ、SchedulePeriodicJobs の値に関わらず拒む。
 func TestWorkerBuildConfigRejectsPeriodicKindNotInRegistry(t *testing.T) {
+	t.Parallel()
 	spec := siteSpec(1, "tokyo")
 	spec.PeriodicJobs = []jobq.PeriodicJobSpec{{Interval: oneHour, Args: jobs.DeleteReconcileArgs{Store: "test-store"}}}
 	for _, schedule := range []bool{true, false} {
@@ -106,6 +109,7 @@ func TestWorkerBuildConfigLogsPhysicalQueues(t *testing.T) {
 }
 
 func TestWorkerBuildConfigStopAndRescueDefaults(t *testing.T) {
+	t.Parallel()
 	spec := siteSpec(1, "tokyo")
 	cfg, err := buildRegistryConfig(configTestRegistry(), testQueueFor, Config{Spec: spec})
 	if err != nil {
@@ -137,6 +141,7 @@ func TestWorkerBuildConfigStopAndRescueDefaults(t *testing.T) {
 // 渡した仕様の並列数が、物理キューごとにそのまま River の MaxWorkers になる。
 // 値は仕様に与えたリテラルで、adapter 側に既定値は無い。
 func TestWorkerBuildConfigQueueConcurrencyFollowsSpec(t *testing.T) {
+	t.Parallel()
 	spec := siteSpec(4, "tokyo", "takamatsu")
 	spec.Queues = append(spec.Queues, plainQueue("extra", 7))
 	cfg, err := buildRegistryConfig(configTestRegistry(), testQueueFor, Config{Spec: spec})
@@ -155,6 +160,7 @@ func TestWorkerBuildConfigQueueConcurrencyFollowsSpec(t *testing.T) {
 
 // 物理キューは仕様の Physical をそのまま購読する（site 単位 4 種 × 2 サイト）。
 func TestWorkerBuildConfigSubscribesEveryPhysicalQueueInSpec(t *testing.T) {
+	t.Parallel()
 	cfg, err := buildRegistryConfig(configTestRegistry(), testQueueFor, Config{Spec: siteSpec(1, "tokyo", "takamatsu")})
 	if err != nil {
 		t.Fatalf("buildRegistryConfig: %v", err)
@@ -177,6 +183,7 @@ func TestWorkerBuildConfigSubscribesEveryPhysicalQueueInSpec(t *testing.T) {
 // 選んだキューの Physical が 0 件（site で分けるキューを 0 サイトで選んだ）なら起動を拒む。
 // 選ばなければ（site 非依存のキューだけなら）通る --- 両方向。
 func TestWorkerBuildConfigRejectsSelectedQueueWithoutPhysicalNames(t *testing.T) {
+	t.Parallel()
 	spec := siteSpec(1) // 0 サイト
 	_, err := buildRegistryConfig(configTestRegistry(), testQueueFor, Config{Spec: spec})
 	if err == nil || !strings.Contains(err.Error(), "no physical queue") {
@@ -194,6 +201,7 @@ func TestWorkerBuildConfigRejectsSelectedQueueWithoutPhysicalNames(t *testing.T)
 // 登録する定期ジョブの数は、渡した仕様の数（2 サイト × 5 種 + 4 種）に一致し、
 // SchedulePeriodicJobs=false なら 0 になる（仕様の一覧は空にならない）。
 func TestWorkerBuildConfigPeriodicJobsFollowSpec(t *testing.T) {
+	t.Parallel()
 	spec := periodicTestSpec("tokyo", "takamatsu")
 	if got, want := len(spec.PeriodicJobs), 14; got != want {
 		t.Fatalf("fixture has %d periodic jobs, want %d", got, want)
@@ -217,6 +225,7 @@ func TestWorkerBuildConfigPeriodicJobsFollowSpec(t *testing.T) {
 
 // 定期ジョブは --queues の絞り込みに従わない（購読の絞り込みと投入の契機は別の軸）。
 func TestWorkerBuildConfigPeriodicJobsIgnoreQueueSelection(t *testing.T) {
+	t.Parallel()
 	spec := periodicTestSpec("tokyo")
 	configured, err := buildRegistryConfig(periodicTestRegistry(), testQueueFor, Config{
 		Spec: spec, Queues: []string{jobs.TSScanQueue}, SchedulePeriodicJobs: true,
@@ -235,6 +244,7 @@ func TestWorkerBuildConfigPeriodicJobsIgnoreQueueSelection(t *testing.T) {
 // 定期ジョブの投入先（queueFor）が、仕様の購読する物理名に入らなければ起動を拒む。
 // 通る queueFor なら起動できる --- 両方向。
 func TestWorkerBuildConfigRejectsQueueForDisagreeingWithSpec(t *testing.T) {
+	t.Parallel()
 	spec := periodicTestSpec("tokyo")
 	if _, err := buildRegistryConfig(periodicTestRegistry(), testQueueFor, Config{Spec: spec}); err != nil {
 		t.Fatalf("agreeing queueFor: %v", err)

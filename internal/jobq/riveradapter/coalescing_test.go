@@ -11,6 +11,7 @@ import (
 )
 
 func TestIngestDuplicateEnqueuesCoalesceInAdapter(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 	enqueuer, err := NewInsertOnlyEnqueuer(pool, testQueueFor)

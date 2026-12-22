@@ -28,6 +28,7 @@ func (worker blockingTSScanReconcileWorker) Work(ctx context.Context, _ tsscan.R
 }
 
 func TestTSScanReconcilePeriodicUsesCleanupQueueAndCoalesces(t *testing.T) {
+	t.Parallel()
 	pool := testutil.SetupDB(t)
 	registry := jobq.NewRegistry()
 	started := make(chan struct{}, 1)
