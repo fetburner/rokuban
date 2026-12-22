@@ -116,11 +116,16 @@ func (s *recordStore) unsubscribe(ch chan string) {
 	s.subsMu.Unlock()
 }
 
+// sseFrame は SSE の 1 イベントの wire 形を組み立てる。
+func sseFrame(eventType string, data []byte) string {
+	return fmt.Sprintf("event: %s\ndata: %s\n\n", eventType, data)
+}
+
 // broadcast は全購読者へ SSE の 1 イベントを送る。送信口が詰まっている購読者には
 // 送らない（録画の保存は watcher の sweep が取りこぼしを拾う。ここで止めると
 // POST が詰まる）。送れなかった数を返す。
 func (s *recordStore) broadcast(eventType string, data []byte) int {
-	frame := fmt.Sprintf("event: %s\ndata: %s\n\n", eventType, data)
+	frame := sseFrame(eventType, data)
 	s.subsMu.Lock()
 	defer s.subsMu.Unlock()
 	dropped := 0
@@ -212,6 +217,16 @@ func (m *mock) postRecord(w http.ResponseWriter, r *http.Request) {
 	dropped := m.records.broadcast(recordSavedEvent, payload)
 	slog.Info("record injected", "recordId", id, "programId", programID, "bytes", len(body), "sha256", digest, "sse_dropped", dropped)
 	writeJSON(w, http.StatusCreated, rec)
+}
+
+// writeRecordSaved は record-saved の SSE 1 イベントを w に書く。
+func writeRecordSaved(w io.Writer, id string) error {
+	payload, err := json.Marshal(mirakc.RecordSavedData{RecordID: id, RecordingStatus: "finished"})
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, sseFrame(recordSavedEvent, payload))
+	return err
 }
 
 // getRecord は GET /api/recording/records/{id}。
