@@ -63,8 +63,8 @@ const (
 	// 予約の DB への確定は次の定期パス（30 秒間隔）の観測なので、周期に余裕を足す。
 	targetSteadyReservation = 45 * time.Second
 	targetSteady            = 30 * time.Second
-	targetRecovered = 90 * time.Second
-	targetHardKill  = 15 * time.Minute
+	targetRecovered         = 90 * time.Second
+	targetHardKill          = 15 * time.Minute
 )
 
 func requireProbe(t *testing.T) {
