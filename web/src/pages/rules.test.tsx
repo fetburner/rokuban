@@ -1141,9 +1141,9 @@ describe('RulesPage 削除は overflow メニュー', () => {
     expect(description.textContent).toContain('作り直しても引き継がれない')
     expect(description.textContent).toContain('ルール名から編集')
     // 被害の大きさを docs より強く書かない（過剰録画は一過性で、新ルールの
-    // 下で 1 本録れれば以降は再び弾かれる ——
+    // 下で欠損の無い 1 本が録れれば以降は再び弾かれる ——
     // TestRunPass_DedupeHistoryLeavesScopeOnRuleDelete 段階 3 の測定）。
-    expect(description.textContent).toContain('1 本録れれば以降はまた弾かれます')
+    expect(description.textContent).toContain('欠損の無い 1 本が録れれば以降はまた弾かれます')
     expect(description.textContent).not.toContain('窓の中の再放送を録り直します')
 
     // 確認せずにキャンセルする（副作用の大きい操作なので、この時点では

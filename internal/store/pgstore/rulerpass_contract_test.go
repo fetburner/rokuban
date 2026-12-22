@@ -62,6 +62,29 @@ func TestRulerPassContract(t *testing.T) {
 			FailBreakerTrip: func(t *testing.T, name string) {
 				installRulerPassBreakerFailure(t, pool, name)
 			},
+			SetRecordingStatus: func(t *testing.T, recordingID int64, status string) {
+				testutil.MustExec(t, pool, "setting ruler pass recording status", `
+UPDATE recordings SET status = $2 WHERE id = $1`, recordingID, status)
+			},
+			MarkRecordBroken: func(t *testing.T, recordingID int64) {
+				testutil.MustExec(t, pool, "marking ruler pass recording broken", `
+UPDATE recordings
+SET quality_events = quality_events || '[{"at": "2026-12-01T21:05:00+09:00", "event": "recording.record-broken", "reason": {"type": "resync"}}]'::jsonb
+WHERE id = $1`, recordingID)
+			},
+			InspectOriginal: func(t *testing.T, recordingID int64, inspection contracttest.RulerOriginalInspection) {
+				inspectRulerPassOriginal(t, pool, recordingID, inspection)
+			},
+			TrashRecording: func(t *testing.T, recordingID int64, purged bool) {
+				testutil.MustExec(t, pool, "trashing ruler pass recording", `
+UPDATE recordings SET deleted_at = now(), purged_at = CASE WHEN $2 THEN now() END WHERE id = $1`, recordingID, purged)
+			},
+			DeleteOriginalCopies: func(t *testing.T, recordingID int64) {
+				testutil.MustExec(t, pool, "deleting ruler pass original copies", `
+UPDATE media_asset_copies c SET state = 'deleted', deleted_at = now()
+FROM media_assets a
+WHERE a.id = c.media_asset_id AND a.recording_id = $1 AND a.kind = 'original'`, recordingID)
+			},
 		}
 	})
 }
@@ -101,6 +124,25 @@ INSERT INTO epg_programs (
 		p.ServiceName = "ruler pass contract"
 	})
 	return contracttest.RulerProgram{Site: site, ProgramID: programID, EventID: eventID, Title: title, StartAt: startAt}
+}
+
+func inspectRulerPassOriginal(t *testing.T, pool *pgxpool.Pool, recordingID int64, inspection contracttest.RulerOriginalInspection) {
+	t.Helper()
+	revisionLag, sizeLag := 0, 0
+	if inspection.Stale {
+		revisionLag = 1
+	}
+	if inspection.SizeMismatch {
+		sizeLag = 1
+	}
+	testutil.MustExec(t, pool, "seeding ruler pass inspection", `
+INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
+SELECT id, size_bytes + $4, content_revision - $2, $3 FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,
+		recordingID, revisionLag, inspection.Inspector, sizeLag)
+	testutil.MustExec(t, pool, "seeding ruler pass drop stats", `
+INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type)
+SELECT id, 256, 1000, $2, $3, $4, 'video' FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,
+		recordingID, inspection.Drops, inspection.Errors, inspection.Scrambled)
 }
 
 func seedRulerPassRule(t *testing.T, pool *pgxpool.Pool, name string, dedupeEnabled bool, threshold float32) int64 {

@@ -38,6 +38,29 @@ type RulerPassFixture struct {
 	SetDedupeWindow      func(t *testing.T, ruleID int64, window time.Duration)
 	SetRecordingStartAt  func(t *testing.T, recordingID int64, start time.Time)
 	FailBreakerTrip      func(t *testing.T, name string)
+	// SetRecordingStatus は履歴の録画の status を書き換える。
+	SetRecordingStatus func(t *testing.T, recordingID int64, status string)
+	// MarkRecordBroken は履歴の録画に recording.record-broken の品質イベントを足す。
+	MarkRecordBroken func(t *testing.T, recordingID int64)
+	// InspectOriginal は CommitOriginal 済みの原本に、検査の完了と TS の詳細（PID 1 本の drop_stats）を書く。
+	InspectOriginal func(t *testing.T, recordingID int64, inspection RulerOriginalInspection)
+	// TrashRecording は履歴の録画をごみ箱に入れる。purged なら物理削除済みにもする。
+	TrashRecording func(t *testing.T, recordingID int64, purged bool)
+	// DeleteOriginalCopies は CommitOriginal 済みの原本のコピーをすべて deleted にする（論理資産の行は残す）。
+	// エンコード後の原本削除や物理削除の後の状態である。
+	DeleteOriginalCopies func(t *testing.T, recordingID int64)
+}
+
+// RulerOriginalInspection は、重複排除の契約テストが原本に書く検査の結果である。
+type RulerOriginalInspection struct {
+	// Inspector は検査の完了の行の inspector である（例: "ts"）。
+	Inspector string
+	// Stale なら検査の行の content_revision を原本の現在の版より 1 つ古くする。
+	Stale bool
+	// SizeMismatch なら検査の行の scanned_size_bytes を原本の現在の大きさより 1 大きくする（版は合わせる）。
+	SizeMismatch bool
+	// Drops・Errors・Scrambled は drop_stats に書く値である。
+	Drops, Errors, Scrambled int64
 }
 
 // NewRulerPassStore は ruler pass 契約の実装と fixture を作る。
@@ -48,7 +71,8 @@ func RunRulerPass(t *testing.T, newStore NewRulerPassStore) {
 	t.Helper()
 	checkedStore := func(t *testing.T) RulerPassFixture {
 		f := newStore(t)
-		if f.Pass == nil || f.Bumper == nil || f.Reservations == nil || f.Breakers == nil || f.NewProgram == nil || f.NewRule == nil || f.NewFinishedRecording == nil || f.SetProgramStarts == nil || f.SetDedupeWindow == nil || f.SetRecordingStartAt == nil || f.FailBreakerTrip == nil || f.SetRuleOrder == nil || f.CommitOriginal == nil {
+		if f.Pass == nil || f.Bumper == nil || f.Reservations == nil || f.Breakers == nil || f.NewProgram == nil || f.NewRule == nil || f.NewFinishedRecording == nil || f.SetProgramStarts == nil || f.SetDedupeWindow == nil || f.SetRecordingStartAt == nil || f.FailBreakerTrip == nil || f.SetRuleOrder == nil || f.CommitOriginal == nil ||
+			f.SetRecordingStatus == nil || f.MarkRecordBroken == nil || f.InspectOriginal == nil || f.TrashRecording == nil || f.DeleteOriginalCopies == nil {
 			t.Fatal("incomplete ruler pass fixture")
 		}
 		return f
@@ -64,6 +88,7 @@ func RunRulerPass(t *testing.T, newStore NewRulerPassStore) {
 	t.Run("upsert reports changed rows only", func(t *testing.T) { runRulerUpsertCounts(t, checkedStore) })
 	t.Run("dedupe uses the configured title similarity", func(t *testing.T) { runRulerDedupeSimilarity(t, checkedStore) })
 	t.Run("dedupe time window uses the supplied time", func(t *testing.T) { runRulerDedupeWindow(t, checkedStore) })
+	t.Run("dedupe skips only on complete history", func(t *testing.T) { runRulerDedupeSourceQuality(t, checkedStore) })
 	t.Run("program ID reuse detection uses the supplied time", func(t *testing.T) { runRulerProgramIDReuseTime(t, checkedStore) })
 	t.Run("snapshot pruning uses the supplied cutoff", func(t *testing.T) { runRulerSnapshotPruneTime(t, checkedStore) })
 }
@@ -235,15 +260,15 @@ func runRulerDedupeSimilarity(t *testing.T, newStore NewRulerPassStore) {
 	widthRule := f.NewRule(t, "fullwidth and halfwidth", true, 0.9)
 	unrelatedRule := f.NewRule(t, "unrelated title", true, 0.5)
 	bestRule := f.NewRule(t, "best title", true, 0.5)
-	sameRecording := f.NewFinishedRecording(t, sameRule, unrelated, "再放送テスト 第1話")
-	tie := f.NewFinishedRecording(t, sameRule, widthDifference, "再放送テスト 第1話")
+	sameRecording := newRulerDedupeSource(t, f, sameRule, unrelated, "再放送テスト 第1話")
+	tie := newRulerDedupeSource(t, f, sameRule, widthDifference, "再放送テスト 第1話")
 	if tie <= sameRecording {
 		t.Fatalf("second recording ID = %d, want greater than %d", tie, sameRecording)
 	}
-	f.NewFinishedRecording(t, widthRule, sameTitle, "ＮＥＷＳ １２３")
-	f.NewFinishedRecording(t, unrelatedRule, unrelatedHistory, "完全に別の題名")
-	partialRecording := f.NewFinishedRecording(t, bestRule, partialHistory, "alpha bravo")
-	bestRecording := f.NewFinishedRecording(t, bestRule, exactHistory, "alpha bravo charlie")
+	newRulerDedupeSource(t, f, widthRule, sameTitle, "ＮＥＷＳ １２３")
+	newRulerDedupeSource(t, f, unrelatedRule, unrelatedHistory, "完全に別の題名")
+	partialRecording := newRulerDedupeSource(t, f, bestRule, partialHistory, "alpha bravo")
+	bestRecording := newRulerDedupeSource(t, f, bestRule, exactHistory, "alpha bravo charlie")
 	if bestRecording <= partialRecording {
 		t.Fatalf("exact recording ID = %d, want greater than partial recording ID %d", bestRecording, partialRecording)
 	}
@@ -274,9 +299,9 @@ func runRulerDedupeWindow(t *testing.T, newStore NewRulerPassStore) {
 	outside := f.NewProgram(t, "xray yankee zulu")
 	ruleID := f.NewRule(t, "dedupe supplied time", true, 0.5)
 	f.SetDedupeWindow(t, ruleID, 7*24*time.Hour)
-	insideRecording := f.NewFinishedRecording(t, ruleID, outside, "alpha bravo charlie")
+	insideRecording := newRulerDedupeSource(t, f, ruleID, outside, "alpha bravo charlie")
 	f.SetRecordingStartAt(t, insideRecording, now.Add(-6*24*time.Hour))
-	outOfWindowRecording := f.NewFinishedRecording(t, ruleID, inside, "xray yankee zulu")
+	outOfWindowRecording := newRulerDedupeSource(t, f, ruleID, inside, "xray yankee zulu")
 	f.SetRecordingStartAt(t, outOfWindowRecording, now.Add(-8*24*time.Hour))
 
 	matches, err := f.Pass.EvaluateDedupe(ctx, inside.Site, []store.RulerDedupeCandidate{
@@ -291,6 +316,104 @@ func runRulerDedupeWindow(t *testing.T, newStore NewRulerPassStore) {
 	}
 	if _, ok := matches[outside.ProgramID]; ok {
 		t.Fatalf("outside-window candidate matched recording %d", outOfWindowRecording)
+	}
+}
+
+// newRulerDedupeSource は、抑制元になる完了済み録画（原本コミット済み・未検査）を作る。
+func newRulerDedupeSource(t *testing.T, f RulerPassFixture, ruleID int64, program RulerProgram, title string) int64 {
+	t.Helper()
+	id := f.NewFinishedRecording(t, ruleID, program, title)
+	f.CommitOriginal(t, id)
+	return id
+}
+
+// runRulerDedupeSourceQuality は、履歴の録画の状態ごとに次の放送を抑制するかを固定する。
+// 完全な原本を得られなかったと DB が知っている録画（record 破損・原本未コミット・
+// 現在の内容に一致する TS の検査で欠損・エラー・未復号あり）は抑制元にしない。
+// 未検査・検査が古い・TS 以外の検査は欠損の証拠ではないので抑制元に残す。
+func runRulerDedupeSourceQuality(t *testing.T, newStore NewRulerPassStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	good := RulerOriginalInspection{Inspector: "ts"}
+	type history struct {
+		name       string
+		status     string
+		commit     bool
+		inspection *RulerOriginalInspection
+		broken     bool
+		trashed    bool
+		purged     bool
+		// copiesGone なら原本のコピーをすべて deleted にする。
+		copiesGone bool
+		wantSkip   bool
+	}
+	inspect := func(i RulerOriginalInspection) *RulerOriginalInspection { return &i }
+	rows := []history{
+		{name: "完了・コミット・検査済み・欠損0", status: "finished", commit: true, inspection: &good, wantSkip: true},
+		{name: "完了・コミット・検査で欠損あり", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", Drops: 3})},
+		{name: "完了・コミット・検査でエラーあり", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", Errors: 2})},
+		{name: "完了・コミット・検査で未復号あり", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", Scrambled: 40})},
+		{name: "完了・コミット・未検査", status: "finished", commit: true, wantSkip: true},
+		// 古い検査・TS 以外の検査に欠損の詳細が残っていても、欠損の根拠にしない。
+		{name: "完了・コミット・検査が古い", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", Stale: true, Drops: 3}), wantSkip: true},
+		{name: "完了・コミット・TS 以外の検査済み", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "mmt", Drops: 3}), wantSkip: true},
+		{name: "完了・コミット・検査の大きさが今の原本と違う", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", SizeMismatch: true, Drops: 3}), wantSkip: true},
+		// 原本のコピーの状態では絞らない（エンコード後の原本削除でも良品は抑制元のまま）。
+		{name: "原本のコピーが deleted（完了・良好）", status: "finished", commit: true, inspection: &good, copiesGone: true, wantSkip: true},
+		{name: "原本のコピーが deleted（完了・欠損あり）", status: "finished", commit: true, inspection: inspect(RulerOriginalInspection{Inspector: "ts", Drops: 3}), copiesGone: true},
+		{name: "完了・原本未コミット", status: "finished"},
+		{name: "完了・record 破損あり", status: "finished", commit: true, inspection: &good, broken: true},
+		{name: "失敗", status: "failed", commit: true, inspection: &good},
+		{name: "取消", status: "canceled", commit: true, inspection: &good},
+		{name: "録画中", status: "recording", commit: true, inspection: &good},
+		{name: "ごみ箱（完了・良好）", status: "finished", commit: true, inspection: &good, trashed: true, wantSkip: true},
+		{name: "物理削除（完了・良好）", status: "finished", commit: true, inspection: &good, trashed: true, purged: true, wantSkip: true},
+		{name: "ごみ箱（完了・record 破損）", status: "finished", commit: true, inspection: &good, broken: true, trashed: true},
+	}
+	candidates := make([]store.RulerDedupeCandidate, 0, len(rows))
+	programs := make([]RulerProgram, 0, len(rows))
+	recordings := make([]int64, 0, len(rows))
+	for i, row := range rows {
+		title := fmt.Sprintf("判定表の番組 %02d 「同じ回」", i)
+		next := f.NewProgram(t, title)
+		aired := f.NewProgram(t, "放送済みの回 "+title)
+		ruleID := f.NewRule(t, "dedupe source "+row.name, true, 0.6)
+		id := f.NewFinishedRecording(t, ruleID, aired, title)
+		if row.commit {
+			f.CommitOriginal(t, id)
+		}
+		if row.inspection != nil {
+			f.InspectOriginal(t, id, *row.inspection)
+		}
+		if row.broken {
+			f.MarkRecordBroken(t, id)
+		}
+		if row.trashed {
+			f.TrashRecording(t, id, row.purged)
+		}
+		if row.copiesGone {
+			f.DeleteOriginalCopies(t, id)
+		}
+		if row.status != "finished" {
+			f.SetRecordingStatus(t, id, row.status)
+		}
+		candidates = append(candidates, store.RulerDedupeCandidate{ProgramID: next.ProgramID, RuleID: ruleID})
+		programs = append(programs, next)
+		recordings = append(recordings, id)
+	}
+	matches, err := f.Pass.EvaluateDedupe(ctx, programs[0].Site, candidates, time.Now().UTC())
+	if err != nil {
+		t.Fatalf("EvaluateDedupe(source quality): %v", err)
+	}
+	for i, row := range rows {
+		match, skipped := matches[programs[i].ProgramID]
+		if skipped != row.wantSkip {
+			t.Errorf("%s: skip = %v, want %v", row.name, skipped, row.wantSkip)
+			continue
+		}
+		if skipped && match.RecordingID != recordings[i] {
+			t.Errorf("%s: matched recording %d, want %d", row.name, match.RecordingID, recordings[i])
+		}
 	}
 }
 

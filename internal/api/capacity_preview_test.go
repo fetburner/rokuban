@@ -226,7 +226,8 @@ func TestPreviewCapacityOverages_UsesRulerDedupeForEditedRule(t *testing.T) {
 	candidate := insertPreviewProgram(t, pool, 50032, "再放送スペシャル 第1話", "25", start)
 	priorRecording := candidate
 	priorRecording.EventID++
-	dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
+	// 重複排除の抑制元は原本をコミットした完了済み録画だけである。
+	priorRecordingID := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
 		p.RuleID = &ruleID
 		p.Source = "rule"
 		p.Status = "finished"
@@ -237,6 +238,7 @@ func TestPreviewCapacityOverages_UsesRulerDedupeForEditedRule(t *testing.T) {
 		p.Title = candidate.Title
 		p.ProgramStartAt = start.Add(-24 * time.Hour)
 	})
+	dbtest.MediaAsset(t, pool, priorRecordingID)
 
 	got := postCapacityPreview(t, srv, map[string]any{
 		"genres": []int{searchFixtureGenre},
@@ -264,7 +266,8 @@ VALUES ('default', $1, 'record')`, candidate.ID); err != nil {
 
 	priorRecording := candidate
 	priorRecording.EventID++
-	dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
+	// 重複排除の抑制元は原本をコミットした完了済み録画だけである。
+	priorRecordingID := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
 		p.RuleID = &ruleID
 		p.Source = "rule"
 		p.Status = "finished"
@@ -275,6 +278,7 @@ VALUES ('default', $1, 'record')`, candidate.ID); err != nil {
 		p.Title = candidate.Title
 		p.ProgramStartAt = start.Add(-24 * time.Hour)
 	})
+	dbtest.MediaAsset(t, pool, priorRecordingID)
 
 	got := postCapacityPreview(t, srv, map[string]any{
 		"genres": []int{searchFixtureGenre},
