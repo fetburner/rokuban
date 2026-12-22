@@ -43,7 +43,9 @@ mirakc は接続のたびに既存の record の保存イベントを再送す�
 
 <details><summary>根拠</summary>
 
-- 測定と全試行の出力: `internal/convergenceprobe` の `TestProbeSteady` / `TestProbeLoad` / `TestProbeMirakcRefused` / `TestProbeMirakcHang` / `TestProbeDBOutage`
+- 測定の置き場: `internal/convergenceprobe`
+- 平常と負荷: `TestProbeSteady` / `TestProbeLoad`
+- 切断: `TestProbeMirakcRefused` / `TestProbeMirakcHang` / `TestProbeDBOutage`
 - 再起動と強制終了: `TestProbeSIGTERM` / `TestProbeSIGKILL` / `TestProbeSIGKILLDuringPasses` / `TestProbeSIGKILLDuringIngest`
 - 接続時の再送を実 mirakc で確かめたテスト: `TestRecordLifecycle/RecordSavedResentOnConnect`
 
@@ -107,7 +109,7 @@ mirakc は接続のたびに既存の record の保存イベントを再送す�
 
 ## 測り直し
 
-測定は実バイナリを使い、30 分ほどかかる。結果の `PROBE` 行に全試行が出る。
+測定は実バイナリを使い、30 分ほどかかる。結果の PROBE 行に全試行が出る。
 
 ```console
 $ ROKUBAN_PROBE_CONVERGENCE=1 \

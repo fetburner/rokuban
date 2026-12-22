@@ -1,3 +1,6 @@
+// ci-extra-deps: ./cmd/rokuban
+// ci-extra-deps: ./deploy/k8s/e2e/mirakcmock
+
 // Package convergenceprobe_test は、予約の反映と録画の取り込みが、障害や再起動のあと
 // どれだけの時間で収束するかを実バイナリで測る。
 //
@@ -29,6 +32,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,7 +41,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/fetburner/rokuban/internal/testutil"
 )
@@ -365,7 +373,9 @@ ingest:
 
 	t.Cleanup(s.kill)
 	s.start(t)
-	s.waitFor(t, "EPG の射影", time.Minute, fmt.Sprintf("SELECT count(*) >= %d FROM epg_programs", mockPrograms))
+	s.waitFor(t, "EPG の射影", func() bool {
+		return s.query(t, `SELECT count(*) >= $1 FROM epg_programs`, mockPrograms)
+	})
 	// 起動直後の定期パスが終わるのを待ってから測る。
 	time.Sleep(5 * time.Second)
 	return s
@@ -389,12 +399,6 @@ func (s *stack) start(t *testing.T) {
 	}
 	s.exited = make(chan struct{})
 	go func(cmd *exec.Cmd, done chan struct{}) { _ = cmd.Wait(); close(done) }(s.proc, s.exited)
-}
-
-func (s *stack) startAndWaitAPI(t *testing.T) {
-	t.Helper()
-	s.start(t)
-	s.waitAPI(t)
 }
 
 func (s *stack) waitAPI(t *testing.T) {
@@ -444,15 +448,44 @@ func (s *stack) query(t *testing.T, sql string, args ...any) bool {
 	return ok
 }
 
-func (s *stack) waitFor(t *testing.T, what string, limit time.Duration, sql string, args ...any) {
+// waitLimit は、故障を起こす前の準備が成立するのを待つ上限。
+const waitLimit = time.Minute
+
+func (s *stack) waitFor(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(limit)
-	for !s.query(t, sql, args...) {
+	deadline := time.Now().Add(waitLimit)
+	for !done() {
 		if time.Now().After(deadline) {
-			t.Fatalf("%s が %s 以内に成立しない", what, limit)
+			t.Fatalf("%s が %s 以内に成立しない", what, waitLimit)
 		}
 		time.Sleep(pollInterval)
 	}
+}
+
+// runningKinds は実行中のジョブの種類を River の公開 API で読む。
+func (s *stack) runningKinds(t *testing.T) []string {
+	t.Helper()
+	client, err := river.NewClient[pgx.Tx](riverpgxv5.New(s.pool), &river.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res, err := client.JobList(ctx, river.NewJobListParams().States(rivertype.JobStateRunning).First(1000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := make([]string, 0, len(res.Jobs))
+	for _, job := range res.Jobs {
+		kinds = append(kinds, job.Kind)
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
+func (s *stack) waitRunning(t *testing.T, kind string) {
+	t.Helper()
+	s.waitFor(t, kind+" の実行", func() bool { return slices.Contains(s.runningKinds(t), kind) })
 }
 
 func programID(event int) int64 {
@@ -741,10 +774,9 @@ func restartTrials(t *testing.T, name string, sig syscall.Signal) {
 // logStuck は、止めた直後に running のまま残ったジョブを出す。
 func logStuck(t *testing.T, s *stack, name string) {
 	t.Helper()
-	var stuck string
-	if err := s.pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(kind, ',' ORDER BY kind), '-') FROM river_job WHERE state = 'running'`).Scan(&stuck); err != nil {
-		t.Fatal(err)
+	stuck := strings.Join(s.runningKinds(t), ",")
+	if stuck == "" {
+		stuck = "-"
 	}
 	t.Logf("PROBE-STUCK %s running=%s", name, stuck)
 }
@@ -759,10 +791,6 @@ func TestProbeSIGKILL(t *testing.T) {
 	requireProbe(t)
 	t.Parallel()
 	restartTrials(t, "sigkill-idle", syscall.SIGKILL)
-}
-
-func running(kind string) string {
-	return fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM river_job WHERE kind = '%s' AND state = 'running')`, kind)
 }
 
 // TestProbeSIGKILLDuringPasses は reconcile_pass と record_sweep の実行中に SIGKILL する。
@@ -784,8 +812,8 @@ func TestProbeSIGKILLDuringPasses(t *testing.T) {
 				})
 				s.cli(t, "enqueue", "reconcile-pass")
 				s.cli(t, "enqueue", "record-sweep")
-				s.waitFor(t, "reconcile_pass の実行", time.Minute, running("reconcile_pass"))
-				s.waitFor(t, "record_sweep の実行", time.Minute, running("record_sweep"))
+				s.waitRunning(t, "reconcile_pass")
+				s.waitRunning(t, "record_sweep")
 				s.reserve(t, 20)
 				time.Sleep(time.Second)
 				s.signal(t, syscall.SIGKILL)
@@ -825,7 +853,7 @@ func TestProbeSIGKILLDuringIngest(t *testing.T) {
 				// finishRecord は中継を通らず、SSE は中継の掛け直しで切れているので、
 				// 掃き出しを投入して取り込みを始めさせる。
 				s.cli(t, "enqueue", "record-sweep")
-				s.waitFor(t, "ingest の実行", time.Minute, running("ingest"))
+				s.waitRunning(t, "ingest")
 				time.Sleep(time.Second)
 				s.signal(t, syscall.SIGKILL)
 				logStuck(t, s, name)
