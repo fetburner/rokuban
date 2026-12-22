@@ -385,152 +385,40 @@ const (
 	seriesCacheWarmup  = 8
 )
 
-// seriesCacheDDL は、予約ごとの勝者キャッシュの仮の表と分類ルールの世代を、測定の DB にだけ作る。
-// キャッシュは予約の (site, program_id) ごとに、評価した番組名・世代・勝者のラベル規則（無ければ NULL）を持つ。
-var seriesCacheDDL = []string{
-	`DROP TABLE IF EXISTS bench_reservation_series_cache, bench_label_rule_generation`,
-	`CREATE TABLE bench_label_rule_generation (generation BIGINT NOT NULL)
- ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_as_cs`,
-	`INSERT INTO bench_label_rule_generation VALUES (1)`,
-	`CREATE TABLE bench_reservation_series_cache (
-    site VARCHAR(255) NOT NULL,
-    program_id BIGINT NOT NULL,
-    name LONGTEXT NOT NULL,
-    generation BIGINT NOT NULL,
-    rule_id BIGINT,
-    PRIMARY KEY (site, program_id)
-) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_as_cs`,
-}
-
-// seriesCacheMatch は、キャッシュの行を使う条件のうちどれを付けるかである。測る形は両方を付ける。
-// 片方を省いた形は、一致の判定がその条件の欠けで落ちることを確かめるためだけに使う。
-type seriesCacheMatch struct {
-	name, generation bool
-}
-
-var seriesCacheFullMatch = seriesCacheMatch{name: true, generation: true}
-
-// on は、別名 epg の EPG の番組に対してキャッシュ c の行を使う条件を返す。名前はバイナリで比べ、
-// 全角・半角や大文字・小文字だけの改名も外れにする。
-func (m seriesCacheMatch) on(epg string) string {
-	var cond string
-	if m.name {
-		cond += ` AND c.name = ` + epg + `.name COLLATE utf8mb4_0900_bin`
-	}
-	if m.generation {
-		cond += ` AND c.generation = (SELECT generation FROM bench_label_rule_generation)`
-	}
-	return cond
-}
-
-// seriesCacheCurrentSubquery は今の形（reservationDetailsQuery）の series の副問い合わせである。
-const seriesCacheCurrentSubquery = `(SELECT ` + epgProgramSeriesValue + ` FROM epg_programs p WHERE p.site = r.site AND p.program_id = r.program_id)`
-
 // withSeriesCacheCap は文の先頭の SELECT にサーバー側の時間の上限を付ける。
 func withSeriesCacheCap(query string) string {
 	return strings.Replace(query, "SELECT", fmt.Sprintf("SELECT /*+ MAX_EXECUTION_TIME(%d) */", reservationSeriesCacheCapMs), 1)
 }
 
-// currentSeriesCacheQuery は今の形の一覧（ListReservations の文）に時間の上限を付けたものである。
-func currentSeriesCacheQuery() string {
+// shippedSeriesCacheQuery は本番の一覧（ListReservations の文）に時間の上限を付けたものである。
+func shippedSeriesCacheQuery() string {
 	return withSeriesCacheCap(reservationDetailsQuery) + ` ORDER BY r.site, s.start_at`
 }
 
-// requireSeriesCacheBase は、reservationDetailsQuery が series 列より前の射影・今の形の副問い合わせ・結合の
-// 順でできていることを確かめる。持つ形はこの 3 つから組むので、今の形が変わったら測定を直す。
-func requireSeriesCacheBase(t *testing.T) {
+// uncachedSeriesCacheQuery は、勝者を持つ前の形（予約ごとに番組を主キーで引いてから epgProgramSeriesValue を当てる）
+// である。本番の文と同じ射影・結合から組むので、本番の文がこの 3 つから組めなくなったら測定を直す。
+func uncachedSeriesCacheQuery(t *testing.T) string {
 	t.Helper()
-	if !strings.HasPrefix(reservationDetailsQuery, reservationDetailsColumns) || !strings.HasSuffix(reservationDetailsQuery, reservationJoins) ||
-		!strings.Contains(reservationDetailsQuery, seriesCacheCurrentSubquery) {
-		t.Fatalf("reservationDetailsQuery is no longer columns + epgProgramSeriesValue subquery + joins:\n%s", reservationDetailsQuery)
+	if !strings.HasPrefix(reservationDetailsQuery, reservationDetailsColumns) || !strings.Contains(reservationDetailsQuery, reservationSeriesSubquery) ||
+		!strings.Contains(reservationDetailsQuery, reservationJoins) {
+		t.Fatalf("reservationDetailsQuery is no longer built from columns + the on-the-spot subquery + joins:\n%s", reservationDetailsQuery)
 	}
+	return withSeriesCacheCap(reservationDetailsColumns+reservationSeriesSubquery+reservationJoins) + ` ORDER BY r.site, s.start_at`
 }
 
-// cachedSeriesQuery は予約ごとに持つ形の一覧である。形は PostgreSQL の測定（#2699）と同じく、外側の結合で
-// 予約の番組を EPG から主キーで引き、その番組のキャッシュの行を主キーで引く。行が条件に合えば勝者のラベル規則を
-// 主キーで読み、合わない行と無い行は CASE の枝で今の形の副問い合わせ（番組を主キーで 1 件引いてから
-// epgProgramSeriesValue を当てる）を実行する。外れた行だけで規則を走査する。
-func cachedSeriesQuery(t *testing.T, match seriesCacheMatch) string {
-	t.Helper()
-	requireSeriesCacheBase(t)
-	return withSeriesCacheCap(reservationDetailsColumns+`
-        CASE WHEN c.site IS NOT NULL THEN COALESCE(lr.value_key, e.series_key) COLLATE utf8mb4_0900_bin
-             ELSE `+seriesCacheCurrentSubquery+`
-        END
-`+reservationJoins+` LEFT JOIN epg_programs e ON e.site = r.site AND e.program_id = r.program_id
- LEFT JOIN bench_reservation_series_cache c ON c.site = e.site AND c.program_id = e.program_id`+match.on("e")+`
- LEFT JOIN label_rules lr ON lr.id = c.rule_id
-`) + ` ORDER BY r.site, s.start_at`
-}
-
-// nestedCachedSeriesQuery は、キャッシュを今の形の副問い合わせの中で引く形である。結合を足さずに今の形の
-// 副問い合わせだけを置き換えるが、外れの評価が 1 行も無くても cachedSeriesQuery より遅かったので、比べるために測る。
-func nestedCachedSeriesQuery(t *testing.T, match seriesCacheMatch) string {
-	t.Helper()
-	requireSeriesCacheBase(t)
-	nested := `(SELECT CASE WHEN c.site IS NOT NULL
-             THEN COALESCE((SELECT lr.value_key FROM label_rules lr WHERE lr.id = c.rule_id), p.series_key) COLLATE utf8mb4_0900_bin
-             ELSE ` + epgProgramSeriesValue + `
-             END
-         FROM epg_programs p
-         LEFT JOIN bench_reservation_series_cache c ON c.site = p.site AND c.program_id = p.program_id` + match.on("p") + `
-         WHERE p.site = r.site AND p.program_id = r.program_id)`
-	return withSeriesCacheCap(strings.Replace(reservationDetailsQuery, seriesCacheCurrentSubquery, nested, 1)) + ` ORDER BY r.site, s.start_at`
-}
-
-// seriesWinnerIDExpr は、別名 p の EPG 番組の勝者のラベル規則の id を求める式を、epgProgramSeriesValue から作る。
-// 式を写し替えるとビューとずれるので、同じ定数の勝者の副問い合わせの射影だけを id に替える。
-func seriesWinnerIDExpr(t *testing.T) string {
-	t.Helper()
-	inner, ok := strings.CutPrefix(epgProgramSeriesValue, "COALESCE(")
-	if !ok {
-		t.Fatalf("epgProgramSeriesValue no longer starts with COALESCE(:\n%s", epgProgramSeriesValue)
+// rebuildSeriesCache は持っている行を消してから、本番の書き手で全件を書き直す。分類ルールの編集の後の再評価に当たる。
+func rebuildSeriesCache(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `DELETE FROM reservation_series_cache`); err != nil {
+		return fmt.Errorf("clearing the kept winners: %w", err)
 	}
-	inner, _, ok = strings.Cut(inner, ", p.series_key)")
-	if !ok || strings.Count(inner, "SELECT lr.value_key") != 1 {
-		t.Fatalf("epgProgramSeriesValue no longer has one winner subquery before p.series_key:\n%s", epgProgramSeriesValue)
-	}
-	return strings.Replace(inner, "SELECT lr.value_key", "SELECT lr.id", 1)
-}
-
-// seriesCacheRowsQuery は、予約のキーで EPG の番組を引き、キャッシュの 1 行（site, program_id, name, 世代, 勝者）を
-// 返す SELECT である。where で予約を絞る。
-func seriesCacheRowsQuery(winner, where string) string {
-	return `SELECT r.site, r.program_id, p.name, (SELECT generation FROM bench_label_rule_generation) AS generation, ` + winner + ` AS rule_id
- FROM reservations r
- JOIN epg_programs p ON p.site = r.site AND p.program_id = r.program_id` + where
-}
-
-// rebuildSeriesCache はキャッシュを全件作り直す。分類ルールの追加・削除・順位の変更の後に要る費用である。
-func rebuildSeriesCache(ctx context.Context, db *sql.DB, winner string) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
+	if err := refreshReservationSeriesCache(ctx, db, nil); err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM bench_reservation_series_cache`); err != nil {
-		return fmt.Errorf("clearing the cache: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO bench_reservation_series_cache (site, program_id, name, generation, rule_id) `+
-		seriesCacheRowsQuery(winner, "")); err != nil {
-		return fmt.Errorf("filling the cache: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	rows, err := db.QueryContext(ctx, `ANALYZE TABLE bench_reservation_series_cache`)
+	rows, err := db.QueryContext(ctx, `ANALYZE TABLE reservation_series_cache`)
 	if err != nil {
-		return fmt.Errorf("analyzing the cache: %w", err)
+		return fmt.Errorf("analyzing the kept winners: %w", err)
 	}
 	return rows.Close()
-}
-
-// upsertSeriesCacheRow は予約 1 件の勝者を書く。予約の作成で要る費用である。
-func upsertSeriesCacheRow(ctx context.Context, db *sql.DB, winner string, programID int64) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO bench_reservation_series_cache (site, program_id, name, generation, rule_id)
- SELECT * FROM (`+seriesCacheRowsQuery(winner, ` WHERE r.site = ? AND r.program_id = ?`)+`) AS w
- ON DUPLICATE KEY UPDATE name = w.name, generation = w.generation, rule_id = w.rule_id`, store.DefaultSite, programID)
-	return err
 }
 
 // renameReservedProgramEveryQuarterSecond は、ctx が終わるまで 250 ms ごとに予約の番組の名前を 1 件変える。
@@ -677,22 +565,6 @@ func timeSeriesCacheWrite(t *testing.T, name string, n int, write func(i int) er
 	return fmt.Sprintf("中央値 %s / 最大 %s（%d 回）", formatMs(samples[len(samples)/2]), formatMs(samples[len(samples)-1]), n)
 }
 
-// requireDifferentSeries は、キャッシュの条件を 1 つ省いた形が今の形とずれることを確かめる。ずれなければ、
-// 一致の判定がその条件の欠けを見分けられないので、判定として使えない。
-func requireDifferentSeries(t *testing.T, name string, base, got map[int64]string) int {
-	t.Helper()
-	differ := 0
-	for id, want := range base {
-		if got[id] != want {
-			differ++
-		}
-	}
-	if differ == 0 {
-		t.Fatalf("%s: 今の形と全行が一致した。一致の判定がこの欠けを見分けられない", name)
-	}
-	return differ
-}
-
 // seriesCacheHandlerReads は 1 つの接続で文を 1 回実行し、その間の行の読み取りの数を返す。rndNext は表を順に
 // 読んだ行の数で、ラベル規則を走査すると評価 1 回につき規則の本数だけ増える。key は索引で引いた回数である。
 func seriesCacheHandlerReads(t *testing.T, db *sql.DB, query string) (rndNext, key int64) {
@@ -735,15 +607,13 @@ func logSeriesCacheExplain(t *testing.T, db *sql.DB, label, query string) {
 	t.Logf("EXPLAIN ANALYZE %s:\n%s", label, plan)
 }
 
-// TestReservationSeriesCache_MySQLBenchmark は、予約一覧の実効シリーズを予約ごとに前もって計算して持つ案を、
-// 今の形（ListReservations の reservationDetailsQuery）と比べる判断用の測定である（#2704）。製品の表と文は
-// 変えず、測定の DB に仮の表を作る。形は PostgreSQL の測定（internal/api の TestReservationSeriesCache_Benchmark）と
-// 同じで、名前か世代が合わない行と無い行だけその場で評価する。
+// TestReservationSeriesCache_MySQLBenchmark は、予約一覧の勝者を予約ごとに持つ形（reservation_series_cache、#2719）を、
+// 持つ前の形と比べる測定である。持つ前の形は、本番の文から勝者の行の結合を外し、予約ごとに番組を主キーで引いてから
+// epgProgramSeriesValue を当てる形である。書き手は本番の refreshReservationSeriesCache を使う。
 //
-// 2 つの形は同じ DB で、今の形・持つ形・持つ形・今の形の順に交互に測り、実行機の揺れを両方に乗せる。
-// 作り直した直後・予約の番組を改名した直後・分類ルールを変えて世代を進めた直後・作り直した後に、2 つの形の
-// series が全行一致することを判定する。改名と世代の後には、名前か世代の条件を省いた形が今の形とずれることも
-// 判定し、一致の判定がキャッシュの外れの見落としで落ちることを確かめる。
+// 2 つの形は同じ DB で、持つ前・本番・本番・持つ前の順に交互に測り、実行機の揺れを両方に乗せる。
+// 書き直した直後・予約の番組を改名した直後・分類ルールを変えて世代が進んだ直後・書き直した後に、2 つの形の
+// series が全行一致することを判定する。名前か世代を見ない実装が落ちることは、ruler のパスの契約テストが確かめる。
 func TestReservationSeriesCache_MySQLBenchmark(t *testing.T) {
 	if os.Getenv(reservationSeriesBenchEnv) != "1" {
 		t.Skipf("%s=1 のときだけ測る", reservationSeriesBenchEnv)
@@ -754,11 +624,6 @@ func TestReservationSeriesCache_MySQLBenchmark(t *testing.T) {
 	db.SetMaxIdleConns(9)
 	loadReservationSeriesBench(t, ctx, db)
 	addReservationSeriesBenchRules(t, ctx, db)
-	for _, statement := range seriesCacheDDL {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("creating the cache tables: %v", err)
-		}
-	}
 	var version string
 	if err := db.QueryRowContext(ctx, `SELECT VERSION()`).Scan(&version); err != nil {
 		t.Fatal(err)
@@ -767,12 +632,8 @@ func TestReservationSeriesCache_MySQLBenchmark(t *testing.T) {
 		reservationSeriesBenchReservations, reservationSeriesBenchReservations-reservationSeriesBenchReservations/100+reservationSeriesBenchUnrelated,
 		reservationSeriesBenchRules, seriesCacheSamples, seriesCacheWarmup)
 
-	winner := seriesWinnerIDExpr(t)
-	current := currentSeriesCacheQuery()
-	cached := cachedSeriesQuery(t, seriesCacheFullMatch)
-	nested := nestedCachedSeriesQuery(t, seriesCacheFullMatch)
-	ignoringName := cachedSeriesQuery(t, seriesCacheMatch{generation: true})
-	ignoringGeneration := cachedSeriesQuery(t, seriesCacheMatch{name: true})
+	before := uncachedSeriesCacheQuery(t)
+	shipped := shippedSeriesCacheQuery()
 	read := func(name, query string) map[int64]string {
 		t.Helper()
 		got, err := querySeries(ctx, db, query)
@@ -781,54 +642,48 @@ func TestReservationSeriesCache_MySQLBenchmark(t *testing.T) {
 		}
 		return got
 	}
-	// 測る今の形が ListReservations と同じ文であることを、結果で確かめる。
+
+	t.Logf("書き込み 全件を書き直す: %s", timeSeriesCacheWrite(t, "rebuilding the kept winners", 5, func(int) error {
+		return rebuildSeriesCache(ctx, db)
+	}))
+	site := store.DefaultSite
+	t.Logf("書き込み 外れの無い書き直し（ruler のパスの後）: %s", timeSeriesCacheWrite(t, "refreshing with nothing stale", 50, func(int) error {
+		return refreshReservationSeriesCache(ctx, db, &site)
+	}))
+
+	// 判定 1: 書き直した直後。測る本番の形が ListReservations と同じ文であることも、結果で確かめる。
+	if err := rebuildSeriesCache(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	var cacheRows, ruleHits int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(rule_id) FROM reservation_series_cache`).Scan(&cacheRows, &ruleHits); err != nil {
+		t.Fatal(err)
+	}
+	want := read("持つ前の形", before)
+	requireSameSeries(t, "書き直した直後の本番の形", want, read("本番の形", shipped))
 	listed, err := NewReservations(db).ListReservations(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireSameSeries(t, "時間の上限を付けた今の形", seriesOf(listed), read("今の形", current))
-
-	t.Logf("書き込み 作り直し: %s", timeSeriesCacheWrite(t, "rebuilding the cache", 5, func(int) error {
-		return rebuildSeriesCache(ctx, db, winner)
-	}))
-	t.Logf("書き込み 予約 1 件の勝者: %s", timeSeriesCacheWrite(t, "writing one cache row", 50, func(i int) error {
-		return upsertSeriesCacheRow(ctx, db, winner, int64(i+1))
-	}))
-
-	// 判定 1: 作り直した直後。
-	if err := rebuildSeriesCache(ctx, db, winner); err != nil {
-		t.Fatal(err)
-	}
-	var cacheRows, ruleHits int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(rule_id) FROM bench_reservation_series_cache`).Scan(&cacheRows, &ruleHits); err != nil {
-		t.Fatal(err)
-	}
-	want := read("今の形", current)
-	requireSameSeries(t, "作り直した直後の持つ形", want, read("持つ形", cached))
-	requireSameSeries(t, "作り直した直後の副問い合わせの中で引く形", want, read("副問い合わせの中で引く形", nested))
-	t.Logf("判定 作り直した直後: %d 行一致（キャッシュ %d 行、うち規則に当たる %d 行）", len(want), cacheRows, ruleHits)
-	logSeriesCacheExplain(t, db, "持つ形・作り直した直後", cached)
-	// 外れの無い持つ形は、ラベル規則を走査しない。表を順に読む行は、今の形の 1/10 未満になる。
-	currentScan, currentKey := seriesCacheHandlerReads(t, db, current)
-	cachedScan, cachedKey := seriesCacheHandlerReads(t, db, cached)
-	t.Logf("行の読み取り 作り直した直後: 今の形は順に %d 行・索引 %d 回、持つ形は順に %d 行・索引 %d 回", currentScan, currentKey, cachedScan, cachedKey)
-	if cachedScan*10 >= currentScan {
-		t.Fatalf("作り直した直後の持つ形が、表を順に %d 行読んだ（今の形は %d 行）。外れの無い行でも規則を走査している", cachedScan, currentScan)
+	requireSameSeries(t, "書き直した直後の ListReservations", want, seriesOf(listed))
+	t.Logf("判定 書き直した直後: %d 行一致（持つ行 %d 行、うち規則に当たる %d 行）", len(want), cacheRows, ruleHits)
+	logSeriesCacheExplain(t, db, "本番の形・書き直した直後", shipped)
+	// 外れの無い本番の形は、ラベル規則を走査しない。表を順に読む行は、持つ前の形の 1/10 未満になる。
+	beforeScan, beforeKey := seriesCacheHandlerReads(t, db, before)
+	shippedScan, shippedKey := seriesCacheHandlerReads(t, db, shipped)
+	t.Logf("行の読み取り 書き直した直後: 持つ前の形は順に %d 行・索引 %d 回、本番の形は順に %d 行・索引 %d 回", beforeScan, beforeKey, shippedScan, shippedKey)
+	if shippedScan*10 >= beforeScan {
+		t.Fatalf("書き直した直後の本番の形が、表を順に %d 行読んだ（持つ前の形は %d 行）。外れの無い行でも規則を走査している", shippedScan, beforeScan)
 	}
 
-	forms := map[string]string{"今の形": current, "持つ形": cached, "副問い合わせの中で引く形": nested}
-	// 持つ形の 2 つの書き方を、外れの無い状態で比べる。
-	for round, form := range []string{"持つ形", "副問い合わせの中で引く形", "副問い合わせの中で引く形", "持つ形"} {
-		samples, _ := measureSeriesCacheRead(t, db, forms[form], 1, false)
-		t.Logf("読み取り 書き方の比較 並列 1 %s %d 回目: %s", form, round/2+1, seriesCacheDistribution(samples))
-	}
+	forms := map[string]string{"持つ前": before, "本番": shipped}
 	for _, rename := range []bool{false, true} {
 		condition := "更新なし"
 		if rename {
 			condition = "更新あり"
 		}
 		for _, workers := range []int{1, 4, 8} {
-			for round, form := range []string{"今の形", "持つ形", "持つ形", "今の形"} {
+			for round, form := range []string{"持つ前", "本番", "本番", "持つ前"} {
 				samples, renamed := measureSeriesCacheRead(t, db, forms[form], workers, rename)
 				suffix := ""
 				if rename {
@@ -838,21 +693,20 @@ func TestReservationSeriesCache_MySQLBenchmark(t *testing.T) {
 			}
 		}
 	}
-	// 改名で外れた行も、その場の評価で今の形と同じ値になる。
-	requireSameSeries(t, "改名の後の持つ形", read("今の形", current), read("持つ形", cached))
+	// 改名で外れた行も、その場の評価で持つ前の形と同じ値になる。
+	requireSameSeries(t, "改名の後の本番の形", read("持つ前の形", before), read("本番の形", shipped))
 
-	// 判定 2: 予約の番組を、勝者が変わる名前に改名した直後。名前の条件を省くと、古い勝者を返してずれる。
-	if err := rebuildSeriesCache(ctx, db, winner); err != nil {
+	// 判定 2: 予約の番組を、勝者が変わる名前に改名した直後。
+	if err := rebuildSeriesCache(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	const renamedProgram = int64(2)
 	execFixture(t, db, `UPDATE epg_programs SET name = 'シリーズ049 第2回' WHERE site = ? AND program_id = ?`, store.DefaultSite, renamedProgram)
-	want = read("今の形", current)
-	requireSameSeries(t, "勝者が変わる改名の直後の持つ形", want, read("持つ形", cached))
-	differ := requireDifferentSeries(t, "名前を見ない持つ形", want, read("名前を見ない形", ignoringName))
-	t.Logf("判定 勝者が変わる改名の直後: %d 行一致、名前を見ない形は %d 行ずれる（番組 %d が %s）", len(want), differ, renamedProgram, want[renamedProgram])
+	want = read("持つ前の形", before)
+	requireSameSeries(t, "勝者が変わる改名の直後の本番の形", want, read("本番の形", shipped))
+	t.Logf("判定 勝者が変わる改名の直後: %d 行一致（番組 %d が %s）", len(want), renamedProgram, want[renamedProgram])
 
-	// 判定 3: 分類ルールを変えて世代を進めた直後（作り直す前）。全行が外れて、その場で評価する。
+	// 判定 3: 分類ルールを変えて世代が進んだ直後（書き直す前）。全行が外れて、その場で評価する。
 	// 1 本目の規則の値を「第1」を含む番組名へ向け、優先度を最も高くする。予約の勝者のおよそ半分が変わる。
 	rules, err := NewLabelRules(db).List(ctx)
 	if err != nil {
@@ -862,22 +716,20 @@ func TestReservationSeriesCache_MySQLBenchmark(t *testing.T) {
 	if _, err := NewLabelRules(db).Update(ctx, first.ID, first.Value, "第1", 3); err != nil {
 		t.Fatal(err)
 	}
-	execFixture(t, db, `UPDATE bench_label_rule_generation SET generation = generation + 1`)
-	want = read("今の形", current)
-	requireSameSeries(t, "世代が進んだ直後の持つ形", want, read("持つ形", cached))
-	differ = requireDifferentSeries(t, "世代を見ない持つ形", want, read("世代を見ない形", ignoringGeneration))
-	t.Logf("判定 世代が進んだ直後: %d 行一致、世代を見ない形は %d 行ずれる", len(want), differ)
-	staleScan, staleKey := seriesCacheHandlerReads(t, db, cached)
-	t.Logf("行の読み取り 世代が進んだ直後: 持つ形は順に %d 行・索引 %d 回", staleScan, staleKey)
-	for round, form := range []string{"今の形", "持つ形", "持つ形", "今の形"} {
+	want = read("持つ前の形", before)
+	requireSameSeries(t, "世代が進んだ直後の本番の形", want, read("本番の形", shipped))
+	t.Logf("判定 世代が進んだ直後: %d 行一致", len(want))
+	staleScan, staleKey := seriesCacheHandlerReads(t, db, shipped)
+	t.Logf("行の読み取り 世代が進んだ直後: 本番の形は順に %d 行・索引 %d 回", staleScan, staleKey)
+	for round, form := range []string{"持つ前", "本番", "本番", "持つ前"} {
 		samples, _ := measureSeriesCacheRead(t, db, forms[form], 1, false)
 		t.Logf("読み取り 世代が進んだ直後 並列 1 %s %d 回目: %s", form, round/2+1, seriesCacheDistribution(samples))
 	}
 
-	// 判定 4: 変えたルールで作り直した後。
-	if err := rebuildSeriesCache(ctx, db, winner); err != nil {
+	// 判定 4: 変えたルールで書き直した後。
+	if err := rebuildSeriesCache(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	requireSameSeries(t, "ルールを変えて作り直した後の持つ形", want, read("持つ形", cached))
-	t.Logf("判定 ルールを変えて作り直した後: %d 行一致", len(want))
+	requireSameSeries(t, "ルールを変えて書き直した後の本番の形", want, read("本番の形", shipped))
+	t.Logf("判定 ルールを変えて書き直した後: %d 行一致", len(want))
 }

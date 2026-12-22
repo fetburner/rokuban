@@ -2,11 +2,13 @@ package pgstore
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
@@ -84,6 +86,30 @@ UPDATE recordings SET deleted_at = now(), purged_at = CASE WHEN $2 THEN now() EN
 UPDATE media_asset_copies c SET state = 'deleted', deleted_at = now()
 FROM media_assets a
 WHERE a.id = c.media_asset_id AND a.recording_id = $1 AND a.kind = 'original'`, recordingID)
+			},
+			LabelRules:            NewLabelRules(pool),
+			LabelRuleReevaluation: NewLabelRules(pool),
+			RenameProgram: func(t *testing.T, program contracttest.RulerProgram, name string) {
+				testutil.MustExec(t, pool, "renaming ruler pass EPG program", `
+UPDATE epg_programs SET name = $3 WHERE site = $1 AND program_id = $2`, program.Site, program.ProgramID, name)
+			},
+			SeriesWinner: func(t *testing.T, program contracttest.RulerProgram) (string, *int64, bool) {
+				t.Helper()
+				var name string
+				var ruleID *int64
+				err := pool.QueryRow(context.Background(), `
+SELECT name, rule_id FROM reservation_series_cache WHERE site = $1 AND program_id = $2`, program.Site, program.ProgramID).Scan(&name, &ruleID)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return "", nil, false
+				}
+				if err != nil {
+					t.Fatalf("reading reservation series winner: %v", err)
+				}
+				return name, ruleID, true
+			},
+			SetSeriesWinnerRule: func(t *testing.T, program contracttest.RulerProgram, ruleID int64) {
+				testutil.MustExec(t, pool, "rewriting reservation series winner", `
+UPDATE reservation_series_cache SET rule_id = $3 WHERE site = $1 AND program_id = $2`, program.Site, program.ProgramID, ruleID)
 			},
 		}
 	})

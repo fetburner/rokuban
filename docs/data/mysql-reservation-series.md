@@ -55,9 +55,11 @@ CI の MySQL 9.7 で、同じ実行機のまま 2 つの形を交互に替えて
 
 ## 勝者を予約ごとに持つ案
 
-予約一覧の勝者を予約ごとに前もって持つ形を、MySQL でも測った。読み取りは今の形の約 4 分の 1 になり、PostgreSQL と同じ程度に縮んだ。作り直しは 95 ms、予約 1 件の書き込みは 0.5 ms だった。この形を採る（[勝者を事前に計算して持つ案](series.md#勝者を事前に計算して持つ案)）。
+予約一覧の勝者を予約ごとに前もって持つ形を、MySQL でも測った。読み取りは今の形の約 4 分の 1 になり、PostgreSQL と同じ程度に縮んだ。作り直しは 95 ms、予約 1 件の書き込みは 0.5 ms だった。この形を入れた（[勝者を事前に計算して持つ案](series.md#勝者を事前に計算して持つ案)）。
 
-形は PostgreSQL の測定と同じである。予約の `(site, program_id)` ごとに、評価した番組名と分類ルールの世代を添えて勝者を持つ。読むときは、名前と世代が今と合う行だけを使い、合わない行と無い行はその場で評価する。
+形は PostgreSQL と同じである。予約の `(site, program_id)` ごとに、評価した番組名と分類ルールの世代を添えて勝者を持つ。読むときは、名前と世代が今と合う行だけを使い、合わない行と無い行はその場で評価する。書き手と契機も PostgreSQL と同じである（[世代と書き手](series.md#世代と書き手)）。
+
+下の表は、入れる前に仮の表で測った値である。持つ表を入れた後の測定は、同じテストが本番の表と書き手で行う。
 
 CI の MySQL 9.7.4 で、同じ実行機のまま 2 つの形を交互に測った。各 120 標本の p50 は次のとおりである。
 
@@ -85,7 +87,7 @@ CI の MySQL 9.7.4 で、同じ実行機のまま 2 つの形を交互に測っ�
 
 <details><summary>根拠</summary>
 
-- 測定: `internal/store/mysqlstore/reservation_series_bench_test.go` の `TestReservationSeriesCache_MySQLBenchmark`。持つ表と分類ルールの世代は、測定の DB にだけ作る仮の表（`bench_reservation_series_cache`・`bench_label_rule_generation`）である
+- 測定: `internal/store/mysqlstore/reservation_series_bench_test.go` の `TestReservationSeriesCache_MySQLBenchmark`。下の値は、入れる前に測定の DB にだけ作った仮の表で測った。今のテストは本番の `reservation_series_cache` と書き手を使う
 - 再現: `ROKUBAN_TEST_MYSQL_DSN` に MySQL 9.7 を、`ROKUBAN_BENCH_MYSQL_RESERVATION_SERIES` に `1` を渡し、上のテストを `-v` で動かす。`go test` の時間の上限は `-timeout 30m` にする
 - 条件: MySQL 9.7.4（CI の mysql contract test のサービス）、4 CPU の実行機、予約 2,000 件・EPG 135,980 件・分類ルール 50 本、予約の 100 件に 1 件は EPG に無い。接続は 9 本
 - 標本: 捨てる 8 回の後に 120 標本。2 つの形を今の形・持つ形・持つ形・今の形の順に測り、表の範囲はその 2 回である

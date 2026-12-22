@@ -1,7 +1,9 @@
 package mysqlstore
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -94,6 +96,32 @@ func TestRulerPassContract(t *testing.T) {
     SET c.state = 'deleted', c.deleted_at = CURRENT_TIMESTAMP(6)
     WHERE a.recording_id = ? AND a.kind = 'original'
     `, recordingID)
+			},
+			LabelRules:            NewLabelRules(db),
+			LabelRuleReevaluation: NewLabelRules(db),
+			RenameProgram: func(t *testing.T, program contracttest.RulerProgram, name string) {
+				execFixture(t, db, `UPDATE epg_programs SET name = ? WHERE site = ? AND program_id = ?`, name, program.Site, program.ProgramID)
+			},
+			SeriesWinner: func(t *testing.T, program contracttest.RulerProgram) (string, *int64, bool) {
+				t.Helper()
+				var name string
+				var ruleID sql.NullInt64
+				err := db.QueryRowContext(context.Background(), `
+    SELECT name, rule_id FROM reservation_series_cache WHERE site = ? AND program_id = ?
+    `, program.Site, program.ProgramID).Scan(&name, &ruleID)
+				if errors.Is(err, sql.ErrNoRows) {
+					return "", nil, false
+				}
+				if err != nil {
+					t.Fatalf("reading reservation series winner: %v", err)
+				}
+				if !ruleID.Valid {
+					return name, nil, true
+				}
+				return name, &ruleID.Int64, true
+			},
+			SetSeriesWinnerRule: func(t *testing.T, program contracttest.RulerProgram, ruleID int64) {
+				execFixture(t, db, `UPDATE reservation_series_cache SET rule_id = ? WHERE site = ? AND program_id = ?`, ruleID, program.Site, program.ProgramID)
 			},
 			FailBreakerTrip: func(t *testing.T, name string) {
 				// 各ケースに専用 DB があり、ブレーカーを書くのはこのパスだけである。

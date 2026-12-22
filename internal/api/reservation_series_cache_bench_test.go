@@ -16,17 +16,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestReservationSeriesCache_Benchmark は、予約一覧の実効シリーズを事前に計算して持つ案を、
-// 今の本番の文と比べる判断用の測定である。製品の表は変えず、測定の DB に仮の表を作る。
-// ROKUBAN_BENCH_DATABASE_URL の DB を TRUNCATE するので専用 DB を渡す。
+// TestReservationSeriesCache_Benchmark は、予約一覧の勝者を予約ごとに持つ形（reservation_series_cache、#2719）を、
+// 持つ前の形と比べる測定である。ROKUBAN_BENCH_DATABASE_URL の DB を TRUNCATE するので専用 DB を渡す。
 //
 // 比べる形:
-//   - 現行: sqlc の ListReservationsFull（予約ごとに EPG の 1 行を引き、勝者の関数を 1 回呼ぶ）
-//   - 予約の勝者キャッシュ: 予約の (site, program_id) ごとに、番組名と分類ルールの世代を添えて勝者を持つ。
-//     名前か世代が合わない行だけ、その場で勝者の関数を呼ぶ
-//   - EPG の勝者キャッシュ: 同じ形を EPG の全行について持つ
+//   - 持つ前: 本番の ListReservationsFull から勝者の行の結合を外し、予約ごとに勝者の関数を呼ぶ形に戻したもの
+//   - 本番: sqlc の ListReservationsFull（番組名と世代が合う行は持っている勝者を使い、外れた行だけ関数を呼ぶ）
 //
-// どの形も、予約の順の series が現行と一致することを判定する。時間は t.Logf に出す。
+// 本番の形の series が、書き直した直後と、世代が進んだ直後（書き直す前）に、持つ前の形と全行一致することを判定する。
+// 時間は t.Logf に出す。書き込みは、全件の書き直し（世代が進んだ後の再評価）と、外れの無い書き直し
+// （ruler のパスのたびに走る分）を測る。
 func TestReservationSeriesCache_Benchmark(t *testing.T) {
 	t.Parallel()
 	benchURL := os.Getenv(shelfBenchmarkDatabaseURL)
@@ -52,132 +51,90 @@ func TestReservationSeriesCache_Benchmark(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedReservationSeriesPoint(t, conn.Conn(), 2000, 134000, 50)
-	if _, err := conn.Exec(ctx, seriesCacheDDL, pgx.QueryExecModeSimpleProtocol); err != nil {
-		t.Fatalf("creating cache tables: %v", err)
-	}
 	var version string
 	if err := conn.QueryRow(ctx, `SELECT current_setting('server_version')`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("条件: PostgreSQL %s、予約 2,000 件・EPG %d 件・分類ルール 50 本", version, countRows(t, conn.Conn(), "epg_programs"))
 
-	current := sqlcQueryText(t, "../db/sqlcgen/reservations.sql.go", "listReservationsFull")
-	reservationCache := cachedSeriesSQL(t, current, "bench_reservation_series_cache")
-	epgCache := cachedSeriesSQL(t, current, "bench_epg_series_cache")
+	shipped := sqlcQueryText(t, "../db/sqlcgen/reservations.sql.go", "listReservationsFull")
+	before := uncachedSeriesSQL(t, shipped)
+	refresh := sqlcQueryText(t, "../db/sqlcgen/reservation_series_cache.sql.go", "refreshReservationSeriesCache")
 
-	// 書き込みの費用: 全件を作り直す時間（ルールの追加・削除・順位の変更で要る）
-	for _, c := range []struct{ name, sql string }{
-		{"予約の勝者キャッシュを作り直す", rebuildReservationCache},
-		{"EPG の勝者キャッシュを作り直す", rebuildEPGCache},
-	} {
-		var ds []time.Duration
-		for range 5 {
-			start := time.Now()
-			if _, err := conn.Exec(ctx, c.sql, pgx.QueryExecModeSimpleProtocol); err != nil {
-				t.Fatalf("%s: %v", c.name, err)
-			}
-			ds = append(ds, time.Since(start))
-		}
-		t.Logf("書き込み %s: %s", c.name, durations(ds))
-	}
-	// 予約 1 件の作成で要る 1 行の評価
 	{
 		var ds []time.Duration
-		for i := range 50 {
-			start := time.Now()
-			if _, err := conn.Exec(ctx, upsertOneReservationCache, int64(i+1)); err != nil {
+		for range 5 {
+			if _, err := conn.Exec(ctx, "TRUNCATE reservation_series_cache"); err != nil {
 				t.Fatal(err)
+			}
+			start := time.Now()
+			if _, err := conn.Exec(ctx, refresh, nil); err != nil {
+				t.Fatalf("refreshing every reservation: %v", err)
 			}
 			ds = append(ds, time.Since(start))
 		}
-		t.Logf("書き込み 予約 1 件の勝者を書く: %s", durations(ds))
+		t.Logf("書き込み 全件を書き直す: %s", durations(ds))
+	}
+	{
+		var ds []time.Duration
+		for range 50 {
+			start := time.Now()
+			if _, err := conn.Exec(ctx, refresh, "bench"); err != nil {
+				t.Fatalf("refreshing with nothing stale: %v", err)
+			}
+			ds = append(ds, time.Since(start))
+		}
+		t.Logf("書き込み 外れの無い書き直し（ruler のパスの後）: %s", durations(ds))
+	}
+	if _, err := conn.Exec(ctx, "ANALYZE reservation_series_cache"); err != nil {
+		t.Fatal(err)
 	}
 	conn.Release()
 
-	want := seriesOf(t, pool, current)
-	for _, f := range []struct{ name, sql string }{{"予約の勝者キャッシュ", reservationCache}, {"EPG の勝者キャッシュ", epgCache}} {
-		if got := seriesOf(t, pool, f.sql); !slices.Equal(got, want) {
-			t.Fatalf("%s の series が現行と違う（%d 行中の最初の差 %s）", f.name, len(want), firstDiff(got, want))
-		}
+	want := seriesOf(t, pool, before)
+	if got := seriesOf(t, pool, shipped); !slices.Equal(got, want) {
+		t.Fatalf("書き直した直後の series が持つ前の形と違う（%d 行中の最初の差 %s）", len(want), firstDiff(got, want))
 	}
 
-	forms := []struct{ name, sql string }{{"現行", current}, {"予約の勝者キャッシュ", reservationCache}, {"EPG の勝者キャッシュ", epgCache}}
+	forms := []struct{ name, sql string }{{"持つ前", before}, {"本番", shipped}}
 	for _, workers := range []int{1, 4, 8} {
 		for _, f := range forms {
-			t.Logf("読み取り 全件が新しい・更新なし %s 並列 %d: %s", f.name, workers, measureParallel(t, pool, f.sql, workers, nil))
+			t.Logf("読み取り 更新なし %s 並列 %d: %s", f.name, workers, measureParallel(t, pool, f.sql, workers, nil))
 		}
 	}
-	// 更新あり: 250 ms ごとに予約の番組の名前を 1 件変える。キャッシュはその行だけ外れ、その場で評価する。
 	for _, workers := range []int{1, 4, 8} {
 		for _, f := range forms {
 			t.Logf("読み取り 更新あり %s 並列 %d: %s", f.name, workers, measureParallel(t, pool, f.sql, workers, renameEveryQuarterSecond))
 		}
 	}
-	// 分類ルールを変えた直後（世代が進み、作り直す前）: 全行が外れて、その場で評価する
-	if _, err := pool.Exec(ctx, `UPDATE bench_label_rule_generation SET generation = generation + 1`); err != nil {
+	if _, err := pool.Exec(ctx, `
+INSERT INTO label_rule_generation (generation) VALUES (1)
+ON CONFLICT (singleton) DO UPDATE SET generation = label_rule_generation.generation + 1`); err != nil {
 		t.Fatal(err)
 	}
-	if got := seriesOf(t, pool, reservationCache); !slices.Equal(got, want) {
-		t.Fatalf("世代が進んだ後の series が現行と違う: %s", firstDiff(got, want))
+	if got := seriesOf(t, pool, shipped); !slices.Equal(got, seriesOf(t, pool, before)) {
+		t.Fatalf("世代が進んだ直後の series が持つ前の形と違う: %s", firstDiff(got, seriesOf(t, pool, before)))
 	}
 	for _, f := range forms {
 		t.Logf("読み取り 世代が進んだ直後 %s 並列 1: %s", f.name, measureParallel(t, pool, f.sql, 1, nil))
 	}
 }
 
-const seriesCacheDDL = `
-DROP TABLE IF EXISTS bench_reservation_series_cache, bench_epg_series_cache, bench_label_rule_generation;
-CREATE TABLE bench_label_rule_generation (generation bigint NOT NULL);
-INSERT INTO bench_label_rule_generation VALUES (1);
-CREATE TABLE bench_reservation_series_cache (
-  site text NOT NULL, program_id bigint NOT NULL, name text NOT NULL, generation bigint NOT NULL, rule_id bigint,
-  PRIMARY KEY (site, program_id));
-CREATE TABLE bench_epg_series_cache (
-  site text NOT NULL, program_id bigint NOT NULL, name text NOT NULL, generation bigint NOT NULL, rule_id bigint,
-  PRIMARY KEY (site, program_id));
-`
-
-const rebuildReservationCache = `
-TRUNCATE bench_reservation_series_cache;
-INSERT INTO bench_reservation_series_cache (site, program_id, name, generation, rule_id)
-SELECT r.site, r.program_id, e.name, (SELECT generation FROM bench_label_rule_generation), public.label_rule_winner(e.name)
-FROM reservations r JOIN epg_programs e ON e.site = r.site AND e.program_id = r.program_id;
-ANALYZE bench_reservation_series_cache;
-`
-
-const rebuildEPGCache = `
-TRUNCATE bench_epg_series_cache;
-INSERT INTO bench_epg_series_cache (site, program_id, name, generation, rule_id)
-SELECT e.site, e.program_id, e.name, (SELECT generation FROM bench_label_rule_generation), public.label_rule_winner(e.name)
-FROM epg_programs e;
-ANALYZE bench_epg_series_cache;
-`
-
-const upsertOneReservationCache = `
-INSERT INTO bench_reservation_series_cache (site, program_id, name, generation, rule_id)
-SELECT r.site, r.program_id, e.name, (SELECT generation FROM bench_label_rule_generation), public.label_rule_winner(e.name)
-FROM (SELECT site, program_id FROM reservations ORDER BY site, program_id OFFSET $1 LIMIT 1) r
-JOIN epg_programs e ON e.site = r.site AND e.program_id = r.program_id
-ON CONFLICT (site, program_id) DO UPDATE SET name = EXCLUDED.name, generation = EXCLUDED.generation, rule_id = EXCLUDED.rule_id
-`
-
-// cachedSeriesSQL は現行の文の勝者の評価を、キャッシュの表を引いて外れた行だけ評価する形に置き換える。
-// 外れた行だけ評価させるため、勝者の関数は CASE の枝に置く。LATERAL で引いて「外れたときだけ」の条件を
-// 付ける形は、プランナが条件を結合の後ろへ回し、全行で関数を呼んだ（EXPLAIN で確かめた）。
-func cachedSeriesSQL(t *testing.T, current, table string) string {
+// uncachedSeriesSQL は、本番の文から勝者の行の結合を外し、予約ごとに勝者の関数を呼ぶ持つ前の形を作る。
+func uncachedSeriesSQL(t *testing.T, shipped string) string {
 	t.Helper()
-	oldJoin := `LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
-LEFT JOIN label_rules lr ON lr.id = m.id`
-	if !strings.Contains(current, oldJoin) {
-		t.Fatalf("the current query no longer has the winner join:\n%s", current)
+	cachedJoin := `LEFT JOIN reservation_series_cache c
+    ON c.site = r.site AND c.program_id = r.program_id AND c.name = p.name
+   AND c.generation = COALESCE((SELECT g.generation FROM label_rule_generation g), 0)
+LEFT JOIN label_rules lr
+    ON lr.id = CASE WHEN c.site IS NOT NULL THEN c.rule_id ELSE public.label_rule_winner(p.name) END`
+	if !strings.Contains(shipped, cachedJoin) {
+		t.Fatalf("the shipped query no longer has the kept-winner join:\n%s", shipped)
 	}
-	newJoin := fmt.Sprintf(`LEFT JOIN %s c ON c.site = r.site AND c.program_id = r.program_id AND c.name = p.name
-    AND c.generation = (SELECT generation FROM bench_label_rule_generation)
-LEFT JOIN label_rules lr ON lr.id = CASE WHEN c.site IS NOT NULL THEN c.rule_id ELSE public.label_rule_winner(p.name) END`, table)
-	return strings.Replace(current, oldJoin, newJoin, 1)
+	return strings.Replace(shipped, cachedJoin, `LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
+LEFT JOIN label_rules lr ON lr.id = m.id`, 1)
 }
 
-// seriesOf は文を実行し、予約の順の (site, program_id, series) を返す。
 func seriesOf(t *testing.T, pool *pgxpool.Pool, sql string) []string {
 	t.Helper()
 	rows, err := pool.Query(context.Background(), sql)

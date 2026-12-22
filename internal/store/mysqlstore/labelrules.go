@@ -200,6 +200,14 @@ func reevaluateLabelRules(ctx context.Context, tx *sql.Tx) (int64, error) {
 			return 0, fmt.Errorf("applying label rule hit for recording %d: %w", c.recordingID, err)
 		}
 	}
+	// 予約一覧の勝者も同じ契機で書き直す。規則の編集の後と定期の再評価で走るので、世代が進んで
+	// 外れた行と、EPG の改名で外れた行が、ここで追いつく。読む値は上の差分と同じスナップショットである。
+	if err := refreshReservationSeriesCache(ctx, tx, nil); err != nil {
+		return 0, err
+	}
+	if err := deleteOrphanReservationSeriesCache(ctx, tx); err != nil {
+		return 0, err
+	}
 	if len(changes) == 0 {
 		return 0, nil
 	}

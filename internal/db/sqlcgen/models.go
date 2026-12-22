@@ -182,6 +182,11 @@ type LabelRule struct {
 	UpdatedAt  time.Time
 }
 
+type LabelRuleGeneration struct {
+	Singleton  bool
+	Generation int64
+}
+
 type LabelRuleHit struct {
 	RecordingID int64
 	LabelRuleID int64
@@ -525,6 +530,14 @@ type Reservation struct {
 	UpdatedAt             time.Time
 	DedupMatchRecordingID *int64
 	DedupSimilarity       pgtype.Float4
+}
+
+type ReservationSeriesCache struct {
+	Site       string
+	ProgramID  int64
+	Name       string
+	Generation int64
+	RuleID     *int64
 }
 
 type Rule struct {

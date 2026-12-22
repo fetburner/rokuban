@@ -195,12 +195,29 @@ const reservationDetailsColumns = `
         )),
 `
 
-// reservationDetailsQuery は series に、予約の番組の実効シリーズを返す。ビュー epg_program_series を
-// 通さず、番組 1 件を主キーで引いてから同じ式を当てる。ビューは選択リストに副問い合わせを持つので
-// 外側の文に畳み込めず、予約 1 件の series のために EPG の全番組を評価するからである。
+// reservationDetailsQuery は series に、予約の番組の実効シリーズを返す。
+//
+// 勝者は、予約ごとに持つ行（reservation_series_cache）が今の番組名・分類ルールの世代と合えばそれを使う。
+// 外側の結合で予約の番組を EPG から主キーで引き、その番組の行と、勝者のラベル規則を主キーで引く。
+// 合わない行と無い行は、CASE の枝で番組 1 件を主キーで引いてから epgProgramSeriesValue を当てる。
+// 外れた行だけで規則を走査する（docs/data/mysql-reservation-series.md「勝者を予約ごとに持つ案」）。
+// 行を副問い合わせの中で引く書き方は、外れが無くても約 1.7 倍遅かったので採らない（同「書き方」）。
+//
+// ビュー epg_program_series を通さないのは、ビューが選択リストに副問い合わせを持つので外側の文に
+// 畳み込めず、予約 1 件の series のために EPG の全番組を評価するからである。
 const reservationDetailsQuery = reservationDetailsColumns + `
-        (SELECT ` + epgProgramSeriesValue + ` FROM epg_programs p WHERE p.site = r.site AND p.program_id = r.program_id)
-` + reservationJoins
+        CASE WHEN c.site IS NOT NULL THEN COALESCE(lr.value_key, e.series_key) COLLATE utf8mb4_0900_bin
+             ELSE ` + reservationSeriesSubquery + `
+        END
+` + reservationJoins + ` LEFT JOIN epg_programs e ON e.site = r.site AND e.program_id = r.program_id
+ LEFT JOIN reservation_series_cache c ON c.site = e.site AND c.program_id = e.program_id
+   AND c.name = e.name COLLATE utf8mb4_0900_bin
+   AND c.generation = ` + labelRuleGenerationExpr + `
+ LEFT JOIN label_rules lr ON lr.id = c.rule_id
+`
+
+// reservationSeriesSubquery は、予約の番組を EPG から主キーで 1 件引き、その場で実効シリーズを求める副問い合わせである。
+const reservationSeriesSubquery = `(SELECT ` + epgProgramSeriesValue + ` FROM epg_programs p WHERE p.site = r.site AND p.program_id = r.program_id)`
 
 // reservationDetailsWithoutSeriesQuery は series を NULL で返す。epg_program_series を読まない。
 const reservationDetailsWithoutSeriesQuery = reservationDetailsColumns + `

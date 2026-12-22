@@ -157,6 +157,14 @@ func reevaluateLabelRulesTx(ctx context.Context, tx pgx.Tx) (int64, error) {
 			return 0, fmt.Errorf("notifying recordings after label rule re-evaluation: %w", err)
 		}
 	}
+	// 予約一覧の勝者も同じ契機で書き直す。規則の編集の後と定期の再評価で走るので、世代が進んで
+	// 外れた行と、EPG の改名で外れた行が、ここで追いつく。値は返さない（通知の要否は録画の当たりで決める）。
+	if _, err := q.RefreshReservationSeriesCache(ctx, nil); err != nil {
+		return 0, fmt.Errorf("refreshing reservation series winners: %w", err)
+	}
+	if _, err := q.DeleteOrphanReservationSeriesCache(ctx); err != nil {
+		return 0, fmt.Errorf("deleting reservation series winners without reservations: %w", err)
+	}
 	return int64(changed), nil
 }
 
