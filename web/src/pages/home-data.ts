@@ -56,7 +56,7 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   // 時間軸は常に今日 0 時から明日の暦日の終わり（予約窓と同じ終端）までの 48 時間。
   // 始点を現在時刻に依存させない（正午固定だと午前に開いたとき午前の録画が窓から
   // 落ち、「いま」の線が窓の外に張り付く。
-  // 測定: home.test.tsx「ホーム管理モード: 窓は常に今日 0 時から（午前に開いても）」）。
+  // 測定: home-timeline-window.integration.test.tsx「ホーム管理モード: 窓は常に今日 0 時から（午前に開いても）」）。
   const timelineWindowStartDate = new Date(nowMs)
   timelineWindowStartDate.setHours(0, 0, 0, 0)
   const timelineWindowStartMs = timelineWindowStartDate.getTime()
@@ -100,7 +100,7 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   // 管理専用のクエリ購読も同じフックに置き、モードに応じて取得だけを切り替える。
   // 録画中は from / to を付けない。API の from / to は番組の開始時刻の範囲なので、
   // 窓の始点を from に渡すと 0 時より前に始まった日またぎの録画が録画中でも落ちる
-  // （測定: home.test.tsx「ホーム管理モード: 0 時をまたぐ録画は窓の左端で切って描く」）。
+  // （測定: home-timeline-window.integration.test.tsx「ホーム管理モード: 0 時をまたぐ録画は窓の左端で切って描く」）。
   // 録画中の件数はチューナー数で抑えられる。
   // 時間軸の 3 本は、時間軸が描く項目だけを返す名前付きの形で取る。全項目の一覧より DB の時間と
   // 転送量が小さい（docs/api/rest.md「ホームの時間軸は名前付きの形で読む」）。全項目の一覧と
@@ -114,9 +114,9 @@ export function useHomeData(mode: HomeMode, nowMs: number) {
   )
   // 0 時を越えてキーが変わっても、前日の項目は HomeOpsView の窓との重なり判定で
   // 窓外へ除き、時間軸を読み込み中に戻さない。
-  // 測定: home.test.tsx「0 時をまたいで再取得しても前日の項目を窓外へ除き、時間軸を読み込み中に戻さない」。
+  // 測定: home-timeline-window.integration.test.tsx「0 時をまたいで再取得しても前日の項目を窓外へ除き、時間軸を読み込み中に戻さない」。
   // モード切替で購読を外さないので、戻ったときも前の窓の結果を出せる。
-  // 測定: home.test.tsx「管理のクエリ購読を保って切り替えると、新しい窓の取得中も前の時間軸を表示する」。
+  // 測定: home-timeline-window.integration.test.tsx「管理のクエリ購読を保って切り替えると、新しい窓の取得中も前の時間軸を表示する」。
   const timelineFinishedQuery = useListRecordingTimeline(
     {
       status: 'finished',

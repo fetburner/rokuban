@@ -3,34 +3,30 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getListContinueWatchingQueryKey, getListRecordingsQueryKey } from '@/api/generated'
-import type { CapacityOverage, CircuitBreaker, EncodeQueueSummary, Recording, Reservation, StorageRoot } from '@/api/generated'
+import type { Recording, StorageRoot } from '@/api/generated'
 import { HOME_RECORDING_STRIP_HERO_WAIT_MS } from '@/components/home-watch'
-import { recordingMedia } from '@/test/recording-media'
 import { HOME_MODE_STORAGE_KEY } from '@/lib/home-mode'
-import { HomePage } from '@/pages/home'
-import { renderInRouter } from '@/test/router'
-import { recordingTimelineList } from '@/test/recording-timeline'
+import {
+  FAILED_RECORDING_SCAN_LIMIT,
+  type Fixtures,
+  HOUR,
+  breaker,
+  dayStart,
+  iso,
+  nowMs,
+  openTimelineDetails,
+  overage,
+  recording,
+  renderHome,
+  reservation,
+  stubApi,
+} from '@/test/home-page'
 
-/** 時刻はローカルの 0 時基準で組む（表示に時刻が入るのでタイムゾーンに依存させない）。 */
-const dayStart = new Date(2026, 6, 25, 0, 0, 0, 0)
-const nowMs = dayStart.getTime() + 20 * 3_600_000 // 当日 20:00 を「今」とする
-const HOUR = 3_600_000
-
-/**
- * ホームが完了録画を取るときに送る `limit`（`pages/home-data.ts` の
- * `DROP_WARNING_SCAN_LIMIT`）。stub がこの値のリクエストだけに応えるので、
- * 実装が送る `limit` を変えるとフィクスチャが届かずテストが落ちる（意図的）。
- * 表示件数（6）の方は期待値としてリテラルで書く --- 実装の定数と比較する
- * アサーションは、定数を変えても通ってしまい何も主張しない。
+/*
+ * 時間軸の窓（今日 0 時から明後日 0 時）と暦日境界の検査は
+ * `home-timeline-window.integration.test.tsx` に置く。固定時刻・組み立て・API の stub は
+ * `test/home-page.tsx` を共有する。
  */
-const DROP_WARNING_SCAN_LIMIT = 20
-
-/**
- * ホームが失敗録画を取るときに送る `limit`（`pages/home-data.ts` の
- * `FAILED_RECORDING_SCAN_LIMIT`）。上記 `DROP_WARNING_SCAN_LIMIT` と同じ理由で
- * リテラルにしてある。
- */
-const FAILED_RECORDING_SCAN_LIMIT = 20
 
 /**
  * HomePage は共有時計のスナップショットを使う。フィクスチャの `nowMs` と
@@ -51,250 +47,6 @@ afterEach(() => {
   localStorage.removeItem(HOME_MODE_STORAGE_KEY)
 })
 
-function iso(offsetMsFromNow: number): string {
-  return new Date(nowMs + offsetMsFromNow).toISOString()
-}
-
-function recording(id: number, title: string, status: Recording['status'], overrides: Partial<Recording> = {}): Recording {
-  return {
-    id,
-    site: 'default',
-    source: 'manual',
-    serviceName: 'NHK総合',
-    channelType: 'GR',
-    channel: '27',
-    networkId: 32736,
-    serviceId: 1024,
-    eventId: id,
-    title,
-    startAt: iso(-HOUR),
-    durationMs: HOUR,
-    status,
-    keepOriginal: 'always',
-    media: recordingMedia(overrides.id ?? id, overrides.encodedAssets),
-    cmDetection: { state: 'disabled' },
-    createdAt: iso(-HOUR),
-    ...overrides,
-  }
-}
-
-function reservation(id: number, title: string, startOffsetMs: number, overrides: Partial<Reservation> = {}): Reservation {
-  return {
-    site: 'default',
-    programId: id * 10,
-    source: 'manual',
-    state: 'active',
-    title,
-    serviceName: 'テスト局',
-    channelType: 'GR',
-    startAt: iso(startOffsetMs),
-    durationMs: HOUR,
-    createdAt: iso(-HOUR),
-    updatedAt: iso(-HOUR),
-    skip: false,
-    series: null,
-    ...overrides,
-  }
-}
-
-function breaker(name: CircuitBreaker['name'] = 'ruler_deletes'): CircuitBreaker {
-  return {
-    site: 'default',
-    store: '',
-    name,
-    trippedAt: iso(-HOUR),
-    pending: 42,
-    threshold: 20,
-    detail: { total: 42 },
-  }
-}
-
-function overage(startOffsetMs: number, endOffsetMs: number): CapacityOverage {
-  return {
-    site: 'default',
-    startAt: iso(startOffsetMs),
-    endAt: iso(endOffsetMs),
-    shortfall: 1,
-    jammedTypes: ['BS'],
-  }
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-}
-
-type Fixtures = {
-  recording?: Recording[]
-  /**
-   * 完了録画。ドロップ警告（`status=finished&limit=20`）は全件から拾い、
-   * 時間軸（`limit=200` + `from` / `to`）は開始時刻の範囲で絞って返す。
-   */
-  finished?: Recording[]
-  /**
-   * 失敗録画（`status=failed&limit=20`）。取得した全件のうち
-   * `FAILED_RECORDING_WARNING_WINDOW_MS`（recency 窓）の中だけを警告セクションに
-   * 出す。既定の `recording()` の `startAt` は「今」の 1 時間前なので窓には
-   * 必ず収まる。
-   */
-  failed?: Recording[]
-  reservations?: Reservation[]
-  breakers?: CircuitBreaker[]
-  overages?: CapacityOverage[]
-  continueWatching?: Recording[]
-  storage?: StorageRoot[]
-  encodeQueue?: EncodeQueueSummary
-  /** 特定パスの応答を意図的に遅延させ、読み込み中の状態を作るためのフック。 */
-  pendingPaths?: Set<string>
-  /**
-   * `/api/recordings` の**特定の `status` だけ**を遅延させるフック。ホームは同じ
-   * パスへ 3 本（`recording` / `finished` / `failed`）投げるので、`pendingPaths`
-   * （パス単位）では 1 本だけを未解決にできない --- 「警告の材料 4 本のうち
-   * 失敗録画だけが遅れている」を作るために `status` 単位の口が要る。
-   */
-  pendingRecordingStatuses?: Set<string>
-  /**
-   * 特定パスの **2 回目以降**の呼び出しだけを遅延させるフック。クエリキーが
-   * 進んだ瞬間（時境界の越え際）に前のデータを見せ続けるかを、確定的に測る
-   * ために使う --- 2 回目を即答させると「消えた一瞬」が assert より先に
-   * 終わってしまい、壊れていても緑になる（docs/workflow.md「非同期の空虚な成功」）。
-   */
-  pendingAfterFirstCall?: Set<string>
-  /** 時間軸の finished / failed クエリについて、2 つ目のキーの応答を遅らせる。 */
-  pendingTimelineStatusesAfterFirstCall?: Set<string>
-  /** 特定パスを 500 で応答させる。 */
-  errorPaths?: Set<string>
-}
-
-/**
- * stubApi はホームが叩く 7 本の GET を振り分ける。`/api/recordings` は `status`
- * クエリで「いま録画中」「完了録画（表示 + ドロップ検出）」「失敗録画（警告）」を
- * 分ける（サーバーの絞り込みを模す）。
- *
- * 時間軸（`limit=200`）は名前付きの `/api/recordings/timeline` だけが受け、時間軸の
- * 項目だけに削った形で返す。遅延・失敗・呼び出し回数の鍵は `/api/recordings` と
- * 共有する（時間軸と警告は同じ録画の集合を status ごとに読む、という扱いを保つ）。
- */
-function stubApi(fixtures: Fixtures) {
-  const pendingResolvers: Array<{ key: string; done: boolean; run: () => void }> = []
-  const callCounts = new Map<string, number>()
-  const timelineStatusCallCounts = new Map<string, number>()
-  const fetchMock = vi.fn((input: string | URL | Request) => {
-    const url = new URL(String(input), 'http://localhost')
-    const isTimelinePath = url.pathname === '/api/recordings/timeline'
-    const p = isTimelinePath ? '/api/recordings' : url.pathname
-    const callCount = (callCounts.get(p) ?? 0) + 1
-    callCounts.set(p, callCount)
-    const timelineStatus =
-      p === '/api/recordings' && url.searchParams.get('limit') === '200'
-        ? url.searchParams.get('status')
-        : null
-    const timelineStatusCallCount =
-      timelineStatus === null
-        ? 0
-        : (timelineStatusCallCounts.get(timelineStatus) ?? 0) + 1
-    if (timelineStatus !== null) timelineStatusCallCounts.set(timelineStatus, timelineStatusCallCount)
-
-    const respond = (): Response => {
-      if (fixtures.errorPaths?.has(p)) return jsonResponse({ error: 'boom' }, 500)
-      if (p === '/api/recordings') {
-        const status = url.searchParams.get('status')
-        const limit = url.searchParams.get('limit')
-        const from = url.searchParams.get('from')
-        const to = url.searchParams.get('to')
-        if (status === null) throw new Error('home must not fetch recordings without status')
-        // サーバーと同じく `from` / `to` は開始時刻（`program_start_at`）の範囲で、
-        // 付いたものだけで絞る。
-        const inRange = (item: Recording) => {
-          const start = new Date(item.startAt).getTime()
-          return (from === null || start >= new Date(from).getTime()) &&
-            (to === null || start < new Date(to).getTime())
-        }
-        const serverFailed = (fixtures.failed ?? []).filter(
-          (item) => (item as Recording & { supersededAt?: string }).supersededAt === undefined,
-        )
-        if ((limit === '200') !== isTimelinePath) {
-          throw new Error(`home timeline must use /api/recordings/timeline: ${url.pathname}${url.search}`)
-        }
-        if (isTimelinePath) {
-          const source = status === 'recording'
-            ? fixtures.recording
-            : status === 'finished'
-              ? fixtures.finished
-              : status === 'failed'
-                ? serverFailed
-                : []
-          return jsonResponse(recordingTimelineList((source ?? []).filter(inRange)))
-        }
-        if (status === 'recording') return jsonResponse(fixtures.recording ?? [])
-        if (status === 'finished' && limit === String(DROP_WARNING_SCAN_LIMIT)) {
-          return jsonResponse(fixtures.finished ?? [])
-        }
-        if (status === 'failed' && limit === String(FAILED_RECORDING_SCAN_LIMIT)) {
-          // サーバーと同じく開始時刻の降順で上限まで返す。下限（`from`）は付いたときだけ効く。
-          const newestFirst = serverFailed
-            .filter(inRange)
-            .toSorted((a, b) => Date.parse(b.startAt) - Date.parse(a.startAt) || b.id - a.id)
-          return jsonResponse(newestFirst.slice(0, FAILED_RECORDING_SCAN_LIMIT))
-        }
-        return jsonResponse([])
-      }
-      if (p === '/api/recordings/continue-watching') return jsonResponse(fixtures.continueWatching ?? [])
-      if (p === '/api/reservations/schedule') return jsonResponse(fixtures.reservations ?? [])
-      if (p === '/api/breakers') return jsonResponse(fixtures.breakers ?? [])
-      if (p === '/api/capacity/overages') return jsonResponse(fixtures.overages ?? [])
-      if (p === '/api/storage') return jsonResponse(fixtures.storage ?? [])
-      if (p === '/api/encode-queue') {
-        return jsonResponse(fixtures.encodeQueue ?? { queued: 0, running: 0, awaitingReview: 0 })
-      }
-      throw new Error(`unexpected fetch: ${p}`)
-    }
-
-    // `/api/recordings` は 3 本（status ごと）が同じパスに来るので、遅延の識別子は
-    // status まで含めた鍵にする（`unresolvedCount` もこの鍵で数える）。
-    const recordingStatus = p === '/api/recordings' ? url.searchParams.get('status') : null
-    const pendingKey = recordingStatus === null ? p : `${p}?status=${recordingStatus}`
-    const isPending =
-      fixtures.pendingPaths?.has(p) ||
-      (recordingStatus !== null &&
-        fixtures.pendingRecordingStatuses?.has(recordingStatus) === true) ||
-      (fixtures.pendingAfterFirstCall?.has(p) === true && callCount > 1) ||
-      (timelineStatus !== null &&
-        fixtures.pendingTimelineStatusesAfterFirstCall?.has(timelineStatus) === true &&
-        timelineStatusCallCount > 1)
-    if (isPending) {
-      return new Promise<Response>((resolve) => {
-        pendingResolvers.push({ key: pendingKey, done: false, run: () => resolve(respond()) })
-      })
-    }
-    return Promise.resolve(respond())
-  })
-  globalThis.fetch = fetchMock as unknown as typeof fetch
-  return {
-    fetchMock,
-    resolvePending: () => {
-      for (const entry of pendingResolvers) {
-        if (entry.done) continue
-        entry.done = true
-        entry.run()
-      }
-    },
-    /**
-     * unresolvedCount は `key` 宛で**まだ解決していない**応答の数。`key` はパス
-     * （`/api/reservations/schedule`）か、`/api/recordings` なら status 付き
-     * （`/api/recordings?status=failed`）。
-     *
-     * 「未解決のまま」を前提に書いたテストが、遅延の仕掛けが静かに効かなく
-     * なった（= 即答するようになった）ときに空虚な成功へ転ぶのを防ぐための
-     * ガード。前提そのものを assert できるようにしておく。
-     */
-    unresolvedCount: (key: string) =>
-      pendingResolvers.filter((e) => e.key === key && !e.done).length,
-  }
-}
-
 // 再開フレームの動画は主画像の読み込み後に取りに行く。主画像の load を起こしてから動画を返す。
 async function findResumeVideoAfterHeroImage() {
   const video = await screen.findByTestId('home-hero-resume-video')
@@ -302,21 +54,11 @@ async function findResumeVideoAfterHeroImage() {
   return video
 }
 
-function renderHome(path = '/?mode=ops', queryClient?: QueryClient) {
-  return renderInRouter(<HomePage />, { path: '/', initialEntries: [path], queryClient })
-}
-
 /** 「要対応」の行をタイトルで探す（時間軸の詳細一覧や title 属性と取り違えない）。 */
 async function findWarningRow(title: string): Promise<HTMLElement> {
   const section = (await screen.findByRole('heading', { name: '要対応' })).closest('section')!
   const el = await within(section).findByText(title, { selector: '[data-testid="warning-title"]' })
   return el.closest('li')!
-}
-
-async function openTimelineDetails() {
-  const details = await screen.findByTestId('home-timeline-details')
-  fireEvent.click(within(details).getByText('録画・予約の詳細'))
-  return details
 }
 
 describe('ホーム: 見る / 管理モード（issue #1020）', () => {
@@ -1219,36 +961,6 @@ describe('ホーム: 0 件のセクションは文言も出さず消える', () 
   })
 })
 
-describe('ホーム管理モード: 時間軸の窓', () => {
-  it('今日 0 時から明後日 0 時までの予約を表示する', async () => {
-    stubApi({
-      reservations: [
-        reservation(1, '0 時より前', -21 * HOUR),
-        reservation(2, '窓に入る予約', 3 * HOUR),
-        reservation(3, '窓の終端以降', 28 * HOUR),
-      ],
-    })
-    renderHome()
-
-    const details = await openTimelineDetails()
-    expect(within(details).getByRole('link', { name: /窓に入る予約/ })).toBeInTheDocument()
-    expect(screen.queryByText('0 時より前')).not.toBeInTheDocument()
-    expect(screen.queryByText('窓の終端以降')).not.toBeInTheDocument()
-  })
-
-  it('時間軸の詳細一覧は表示件数で打ち切らない', async () => {
-    const reservations = Array.from({ length: 10 }, (_, i) =>
-      reservation(i + 1, `予約 ${i + 1}`, (i + 1) * HOUR),
-    )
-    stubApi({ reservations })
-    renderHome()
-
-    const details = await openTimelineDetails()
-    expect(within(details).getByRole('link', { name: /予約 1(?!\d)/ })).toBeInTheDocument()
-    expect(within(details).getByRole('link', { name: /予約 10/ })).toBeInTheDocument()
-  })
-})
-
 describe('ホーム管理モード: site × channelType の行', () => {
   it('サイト別・種別別に行を分ける', async () => {
     stubApi({
@@ -2078,78 +1790,6 @@ describe('ホーム管理モード: 時間軸の読み込み', () => {
     expect(await screen.findByTestId('home-ops-timeline-frame')).toBeInTheDocument()
   })
 
-  it('0 時をまたいで再取得しても前日の項目を窓外へ除き、時間軸を読み込み中に戻さない', async () => {
-    const nextDayStart = new Date(dayStart)
-    nextDayStart.setDate(nextDayStart.getDate() + 1)
-    vi.setSystemTime(nextDayStart.getTime() - 1_000)
-
-    const { fetchMock, resolvePending, unresolvedCount } = stubApi({
-      finished: [
-        recording(501, '前日の完了', 'finished', {
-          startAt: new Date(nextDayStart.getTime() - 2 * HOUR).toISOString(),
-          durationMs: HOUR / 2,
-        }),
-        recording(504, '日またぎの完了', 'finished', {
-          startAt: new Date(nextDayStart.getTime() - 30 * 60_000).toISOString(),
-          durationMs: HOUR,
-        }),
-      ],
-      failed: [
-        recording(502, '日またぎの失敗', 'failed', {
-          startAt: new Date(nextDayStart.getTime() - 30 * 60_000).toISOString(),
-          durationMs: HOUR,
-        }),
-      ],
-      reservations: [
-        reservation(503, '翌日の予約', nextDayStart.getTime() + 30 * 60_000 - nowMs),
-      ],
-      pendingTimelineStatusesAfterFirstCall: new Set(['finished', 'failed']),
-      // storage は timelinePending に入らないので、初回の時間軸表示を妨げない。
-      pendingPaths: new Set(['/api/storage']),
-    })
-    renderHome()
-
-    const initialBlocks = await screen.findAllByTestId('home-timeline-block')
-    expect(initialBlocks.map((block) => block.getAttribute('title')).sort()).toEqual([
-      '前日の完了',
-      '日またぎの完了',
-      '日またぎの失敗',
-      '翌日の予約',
-    ].sort())
-
-    // 時計を進めるだけではレンダーされない。storage の解決が HomePage を ops モードの
-    // まま再レンダーし、日付由来の finished / failed キーを切り替える。
-    vi.setSystemTime(nextDayStart.getTime() + 1_000)
-    resolvePending()
-    await waitFor(() => expect(unresolvedCount('/api/recordings?status=failed')).toBe(1))
-
-    const timelineCalls = fetchMock.mock.calls
-      .map(([input]) => new URL(String(input), 'http://localhost'))
-      .filter((url) => url.pathname === '/api/recordings/timeline')
-    for (const status of ['finished', 'failed']) {
-      const calls = timelineCalls.filter((url) => url.searchParams.get('status') === status)
-      expect(calls).toHaveLength(2)
-      expect(new Set(calls.map((url) => url.searchParams.get('from'))).size).toBe(2)
-      expect(unresolvedCount(`/api/recordings?status=${status}`)).toBe(1)
-    }
-
-    // 日付変更後のクエリはまだ未解決。窓外の完了行は消え、窓をまたぐ finished / failed
-    // 行と翌日の予約は残り、時間軸は読み込み中へ戻らない。ブロックは描画側の幅ガードでも
-    // 隠れるので、窓外の行が消えたことは詳細一覧で判定する。
-    expect(screen.queryByRole('status', { name: '時間軸を読み込み中' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('home-ops-timeline-frame')).toBeInTheDocument()
-    expect(
-      screen
-        .getAllByTestId('home-timeline-block')
-        .map((block) => block.getAttribute('title'))
-        .sort(),
-    ).toEqual(['日またぎの完了', '日またぎの失敗', '翌日の予約'].sort())
-
-    const details = await openTimelineDetails()
-    expect(within(details).queryByText(/前日の完了/)).not.toBeInTheDocument()
-    expect(within(details).getByText(/日またぎの完了/)).toBeInTheDocument()
-  })
-
   it('警告は 4 本（ブレーカー・容量超過・ドロップ検出・失敗録画）すべての解決を待つ: 容量超過が遅い場合', async () => {
     // 「静かに空へ縮退させる」側（容量超過）が遅れているだけでも、既に届いた
     // ブレーカー 1 件だけで警告セクションを早出ししない（4 本の合成なので、
@@ -2358,64 +1998,6 @@ describe('ホーム: 時境界を越えてキーが変わっても警告は消�
   })
 })
 
-describe('ホーム管理モード: 窓は常に今日 0 時から（午前に開いても）', () => {
-  it('午前 9 時に開いても「いま」の線は 9 時の位置にあり、午前の録画・録画中も窓に入る', async () => {
-    const morning = dayStart.getTime() + 9 * HOUR
-    vi.setSystemTime(morning)
-    const at = (hours: number) => new Date(dayStart.getTime() + hours * HOUR).toISOString()
-    stubApi({
-      finished: [recording(1, '朝の完了', 'finished', { startAt: at(7), durationMs: HOUR })],
-      recording: [recording(2, '朝の録画中', 'recording', { startAt: at(8.75), durationMs: HOUR })],
-    })
-    renderHome()
-
-    const titles = (await screen.findAllByTestId('home-timeline-block')).map((block) =>
-      block.getAttribute('title'),
-    )
-    expect(titles.sort()).toEqual(['朝の完了', '朝の録画中'])
-    // jsdom の window.innerWidth は 1024（desktop の 64px/h）。9 時 = 9 * 64px。
-    expect(screen.getByTestId('home-timeline-now')).toHaveStyle({ left: '576px' })
-    expect(screen.getByRole('heading', { name: '今日 0 時 → 明日の終わり' })).toBeInTheDocument()
-  })
-})
-
-describe('ホーム管理モード: 0 時をまたぐ録画は窓の左端で切って描く', () => {
-  it('0 時をまたぐ録画は、録画中・録れた・失敗とも 0:20 に開いた時間軸に出て、窓の前に終わったものは出ない', async () => {
-    // 翌日 00:20 に開く。窓の始点はその日の 0:00、前日 23:40 開始の 140 分の録画が録画中。
-    const tomorrow = new Date(dayStart)
-    tomorrow.setDate(tomorrow.getDate() + 1)
-    const after = tomorrow.getTime() + 20 * 60_000
-    vi.setSystemTime(after)
-    const at = (minutes: number) => new Date(tomorrow.getTime() + minutes * 60_000).toISOString()
-    stubApi({
-      recording: [recording(1, '日またぎの映画', 'recording', { startAt: at(-20), durationMs: 140 * 60_000 })],
-      finished: [
-        recording(2, '日またぎの完了', 'finished', { startAt: at(-30), durationMs: 40 * 60_000 }),
-        recording(3, '前日に終わった完了', 'finished', { startAt: at(-90), durationMs: 60 * 60_000 }),
-      ],
-      failed: [recording(4, '日またぎの失敗', 'failed', { startAt: at(-10), durationMs: 20 * 60_000 })],
-    })
-    renderHome()
-
-    const blocks = await screen.findAllByTestId('home-timeline-block')
-    expect(blocks.map((block) => `${block.dataset.kind}:${block.getAttribute('title')}`).sort()).toEqual([
-      'failed:日またぎの失敗',
-      'finished:日またぎの完了',
-      'recording:日またぎの映画',
-    ])
-    // 左端で切る: 開始は窓の始点（0px）、幅は 0:00〜2:00 の 2 時間（jsdom は 64px/h）。
-    const movie = blocks.find((block) => block.getAttribute('title') === '日またぎの映画')!
-    expect(movie).toHaveStyle({ left: '0px', width: '128px' })
-    // 窓の前に終わった録画は詳細一覧にも出さない（幅 0 のブロックは描かれないので一覧で見る）。
-    const details = await openTimelineDetails()
-    expect(within(details).getAllByTestId('home-timeline-detail-row').map((row) => row.textContent)).toEqual([
-      '7/25 23:30地デジ日またぎの完了録れた',
-      '7/25 23:40地デジ日またぎの映画録画中',
-      '7/25 23:50地デジ日またぎの失敗失敗',
-    ])
-  })
-})
-
 describe('ホーム管理モード: 容量超過は個々の予約ブロックに印を付けない', () => {
   it('超過区間に重なる予約ブロックは、区間の外の予約ブロックと位置・題名以外が同じ', async () => {
     stubApi({
@@ -2483,129 +2065,6 @@ describe('ホーム管理モード: 時間軸の見出しと凡例', () => {
     expect(labels).toContain('翌0時')
     expect(labels).toContain('翌3時')
     expect(labels.filter((label) => label === '0時')).toHaveLength(1)
-  })
-})
-
-describe('ホーム管理モード: 共有時計の暦日境界', () => {
-  it('管理のクエリ購読を保って切り替えると、新しい窓の取得中も前の時間軸を表示する', async () => {
-    const beforeMidnight = new Date(2026, 6, 25, 23, 59, 58, 0)
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    vi.setSystemTime(beforeMidnight)
-    const overnight = recording(81, '日またぎの完了', 'finished', {
-      startAt: new Date(2026, 6, 26, 1, 0).toISOString(),
-      durationMs: HOUR,
-    })
-    const api = stubApi({
-      finished: [overnight],
-      pendingTimelineStatusesAfterFirstCall: new Set(['finished', 'failed']),
-    })
-    renderHome('/?mode=watch')
-
-    fireEvent.click(within(await screen.findByTestId('home-mode-toggle')).getByRole('link', { name: '管理' }))
-    await waitFor(() =>
-      expect(within(screen.getByTestId('home-mode-toggle')).getByRole('link', { name: '管理' }))
-        .toHaveAttribute('aria-current', 'page'),
-    )
-    const timeline = await screen.findByTestId('home-ops-timeline')
-    await waitFor(() => {
-      expect(
-        [...timeline.querySelectorAll('[data-testid="home-timeline-block"]')].some(
-          (block) => block.getAttribute('title') === '日またぎの完了',
-        ),
-      ).toBe(true)
-    })
-
-    fireEvent.click(within(screen.getByTestId('home-mode-toggle')).getByRole('link', { name: '見る' }))
-    await waitFor(() =>
-      expect(within(screen.getByTestId('home-mode-toggle')).getByRole('link', { name: '見る' }))
-        .toHaveAttribute('aria-current', 'page'),
-    )
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_100)
-    })
-    expect(screen.queryByTestId('home-ops-timeline')).not.toBeInTheDocument()
-
-    fireEvent.click(within(screen.getByTestId('home-mode-toggle')).getByRole('link', { name: '管理' }))
-    await waitFor(() => {
-      expect(api.unresolvedCount('/api/recordings?status=finished')).toBe(1)
-      expect(api.unresolvedCount('/api/recordings?status=failed')).toBe(1)
-    })
-
-    expect(screen.getByTestId('home-timeline-now-label')).toHaveTextContent('00:00')
-    expect(screen.queryByRole('status', { name: '時間軸を読み込み中' })).not.toBeInTheDocument()
-    expect(
-      [...screen.getByTestId('home-ops-timeline').querySelectorAll('[data-testid="home-timeline-block"]')]
-        .some((block) => block.getAttribute('title') === '日またぎの完了'),
-    ).toBe(true)
-  })
-
-  it('購読者 0 の間に日をまたいでから開いても、古い時刻の窓を要求しない', async () => {
-    const staleMs = new Date(2026, 6, 24, 23, 0, 0, 0).getTime()
-    const freshMs = staleMs + 2 * HOUR // 7/25 01:00
-    vi.setSystemTime(staleMs)
-    // 7/25 10:00。古い窓（7/24 0 時から 48 時間）と新しい窓（7/25 0 時から）の両方に入る。
-    const { fetchMock } = stubApi({ reservations: [reservation(1, '朝の予約', -10 * HOUR)] })
-    const first = renderHome()
-    expect(await screen.findByTestId('home-timeline-now-label')).toHaveTextContent('23:00')
-    first.unmount()
-
-    // 時計の購読者がいない画面に 2 時間いてから、ホームを開き直す。
-    vi.setSystemTime(freshMs)
-    fetchMock.mockClear()
-    renderHome()
-    expect(await screen.findByTestId('home-timeline-now-label')).toHaveTextContent('01:00')
-
-    const urls = fetchMock.mock.calls.map(([input]) => new URL(String(input), 'http://localhost'))
-    // 録画中（`status=recording`）は時間の窓を持たないので除く。
-    const timelineRanges = urls
-      .filter(
-        (url) =>
-          url.pathname === '/api/recordings/timeline' &&
-          url.searchParams.get('status') !== 'recording',
-      )
-      .map((url) => `${url.searchParams.get('status')} ${url.searchParams.get('from')}|${url.searchParams.get('to')}`)
-    const overageWindows = urls
-      .filter((url) => url.pathname === '/api/capacity/overages')
-      .map((url) => `${url.searchParams.get('start')}|${url.searchParams.get('end')}`)
-    // 今日 0 時の 24 時間前から、明後日 0 時まで。
-    const freshRange = `${new Date(2026, 6, 24).toISOString()}|${new Date(2026, 6, 27).toISOString()}`
-    expect(timelineRanges).toEqual([`finished ${freshRange}`, `failed ${freshRange}`])
-    // 容量超過の start は正時に揃えた今（7/25 01:00）、end は明後日 0 時。
-    expect(overageWindows).toEqual([
-      `${new Date(freshMs).toISOString()}|${new Date(2026, 6, 27).toISOString()}`,
-    ])
-  })
-
-  it('0 時に時間軸の始点と容量・録画の窓を進める', async () => {
-    const beforeMidnight = new Date(2026, 6, 25, 23, 59, 58, 0)
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    vi.setSystemTime(beforeMidnight)
-    const { fetchMock } = stubApi({
-      reservations: [reservation(1, '深夜の予約', 5 * HOUR)],
-    })
-    renderHome()
-
-    expect(await screen.findByTestId('home-timeline-now-label')).toHaveTextContent('23:59')
-    expect(Number.parseFloat(screen.getByTestId('home-timeline-now').style.left)).toBeGreaterThan(1)
-
-    const timelineRanges = () => fetchMock.mock.calls
-      .map(([input]) => new URL(String(input), 'http://localhost'))
-      .filter(
-        (url) =>
-          url.pathname === '/api/recordings/timeline' &&
-          url.searchParams.get('status') === 'finished',
-      )
-      .map((url) => `${url.searchParams.get('from')}|${url.searchParams.get('to')}`)
-    expect(timelineRanges().length).toBeGreaterThan(0)
-
-    // ユーザー操作や別 query の完了を待たず、共有時計の正時 wake だけで進める。
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_100)
-    })
-    await waitFor(() => expect(new Set(timelineRanges()).size).toBe(2))
-
-    expect(screen.getByTestId('home-timeline-now-label')).toHaveTextContent('00:00')
-    expect(Number.parseFloat(screen.getByTestId('home-timeline-now').style.left)).toBeLessThan(1)
   })
 })
 
