@@ -32,7 +32,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -41,11 +40,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/riverdriver/riverpgxv5"
-	"github.com/riverqueue/river/rivertype"
 
 	"github.com/fetburner/rokuban/internal/testutil"
 )
@@ -65,7 +60,9 @@ const (
 
 // 目標案。超過と判定不能の件数を、この値に対して数える。
 const (
-	targetSteady    = 30 * time.Second
+	// 予約の DB への確定は次の定期パス（30 秒間隔）の観測なので、周期に余裕を足す。
+	targetSteadyReservation = 45 * time.Second
+	targetSteady            = 30 * time.Second
 	targetRecovered = 90 * time.Second
 	targetHardKill  = 15 * time.Minute
 )
@@ -135,6 +132,7 @@ type httpFault struct {
 	proxy   *httputil.ReverseProxy
 	hang    func(*http.Request) bool
 	release chan struct{}
+	held    map[string]int // 止めている要求の数（パスごと）
 }
 
 func newHTTPFault(t *testing.T, backend string) *httpFault {
@@ -148,7 +146,7 @@ func newHTTPFault(t *testing.T, backend string) *httpFault {
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
 		w.WriteHeader(http.StatusBadGateway)
 	}
-	f := &httpFault{addr: freeAddr(t), proxy: proxy, release: make(chan struct{})}
+	f := &httpFault{addr: freeAddr(t), proxy: proxy, release: make(chan struct{}), held: map[string]int{}}
 	f.listen(t)
 	t.Cleanup(f.down)
 	return f
@@ -165,6 +163,8 @@ func (f *httpFault) listen(t *testing.T) {
 		hang, release := f.hang, f.release
 		f.mu.Unlock()
 		if hang != nil && hang(r) {
+			f.hold(r.URL.Path, 1)
+			defer f.hold(r.URL.Path, -1)
 			select {
 			case <-r.Context().Done():
 			case <-release:
@@ -177,6 +177,25 @@ func (f *httpFault) listen(t *testing.T) {
 	f.srv = srv
 	f.mu.Unlock()
 	go func() { _ = srv.Serve(l) }()
+}
+
+func (f *httpFault) hold(path string, delta int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held[path] += delta
+}
+
+// holding は、パスが suffix で終わる要求を何本止めているかを返す。
+func (f *httpFault) holding(suffix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for path, held := range f.held {
+		if strings.HasSuffix(path, suffix) {
+			n += held
+		}
+	}
+	return n
 }
 
 // down は待ち受けと開いている接続を閉じる（接続拒否になる）。
@@ -462,32 +481,6 @@ func (s *stack) waitFor(t *testing.T, what string, done func() bool) {
 	}
 }
 
-// runningKinds は実行中のジョブの種類を River の公開 API で読む。
-func (s *stack) runningKinds(t *testing.T) []string {
-	t.Helper()
-	client, err := river.NewClient[pgx.Tx](riverpgxv5.New(s.pool), &river.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	res, err := client.JobList(ctx, river.NewJobListParams().States(rivertype.JobStateRunning).First(1000))
-	if err != nil {
-		t.Fatal(err)
-	}
-	kinds := make([]string, 0, len(res.Jobs))
-	for _, job := range res.Jobs {
-		kinds = append(kinds, job.Kind)
-	}
-	sort.Strings(kinds)
-	return kinds
-}
-
-func (s *stack) waitRunning(t *testing.T, kind string) {
-	t.Helper()
-	s.waitFor(t, kind+" の実行", func() bool { return slices.Contains(s.runningKinds(t), kind) })
-}
-
 func programID(event int) int64 {
 	return (int64(mockNetworkID)*100000+mockServiceID)*100000 + int64(event)
 }
@@ -639,7 +632,8 @@ func (r *series) summary(t *testing.T) {
 	}
 	sort.Float64s(values)
 	t.Logf("PROBE-SUMMARY %s n=%d min_s=%.3f median_s=%.3f max_s=%.3f target_s=%.0f over=%d unknown=%d",
-		r.name, len(values), values[0], values[len(values)/2], values[len(values)-1], r.target.Seconds(), over, unknown)
+		r.name, len(values), values[0], (values[(len(values)-1)/2]+values[len(values)/2])/2, values[len(values)-1],
+		r.target.Seconds(), over, unknown)
 }
 
 // jitter は、試行の起点が定期パスの位相に揃わないようにずらす。
@@ -650,7 +644,7 @@ const trials = 5
 func TestProbeSteady(t *testing.T) {
 	requireProbe(t)
 	s := newStack(t, "steady")
-	reservation := &series{name: "steady/reservation", target: targetSteady}
+	reservation := &series{name: "steady/reservation", target: targetSteadyReservation}
 	reflected := &series{name: "steady/reservation-mirakc", target: targetSteady}
 	ingest := &series{name: "steady/ingest", target: targetSteady}
 	for i := range 2 * trials {
@@ -751,7 +745,6 @@ func restartTrials(t *testing.T, name string, sig syscall.Signal) {
 		s.reserve(t, 20+i)
 		time.Sleep(2 * time.Second)
 		s.signal(t, sig)
-		logStuck(t, s, name)
 		s.finishRecord(t, 100+i)
 		s.mirakc.restore(t)
 		origin := time.Now()
@@ -769,16 +762,6 @@ func restartTrials(t *testing.T, name string, sig syscall.Signal) {
 	}
 	reservation.summary(t)
 	ingest.summary(t)
-}
-
-// logStuck は、止めた直後に running のまま残ったジョブを出す。
-func logStuck(t *testing.T, s *stack, name string) {
-	t.Helper()
-	stuck := strings.Join(s.runningKinds(t), ",")
-	if stuck == "" {
-		stuck = "-"
-	}
-	t.Logf("PROBE-STUCK %s running=%s", name, stuck)
 }
 
 func TestProbeSIGTERM(t *testing.T) {
@@ -812,12 +795,13 @@ func TestProbeSIGKILLDuringPasses(t *testing.T) {
 				})
 				s.cli(t, "enqueue", "reconcile-pass")
 				s.cli(t, "enqueue", "record-sweep")
-				s.waitRunning(t, "reconcile_pass")
-				s.waitRunning(t, "record_sweep")
+				// 2 つのジョブはどちらも schedules の一覧を読むので、2 本止まれば両方が実行中である。
+				s.waitFor(t, "reconcile_pass と record_sweep の実行", func() bool {
+					return s.mirakc.holding("/api/recording/schedules") >= 2
+				})
 				s.reserve(t, 20)
 				time.Sleep(time.Second)
 				s.signal(t, syscall.SIGKILL)
-				logStuck(t, s, name)
 				s.finishRecord(t, 100)
 				s.mirakc.restore(t)
 				origin := time.Now()
@@ -853,10 +837,9 @@ func TestProbeSIGKILLDuringIngest(t *testing.T) {
 				// finishRecord は中継を通らず、SSE は中継の掛け直しで切れているので、
 				// 掃き出しを投入して取り込みを始めさせる。
 				s.cli(t, "enqueue", "record-sweep")
-				s.waitRunning(t, "ingest")
+				s.waitFor(t, "ingest の転送", func() bool { return s.mirakc.holding("/stream") > 0 })
 				time.Sleep(time.Second)
 				s.signal(t, syscall.SIGKILL)
-				logStuck(t, s, name)
 				s.mirakc.restore(t)
 				origin := time.Now()
 				s.start(t)
@@ -873,7 +856,7 @@ func TestProbeLoad(t *testing.T) {
 	requireProbe(t)
 	const records, reservations = 40, 20
 	s := newStack(t, "load")
-	reservation := &series{name: "load/reservation", target: targetSteady}
+	reservation := &series{name: "load/reservation", target: targetSteadyReservation}
 	reflected := &series{name: "load/reservation-mirakc", target: targetSteady}
 	ingest := &series{name: "load/ingest", target: targetRecovered}
 
