@@ -79,14 +79,14 @@ CI の MySQL 9.7.4 で、同じ実行機のまま 2 つの形を交互に測っ�
 
 ### 書き方
 
-持つ形は、外側の結合で予約の番組を EPG から主キーで引き、その番組のキャッシュの行と、勝者の分類ルールを主キーで引く。合わない行と無い行は、CASE の枝で今の形の副問い合わせを実行する。外れた行の評価も、番組を主キーで 1 件引いてから照合の式を当てる今の形のままである。
+持つ形は、外側の結合で予約の番組を EPG から主キーで引き、その番組のキャッシュの行と、勝者の分類ルールを主キーで引く。合わない行と無い行は、CASE の枝で今の形の副問い合わせを使う。外れた行の評価も、番組を主キーで 1 件引いてから照合の式を当てる今の形のままである。
 
 キャッシュを今の形の副問い合わせの中で引く書き方は、外れが 1 行も無くても遅かった（p50 47.1〜47.2 ms、外側の結合は 27.3〜27.4 ms）。手元の MySQL 9.7.4 で調べると、この書き方も分類ルールを走査しておらず、表を読んだ行の数は外側の結合と同じだった。CASE の外れの枝を NULL に替えると速くなったので、副問い合わせの中の副問い合わせを行ごとに準備し直す費用とみている（未検証）。
 
 <details><summary>根拠</summary>
 
 - 測定: `internal/store/mysqlstore/reservation_series_bench_test.go` の `TestReservationSeriesCache_MySQLBenchmark`。持つ表と分類ルールの世代は、測定の DB にだけ作る仮の表（`bench_reservation_series_cache`・`bench_label_rule_generation`）である
-- 再現: `ROKUBAN_TEST_MYSQL_DSN` に MySQL 9.7 を渡し、`ROKUBAN_BENCH_MYSQL_RESERVATION_SERIES=1 go test -count=1 -run TestReservationSeriesCache_MySQLBenchmark -v -timeout 30m ./internal/store/mysqlstore/` を動かす
+- 再現: `ROKUBAN_TEST_MYSQL_DSN` に MySQL 9.7 を、`ROKUBAN_BENCH_MYSQL_RESERVATION_SERIES` に `1` を渡し、上のテストを `-v` で動かす。`go test` の時間の上限は `-timeout 30m` にする
 - 条件: MySQL 9.7.4（CI の mysql contract test のサービス）、4 CPU の実行機、予約 2,000 件・EPG 135,980 件・分類ルール 50 本、予約の 100 件に 1 件は EPG に無い。接続は 9 本
 - 標本: 捨てる 8 回の後に 120 標本。2 つの形を今の形・持つ形・持つ形・今の形の順に測り、表の範囲はその 2 回である
 - 更新ありの条件: 250 ms ごとに、予約の番組の名前の末尾に全角の「＊」を足した。勝者は変わらず、持つ行だけが外れる
