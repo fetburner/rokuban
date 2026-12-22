@@ -168,3 +168,15 @@ func TestRegistrationPassesCleanupConfigAndSeparateTransferOverlapToDeleteWorker
 		t.Fatal("delete worker did not pass missing-asset age to storage audit")
 	}
 }
+
+func (*cleanupRegistrationMediaDelete) ListObsoleteSubtitleAssetsToDelete(context.Context, int32) ([]store.MediaDeleteAsset, error) {
+	return nil, nil
+}
+
+func (*cleanupRegistrationMediaDelete) ListSubtitleBackfillItems(context.Context, int64, int32) ([]store.SubtitleBackfillItem, error) {
+	return nil, nil
+}
+
+func (*cleanupRegistrationMediaDelete) CompleteSubtitleBackfill(context.Context, store.SubtitleBackfillItem, *store.BackfilledSubtitle) (bool, error) {
+	return false, nil
+}

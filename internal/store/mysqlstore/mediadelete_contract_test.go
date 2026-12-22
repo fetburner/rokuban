@@ -39,6 +39,10 @@ func newMediaDeleteContractFixture(t *testing.T) contracttest.MediaDeleteFixture
 		},
 		Serving: NewMediaInStore(db, bound, zero),
 		Catalog: NewCatalog(db, []string{store.DefaultSite}, bound),
+		QueueSubtitleBackfill: func(t *testing.T, copyID int64) {
+			t.Helper()
+			execFixture(t, db, `INSERT INTO subtitle_sidecar_backfill (media_asset_copy_id) VALUES (?)`, copyID)
+		},
 		MarkMissing: func(t *testing.T, copyID int64) {
 			t.Helper()
 			execFixture(t, db, `

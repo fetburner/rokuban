@@ -297,6 +297,12 @@ type NeverScheduledEvent struct {
 	ProgramStartAt time.Time
 }
 
+// obsolete_subtitle_assets は、元の encoded が無くなった字幕を表す。encoded がより新しい世代で公開されたか、encoded の未削除のコピーが 1 つも無い。
+type ObsoleteSubtitleAsset struct {
+	AssetID     int64
+	RecordingID int64
+}
+
 // old_generation_media_asset_copies は、論理資産の derived_generation より古い派生コピーのうち、実体無しでない現行の active コピーがどこかの置き場にあるものを返す。generation_started_at は現行世代の最初のコピー行の created_at で、呼び出し側が overlap の猶予を判定する。
 type OldGenerationMediaAssetCopy struct {
 	ID                  int64
@@ -623,6 +629,10 @@ type StorageSync struct {
 	ObservedAt     time.Time
 	// Store whose filesystem root was observed
 	Store string
+}
+
+type SubtitleSidecarBackfill struct {
+	MediaAssetCopyID int64
 }
 
 type TransferBacklogSnapshot struct {

@@ -179,6 +179,9 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 	if err := in.Object.Validate(); err != nil {
 		return false, fmt.Errorf("publishing encoded media: %w", err)
 	}
+	if err := in.ValidateSubtitle(); err != nil {
+		return false, fmt.Errorf("publishing encoded media: %w", err)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("beginning encoded asset commit: %w", err)
@@ -289,6 +292,11 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 		}
 		return false, fmt.Errorf("recording encoded media asset copy: %w", err)
 	}
+	if in.Subtitle != nil {
+		if err := publishSubtitle(ctx, q, s.storeName, in); err != nil {
+			return false, err
+		}
+	}
 	if in.Cut {
 		ranges, err := KeepRangesParam(in.KeepRanges)
 		if err != nil {
@@ -305,6 +313,28 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 		return false, fmt.Errorf("committing encoded asset for recording %d profile %q: %w", in.RecordingID, in.Profile, mapDatabaseError(err))
 	}
 	return true, nil
+}
+
+// publishSubtitle は encoded の公開と同じ tx で、予約した字幕の pending を active にする。
+func publishSubtitle(ctx context.Context, q *sqlcgen.Queries, storeName string, in store.EncodedPublishInput) error {
+	object := *in.Subtitle
+	assetID, err := q.UpsertDerivedMediaAsset(ctx, sqlcgen.UpsertDerivedMediaAssetParams{
+		RecordingID: in.RecordingID, Kind: store.AssetKindSubtitle, Profile: &in.Profile,
+		SizeBytes: object.SizeBytes(), DerivedGeneration: object.DerivedGeneration(), Sha256: object.SHA256(),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return stalePublishPlanAfterPendingCopyCheck(ctx, q, storeName, object.RelPath())
+	}
+	if err != nil {
+		return fmt.Errorf("upserting subtitle media asset: %w", mapDatabaseError(err))
+	}
+	if err := activatePendingCopy(ctx, q, assetID, storeName, object.RelPath(), object.DerivedGeneration()); err != nil {
+		if errors.Is(err, store.ErrStalePublishPlan) {
+			return err
+		}
+		return fmt.Errorf("recording subtitle media asset copy: %w", err)
+	}
+	return nil
 }
 
 func currentCutKeep(ctx context.Context, q *sqlcgen.Queries, recordingID int64) ([]chapters.Range, bool, error) {

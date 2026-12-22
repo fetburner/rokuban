@@ -400,7 +400,7 @@ func TestFilesystemDerivedPendingReclaimAfterPutFailure(t *testing.T) {
 	}
 }
 
-func TestFilesystemDerivedPendingReclaimKeepsMainUntilSubtitleRemovalSucceeds(t *testing.T) {
+func TestFilesystemDerivedPendingReclaimRetriesUntilRemovalSucceeds(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
@@ -410,16 +410,12 @@ func TestFilesystemDerivedPendingReclaimKeepsMainUntilSubtitleRemovalSucceeds(t 
 	media := pgstore.NewMediaInStore(pool, dbtest.StoreName, store.NewStoragePolicy(nil, nil, dbtest.StoreName))
 	recordingID := dbtest.Recording(t, pool)
 	profile := "h264"
-	relPath := "pending/sidecar-retry.mp4"
+	relPath := "pending/removal-retry.mp4"
 	assetID := seedEncodedOrThumbnailAsset(t, pool, mediaDir, recordingID, store.AssetKindEncoded, &profile, relPath, []byte("pending encoded object"))
-	subtitleRelPath, err := mediapath.SubtitleSibling(relPath)
-	testutil.RequireNoError(t, err, "mediapath.SubtitleSibling")
-	subtitlePath := filepath.Join(mediaDir, filepath.FromSlash(subtitleRelPath))
-	if err := os.Remove(subtitlePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("removing seeded subtitle: %v", err)
-	}
-	testutil.RequireNoError(t, os.MkdirAll(subtitlePath, 0o755), "creating blocked subtitle directory")
-	testutil.RequireNoError(t, os.WriteFile(filepath.Join(subtitlePath, "keep.txt"), []byte("x"), 0o644), "making subtitle deletion fail")
+	mainPath := filepath.Join(mediaDir, filepath.FromSlash(relPath))
+	testutil.RequireNoError(t, os.Remove(mainPath), "removing seeded object")
+	testutil.RequireNoError(t, os.MkdirAll(mainPath, 0o755), "creating blocked object directory")
+	testutil.RequireNoError(t, os.WriteFile(filepath.Join(mainPath, "keep.txt"), []byte("x"), 0o644), "making deletion fail")
 	copyID := transferTestCopyID(t, pool, assetID, dbtest.StoreName)
 	testutil.MustExec(t, pool, "aging pending encoded copy", `UPDATE media_asset_copies SET state = 'pending', created_at = now() - interval '48 hours' WHERE id = $1`, copyID)
 	worker := &DeleteReconcileWorker{
@@ -428,24 +424,18 @@ func TestFilesystemDerivedPendingReclaimKeepsMainUntilSubtitleRemovalSucceeds(t 
 		Mount:    storemarker.MountedStore{Name: dbtest.StoreName, Root: mediaDir}, StorageObjects: testStorageObjects(t, dbtest.StoreName, mediaDir),
 		DerivedObjects: objects, DerivedObjectStoreName: dbtest.StoreName, Cleanup: config.CleanupConfig{OrphanAge: time.Hour},
 	}
-	testutil.RequireNoError(t, worker.Work(ctx, jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work with blocked subtitle")
-	if _, err := objects.Head(ctx, relPath); err != nil {
-		t.Fatalf("main object was removed before subtitle cleanup succeeded: %v", err)
-	}
+	testutil.RequireNoError(t, worker.Work(ctx, jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work with blocked object")
 	var state string
-	testutil.RequireNoError(t, pool.QueryRow(ctx, `SELECT state FROM media_asset_copies WHERE id = $1`, copyID).Scan(&state), "reading copy state after blocked subtitle cleanup")
+	testutil.RequireNoError(t, pool.QueryRow(ctx, `SELECT state FROM media_asset_copies WHERE id = $1`, copyID).Scan(&state), "reading copy state after blocked removal")
 	if state != "pending" {
-		t.Fatalf("copy state after blocked subtitle cleanup = %q, want pending", state)
+		t.Fatalf("copy state after blocked removal = %q, want pending", state)
 	}
 
-	testutil.RequireNoError(t, os.RemoveAll(subtitlePath), "removing blocked subtitle directory")
-	testutil.RequireNoError(t, os.WriteFile(subtitlePath, []byte("WEBVTT\n\ncaption\n"), 0o644), "restoring subtitle object")
+	testutil.RequireNoError(t, os.RemoveAll(mainPath), "removing blocked object directory")
+	testutil.RequireNoError(t, os.WriteFile(mainPath, []byte("pending encoded object"), 0o644), "restoring object")
 	testutil.RequireNoError(t, worker.Work(ctx, jobs.DeleteReconcileArgs{}), "retrying DeleteReconcileWorker.Work")
 	if _, err := objects.Head(ctx, relPath); !errors.Is(err, objstore.ErrNotFound) {
-		t.Errorf("main object after successful retry = %v, want ErrNotFound", err)
-	}
-	if _, err := objects.Head(ctx, subtitleRelPath); !errors.Is(err, objstore.ErrNotFound) {
-		t.Errorf("subtitle object after successful retry = %v, want ErrNotFound", err)
+		t.Errorf("object after successful retry = %v, want ErrNotFound", err)
 	}
 	testutil.RequireNoError(t, pool.QueryRow(ctx, `SELECT state FROM media_asset_copies WHERE id = $1`, copyID).Scan(&state), "reading copy state after successful retry")
 	if state != "deleted" {

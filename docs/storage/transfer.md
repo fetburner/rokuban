@@ -116,19 +116,19 @@ FS の staging は、書かれないまま mtime 猶予と aging を過ぎると
 
 派生物は、再開できる送信で宛先へ送る（前の節）。`CompleteUpload` は送りながら計算した SHA-256 と宣言が合ったときだけ公開するので、合わなければ何も公開されない。派生物の本体は、SHA-256 が既知でも未知でも scratch に複製しない（未知なら先に測る）。
 
-内容が異なる既存のキーは、動画も encoded の字幕も、所有記録の有無にかかわらず衝突として扱う。転送は失敗として記録し、そのキーは消さない。原本で既知の SHA-256 が合わないときは、転送元を slice ごとに読み直して照合し（前の節）、原本の宛先 temp の破損と転送元の破損を区別する。異なる動画を rename や link で上書きしない。
+内容が異なる既存のキーは、所有記録の有無にかかわらず衝突として扱う。転送は失敗として記録し、そのキーは消さない。原本で既知の SHA-256 が合わないときは、転送元を slice ごとに読み直して照合し（前の節）、原本の宛先 temp の破損と転送元の破損を区別する。異なる動画を rename や link で上書きしない。
 
 原本は、temp の fsync と Close、正規名への上書きしない link、親ディレクトリの fsync を行う。その後に DB transaction で宛先のコピーを active にする。DB commit が公開点である。
 
-commit が拒否されたとき、原本ではこの転送の temp と同じ inode の宛先を消し、派生物では所有記録のあるキーだけを消す。派生物の字幕 sidecar は本体より先に消し、sidecar の削除に失敗したら本体と pending 行を残して次回に再試行する。拒否の理由には、世代や規則の変化と、記録済みの SHA-256 との不一致がある。派生物は Put 成功後に所有記録を commit するため、その間にプロセスが落ちたキーは未記録のまま残り、回収では他の書き手のキーと区別できないので消さない。
+commit が拒否されたとき、原本ではこの転送の temp と同じ inode の宛先を消し、派生物では所有記録のあるキーだけを消す。拒否の理由には、世代や規則の変化と、記録済みの SHA-256 との不一致がある。派生物は Put 成功後に所有記録を commit するため、その間にプロセスが落ちたキーは未記録のまま残り、回収では他の書き手のキーと区別できないので消さない。
 
 完了処理が `stale` を返したときはコピーの状態を変えず、転送の進捗と所有記録を残す。転送完了の印も進めない。
 
 採用する宛先が、この転送の temp と同じ inode なら、採用と同時に temp を片付ける。inode が違う宛先は他の書き手が置いたものなので、temp に触れない。
 
-派生物の本体と字幕 sidecar は、所有記録を書く時点でコピーが pending でなければ、コピーの状態で扱いを分ける。コピーが deleted（または行が無い）なら、この試行が作ったキーを消す。rel_path は copy token を含み再利用されないので、消しても別のコピーの実体には触れない。active や deleting なら、そのコピーの実体なので消さない。別の worker が先に active にした場合もこちらに当たる。所有記録の書き込みがエラーになったときも消さず、未記録のまま残す。同じコピーの次の試行が、内容一致でそれを採用する。
+派生物は、所有記録を書く時点でコピーが pending でなければ、コピーの状態で扱いを分ける。コピーが deleted（または行が無い）なら、この試行が作ったキーを消す。rel_path は copy token を含み再利用されないので、消しても別のコピーの実体には触れない。active や deleting なら、そのコピーの実体なので消さない。別の worker が先に active にした場合もこちらに当たる。所有記録の書き込みがエラーになったときも消さず、未記録のまま残す。同じコピーの次の試行が、内容一致でそれを採用する。
 
-encoded の隣接 `.vtt` は、本体のキーを作った後、コピーを active にする前に、宛先のキーへ作る。転送元に sidecar が無いときは、この転送が作った（所有記録のある）宛先の sidecar だけを消し、所有記録のない sidecar は残す。字幕は独立した `media_assets` 行ではないので、動画のコピー状態を commit する前に sidecar を揃える。字幕は小さいので、slice にせず従来どおり scratch に複製してから置く。
+字幕は独立した `media_assets` 行なので、encoded の動画とは別のコピーとして、他の派生物と同じ経路で転送する。動画と字幕が宛先で揃う順序は保証しない。
 
 ### 失敗と壊れた転送元
 
@@ -142,7 +142,7 @@ encoded の隣接 `.vtt` は、本体のキーを作った後、コピーを act
 
 派生コピーが壊れていたときは、同じ録画に active・実体ありの原本コピーが残る場合だけ、壊れた転送元のコピーを退役させる。転送 worker は録画の行、派生の論理行の順にロックした 1 つの transaction で、転送元のコピーを deleting にする。この順序は until_encoded の原本削除と同じで、両者を直列化する。直列化しないと、原本の削除と派生コピーの退役が同時に通り、どちらの実体も残らない。
 
-退役の続きでは、目印を照合してからファイル（encoded なら字幕の sidecar も）を消し、親ディレクトリを fsync して deleted にする。
+退役の続きでは、目印を照合してからファイルを消し、親ディレクトリを fsync して deleted にする。字幕（`kind = 'subtitle'`）は退役させず、失敗として記録する。
 
 deleted への確定は、コピー自身の置き場の行をロックして行うので、転送 worker が束縛された置き場と違う置き場の転送元でも確定できる。同じ transaction で、実体無しの記録と転送の試行行も消す。退役させたら `rokuban_storage_transfer_corrupt_sources_retired_total` を増やし、Error ログを出す。deleting にして unlink の前に落ちた場合は、削除 reconcile がどの腕にも該当しない deleting 行として active に戻し、転送の再試行が不一致を再検出して消す。原本が無ければコピーを残して報告し、試行回数を記録する。
 
@@ -204,7 +204,7 @@ deleted への確定は、コピー自身の置き場の行をロックして行
 
 ごみ箱・世代・desired の置き場の変更、または until_encoded の保持条件の成立で不要になった pending のコピーは、削除 reconcile が回収する。候補を列挙した後、録画・論理資産・コピーの行をロックした transaction で不要になった条件を再評価する。
 
-原本の回収では、正規名の宛先を転送 temp と inode が一致するときだけ消す。派生物の回収では、所有記録のあるキーだけを消す。所有記録のない宛先は残す。いずれも字幕 sidecar を本体より先に消し、sidecar を消せなかったときは本体と pending 行を残して次回に再試行する。
+原本の回収では、正規名の宛先を転送 temp と inode が一致するときだけ消す。派生物の回収では、所有記録のあるキーだけを消す。所有記録のない宛先は残す。いずれも削除に失敗したら pending 行を残して次回に再試行する。
 
 回収が終わった pending 行は、転送 temp も含めて退役させる。進捗の行も消えるので、その送信状態は掃除待ちに移る。今も desired の pending のコピーは、失敗回数と進捗からの再開を保つために残す。最後の pending のコピーが退役すると、録画の完全削除（purge）が完了する。
 
@@ -234,21 +234,18 @@ desired の置き場から外れた配置は、削除 reconcile の腕の 1 つ�
 - 別の試行が先に active にしたコピーの本体のキーは、遅れた試行が消さない: `TestStorageTransferWorkerKeepsDerivedMainWhenAnotherAttemptActivatedCopy`
 - 所有記録の時点でコピーが deleted なら、今回作った本体のキーを消す: `TestStorageTransferWorkerRemovesDerivedMainWhenCopyRetiredBeforeOwnership`
 - 所有記録の書き込みがエラーでも本体のキーを消さず、次の試行が内容一致で採用する: `TestStorageTransferWorkerKeepsDerivedMainWhenOwnershipRecordFails`
-- 別の試行が active にしたコピーの字幕は、遅れた試行が消さない: `TestStorageTransferWorkerKeepsDerivedSubtitleWhenAnotherAttemptActivatedCopy`
-- 所有記録の時点でコピーが deleted なら、今回作った字幕を消す: `TestStorageTransferWorkerRemovesDerivedSubtitleWhenCopyRetiredBeforeOwnership`
-- 所有記録の書き込みがエラーでも字幕 sidecar を消さず、次の試行が内容一致で採用する: `TestStorageTransferWorkerKeepsDerivedSubtitleWhenOwnershipRecordFails`
-- 内容の違う既存の sidecar の衝突、source に sidecar が無いときは所有記録のある sidecar だけを消す: `TestStorageTransferWorkerEncodedSubtitleKeys`
-- SHA-256 が既知の派生物を scratch に複製せず、再開できる送信で送る: `TestStorageTransferWorkerStreamsKnownSHADerivedWithoutScratch`
+- 字幕の行を他の派生物と同じ経路で転送する: `TestStorageTransferWorkerCopiesSubtitleAsset`
+- SHA-256 が既知の派生物を scratch に複製せず、再開できる送信で送る: `TestStorageTransferWorkerStreamsKnownSHADerived`
 - `objstore.Resumable` を満たさない宛先へ書かず、ジョブエラーを返す: `TestStorageTransferWorkerRejectsDerivedDestinationWithoutResumableSupport`
 - `objstore.RangeReader` を満たさない転送元のときは宛先へ書かず、ジョブエラーを返す: `TestStorageTransferWorkerRejectsDerivedSourceWithoutRangeSupport`
 - 宣言サイズや SHA-256 と違う転送元は何も公開せず、転送元の不一致にする: `TestStorageTransferWorkerStreamedDerivedSourceMismatchPublishesNothing`
-- 壊れた派生コピーのファイルと sidecar の削除、原本が無いときの保持: `TestStorageTransferWorkerRetiresCorruptDerivedSourceOnlyWhenOriginalCanRebuild`
+- 壊れた派生コピーのファイルの削除、原本が無いときの保持: `TestStorageTransferWorkerRetiresCorruptDerivedSourceOnlyWhenOriginalCanRebuild`
 - 束縛と違う置き場の転送元を deleted に確定する: 同じテスト
 - 退役した encoded のコピーが `unencoded_desired_profiles` に現れる: 同じテスト
 - 転送完了で `stale` を返す条件と、完了処理が変更を加えないこと: 両 DB の `TestStorageTransferStoreContract` の `TransferCompletionRejects` で始まるサブテスト
 - コピーの退役と並行に完了しても、`stale` を返して印を進めない: `TestStorageTransferStoreContract/TransferCompletionWaitsForConcurrentCopyRetirement`
 - 退役と until_encoded の原本削除の直列化: `TestStorageTransferCorruptRetirementSerializesWithUntilEncoded`
-- 配置の削除時の sidecar 削除: `TestDeleteReconcilePlacementDeletionRemovesEncodedSubtitleSidecar`
+- 配置の削除時の字幕の行の削除: `TestDeleteReconcilePlacementDeletionRemovesSubtitleAsset`
 - S3 切替後の旧 FS の派生物の削除: `TestDeleteReconcileWorker_StaleFilesystemDerivedCopyIsDeletedThroughItsFilesystemStore`
 - deleting の配置コピーを拾い直して終わらせる: `TestDeleteReconcilePendingPathFinishesPlacementDeleting`
 - desired が実体無しになった deleting の配置コピーを active に戻す: `TestDeleteReconcileRevertsPlacementDeletingWhenDesiredMissing`
@@ -258,7 +255,7 @@ desired の置き場から外れた配置は、削除 reconcile の腕の 1 つ�
 - 不要になった試行記録の削除: `TestStorageTransferReconcileReportsExhaustionAndClearsObsoleteAttempts`
 - pending のコピーの退役後の録画の完全削除（purge）: `TestDeleteReconcileReclaimsObsoletePendingFSCopyAndAllowsPurge`
 - 既にあった宛先の保持: `TestDeleteReconcilePreservesPreexistingDestinationAfterPendingTransferReclaim`
-- sidecar の削除に失敗した後の pending の回収の再開: `TestDeleteReconcileRetriesPendingReclaimWhenSubtitleRemovalFails`
+- 削除に失敗した後の pending の回収の再開: `TestDeleteReconcileRetriesPendingReclaimWhenRemovalFails`
 - until_encoded で不要になった pending の原本コピーの退役: `TestDeleteReconcileReclaimsPendingOriginalAfterUntilEncoded`
 - until_encoded の条件のロック後の再判定: `TestStorageTransferPendingReclaimRechecksUntilEncodedEligibility`
 - 転送 lock の接続を pool に戻さない条件: `TestTransferBandwidthLeaseHijacksOnUnlockFailure`

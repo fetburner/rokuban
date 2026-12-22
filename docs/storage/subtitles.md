@@ -1,0 +1,32 @@
+# 字幕サイドカーの扱い
+
+字幕はエンコード済みファイルとは別の派生物として行を持ち、公開・配信・削除はその行で決まる。行の無い既存の字幕ファイルは削除 reconcile が取り込む。
+
+> [ストレージ契約](contract.md)の「字幕サイドカー」の分割本文。
+
+字幕を有効にしたエンコードは、動画の隣に同じ basename の `.vtt` を書き、`media_assets` の `kind = 'subtitle'` の行として encoded と同じ transaction で公開する。
+
+公開・配信・転送・削除・孤児は、この行とコピー表で決まる。encoded の rel_path から字幕のパスを推測しない。隣に置くのは公開時の命名だけで、転送先のキーは字幕の行ごとに別に決まる。ARIB 外字・ルビは libaribcaption のテキスト化により Unicode 私用領域または近似字へ落ちるため、画像字幕と同じ見た目を保証しない。
+
+字幕の寿命は、同じ録画・同じ profile の encoded に連動する。
+
+- 現行の字幕は、encoded と同じ `derived_generation` を持つ。encoded を新しい世代で公開して字幕が出なければ、古い字幕は配信されない。
+- encoded の世代が字幕より進むか、encoded の未削除のコピーが 1 つも無くなった字幕は、view `obsolete_subtitle_assets` に現れ、削除 reconcile が消す。
+- ごみ箱と配置の削除は、他の派生物と同じ腕が字幕の行を消す。
+- 壊れた転送元の字幕コピーは退役させない。字幕だけを作り直す経路が無いためである。
+
+行の無い既存の `.vtt` は、削除 reconcile が取り込む。migration と catalog の復元は、調べていない encoded のコピーを `subtitle_sidecar_backfill` に積む。削除 reconcile は置き場を Head し、`.vtt` があれば字幕の行を作り、無ければ queue から消す。本体も `.vtt` も見えないコピーは queue に残す。置き場の不調と区別できないためである。取り込みはファイルを書き換えない。取り込みに失敗したパスでは、FS 置き場の孤児を削除しない。
+
+<details><summary>根拠</summary>
+
+- 同じ transaction での公開と、世代違いの拒否（両 DB の契約テストのサブテスト）:
+  - `encoded publication writes its subtitle in the same transaction`
+  - `encoded publication rejects a subtitle of another generation`
+- 取り込みと削除の候補（両 DB）: `TestMediaDeleteStoreContract`
+- 取り込みの worker: `TestDeleteReconcileWorker_BackfillsExistingSubtitleSidecar`
+- 古い字幕の削除: `TestDeleteReconcileWorker_DeletesObsoleteSubtitle`
+- 本体が見えないときは queue に残す: `TestDeleteReconcileWorker_SubtitleBackfillKeepsItemWhenEncodedIsMissing`
+- 壊れた字幕の転送元を残す: `TestStorageTransferWorkerKeepsCorruptSubtitleSource`
+- 行の無い `.vtt` は配信しない: `TestRecordingFile_Subtitles_FileWithoutRow_NotFound`
+
+</details>

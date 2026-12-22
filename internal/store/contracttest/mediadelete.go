@@ -55,6 +55,8 @@ type MediaDeleteFixture struct {
 	AdvanceDerivedGeneration func(t *testing.T, assetID int64)
 	// AddCurrentCopy は assetID の現行世代の active コピーを storeName に作り、そのコピー ID を返す。
 	AddCurrentCopy func(t *testing.T, assetID int64, storeName string) int64
+	// QueueSubtitleBackfill は copyID を字幕の取り込み queue に積む（migration が既存行にするのと同じ形）。
+	QueueSubtitleBackfill func(t *testing.T, copyID int64)
 	// RemovalRequestExists は削除要求の行があるかを返す。ListRemovedEncodedAssetsToDelete は
 	// deleted の asset を返さないので、MarkDeleted が要求の行を消したかを確かめられない。
 	RemovalRequestExists func(t *testing.T, recordingID int64, profile string) bool
@@ -110,6 +112,10 @@ func RunMediaDelete(t *testing.T, newStore NewMediaDeleteStore) {
 	t.Run("mark deleted clears the removal request", func(t *testing.T) {
 		runMarkDeletedClearsRemovalRequest(t, newStore)
 	})
+	t.Run("subtitle backfill and obsolete generation", func(t *testing.T) { runSubtitleBackfillAndObsolete(t, newStore) })
+	t.Run("subtitle without an encoded copy is obsolete", func(t *testing.T) { runSubtitleWithoutEncodedCopy(t, newStore) })
+	t.Run("subtitle backfill without a registrable file", func(t *testing.T) { runSubtitleBackfillSkips(t, newStore) })
+	t.Run("catalog restore queues subtitle backfill", func(t *testing.T) { runSubtitleBackfillEnqueuedByRestore(t, newStore) })
 }
 
 func runMarkDeletedClearsRemovalRequest(t *testing.T, newStore NewMediaDeleteStore) {

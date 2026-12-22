@@ -777,11 +777,19 @@ func (w *EncodeWorker) publishEncodedObject(ctx context.Context, in encodePublis
 	}
 	var companions []mediapublish.ObjectCompanion
 	if in.withSubtitles {
+		// 字幕のキーは本体の隣に置くが、読み手はキーから推測せず字幕の行を引く。
 		subtitleKey, err := mediapath.SubtitleSibling(in.prepared.RelPath())
 		if err != nil {
 			return 0, false, fmt.Errorf("building subtitle object key: %w", err)
 		}
-		companions = append(companions, mediapublish.ObjectCompanion{Key: subtitleKey, Path: in.subtitleOut, ContentType: mediapublish.ObjectContentType(subtitleKey)})
+		companions = append(companions, mediapublish.ObjectCompanion{
+			Pending: store.PendingMediaAssetCopy{
+				RecordingID: in.recordingID, Kind: store.AssetKindSubtitle, Profile: &in.profile,
+				RelPath: subtitleKey, DerivedGeneration: in.prepared.Generation(), ReserveNewGeneration: true,
+			},
+			Path: in.subtitleOut, ContentType: mediapublish.ObjectContentType(subtitleKey),
+			Uploaded: func(object store.PublishedObject) { input.Subtitle = &object },
+		})
 	}
 	size, published, err = mediapublish.PublishPreparedObject(
 		ctx, w.DerivedTarget, in.prepared, in.scratchOut, mediapublish.ObjectContentType(in.prepared.RelPath()),

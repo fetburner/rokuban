@@ -188,6 +188,8 @@ func RunMediaPublish(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("encoded publication rechecks attempt and desired profiles", func(t *testing.T) { runEncodedPublicationRechecks(t, newFixture) })
 	t.Run("encoded pending copy adopts its matching observed generation", func(t *testing.T) { runEncodedPendingCopyAdoption(t, newFixture) })
 	t.Run("encoded pending copy with a different generation skips", func(t *testing.T) { runEncodedPendingCopyDifferentGenerationSkips(t, newFixture) })
+	t.Run("encoded publication writes its subtitle in the same transaction", func(t *testing.T) { runEncodedSubtitlePublication(t, newFixture) })
+	t.Run("encoded publication rejects a subtitle of another generation", func(t *testing.T) { runEncodedSubtitleGenerationMismatch(t, newFixture) })
 	t.Run("encoded callback failure rolls back asset", func(t *testing.T) { runEncodedPublicationRollback(t, newFixture) })
 	t.Run("publish rejects an object not built from a reservation", func(t *testing.T) { runPublishRejectsUnbuiltObject(t, newFixture) })
 	t.Run("thumbnail and seek tiles publish through one callback", func(t *testing.T) { runDerivedPublication(t, newFixture) })

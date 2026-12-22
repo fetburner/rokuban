@@ -540,8 +540,8 @@ export type Program = ProgramListItem & {
 export interface RecordingEncodedMedia {
   profile: string;
   url: string;
-  /** encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。 */
-  subtitlesUrl: string;
+  /** この版の WebVTT 字幕の URL。字幕の無い版では省略する。 */
+  subtitlesUrl?: string;
 }
 
 /**

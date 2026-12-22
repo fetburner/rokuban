@@ -17,11 +17,14 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 )
 
-// ObjectCompanion は本体と同じ公開手順で置く副ファイルを指す。
+// ObjectCompanion は本体と同じ公開で置く副ファイルで、自分の pending のコピー行を持つ。
 type ObjectCompanion struct {
-	Key         string
+	// Pending は副ファイルの予約。SizeBytes は公開の手順が Path から数えて書く。
+	Pending     store.PendingMediaAssetCopy
 	Path        string
 	ContentType string
+	// Uploaded は、Put した内容の公開の値を commit の前に受け取る。
+	Uploaded func(store.PublishedObject)
 }
 
 const generatedObjectCleanupTimeout = 10 * time.Second
@@ -117,6 +120,9 @@ func PrepareGeneratedObject(ctx context.Context, target *DerivedPublishTarget, p
 	return PreparedCopy{pending: pending, prepared: true}, nil
 }
 
+// Generation は予約したコピーの世代を返す。
+func (p PreparedCopy) Generation() int64 { return p.pending.DerivedGeneration }
+
 // PublishGeneratedObject は派生物の置き場への公開を、予約・Put・DB 公開の順に進める。
 // encode・thumbnail・seek tiles・小さいサムネイルは同じ pending copy の公開契約に従うため、この手順を共有する。
 //
@@ -179,7 +185,7 @@ func publishGeneratedObject(
 		if published || len(uploadedKeys) == 0 {
 			return
 		}
-		if cleanupErr := cleanupGeneratedObjectsIfUnowned(ctx, publisher, objects, pending.RelPath, uploadedKeys); cleanupErr != nil {
+		if cleanupErr := cleanupGeneratedObjectsIfUnowned(ctx, publisher, objects, uploadedKeys); cleanupErr != nil {
 			retErr = combineGeneratedObjectCleanupError(retErr, cleanupErr)
 		}
 	}()
@@ -202,7 +208,7 @@ func publishGeneratedObject(
 		return 0, false, err
 	}
 	for _, companion := range companions {
-		if err := RequireGeneratedObjectKeyAvailable(ctx, objects, companion.Key); err != nil {
+		if err := RequireGeneratedObjectKeyAvailable(ctx, objects, companion.Pending.RelPath); err != nil {
 			return 0, false, err
 		}
 	}
@@ -232,18 +238,12 @@ func publishGeneratedObject(
 		return 0, false, err
 	}
 	for _, companion := range companions {
-		companionSize, companionChecksum, err := hashObjectFile(ctx, companion.Path)
-		if err != nil {
-			return size, false, fmt.Errorf("hashing companion object %q: %w", companion.Key, err)
+		key, err := putCompanionObject(ctx, publisher, objects, companion, guard)
+		if key != "" {
+			uploadedKeys = append(uploadedKeys, key)
 		}
-		if guard != nil {
-			if err := guard("putting generated companion object"); err != nil {
-				return size, false, err
-			}
-		}
-		putSucceeded, err := uploadObjectFileTracked(ctx, objects, companion.Key, companion.Path, companionSize, companionChecksum, companion.ContentType)
-		if putSucceeded {
-			uploadedKeys = append(uploadedKeys, companion.Key)
+		if errors.Is(err, store.ErrGenerationAdvanced) {
+			return 0, false, nil
 		}
 		if err != nil {
 			return size, false, err
@@ -270,17 +270,58 @@ func publishGeneratedObject(
 	return size, published, nil
 }
 
-func cleanupGeneratedObjectsIfUnowned(ctx context.Context, publisher store.DerivedMediaPublisher, objects objstore.Store, relPath string, keys []string) error {
+// putCompanionObject は companion の pending の行を commit してから Put し、companion.Uploaded に結果を渡す。
+// Put できたキーは、失敗を返すときも呼び出し側の後始末のために返す。
+func putCompanionObject(
+	ctx context.Context,
+	publisher store.DerivedMediaPublisher,
+	objects objstore.Store,
+	companion ObjectCompanion,
+	guard func(operation string) error,
+) (uploadedKey string, err error) {
+	size, checksum, err := hashObjectFile(ctx, companion.Path)
+	if err != nil {
+		return "", fmt.Errorf("hashing companion object %q: %w", companion.Pending.RelPath, err)
+	}
+	reservation := companion.Pending
+	reservation.SizeBytes = size
+	// 本体と同じく、Put より前に pending の行を commit する。公開に至らなければ reclaim がキーを消す。
+	if err := publisher.PreparePendingMediaAssetCopy(ctx, reservation); err != nil {
+		return "", fmt.Errorf("recording pending companion copy: %w", err)
+	}
+	if guard != nil {
+		if err := guard("putting generated companion object"); err != nil {
+			return "", err
+		}
+	}
+	putSucceeded, err := uploadObjectFileTracked(ctx, objects, reservation.RelPath, companion.Path, size, checksum, companion.ContentType)
+	if putSucceeded {
+		uploadedKey = reservation.RelPath
+	}
+	if err != nil {
+		return uploadedKey, err
+	}
+	if companion.Uploaded != nil {
+		companion.Uploaded(store.NewPublishedObject(reservation, size, checksum))
+	}
+	return uploadedKey, nil
+}
+
+// cleanupGeneratedObjectsIfUnowned は、Put したキーのうち生きたコピー行が無いものを消す。
+func cleanupGeneratedObjectsIfUnowned(ctx context.Context, publisher store.DerivedMediaPublisher, objects objstore.Store, keys []string) error {
 	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), generatedObjectCleanupTimeout)
 	defer cancel()
-	live, err := publisher.HasLiveMediaAssetCopy(checkCtx, relPath)
-	if err != nil {
-		return fmt.Errorf("checking ownership of uploaded generated object %q: %w", relPath, err)
+	var unowned []string
+	for _, key := range keys {
+		live, err := publisher.HasLiveMediaAssetCopy(checkCtx, key)
+		if err != nil {
+			return fmt.Errorf("checking ownership of uploaded generated object %q: %w", key, err)
+		}
+		if !live {
+			unowned = append(unowned, key)
+		}
 	}
-	if live {
-		return nil
-	}
-	return deleteUnpublishedGeneratedObjects(ctx, objects, keys)
+	return deleteUnpublishedGeneratedObjects(ctx, objects, unowned)
 }
 
 func combineGeneratedObjectCleanupError(publishErr, cleanupErr error) error {
@@ -298,7 +339,7 @@ func deleteUnpublishedGeneratedObjects(ctx context.Context, objects objstore.Sto
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), generatedObjectCleanupTimeout)
 	defer cancel()
 	var cleanupErr error
-	// Companion subtitles are adjacent to the encoded object, so remove them first.
+	// 副ファイルは本体の後に Put したので、逆順で消す。
 	for i := len(keys) - 1; i >= 0; i-- {
 		if err := objects.Delete(cleanupCtx, keys[i]); err != nil {
 			objstore.RecordError("delete", err)

@@ -422,6 +422,7 @@ func TestObjectPublishCleansMainKeyWhenCompanionPutFailsAfterReclaim(t *testing.
 	recordingID := dbtest.Recording(t, env.pool)
 	key := "thumbnails/poster.jpg"
 	companionKey := "subtitles/reclaimed.vtt"
+	profile := "web"
 	pending := store.PendingMediaAssetCopy{
 		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key,
 	}
@@ -460,7 +461,10 @@ func TestObjectPublishCleansMainKeyWhenCompanionPutFailsAfterReclaim(t *testing.
 	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, env.media), pending, mainScratch, "image/jpeg", nil, func(store.PublishedObject) (bool, error) {
 		commitCalled = true
 		return false, nil
-	}, mediapublish.ObjectCompanion{Key: companionKey, Path: companionScratch, ContentType: "text/vtt"})
+	}, mediapublish.ObjectCompanion{
+		Pending: store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindSubtitle, Profile: &profile, RelPath: companionKey},
+		Path:    companionScratch, ContentType: "text/vtt",
+	})
 	if !reclaimed {
 		t.Fatal("pending copy was not reclaimed during the main Put")
 	}

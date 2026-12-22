@@ -114,7 +114,6 @@ SELECT media_asset_id, state FROM media_asset_copies WHERE store = $1 AND rel_pa
 			Config:       cfg,
 			Roots:        map[string]string{dbtest.StoreName: root},
 			ObjectStores: map[string]objstore.Store{dbtest.StoreName: sourceFS, objectStoreName: objects},
-			ScratchDir:   t.TempDir(),
 		}
 		t.Cleanup(func() {
 			if key := transferTestLatestCopyRelPath(t, pool, assetID, objectStoreName); key != "" {
@@ -249,7 +248,6 @@ SELECT media_asset_id, state FROM media_asset_copies WHERE store = $1 AND rel_pa
 			Storage: pgstore.NewMediaInStore(pool, dbtest.StoreName, mustStoragePolicy(t, cfg)), Config: cfg,
 			Roots:        map[string]string{dbtest.StoreName: root},
 			ObjectStores: map[string]objstore.Store{dbtest.StoreName: sourceFS, objectStoreName: objects},
-			ScratchDir:   t.TempDir(),
 		}
 		args := jobs.StorageTransferArgs{MediaAssetID: assetID, Store: objectStoreName, SourceStore: dbtest.StoreName, PolicyFingerprint: fingerprint}
 		snoozes := 0

@@ -164,7 +164,7 @@ func TestStorageTransferPolicyRoundTripConverges(t *testing.T) {
 		media := pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg))
 		fingerprint, err := cfg.PolicyFingerprint()
 		testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-		transfer := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+		transfer := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 		deleters := []*DeleteReconcileWorker{
 			placementDeleteWorker(t, pool, cfg, roots, "test-store"), placementDeleteWorker(t, pool, cfg, roots, "archive"),
 		}

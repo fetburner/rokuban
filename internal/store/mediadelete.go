@@ -43,6 +43,9 @@ type MediaDelete interface {
 	ListUntilEncodedOriginalsToDelete(ctx context.Context, limit int32) ([]MediaDeleteAsset, error)
 	// ListRemovedEncodedAssetsToDelete は、利用者が外した encoded アセットを返す。
 	ListRemovedEncodedAssetsToDelete(ctx context.Context, limit int32) ([]MediaDeleteAsset, error)
+	// ListObsoleteSubtitleAssetsToDelete は、元の encoded が無くなった字幕を返す（obsolete_subtitle_assets）。
+	ListObsoleteSubtitleAssetsToDelete(ctx context.Context, limit int32) ([]MediaDeleteAsset, error)
+	SubtitleBackfill
 	// MarkDeleting は active アセットを deleting にする。
 	MarkDeleting(ctx context.Context, copyID int64, expectedState string) (bool, error)
 	// MarkUntilEncodedDeleting は削除条件を再確認して原本を deleting にする。
@@ -71,4 +74,32 @@ type PendingCopyReclaim interface {
 	// deleteObject は通常 nil を受け取る。転送元の FS で旧い転送予約を回収するときは、
 	// 所有を確認したキーだけを渡す。所有したキーが無い場合も nil ではなく空のスライスを渡す。
 	ReclaimPendingMediaAssetCopy(ctx context.Context, copyID int64, before time.Time, deleteObject func(ownedRelPaths []string) error) (bool, error)
+}
+
+// SubtitleBackfillItem は、隣の字幕サイドカーをまだ調べていない encoded のコピーである。
+type SubtitleBackfillItem struct {
+	CopyID      int64
+	RecordingID int64
+	Profile     string
+	RelPath     string
+	Generation  int64
+	// State はコピーの state（active・pending・deleting・deleted）。
+	State string
+}
+
+// BackfilledSubtitle は置き場で見つけた字幕サイドカーである。
+type BackfilledSubtitle struct {
+	RelPath   string
+	SizeBytes int64
+}
+
+// SubtitleBackfill は、行の無い字幕サイドカーを字幕の行にする一回限りの取り込みの契約である。
+// 置き場は、この契約を構築した store に束ねる。
+type SubtitleBackfill interface {
+	// ListSubtitleBackfillItems は、この置き場の未確認のコピーを、afterCopyID より後から ID 順に返す。
+	ListSubtitleBackfillItems(ctx context.Context, afterCopyID int64, limit int32) ([]SubtitleBackfillItem, error)
+	// CompleteSubtitleBackfill は item を queue から消す。subtitle が非 nil なら、同じ tx で字幕の論理行と
+	// active のコピーを item の世代で書く。パスか (資産, 置き場, 世代) が使用済みなら行を書かず、
+	// registered=false を返して item だけを消す。
+	CompleteSubtitleBackfill(ctx context.Context, item SubtitleBackfillItem, subtitle *BackfilledSubtitle) (registered bool, err error)
 }

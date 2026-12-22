@@ -64,7 +64,7 @@ player の時刻 0 は、原本の最初の映像フレームに置く（player 
 
 未解決: ffmpeg で作った合成のインターレース fixture を `zeroAtFirstVideo` で読むと、実 Chrome 158 では映像が止まる。実録画 1 本（1440×1080）では、20 秒の連続再生で止まらなかった（`totalVideoFrames` 603）。原因は未確認で、測定は [web/e2e/checks/playback.md](../../../web/e2e/checks/playback.md) に置く。
 
-原本 TS の再生では、音声（標準・主・副）・字幕・文字スーパー・再生速度・PiP を共有操作バーから操作する。原本は 1 本なので画質の操作は無い。字幕は player が渡す PES を aribb24.js で描き、既定は入にする。描き方は [live/audio.md](../live/audio.md) §字幕と文字スーパーにある。encoded ファイルの再生では、画質も操作できる。字幕には WebVTT のサイドカーを使い、文字スーパーの行は出さない。原本 TS の速度は端末ごとの好みに保存し、ライブ視聴には適用しない。
+原本 TS の再生では、音声（標準・主・副）・字幕・文字スーパー・再生速度・PiP を共有操作バーから操作する。原本は 1 本なので画質の操作は無い。字幕は player が渡す PES を aribb24.js で描き、既定は入にする。描き方は [live/audio.md](../live/audio.md) §字幕と文字スーパーにある。encoded ファイルの再生では、画質も操作できる。字幕には WebVTT のサイドカーを使い、`subtitlesUrl` のある版にだけ字幕の切り替えを出す。文字スーパーの行は出さない。原本 TS の速度は端末ごとの好みに保存し、ライブ視聴には適用しない。
 
 `useChapterPlayback` は章境界の seek・停止タイマーを、encoded 再生の `RecordingPlayer` と原本 TS の `LivePlayer` が共有する。章は録画詳細だけが渡す。原本 TS の位置復元とは独立しており、encoded 再生の位置処理には TS セッションを使わない。
 

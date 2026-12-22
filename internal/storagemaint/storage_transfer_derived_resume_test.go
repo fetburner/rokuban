@@ -223,7 +223,7 @@ func newDerivedResumeFixtureWithSHA(t *testing.T, knownSHA bool) derivedResumeFi
 		pool: pool, roots: roots, objects: objects,
 		worker: StorageTransferWorker{
 			Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots,
-			ObjectStores: objects, ScratchDir: t.TempDir(),
+			ObjectStores: objects,
 		},
 		args:    jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint},
 		assetID: assetID, relPath: relPath, content: content,
@@ -747,22 +747,6 @@ func (f derivedResumeFixture) copyRelPath(t *testing.T) string {
 	return relPath
 }
 
-// subtitleRelPath は、宛先コピーの字幕 sidecar の key を返す。
-func (f derivedResumeFixture) subtitleRelPath(t *testing.T) string {
-	t.Helper()
-	sub, err := mediapath.SubtitleSibling(f.copyRelPath(t))
-	testutil.RequireNoError(t, err, "mediapath.SubtitleSibling")
-	return sub
-}
-
-// writeSourceSubtitle は、転送元の本体の隣に字幕 sidecar を置く。
-func (f derivedResumeFixture) writeSourceSubtitle(t *testing.T, captions []byte) {
-	t.Helper()
-	sub, err := mediapath.SubtitleSibling(f.relPath)
-	testutil.RequireNoError(t, err, "mediapath.SubtitleSibling")
-	testutil.RequireNoError(t, os.WriteFile(filepath.Join(f.roots["test-store"], filepath.FromSlash(sub)), captions, 0o644), "writing source subtitle")
-}
-
 // TestStorageTransferWorkerKeepsDerivedMainWhenAnotherAttemptActivatedCopy は、遅れて再開した試行が
 // 所有記録の時点でコピーが別の試行に active にされていたら、公開済みの本体のキーを消さないことを確かめる。
 func TestStorageTransferWorkerKeepsDerivedMainWhenAnotherAttemptActivatedCopy(t *testing.T) {
@@ -813,71 +797,4 @@ func TestStorageTransferWorkerKeepsDerivedMainWhenOwnershipRecordFails(t *testin
 	f.worker.Storage = stub.StorageTransfer
 	f.driveToEnd(t)
 	f.assertPublished(t)
-}
-
-// TestStorageTransferWorkerKeepsDerivedSubtitleWhenAnotherAttemptActivatedCopy は、字幕 sidecar の所有記録の時点で
-// コピーが別の試行に active にされていたら、公開済みの字幕を消さないことを確かめる。
-func TestStorageTransferWorkerKeepsDerivedSubtitleWhenAnotherAttemptActivatedCopy(t *testing.T) {
-	f := newDerivedResumeFixture(t)
-	captions := []byte("WEBVTT\n\nderived captions\n")
-	f.writeSourceSubtitle(t, captions)
-	f.target(t).afterPut = func(key string) {
-		if !strings.HasSuffix(key, ".vtt") {
-			return
-		}
-		if _, err := f.pool.Exec(context.Background(), `UPDATE media_asset_copies SET state = 'active' WHERE id = $1`, f.copyID(t)); err != nil {
-			t.Errorf("activating copy as another attempt: %v", err)
-		}
-	}
-	f.driveToDone(t)
-	got, err := os.ReadFile(filepath.Join(f.roots["archive"], filepath.FromSlash(f.subtitleRelPath(t))))
-	if err != nil || !bytes.Equal(got, captions) {
-		t.Fatalf("destination subtitle = %q, %v; want the published captions kept", got, err)
-	}
-	if state := f.copyState(t); state != "active" {
-		t.Fatalf("archive copy state = %q, want active", state)
-	}
-}
-
-// TestStorageTransferWorkerRemovesDerivedSubtitleWhenCopyRetiredBeforeOwnership は、字幕 sidecar の所有記録の時点で
-// コピーが deleted なら、今回公開した字幕を消すことを確かめる（上の試験の逆方向）。
-func TestStorageTransferWorkerRemovesDerivedSubtitleWhenCopyRetiredBeforeOwnership(t *testing.T) {
-	f := newDerivedResumeFixture(t)
-	f.writeSourceSubtitle(t, []byte("WEBVTT\n\nderived captions\n"))
-	f.target(t).afterPut = func(key string) {
-		if !strings.HasSuffix(key, ".vtt") {
-			return
-		}
-		if _, err := f.pool.Exec(context.Background(), `UPDATE media_asset_copies SET state = 'deleted', deleted_at = now() WHERE id = $1`, f.copyID(t)); err != nil {
-			t.Errorf("retiring copy: %v", err)
-		}
-	}
-	f.driveToDone(t)
-	if _, err := os.Stat(filepath.Join(f.roots["archive"], filepath.FromSlash(f.subtitleRelPath(t)))); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("destination subtitle stat after the retired copy = %v, want removed", err)
-	}
-}
-
-// TestStorageTransferWorkerKeepsDerivedSubtitleWhenOwnershipRecordFails は、字幕 sidecar の所有記録の書き込みが
-// エラーでも字幕を消さず、次の試行が同じ内容の字幕を採用して、コピーを active にすることを確かめる。
-func TestStorageTransferWorkerKeepsDerivedSubtitleWhenOwnershipRecordFails(t *testing.T) {
-	f := newDerivedResumeFixture(t)
-	captions := []byte("WEBVTT\n\nderived captions\n")
-	f.writeSourceSubtitle(t, captions)
-	stub := markFailStore{StorageTransfer: f.worker.Storage, fail: func(relPath string) bool {
-		return relPath == f.subtitleRelPath(t)
-	}}
-	f.worker.Storage = stub
-	f.driveToDone(t)
-	got, err := os.ReadFile(filepath.Join(f.roots["archive"], filepath.FromSlash(f.subtitleRelPath(t))))
-	if err != nil || !bytes.Equal(got, captions) {
-		t.Fatalf("destination subtitle = %q, %v; want the captions kept after the ownership failure", got, err)
-	}
-	f.worker.Storage = stub.StorageTransfer
-	f.driveToEnd(t)
-	f.assertPublished(t)
-	got, err = os.ReadFile(filepath.Join(f.roots["archive"], filepath.FromSlash(f.subtitleRelPath(t))))
-	if err != nil || !bytes.Equal(got, captions) {
-		t.Fatalf("destination subtitle after the retry = %q, %v; want the captions adopted", got, err)
-	}
 }

@@ -181,3 +181,11 @@ func TestDeleteMarkersOnS3(t *testing.T) {
 		})
 	}
 }
+
+func (f *emptyDeleteStores) ListObsoleteSubtitleAssetsToDelete(context.Context, int32) ([]store.MediaDeleteAsset, error) {
+	return nil, nil
+}
+
+func (f *emptyDeleteStores) ListSubtitleBackfillItems(context.Context, int64, int32) ([]store.SubtitleBackfillItem, error) {
+	return nil, nil
+}

@@ -54,6 +54,10 @@ func TestMediaDeleteStoreContract(t *testing.T) {
 			},
 			Serving: storage,
 			Catalog: NewCatalog(pool, []string{store.DefaultSite}, dbtest.StoreName),
+			QueueSubtitleBackfill: func(t *testing.T, copyID int64) {
+				t.Helper()
+				testutil.MustExec(t, pool, "queueing subtitle backfill", `INSERT INTO subtitle_sidecar_backfill (media_asset_copy_id) VALUES ($1)`, copyID)
+			},
 			MarkMissing: func(t *testing.T, copyID int64) {
 				t.Helper()
 				if err := storage.UpsertMissingMediaAsset(t.Context(), copyID); err != nil {

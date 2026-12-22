@@ -23,6 +23,7 @@ import (
 
 	"github.com/fetburner/rokuban/internal/db"
 	"github.com/fetburner/rokuban/internal/db/sqlcgen"
+	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/objstore/s3store"
 	"github.com/fetburner/rokuban/internal/store"
@@ -56,6 +57,34 @@ func conformanceObjects(ctx context.Context, cfg s3store.Config, key string, siz
 		return objstore.NewProxyDelivery(objects)
 	}
 	return objects, nil
+}
+
+// addSubtitle は、動画の隣に字幕が置かれていれば字幕の行を作る。
+func addSubtitle(ctx context.Context, queries *sqlcgen.Queries, objects objstore.Store, recordingID int64, videoKey string) error {
+	key, err := mediapath.SubtitleSibling(videoKey)
+	if err != nil {
+		return fmt.Errorf("building conformance subtitle key: %w", err)
+	}
+	object, err := objects.Head(ctx, key)
+	if errors.Is(err, objstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("checking conformance subtitle: %w", err)
+	}
+	profileName := profile
+	assetID, err := queries.CreateMediaAsset(ctx, sqlcgen.CreateMediaAssetParams{
+		RecordingID: recordingID, Kind: store.AssetKindSubtitle, Profile: &profileName, SizeBytes: object.Size,
+	})
+	if err != nil {
+		return fmt.Errorf("creating conformance subtitle asset: %w", err)
+	}
+	if _, err := queries.UpsertMediaAssetCopy(ctx, sqlcgen.UpsertMediaAssetCopyParams{
+		MediaAssetID: assetID, Store: storeName, RelPath: key, Generation: 0, State: "active",
+	}); err != nil {
+		return fmt.Errorf("creating conformance subtitle copy: %w", err)
+	}
+	return nil
 }
 
 func run(ctx context.Context) error {
@@ -109,6 +138,9 @@ func run(ctx context.Context) error {
 		MediaAssetID: assetID, Store: storeName, RelPath: videoKey, Generation: 0, State: "active",
 	}); err != nil {
 		return fmt.Errorf("creating conformance S3 copy: %w", err)
+	}
+	if err := addSubtitle(ctx, queries, streamObjects, recordingID, videoKey); err != nil {
+		return err
 	}
 
 	media := pgstore.NewMediaInStore(pool, storeName, store.NewStoragePolicy(nil, nil, storeName))

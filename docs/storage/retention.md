@@ -325,7 +325,7 @@ thumbnail と seek tiles の公開前 staged file は `.rokuban-media-asset-` �
 
 削除してよいかを決める条件は、スキーマ側に名前付きの述語として 1 箇所に置き、消費するクエリはそれを参照する。手で複製した条件の一部にだけガードが入るドリフトを防ぐためである。
 
-「このアセットは消してよいか」を決める腕は、ごみ箱腕（猶予超過 or 今すぐ purge）・until_encoded 腕（派生物完備）・外した版の腕・旧世代コピーの腕・desired から外れた FS コピーの腕の 5 つである。これを消費するのは `internal/db/queries/delete_reconcile.sql` の入口（腕ごとに 1 つ）・前パスの拾い直し・否定形 2 つである。ただし配置の腕の入口は `internal/db/queries/storage_transfer.sql` にある。
+「このアセットは消してよいか」を決める腕は、ごみ箱腕（猶予超過 or 今すぐ purge）・until_encoded 腕（派生物完備）・外した版の腕・旧世代コピーの腕・配置外の FS コピーの腕・字幕の腕の 6 つである。これを消費するのは `internal/db/queries/delete_reconcile.sql` の入口（腕ごとに 1 つ）・前パスの拾い直し・否定形 2 つである。ただし配置の腕の入口は `internal/db/queries/storage_transfer.sql` にある。
 
 以前は 2 腕を 5 クエリに手で複製しており、`cardinality(encode_profiles) > 0` のガードが複製の 1 つ（入口）にしか入らずドリフトした。削除可否の腕はスキーマ側に名前を与え、消費するクエリはそこへの参照にする。共有する検査の完了条件も別の述語にまとめる。
 
@@ -341,6 +341,7 @@ thumbnail と seek tiles の公開前 staged file は `.rokuban-media-asset-` �
 - 旧世代コピー: `old_generation_media_asset_copies` を候補選択・再試行・復元判定で共有する。overlap は現行世代の最初のコピー行の `created_at` から数える。旧コピーの作成時刻から数えると、新ファイルを公開した直後に旧コピーを消してしまうためである。現行世代の行が無いとき、または実体無しでない現行の active コピーがどの置き場にも無いときは候補にしない。作り直した新しいファイルが消えていると、旧世代が唯一残った中身になりうるからである
 - 検査の完了の判定: view `current_inspected_originals` にする。検査記録の内容のリビジョンとサイズが原本に一致する条件も共通述語にする。完了は inspector を問わない。形式ごとの詳細を表示する側だけが `current_ts_scanned_originals` のように inspector で絞る。候補選択・API 表示・削除可否が別々に条件を持つと、内容の差し替え後に再検査と削除可否が食い違う。述語に `state` は含めず、ごみ箱の drop summary を保ち、active 限定が必要な呼び出し側でだけ絞る
 - ごみ箱腕: `grace_cutoff` がパラメータなので view には畳めず、set-returning SQL 関数 `trash_deletable_recordings(grace_cutoff)` にする
+- 字幕の腕: view `obsolete_subtitle_assets` にする。条件は[字幕サイドカーの扱い](subtitles.md)にある。
 - 外した版の腕: パラメータを取らないので view `removed_encoded_assets` にする。条件は要求行があり、profile が `encode_profiles` に無く、他の版が残ることである。他の版とは実体無しでない active なコピーを持つ原本か、要求行の無い encoded を指す。足し直しで desired に戻った版は、要求行が残っていても消さない。他の版を条件に含めるのは、削除 reconcile が列挙した until_encoded 原本を、述語を再評価せずに unlink するからである。API が原本ありを見て通した直後に原本が消えても、最後の版は消えず `encodedAssets` に戻る。API の 0 コピー検査と `encodedAssets` の射影も同じ view を引く
   - 実体無しまで他の版に数えると、読める版が残らないのに外した版を消す。外す版自身は実体無しでも列挙する。除くと削除側に拾われず、行が残り続ける
 

@@ -623,25 +623,17 @@ func TestRecordingFile_EncodedProfile(t *testing.T) {
 	}
 }
 
-// track=subtitles は encoded の隣接 .vtt サイドカーを text/vtt で返す。
-func TestRecordingFile_Subtitles_Served(t *testing.T) {
-	pool := testutil.SetupDB(t)
-	mediaDir := t.TempDir()
+// subtitleStreamer は h264 の encoded を 1 つ持つ録画を作り、streamer を起動する。
+// 返す URL は h264 の字幕の URL である。
+func subtitleStreamer(t *testing.T) (pool *pgxpool.Pool, mediaDir string, recordingID int64, url string) {
+	t.Helper()
+	pool = testutil.SetupDB(t)
+	mediaDir = t.TempDir()
 	content := []byte("mp4-bytes")
 	relPath := "sub/recording_h264.mp4"
-	full := filepath.Join(mediaDir, relPath)
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(full, content, 0o644); err != nil {
-		t.Fatalf("write encoded: %v", err)
-	}
-	vtt := []byte("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello\n")
-	if err := os.WriteFile(filepath.Join(mediaDir, "sub/recording_h264.vtt"), vtt, 0o644); err != nil {
-		t.Fatalf("write vtt: %v", err)
-	}
+	writeStreamerFile(t, mediaDir, relPath, content)
 
-	recordingID := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) { p.Status = "finished" })
+	recordingID = dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) { p.Status = "finished" })
 	dbtest.MediaAsset(t, pool, recordingID, func(p *dbtest.MediaAssetParams) {
 		p.Kind = store.AssetKindEncoded
 		p.Profile = new("h264")
@@ -653,8 +645,39 @@ func TestRecordingFile_Subtitles_Served(t *testing.T) {
 	New(pgstoretest.Media(pool), testStreamerConfig(t, mediaDir)).Mount(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
+	url = fmt.Sprintf("%s/api/media/recordings/%d/file?profile=h264&track=subtitles", srv.URL, recordingID)
+	return pool, mediaDir, recordingID, url
+}
 
-	url := fmt.Sprintf("%s/api/media/recordings/%d/file?profile=h264&track=subtitles", srv.URL, recordingID)
+func writeStreamerFile(t *testing.T, mediaDir, relPath string, content []byte) {
+	t.Helper()
+	full := filepath.Join(mediaDir, relPath)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(full, content, 0o644); err != nil {
+		t.Fatalf("write %s: %v", relPath, err)
+	}
+}
+
+func seedSubtitleRow(t *testing.T, pool *pgxpool.Pool, recordingID int64, relPath string, size int) {
+	t.Helper()
+	dbtest.MediaAsset(t, pool, recordingID, func(p *dbtest.MediaAssetParams) {
+		p.Kind = store.AssetKindSubtitle
+		p.Profile = new("h264")
+		p.RelPath = relPath
+		p.SizeBytes = int64(size)
+	})
+}
+
+// track=subtitles は字幕の行が指すファイルを text/vtt で返す。encoded のパスからは推測しないので、
+// 行のパスが encoded の隣でなくても返す。
+func TestRecordingFile_Subtitles_Served(t *testing.T) {
+	pool, mediaDir, recordingID, url := subtitleStreamer(t)
+	vtt := []byte("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello\n")
+	writeStreamerFile(t, mediaDir, "captions/elsewhere.vtt", vtt)
+	seedSubtitleRow(t, pool, recordingID, "captions/elsewhere.vtt", len(vtt))
+
 	resp, body := get(t, url, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
@@ -662,93 +685,63 @@ func TestRecordingFile_Subtitles_Served(t *testing.T) {
 	if !bytes.Equal(body, vtt) {
 		t.Errorf("body = %q, want %q", body, vtt)
 	}
-	// 字幕サイドカーは保存導線が無いので、保存名を付けない。
+	// 字幕は保存導線が無いので、保存名を付けない。
 	if cd := resp.Header.Get("Content-Disposition"); cd != "" {
-		t.Errorf("sidecar Content-Disposition = %q, want none", cd)
+		t.Errorf("subtitle Content-Disposition = %q, want none", cd)
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "text/vtt; charset=utf-8" {
 		t.Errorf("Content-Type = %q, want text/vtt; charset=utf-8", ct)
 	}
 }
 
-// track=subtitles でサイドカーが無い（字幕の無い番組。正常系）とき、404 は
-// 返すが「コミットがあるのにファイルが無い」不整合の WARN は出さない ---
-// これを出すと、字幕を使っていない全 encoded 再生で常態的に WARN が積もる
-// （レビュー指摘。streamer.serveAsset の sidecar 分岐が本体）。
+// 隣に .vtt があっても、字幕の行が無ければ 404 で、WARN も出さない。
 //
-// 壊し方: serveAsset の `if asset.sidecar { ... }` 早期 return を消して
-// 通常アセットと同じ WARN 分岐に合流させる。
-func TestRecordingFile_Subtitles_MissingSidecar_NoWarnLog(t *testing.T) {
-	pool := testutil.SetupDB(t)
-	mediaDir := t.TempDir()
-	content := []byte("mp4-bytes")
-	relPath := "nosub/recording_h264.mp4"
-	full := filepath.Join(mediaDir, relPath)
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(full, content, 0o644); err != nil {
-		t.Fatalf("write encoded: %v", err)
-	}
-	// .vtt は意図的に書かない（字幕の無い番組を模す）。
-
-	recordingID := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) { p.Status = "finished" })
-	dbtest.MediaAsset(t, pool, recordingID, func(p *dbtest.MediaAssetParams) {
-		p.Kind = store.AssetKindEncoded
-		p.Profile = new("h264")
-		p.RelPath = relPath
-		p.SizeBytes = int64(len(content))
-	})
-
-	r := chi.NewRouter()
-	New(pgstoretest.Media(pool), testStreamerConfig(t, mediaDir)).Mount(r)
-	srv := httptest.NewServer(r)
-	t.Cleanup(srv.Close)
-
+// 壊し方: 字幕の分岐を encoded の rel_path からの推測に戻すと 200 になって落ちる。
+func TestRecordingFile_Subtitles_FileWithoutRow_NotFound(t *testing.T) {
+	_, mediaDir, _, url := subtitleStreamer(t)
+	writeStreamerFile(t, mediaDir, "sub/recording_h264.vtt", []byte("WEBVTT\n"))
 	logBuf := captureSlog(t)
 
-	url := fmt.Sprintf("%s/api/media/recordings/%d/file?profile=h264&track=subtitles", srv.URL, recordingID)
 	resp, _ := get(t, url, nil)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}
-	if strings.Contains(logBuf.String(), "media asset row exists but the file is missing") {
-		t.Errorf("log output = %q, want no orphan-file WARN for a missing subtitle sidecar", logBuf.String())
+	if strings.Contains(logBuf.String(), "media asset row exists") {
+		t.Errorf("log output = %q, want no missing-file WARN without a subtitle row", logBuf.String())
 	}
 }
 
-// encoded の rel_path が拡張子を持たない場合、サイドカーパスを構成できないので
-// track=subtitles は 404（worker.SubtitleRelPath がエラーを返す経路。H の dedup）。
-func TestRecordingFile_Subtitles_ExtensionlessEncodedRelPath_NotFound(t *testing.T) {
-	pool := testutil.SetupDB(t)
-	mediaDir := t.TempDir()
-	content := []byte("mp4-bytes")
-	relPath := "noext/recording_h264" // 拡張子なし
-	full := filepath.Join(mediaDir, relPath)
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(full, content, 0o644); err != nil {
-		t.Fatalf("write encoded: %v", err)
-	}
+// encoded が新しい世代になった後は、前の世代の字幕の行を配らない。
+//
+// 壊し方: GetSubtitleMediaAssetForServing の世代の一致条件を外すと 200 になって落ちる。
+func TestRecordingFile_Subtitles_OlderGeneration_NotFound(t *testing.T) {
+	pool, mediaDir, recordingID, url := subtitleStreamer(t)
+	vtt := []byte("WEBVTT\n")
+	writeStreamerFile(t, mediaDir, "sub/recording_h264.vtt", vtt)
+	seedSubtitleRow(t, pool, recordingID, "sub/recording_h264.vtt", len(vtt))
+	testutil.MustExec(t, pool, "advancing the encoded generation",
+		"UPDATE media_assets SET derived_generation = 1 WHERE recording_id = $1 AND kind = 'encoded'", recordingID)
+	testutil.MustExec(t, pool, "advancing the encoded copy generation",
+		"UPDATE media_asset_copies SET generation = 1 WHERE media_asset_id IN (SELECT id FROM media_assets WHERE recording_id = $1 AND kind = 'encoded')", recordingID)
 
-	recordingID := dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) { p.Status = "finished" })
-	dbtest.MediaAsset(t, pool, recordingID, func(p *dbtest.MediaAssetParams) {
-		p.Kind = store.AssetKindEncoded
-		p.Profile = new("h264")
-		p.RelPath = relPath
-		p.SizeBytes = int64(len(content))
-	})
-
-	r := chi.NewRouter()
-	New(pgstoretest.Media(pool), testStreamerConfig(t, mediaDir)).Mount(r)
-	srv := httptest.NewServer(r)
-	t.Cleanup(srv.Close)
-
-	url := fmt.Sprintf("%s/api/media/recordings/%d/file?profile=h264&track=subtitles", srv.URL, recordingID)
 	resp, _ := get(t, url, nil)
 	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", resp.StatusCode)
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+}
+
+// 字幕の行があるのにファイルが無いのは不整合なので、404 にして WARN を出す。
+func TestRecordingFile_Subtitles_MissingFile_Warns(t *testing.T) {
+	pool, _, recordingID, url := subtitleStreamer(t)
+	seedSubtitleRow(t, pool, recordingID, "sub/gone.vtt", 7)
+	logBuf := captureSlog(t)
+
+	resp, _ := get(t, url, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+	if !strings.Contains(logBuf.String(), "media asset row exists but the derived object is missing") {
+		t.Errorf("log output = %q, want a missing-file WARN", logBuf.String())
 	}
 }
 
