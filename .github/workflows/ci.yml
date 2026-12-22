@@ -732,6 +732,9 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.mirakc_conformance_matrix) }}
     # harness はコンテナ名を t.Name() と PID で一意にする。シャード内のパッケージは -p 1 で直列にし、
     # mirakc コンテナ同時起動による時刻判定の揺れを避ける。並列化はランナーを分ける matrix が担う。
+    # パッケージの中の t.Parallel のケースは、-parallel 12 で全て同時に回す。ケースの時間は番組の実時間を
+    # 待つ時間が大半で CPU をほぼ使わないが、既定（GOMAXPROCS = 4）では 4 件ずつの波になり、
+    # startshift（12 件）が 3 波、restart（7 件）が 2 波かかっていた。
     # -timeout は各パッケージの test binary ごとに掛かる。named wait の積算では
     # EventIDReset が約 320s（コンテナ起動 40s + service 60s + schedule retry 120s +
     # record 45s + finished / settle 55s）、他の最大は live release 約 295s、
@@ -766,7 +769,7 @@ jobs:
           JSONFILE: mirakc-conformance-timing-${{ matrix.id }}.json
         run: |
           read -r -a pkgs <<< "$PACKAGES"
-          go tool gotestsum --jsonfile "$JSONFILE" -- -tags conformance -p 1 -count=1 -timeout 38m -v "${pkgs[@]}"
+          go tool gotestsum --jsonfile "$JSONFILE" -- -tags conformance -p 1 -parallel 12 -count=1 -timeout 38m -v "${pkgs[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
