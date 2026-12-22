@@ -77,7 +77,7 @@ describe('LivePlayer playback routes', () => {
     })
 
     expect(firstCallback).not.toHaveBeenCalled()
-    expect(latestCallback).toHaveBeenCalledWith(18.5, true, true)
+    expect(latestCallback).toHaveBeenCalledWith(18.5, true)
     expect(tsPlayerInstances()).toHaveLength(1)
   })
 
