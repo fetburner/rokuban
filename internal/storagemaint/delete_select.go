@@ -35,22 +35,29 @@ type deleteCandidateSet struct {
 	agedOrphans             []string
 }
 
+// countsTowardBreaker は、ブレーカーの件数に数える種類かを返す。字幕は encoded の版と一緒に消えるので、
+// 版の件数を超えて数えない。元の encoded を失った字幕の腕だけは、ほかに数える行が無いので数える。
+func countsTowardBreaker(kind string) bool { return kind != store.AssetKindSubtitle }
+
 func (c deleteCandidateSet) total() int {
 	seen := make(map[int64]struct{})
-	for _, rows := range [][]store.MediaDeleteAsset{c.trash, c.untilEncoded, c.removedEncoded, c.obsoleteSubtitle, c.oldGeneration, c.agedPendingDerived} {
+	for _, row := range c.obsoleteSubtitle {
+		seen[row.ID] = struct{}{}
+	}
+	for _, rows := range [][]store.MediaDeleteAsset{c.trash, c.untilEncoded, c.removedEncoded, c.oldGeneration, c.agedPendingDerived} {
 		for _, row := range rows {
-			if row.ID > 0 {
+			if row.ID > 0 && countsTowardBreaker(row.Kind) {
 				seen[row.ID] = struct{}{}
 			}
 		}
 	}
 	for _, row := range c.placement {
-		if row.CopyID > 0 {
+		if row.CopyID > 0 && countsTowardBreaker(row.Kind) {
 			seen[row.CopyID] = struct{}{}
 		}
 	}
 	for _, row := range c.obsoletePendingTransfer {
-		if row.CopyID > 0 {
+		if row.CopyID > 0 && countsTowardBreaker(row.Kind) {
 			seen[row.CopyID] = struct{}{}
 		}
 	}

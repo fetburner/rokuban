@@ -1017,6 +1017,24 @@ CREATE VIEW public.current_inspected_originals AS
 COMMENT ON VIEW public.current_inspected_originals IS '現在の内容のリビジョンとサイズに一致する検査の完了を持つ原本を表す。inspector を問わない。';
 
 --
+-- Name: current_subtitle_assets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.current_subtitle_assets AS
+ SELECT s.id,
+    s.recording_id,
+    s.profile
+   FROM (public.media_assets s
+     JOIN public.media_assets e ON (((e.recording_id = s.recording_id) AND (e.kind = 'encoded'::text) AND (e.profile = s.profile) AND (e.derived_generation = s.derived_generation))))
+  WHERE (s.kind = 'subtitle'::text);
+
+--
+-- Name: VIEW current_subtitle_assets; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON VIEW public.current_subtitle_assets IS 'current_subtitle_assets は、同じ録画・profile の encoded と世代が一致する現行の字幕を表す。';
+
+--
 -- Name: current_ts_scanned_originals; Type: VIEW; Schema: public; Owner: -
 --
 

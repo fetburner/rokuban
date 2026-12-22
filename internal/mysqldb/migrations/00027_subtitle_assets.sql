@@ -23,6 +23,16 @@ WHERE s.kind = 'subtitle'
       )
   );
 
+-- current_subtitle_assets は、同じ録画・profile の encoded と世代が一致する現行の字幕である。配信と一覧が共有する。
+-- コピーが読めるかは読み手が別に確かめる。
+CREATE VIEW current_subtitle_assets AS
+SELECT s.id, s.recording_id, s.profile
+FROM media_assets s
+JOIN media_assets e
+  ON e.recording_id = s.recording_id AND e.kind = 'encoded' AND e.profile = s.profile
+ AND e.derived_generation = s.derived_generation
+WHERE s.kind = 'subtitle';
+
 CREATE TABLE subtitle_sidecar_backfill (
     media_asset_copy_id BIGINT NOT NULL,
     PRIMARY KEY (media_asset_copy_id),
@@ -37,6 +47,7 @@ WHERE a.kind = 'encoded' AND c.state IN ('active', 'deleting');
 
 -- +goose Down
 DROP TABLE subtitle_sidecar_backfill;
+DROP VIEW current_subtitle_assets;
 DROP VIEW obsolete_subtitle_assets;
 DELETE FROM missing_media_assets WHERE media_asset_copy_id IN (
     SELECT c.id FROM media_asset_copies c JOIN media_assets a ON a.id = c.media_asset_id WHERE a.kind = 'subtitle');

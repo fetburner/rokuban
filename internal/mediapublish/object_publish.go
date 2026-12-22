@@ -23,8 +23,6 @@ type ObjectCompanion struct {
 	Pending     store.PendingMediaAssetCopy
 	Path        string
 	ContentType string
-	// Uploaded は、Put した内容の公開の値を commit の前に受け取る。
-	Uploaded func(store.PublishedObject)
 }
 
 const generatedObjectCleanupTimeout = 10 * time.Second
@@ -143,20 +141,21 @@ func PublishGeneratedObject(
 	scratchPath, contentType string,
 	guard func(operation string) error,
 	commit func(store.PublishedObject) (bool, error),
-	companions ...ObjectCompanion,
 ) (size int64, published bool, retErr error) {
-	return publishGeneratedObject(ctx, target, pending, false, scratchPath, contentType, guard, commit, companions...)
+	return publishGeneratedObject(ctx, target, pending, false, scratchPath, contentType, guard,
+		func(object store.PublishedObject, _ []store.PublishedObject) (bool, error) { return commit(object) })
 }
 
 // PublishPreparedObject は、[PrepareGeneratedObject] で予約済みのコピーを、Put・DB 公開の順に公開する。
-// 手順と引数の意味は [PublishGeneratedObject] と同じである。prepared がゼロ値なら何もせずに error を返す。
+// 手順と引数の意味は [PublishGeneratedObject] と同じである。companions を渡すと本体の後に Put し、commit は
+// companions と同じ順の公開の値を受け取る。prepared がゼロ値なら何もせずに error を返す。
 func PublishPreparedObject(
 	ctx context.Context,
 	target *DerivedPublishTarget,
 	prepared PreparedCopy,
 	scratchPath, contentType string,
 	guard func(operation string) error,
-	commit func(store.PublishedObject) (bool, error),
+	commit func(object store.PublishedObject, companions []store.PublishedObject) (bool, error),
 	companions ...ObjectCompanion,
 ) (size int64, published bool, retErr error) {
 	if !prepared.prepared {
@@ -172,7 +171,7 @@ func publishGeneratedObject(
 	pendingPrepared bool,
 	scratchPath, contentType string,
 	guard func(operation string) error,
-	commit func(store.PublishedObject) (bool, error),
+	commit func(store.PublishedObject, []store.PublishedObject) (bool, error),
 	companions ...ObjectCompanion,
 ) (size int64, published bool, retErr error) {
 	objects := target.Objects()
@@ -237,8 +236,10 @@ func publishGeneratedObject(
 		}
 		return 0, false, err
 	}
+	companionObjects := make([]store.PublishedObject, 0, len(companions))
 	for _, companion := range companions {
-		key, err := putCompanionObject(ctx, publisher, objects, companion, guard)
+		object, key, err := putCompanionObject(ctx, publisher, objects, companion, guard)
+		companionObjects = append(companionObjects, object)
 		if key != "" {
 			uploadedKeys = append(uploadedKeys, key)
 		}
@@ -254,7 +255,7 @@ func publishGeneratedObject(
 			return size, false, err
 		}
 	}
-	published, err = commit(store.NewPublishedObject(pending, size, checksum))
+	published, err = commit(store.NewPublishedObject(pending, size, checksum), companionObjects)
 	if err != nil {
 		// A stale plan can also leave a live pending row for normal reclaim. A
 		// missing-row sentinel identifies a reclaim race. The deferred owner check
@@ -270,7 +271,7 @@ func publishGeneratedObject(
 	return size, published, nil
 }
 
-// putCompanionObject は companion の pending の行を commit してから Put し、companion.Uploaded に結果を渡す。
+// putCompanionObject は companion の pending の行を commit してから Put し、公開の値を返す。
 // Put できたキーは、失敗を返すときも呼び出し側の後始末のために返す。
 func putCompanionObject(
 	ctx context.Context,
@@ -278,20 +279,20 @@ func putCompanionObject(
 	objects objstore.Store,
 	companion ObjectCompanion,
 	guard func(operation string) error,
-) (uploadedKey string, err error) {
+) (object store.PublishedObject, uploadedKey string, err error) {
 	size, checksum, err := hashObjectFile(ctx, companion.Path)
 	if err != nil {
-		return "", fmt.Errorf("hashing companion object %q: %w", companion.Pending.RelPath, err)
+		return object, "", fmt.Errorf("hashing companion object %q: %w", companion.Pending.RelPath, err)
 	}
 	reservation := companion.Pending
 	reservation.SizeBytes = size
 	// 本体と同じく、Put より前に pending の行を commit する。公開に至らなければ reclaim がキーを消す。
 	if err := publisher.PreparePendingMediaAssetCopy(ctx, reservation); err != nil {
-		return "", fmt.Errorf("recording pending companion copy: %w", err)
+		return object, "", fmt.Errorf("recording pending companion copy: %w", err)
 	}
 	if guard != nil {
 		if err := guard("putting generated companion object"); err != nil {
-			return "", err
+			return object, "", err
 		}
 	}
 	putSucceeded, err := uploadObjectFileTracked(ctx, objects, reservation.RelPath, companion.Path, size, checksum, companion.ContentType)
@@ -299,12 +300,9 @@ func putCompanionObject(
 		uploadedKey = reservation.RelPath
 	}
 	if err != nil {
-		return uploadedKey, err
+		return object, uploadedKey, err
 	}
-	if companion.Uploaded != nil {
-		companion.Uploaded(store.NewPublishedObject(reservation, size, checksum))
-	}
-	return uploadedKey, nil
+	return store.NewPublishedObject(reservation, size, checksum), uploadedKey, nil
 }
 
 // cleanupGeneratedObjectsIfUnowned は、Put したキーのうち生きたコピー行が無いものを消す。

@@ -298,7 +298,7 @@ k8s の構成で、旧 worker を止めてから再開するまでの手順で�
 
 旧版の encode と転送は字幕の行を書かないので、旧 worker を「旧 worker の停止と再開（k8s）」の手順で止めてから migration を適用する。単一プロセス構成では、migration の前に旧プロセスを正常停止する。
 
-既存の字幕は、移行後の削除 reconcile が取り込む。取り込みが終わるまで、その録画の再生画面に字幕は出ない。ファイルの移動や手作業は要らない。残りは `SELECT count(*) FROM subtitle_sidecar_backfill` で見る。行が残り続けるときは、worker のログの `could not check the subtitle sidecar` を見る。
+既存の字幕は、移行後の削除 reconcile が取り込む。取り込みが終わるまで、その録画の再生画面に字幕は出ない。ファイルの移動や手作業は要らない。残りは `SELECT count(*) FROM subtitle_sidecar_backfill` で見る。行が残り続けるときは、worker のログの `could not check the subtitle sidecar` を見る。実体が無いと観測されたコピーの行は、観測が消えるまで調べないので残る。
 
 #### 旧 worker を先に止める版への更新
 

@@ -15,7 +15,15 @@
 - ごみ箱と配置の削除は、他の派生物と同じ腕が字幕の行を消す。
 - 壊れた転送元の字幕コピーは退役させない。字幕だけを作り直す経路が無いためである。
 
-行の無い既存の `.vtt` は、削除 reconcile が取り込む。migration と catalog の復元は、調べていない encoded のコピーを `subtitle_sidecar_backfill` に積む。削除 reconcile は置き場を Head し、`.vtt` があれば字幕の行を作り、無ければ queue から消す。本体も `.vtt` も見えないコピーは queue に残す。置き場の不調と区別できないためである。取り込みはファイルを書き換えない。取り込みに失敗したパスでは、FS 置き場の孤児を削除しない。
+削除ブレーカーは、版と一緒に消える字幕を件数に数えない。数えるのは、元の encoded を失った字幕だけである。
+
+行の無い既存の `.vtt` は、削除 reconcile が取り込む。migration と catalog の復元は、調べていない encoded のコピーを `subtitle_sidecar_backfill` に積む。削除 reconcile は置き場を Head し、`.vtt` があれば字幕の行を作り、無ければ queue から消す。本体も `.vtt` も見えないコピーは queue に残す。置き場の不調と区別できないためである。取り込みはファイルを書き換えない。取り込みに失敗しても、削除は進める。
+
+取り込みは 1 パスで置き場ごとに 2 分までで打ち切り、残りは次のパスが拾う。実体が無いと観測されたコピーは、観測が消えるまで調べない。
+
+同じ版の字幕の行が既にあるときは、取り込む側がより新しい世代か、行の現行世代に active なコピーが無い場合だけ差し替える。
+
+転送先のキーは行ごとに別なので、転送後の動画と `.vtt` の名前は揃わない。catalog 無しの rescue は、動画の隣に無い字幕を登録しない。
 
 <details><summary>根拠</summary>
 
@@ -26,6 +34,10 @@
 - 取り込みの worker: `TestDeleteReconcileWorker_BackfillsExistingSubtitleSidecar`
 - 古い字幕の削除: `TestDeleteReconcileWorker_DeletesObsoleteSubtitle`
 - 本体が見えないときは queue に残す: `TestDeleteReconcileWorker_SubtitleBackfillKeepsItemWhenEncodedIsMissing`
+- ブレーカーの件数: `TestDeleteCandidateTotalsCountOnlyObsoleteSubtitles`
+- 取り込みの打ち切り: `TestBackfillSubtitles_StopsAtTimeBudget`
+- 結果を書く前のマウント確認: `TestBackfillSubtitles_RechecksMountBeforeRecordingTheResult`
+- 空の `.vtt` は登録しない: `TestDeleteReconcileWorker_SubtitleBackfillSkipsEmptySidecar`
 - 壊れた字幕の転送元を残す: `TestStorageTransferWorkerKeepsCorruptSubtitleSource`
 - 行の無い `.vtt` は配信しない: `TestRecordingFile_Subtitles_FileWithoutRow_NotFound`
 

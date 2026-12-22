@@ -437,7 +437,7 @@ func TestDeleteReconcileReclaimsObsoletePendingFSCopyAndAllowsPurge(t *testing.T
 	}
 	testutil.MustExec(t, pool, "retiring the test-store copy", `UPDATE media_asset_copies SET state = 'deleted', deleted_at = now() WHERE media_asset_id = $1 AND store = 'test-store'`, assetID)
 	testutil.MustExec(t, pool, "aging the recording past the purge window", `UPDATE recordings SET deleted_at = now() - interval '2 hours' WHERE id = $1`, recordingID)
-	derivedDeleteStores, storeErr := store.NewDerivedObjectDeleteStores(media, media, media)
+	derivedDeleteStores, storeErr := store.NewDerivedObjectDeleteStores(media, media, media, media)
 	testutil.RequireNoError(t, storeErr, "creating derived object delete stores")
 	worker := DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(pool, "archive"), MediaPendingReclaim: media, DerivedObjectDeleteStores: derivedDeleteStores}, Storage: media,
@@ -1552,7 +1552,7 @@ func TestDeleteReconcileReclaimsPendingOriginalAfterUntilEncoded(t *testing.T) {
 
 	objects := transferTestObjectStores(t, roots)
 	derivedMedia := pgstore.NewMediaInStore(pool, "archive", mustStoragePolicy(t, cfg))
-	derivedDeleteStores, storeErr := store.NewDerivedObjectDeleteStores(derivedMedia, derivedMedia, derivedMedia)
+	derivedDeleteStores, storeErr := store.NewDerivedObjectDeleteStores(derivedMedia, derivedMedia, derivedMedia, derivedMedia)
 	testutil.RequireNoError(t, storeErr, "creating derived object delete stores")
 	newWorker := func(storeName string) *DeleteReconcileWorker {
 		media := pgstore.NewMediaInStore(pool, storeName, mustStoragePolicy(t, cfg))

@@ -2,6 +2,7 @@ package contracttest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -22,7 +23,7 @@ func queuedEncoded(t *testing.T, f MediaDeleteFixture) (recordingID, encodedID, 
 
 func onlyBackfillItem(t *testing.T, f MediaDeleteFixture, copyID int64) store.SubtitleBackfillItem {
 	t.Helper()
-	items, err := f.Store.ListSubtitleBackfillItems(context.Background(), 0, 100)
+	items, err := f.Backfill.ListSubtitleBackfillItems(context.Background(), 0, 100)
 	if err != nil {
 		t.Fatalf("ListSubtitleBackfillItems: %v", err)
 	}
@@ -45,7 +46,7 @@ func obsoleteSubtitles(t *testing.T, f MediaDeleteFixture) []store.MediaDeleteAs
 func registerSubtitle(t *testing.T, f MediaDeleteFixture, item store.SubtitleBackfillItem) string {
 	t.Helper()
 	relPath := item.RelPath + ".vtt"
-	registered, err := f.Store.CompleteSubtitleBackfill(context.Background(), item, &store.BackfilledSubtitle{RelPath: relPath, SizeBytes: 8})
+	registered, err := f.Backfill.CompleteSubtitleBackfill(context.Background(), item, &store.BackfilledSubtitle{RelPath: relPath, SizeBytes: 8})
 	if err != nil || !registered {
 		t.Fatalf("CompleteSubtitleBackfill = (%t, %v), want registered", registered, err)
 	}
@@ -54,7 +55,7 @@ func registerSubtitle(t *testing.T, f MediaDeleteFixture, item store.SubtitleBac
 
 func requireNoBackfillItems(t *testing.T, f MediaDeleteFixture) {
 	t.Helper()
-	items, err := f.Store.ListSubtitleBackfillItems(context.Background(), 0, 100)
+	items, err := f.Backfill.ListSubtitleBackfillItems(context.Background(), 0, 100)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("backfill items = %+v, %v; want none", items, err)
 	}
@@ -77,6 +78,7 @@ func runSubtitleBackfillAndObsolete(t *testing.T, newFixture func(*testing.T) Me
 	if err != nil || served.RelPath != relPath {
 		t.Fatalf("served subtitle = %+v, %v; want %q", served, err, relPath)
 	}
+	requireListedSubtitle(t, f, recordingID, item.Profile, true)
 	if rows := obsoleteSubtitles(t, f); len(rows) != 0 {
 		t.Fatalf("obsolete subtitles of the current generation = %+v, want none", rows)
 	}
@@ -85,11 +87,80 @@ func runSubtitleBackfillAndObsolete(t *testing.T, newFixture func(*testing.T) Me
 	if _, err := f.Serving.GetSubtitleMediaAssetForServing(ctx, recordingID, item.Profile); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("subtitle of an older generation = %v, want ErrNotFound", err)
 	}
+	// encoded の新しい世代のコピーを置く。版は一覧に出るが、古い世代の字幕は持たないと答える。
+	f.AddCurrentCopy(t, encodedID, f.BoundStore)
+	requireListedSubtitle(t, f, recordingID, item.Profile, false)
 	rows := obsoleteSubtitles(t, f)
 	if len(rows) != 1 || rows[0].RelPath != relPath || rows[0].Kind != store.AssetKindSubtitle {
 		t.Fatalf("obsolete subtitles = %+v, want %q", rows, relPath)
 	}
 	requireSubtitleDeletion(t, f, rows[0].ID)
+}
+
+// requireListedSubtitle は、録画一覧の profile の版が字幕を持つと答えるかを検査する。
+func requireListedSubtitle(t *testing.T, f MediaDeleteFixture, recordingID int64, profile string, want bool) {
+	t.Helper()
+	row, err := f.Query.Get(context.Background(), recordingID, store.AllRecordingGroups)
+	if err != nil {
+		t.Fatalf("Get(%d): %v", recordingID, err)
+	}
+	var versions []struct {
+		Profile      string `json:"profile"`
+		HasSubtitles bool   `json:"hasSubtitles"`
+	}
+	if err := json.Unmarshal(row.AvailableEncodedAssets, &versions); err != nil {
+		t.Fatalf("decoding available encoded assets %s: %v", row.AvailableEncodedAssets, err)
+	}
+	for _, version := range versions {
+		if version.Profile == profile {
+			if version.HasSubtitles != want {
+				t.Fatalf("listed hasSubtitles of %q = %t, want %t", profile, version.HasSubtitles, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("listed encoded versions = %+v, want one for %q", versions, profile)
+}
+
+// runSubtitleBackfillKeepsNewerCurrent は、現行世代に active なコピーを持つ字幕の行を、より古い世代の
+// 取り込みが上書きしないことを検査する。
+func runSubtitleBackfillKeepsNewerCurrent(t *testing.T, newFixture func(*testing.T) MediaDeleteFixture) {
+	f := newFixture(t)
+	ctx := context.Background()
+	recordingID, encodedID, copyID := queuedEncoded(t, f)
+	item := onlyBackfillItem(t, f, copyID)
+	newer := item
+	newer.Generation = item.Generation + 1
+	newerPath := item.RelPath + ".newer.vtt"
+	if registered, err := f.Backfill.CompleteSubtitleBackfill(ctx, newer, &store.BackfilledSubtitle{RelPath: newerPath, SizeBytes: 8}); err != nil || !registered {
+		t.Fatalf("registering the newer subtitle = (%t, %v), want registered", registered, err)
+	}
+	if _, err := f.Backfill.CompleteSubtitleBackfill(ctx, item, &store.BackfilledSubtitle{RelPath: item.RelPath + ".older.vtt", SizeBytes: 9}); err != nil {
+		t.Fatalf("registering the older subtitle: %v", err)
+	}
+	f.AdvanceDerivedGeneration(t, encodedID)
+	served, err := f.Serving.GetSubtitleMediaAssetForServing(ctx, recordingID, item.Profile)
+	if err != nil || served.RelPath != newerPath || served.SizeBytes != 8 {
+		t.Fatalf("served subtitle = %+v, %v; want the newer generation at %q", served, err, newerPath)
+	}
+}
+
+// runSubtitleBackfillOverUnpublishedReservation は、公開に至らなかった予約が作った新しい世代の行があっても、
+// 取り込んだ字幕が取り込む側の世代で現行になることを検査する。
+func runSubtitleBackfillOverUnpublishedReservation(t *testing.T, newFixture func(*testing.T) MediaDeleteFixture) {
+	f := newFixture(t)
+	ctx := context.Background()
+	recordingID, _, copyID := queuedEncoded(t, f)
+	item := onlyBackfillItem(t, f, copyID)
+	f.PreparePending(t, store.PendingMediaAssetCopy{
+		RecordingID: recordingID, Kind: store.AssetKindSubtitle, Profile: &item.Profile,
+		RelPath: item.RelPath + ".pending.vtt", SizeBytes: 3, DerivedGeneration: item.Generation + 1, ReserveNewGeneration: true,
+	})
+	relPath := registerSubtitle(t, f, item)
+	served, err := f.Serving.GetSubtitleMediaAssetForServing(ctx, recordingID, item.Profile)
+	if err != nil || served.RelPath != relPath || served.SizeBytes != 8 {
+		t.Fatalf("served subtitle = %+v, %v; want the backfilled %q", served, err, relPath)
+	}
 }
 
 // requireSubtitleDeletion は、古くなった字幕のコピーが deleting から戻されず、削除を終えられることを検査する。
@@ -145,7 +216,7 @@ func runSubtitleBackfillSkips(t *testing.T, newFixture func(*testing.T) MediaDel
 			// encoded 自身のキーを字幕として渡し、(store, rel_path) の一意性に当てる。
 			found = &store.BackfilledSubtitle{RelPath: item.RelPath, SizeBytes: 8}
 		}
-		registered, err := f.Store.CompleteSubtitleBackfill(ctx, item, found)
+		registered, err := f.Backfill.CompleteSubtitleBackfill(ctx, item, found)
 		if err != nil || registered {
 			t.Fatalf("CompleteSubtitleBackfill(taken=%t) = (%t, %v), want not registered", taken, registered, err)
 		}

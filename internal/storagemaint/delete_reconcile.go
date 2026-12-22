@@ -121,22 +121,21 @@ func (w *DeleteReconcileWorker) markDeleteReconcile(ctx context.Context, name st
 // 派生コピーを反映できるようにするためである。置き場の失敗は FS の置き場の削除を止めず、末尾で返す。
 func (w *DeleteReconcileWorker) Work(ctx context.Context, _ jobs.DeleteReconcileArgs) error {
 	cfg := w.settings()
-	// 字幕の取り込みは削除より先に走らせる。行の無い .vtt は孤児として数えられるためである。
-	cfg.keepOrphans = w.backfillFilesystemSubtitles(ctx)
-	// 独立した派生物の置き場の孤児は報告だけで消さないので、取り込みの失敗は error にするだけでよい。
-	objectBackfillErr := w.backfillObjectStoreSubtitles(ctx)
+	// 字幕の取り込みは削除より先に走らせる。行の無い .vtt を孤児として報告しないためである。
+	// 取り込みの失敗は削除を止めない（.vtt は canonical 名なので、孤児でも自動では消さない）。
+	backfillErr := errors.Join(w.backfillFilesystemSubtitles(ctx), w.backfillObjectStoreSubtitles(ctx))
 	objectErr := w.workObjectStore(ctx, cfg)
-	return errors.Join(w.workFilesystem(ctx, cfg), objectErr, cfg.keepOrphans, objectBackfillErr)
+	return errors.Join(w.workFilesystem(ctx, cfg), objectErr, backfillErr)
 }
 
 // backfillFilesystemSubtitles は FS の置き場の行の無い字幕を取り込む。置き場の objstore が無い構成は
 // 派生物を持たないので何もしない。
 func (w *DeleteReconcileWorker) backfillFilesystemSubtitles(ctx context.Context) error {
 	objects := w.StorageObjects[w.Mount.Name]
-	if objects == nil {
+	if objects == nil || w.SubtitleBackfill == nil {
 		return nil
 	}
-	return backfillSubtitles(ctx, w.MediaDelete, objects, w.Mount.Name, w.Mount.RequireMarker)
+	return backfillSubtitles(ctx, w.SubtitleBackfill, objects, w.Mount.Name, w.Mount.RequireMarker, subtitleBackfillBudget)
 }
 
 // backfillObjectStoreSubtitles は独立した派生物の置き場の行の無い字幕を取り込む。
@@ -144,8 +143,8 @@ func (w *DeleteReconcileWorker) backfillObjectStoreSubtitles(ctx context.Context
 	if w.DerivedObjectDeleteStores == nil || w.DerivedObjects == nil {
 		return nil
 	}
-	return backfillSubtitles(ctx, w.DerivedObjectDeleteStores.MediaDelete(), w.DerivedObjects, w.DerivedObjectStoreName,
-		func(string) error { return nil })
+	return backfillSubtitles(ctx, w.DerivedObjectDeleteStores.SubtitleBackfill(), w.DerivedObjects, w.DerivedObjectStoreName,
+		func(string) error { return nil }, subtitleBackfillBudget)
 }
 
 // deleteSettings は、既定値を解決した 1 パス分の設定値である。FS と S3 の置き場が同じ値を使う。
@@ -156,9 +155,6 @@ type deleteSettings struct {
 	maxPerPass       int
 	missingAssetAge  time.Duration
 	transferOverlap  time.Duration
-	// keepOrphans は、FS の置き場の字幕の取り込みが終わらなかった理由である。非 nil のパスは
-	// 孤児を消さない。取り込む前の .vtt を消さないためである。
-	keepOrphans error
 }
 
 // settings は未設定（0 以下）の値を既定値に解決する。
@@ -283,9 +279,6 @@ func (w *DeleteReconcileWorker) workFilesystem(ctx context.Context, cfg deleteSe
 	candidates.agedOrphans, err = w.agedUnpublishedOrphans(ctx, orphanAge, orphanMTimeGrace)
 	if err != nil {
 		return fmt.Errorf("verifying aged unpublished files: %w", err)
-	}
-	if cfg.keepOrphans != nil {
-		candidates.agedOrphans = nil
 	}
 	afterDeleteCandidatesCollected()
 	stop, err := w.applyDeleteCircuitBreaker(ctx, w.Breakers, scope, tripped, candidates.total(), maxPerPass)

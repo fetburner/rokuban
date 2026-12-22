@@ -29,6 +29,18 @@ WHERE s.kind = 'subtitle'
 COMMENT ON VIEW obsolete_subtitle_assets IS
     'obsolete_subtitle_assets は、元の encoded が無くなった字幕を表す。encoded がより新しい世代で公開されたか、encoded の未削除のコピーが 1 つも無い。';
 
+-- current_subtitle_assets は、同じ録画・profile の encoded と世代が一致する現行の字幕である。配信と一覧が共有する。
+-- コピーが読めるかは読み手が別に確かめる。
+CREATE VIEW current_subtitle_assets AS
+SELECT s.id, s.recording_id, s.profile
+FROM media_assets s
+JOIN media_assets e
+  ON e.recording_id = s.recording_id AND e.kind = 'encoded' AND e.profile = s.profile
+ AND e.derived_generation = s.derived_generation
+WHERE s.kind = 'subtitle';
+COMMENT ON VIEW current_subtitle_assets IS
+    'current_subtitle_assets は、同じ録画・profile の encoded と世代が一致する現行の字幕を表す。';
+
 -- subtitle_sidecar_backfill は、隣の .vtt をまだ調べていない encoded のコピーである。行の存在が「未確認」を表す。
 -- 削除 reconcile が置き場を Head し、.vtt があれば字幕の行を作ってから、この行を消す。
 CREATE TABLE subtitle_sidecar_backfill (
@@ -42,8 +54,10 @@ WHERE a.kind = 'encoded' AND c.state IN ('active', 'deleting');
 
 -- +goose Down
 DROP TABLE subtitle_sidecar_backfill;
+DROP VIEW current_subtitle_assets;
 DROP VIEW obsolete_subtitle_assets;
--- 字幕の行は残せないので消す。置き場の .vtt は残り、巻き戻した版は encoded の隣のファイルとして扱う。
+-- 字幕の行は残せないので消す。置き場の .vtt は残るが、巻き戻した版が読むのは encoded の隣にあるものだけで、
+-- 転送で別のキーになった字幕は読まれない。
 DELETE FROM missing_media_assets WHERE media_asset_copy_id IN (
     SELECT c.id FROM media_asset_copies c JOIN media_assets a ON a.id = c.media_asset_id WHERE a.kind = 'subtitle');
 DELETE FROM media_asset_copies WHERE media_asset_id IN (SELECT id FROM media_assets WHERE kind = 'subtitle');

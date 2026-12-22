@@ -158,7 +158,7 @@ func (w *DeleteReconcileWorker) reclaimPendingFilesystemDerivedCopy(ctx context.
 			if err := deleteOwnedTransferObjects(ctx, objects, ownedRelPaths, nil); err != nil {
 				return err
 			}
-		} else if err := deletePendingObjectKey(ctx, objects, copy.RelPath); err != nil {
+		} else if err := deleteObjectKey(ctx, objects, copy.RelPath); err != nil {
 			return err
 		}
 		return w.Mount.RequireMarker("marking pending derived object deleted")

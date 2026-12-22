@@ -213,9 +213,8 @@ CASE WHEN ` + recordingVisibleSQL + ` THEN COALESCE(` + q.preferredOriginalStore
 ` + q.preferredOriginalStore("r") + ` AS original_store,
 COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT('profile', e.profile, 'sizeBytes', e.size_bytes,
                                              'keepRanges', (SELECT k.keep_ranges FROM media_asset_cuts k WHERE k.media_asset_id = e.id),
-                                             'hasSubtitles', IF(EXISTS (SELECT 1 FROM media_assets st WHERE st.recording_id = e.recording_id
-                                                   AND st.kind = 'subtitle' AND st.profile = e.profile AND st.derived_generation = e.derived_generation
-                                                   AND ` + q.activeCopy("st") + `), CAST('true' AS JSON), CAST('false' AS JSON))))
+                                             'hasSubtitles', IF(EXISTS (SELECT 1 FROM current_subtitle_assets st WHERE st.recording_id = e.recording_id
+                                                   AND st.profile = e.profile AND ` + q.activeCopy("st") + `), CAST('true' AS JSON), CAST('false' AS JSON))))
     FROM media_assets e
     WHERE e.recording_id = r.id AND e.kind = 'encoded' AND e.profile IS NOT NULL AND ` + q.activeCopy("e") + `
       AND NOT EXISTS (SELECT 1 FROM removed_encoded_assets x WHERE x.asset_id = e.id)), JSON_ARRAY()) AS available_encoded_assets`

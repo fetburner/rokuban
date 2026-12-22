@@ -17,6 +17,7 @@ FROM subtitle_sidecar_backfill q
 JOIN media_asset_copies c ON c.id = q.media_asset_copy_id
 JOIN media_assets a ON a.id = c.media_asset_id
 WHERE c.store = ? AND c.id > ?
+  AND NOT EXISTS (SELECT 1 FROM missing_media_assets m WHERE m.media_asset_copy_id = c.id)
 ORDER BY c.id
 LIMIT ?`, func(rows *sql.Rows) (store.SubtitleBackfillItem, error) {
 		var item store.SubtitleBackfillItem
@@ -63,8 +64,9 @@ func deleteSubtitleBackfillItem(ctx context.Context, db execer, copyID int64) er
 	return nil
 }
 
-// registerBackfilledSubtitle は字幕の行を書いて item を消す。同じ (recording_id, profile) の行があれば世代は下げず、
-// サイズと sha256 はより新しい世代を書くときだけ差し替える（pgstore の UpsertBackfilledSubtitleAsset と同じ）。
+// registerBackfilledSubtitle は字幕の行を書いて item を消す。同じ (recording_id, profile) の行があるときは、
+// 取り込む側がより新しい世代か、行の現行世代に active なコピーが無い場合だけ、取り込む側の世代とサイズに差し替える
+// （pgstore の UpsertBackfilledSubtitleAsset と同じ）。
 func registerBackfilledSubtitle(ctx context.Context, tx *sql.Tx, storeName string, item store.SubtitleBackfillItem, subtitle store.BackfilledSubtitle) error {
 	now, err := transactionTime(ctx, tx)
 	if err != nil {
@@ -87,7 +89,20 @@ VALUES (?, 'subtitle', ?, ?, ?, ?)`, item.RecordingID, item.Profile, subtitle.Si
 		}
 	case err != nil:
 		return fmt.Errorf("locking subtitle media asset: %w", err)
-	case item.Generation > current:
+	case item.Generation != current:
+		adopt := item.Generation > current
+		if !adopt {
+			var hasCurrent bool
+			if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (SELECT 1 FROM media_asset_copies WHERE media_asset_id = ? AND generation = ? AND state = 'active')`,
+				assetID, current).Scan(&hasCurrent); err != nil {
+				return fmt.Errorf("checking the current subtitle copy of media asset %d: %w", assetID, err)
+			}
+			adopt = !hasCurrent
+		}
+		if !adopt {
+			break
+		}
 		if _, err := tx.ExecContext(ctx, `
 UPDATE media_assets SET size_bytes = ?, sha256 = NULL, derived_generation = ?, updated_at = ?
 WHERE id = ?`, subtitle.SizeBytes, item.Generation, now, assetID); err != nil {

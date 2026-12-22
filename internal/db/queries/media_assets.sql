@@ -281,18 +281,15 @@ WHERE a.recording_id = $1
 -- 配信対象の字幕を引く（?profile=&track=subtitles）。同じ profile の encoded と同じ世代の字幕だけを配る。
 -- name: GetSubtitleMediaAssetForServing :one
 SELECT s.id, c.rel_path, s.size_bytes, c.store
-FROM media_assets s
-JOIN media_assets e
-  ON e.recording_id = s.recording_id AND e.kind = 'encoded' AND e.profile = s.profile
- AND e.derived_generation = s.derived_generation
+FROM current_subtitle_assets v
+JOIN media_assets s ON s.id = v.id
 JOIN recordings r ON r.id = s.recording_id
 JOIN LATERAL (
     SELECT copy.rel_path, copy.store
     FROM preferred_readable_media_asset_copy(s.id, sqlc.narg('preferred_store')::text, sqlc.narg('readable_stores')::text[]) copy
 ) c ON true
-WHERE s.recording_id = $1
-  AND s.kind = 'subtitle'
-  AND s.profile = $2
+WHERE v.recording_id = sqlc.arg('recording_id')
+  AND v.profile = sqlc.arg('profile')::text
   AND r.deleted_at IS NULL;
 
 -- 原本を読むジョブを積む側が置き場のキューを選ぶための、録画ごとの active な原本のコピーの置き場。

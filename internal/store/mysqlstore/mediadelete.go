@@ -111,7 +111,7 @@ type deletionArm struct {
 	args []any
 }
 
-// deletionArms は削除条件の 6 つの腕を、pgstore の削除述語と同じ順で返す。
+// deletionArms は削除条件の腕を、pgstore の削除述語と同じ順で返す。
 // 配置の腕は PlacementPolicy で判定する（配置削除が無効な方針では派生物も原本も動かない。pgstore と同じ）。
 func (s *Media) deletionArms(graceCutoff, overlapCutoff time.Time) ([]deletionArm, error) {
 	placement := s.policy.PlacementPolicy()

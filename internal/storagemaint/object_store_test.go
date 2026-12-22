@@ -63,7 +63,7 @@ func newObjectEnvWith(t *testing.T, objects objstore.Store) objectEnv {
 
 func (e objectEnv) deleter(t *testing.T, maxPerPass int) *DeleteReconcileWorker {
 	t.Helper()
-	derivedDeleteStores, err := store.NewDerivedObjectDeleteStores(e.media, e.media, e.media)
+	derivedDeleteStores, err := store.NewDerivedObjectDeleteStores(e.media, e.media, e.media, e.media)
 	testutil.RequireNoError(t, err, "creating derived object delete stores")
 	return &DeleteReconcileWorker{
 		Breakers:               pgstore.NewBreakers(e.pool),

@@ -180,9 +180,8 @@ var recordingGroupColumns = map[store.RecordingGroups]func(d *recordingDialect) 
                         WHERE c.media_asset_id = e.id
                     ),
                     'hasSubtitles', EXISTS (
-                        SELECT 1 FROM media_assets st
-                        WHERE st.recording_id = e.recording_id AND st.kind = 'subtitle' AND st.profile = e.profile
-                          AND st.derived_generation = e.derived_generation
+                        SELECT 1 FROM current_subtitle_assets st
+                        WHERE st.recording_id = e.recording_id AND st.profile = e.profile
                           AND EXISTS (SELECT 1 FROM active_media_asset_copies(st.id, ` + d.store() + `::text))
                     )
                 )

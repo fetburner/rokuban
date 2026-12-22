@@ -325,7 +325,7 @@ thumbnail と seek tiles の公開前 staged file は `.rokuban-media-asset-` �
 
 削除してよいかを決める条件は、スキーマ側に名前付きの述語として 1 箇所に置き、消費するクエリはそれを参照する。手で複製した条件の一部にだけガードが入るドリフトを防ぐためである。
 
-「このアセットは消してよいか」を決める腕は、ごみ箱腕（猶予超過 or 今すぐ purge）・until_encoded 腕（派生物完備）・外した版の腕・旧世代コピーの腕・配置外の FS コピーの腕・字幕の腕の 6 つである。これを消費するのは `internal/db/queries/delete_reconcile.sql` の入口（腕ごとに 1 つ）・前パスの拾い直し・否定形 2 つである。ただし配置の腕の入口は `internal/db/queries/storage_transfer.sql` にある。
+「このアセットは消してよいか」を決める腕は、ごみ箱腕（猶予超過 or 今すぐ purge）・until_encoded 腕（派生物完備）・外した版の腕・旧世代コピーの腕・配置外の FS コピーの腕・字幕の腕である。これを消費するのは `internal/db/queries/delete_reconcile.sql` の入口（腕ごとに 1 つ）・前パスの拾い直し・否定形 2 つである。ただし配置の腕の入口は `internal/db/queries/storage_transfer.sql` にある。
 
 以前は 2 腕を 5 クエリに手で複製しており、`cardinality(encode_profiles) > 0` のガードが複製の 1 つ（入口）にしか入らずドリフトした。削除可否の腕はスキーマ側に名前を与え、消費するクエリはそこへの参照にする。共有する検査の完了条件も別の述語にまとめる。
 

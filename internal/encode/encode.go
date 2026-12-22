@@ -788,7 +788,6 @@ func (w *EncodeWorker) publishEncodedObject(ctx context.Context, in encodePublis
 				RelPath: subtitleKey, DerivedGeneration: in.prepared.Generation(), ReserveNewGeneration: true,
 			},
 			Path: in.subtitleOut, ContentType: mediapublish.ObjectContentType(subtitleKey),
-			Uploaded: func(object store.PublishedObject) { input.Subtitle = &object },
 		})
 	}
 	size, published, err = mediapublish.PublishPreparedObject(
@@ -799,8 +798,11 @@ func (w *EncodeWorker) publishEncodedObject(ctx context.Context, in encodePublis
 			}
 			return w.Mount.RequireMarker(operation)
 		},
-		func(object store.PublishedObject) (bool, error) {
+		func(object store.PublishedObject, subtitles []store.PublishedObject) (bool, error) {
 			input.Object = object
+			if len(subtitles) > 0 {
+				input.Subtitle = &subtitles[0]
+			}
 			if err := beforeEncodeObjectActivation(in.scratchOut); err != nil {
 				return false, fmt.Errorf("preparing encoded object publication: %w", err)
 			}

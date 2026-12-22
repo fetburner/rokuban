@@ -55,6 +55,12 @@ type MediaDeleteFixture struct {
 	AdvanceDerivedGeneration func(t *testing.T, assetID int64)
 	// AddCurrentCopy は assetID の現行世代の active コピーを storeName に作り、そのコピー ID を返す。
 	AddCurrentCopy func(t *testing.T, assetID int64, storeName string) int64
+	// Backfill は BoundStore に束縛した、行の無い字幕の取り込みである。
+	Backfill store.SubtitleBackfill
+	// PreparePending は BoundStore に pending のコピー行を予約する。
+	PreparePending func(t *testing.T, pending store.PendingMediaAssetCopy)
+	// Query は BoundStore を読み出し元にする録画一覧の読み手である。
+	Query store.RecordingQuery
 	// QueueSubtitleBackfill は copyID を字幕の取り込み queue に積む（migration が既存行にするのと同じ形）。
 	QueueSubtitleBackfill func(t *testing.T, copyID int64)
 	// RemovalRequestExists は削除要求の行があるかを返す。ListRemovedEncodedAssetsToDelete は
@@ -114,6 +120,8 @@ func RunMediaDelete(t *testing.T, newStore NewMediaDeleteStore) {
 	})
 	t.Run("subtitle backfill and obsolete generation", func(t *testing.T) { runSubtitleBackfillAndObsolete(t, newStore) })
 	t.Run("subtitle without an encoded copy is obsolete", func(t *testing.T) { runSubtitleWithoutEncodedCopy(t, newStore) })
+	t.Run("subtitle backfill keeps a newer current subtitle", func(t *testing.T) { runSubtitleBackfillKeepsNewerCurrent(t, newStore) })
+	t.Run("subtitle backfill replaces an unpublished reservation", func(t *testing.T) { runSubtitleBackfillOverUnpublishedReservation(t, newStore) })
 	t.Run("subtitle backfill without a registrable file", func(t *testing.T) { runSubtitleBackfillSkips(t, newStore) })
 	t.Run("catalog restore queues subtitle backfill", func(t *testing.T) { runSubtitleBackfillEnqueuedByRestore(t, newStore) })
 }

@@ -45,7 +45,6 @@ type MediaDelete interface {
 	ListRemovedEncodedAssetsToDelete(ctx context.Context, limit int32) ([]MediaDeleteAsset, error)
 	// ListObsoleteSubtitleAssetsToDelete は、元の encoded が無くなった字幕を返す（obsolete_subtitle_assets）。
 	ListObsoleteSubtitleAssetsToDelete(ctx context.Context, limit int32) ([]MediaDeleteAsset, error)
-	SubtitleBackfill
 	// MarkDeleting は active アセットを deleting にする。
 	MarkDeleting(ctx context.Context, copyID int64, expectedState string) (bool, error)
 	// MarkUntilEncodedDeleting は削除条件を再確認して原本を deleting にする。

@@ -223,14 +223,11 @@ func (s *Media) GetSubtitleMediaAssetForServing(ctx context.Context, recordingID
 	preferred, readable := s.servingSelection()
 	return queryServingAsset(ctx, s.db, fmt.Sprintf("loading subtitle media asset for recording %d profile %q", recordingID, profile), `
 SELECT a.id, c.rel_path, a.size_bytes, c.store
-FROM media_assets a
-JOIN media_assets e
-  ON e.recording_id = a.recording_id AND e.kind = 'encoded' AND e.profile = a.profile
- AND e.derived_generation = a.derived_generation
+FROM current_subtitle_assets v
+JOIN media_assets a ON a.id = v.id
 JOIN recordings r ON r.id = a.recording_id
 `+preferredReadableCopyLateral(readable)+`
 WHERE a.recording_id = ?
-  AND a.kind = 'subtitle'
   AND a.profile = ?
   AND r.deleted_at IS NULL`, s.readableCall(readable, preferred, recordingID, profile)...)
 }

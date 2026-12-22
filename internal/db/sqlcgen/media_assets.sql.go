@@ -622,26 +622,23 @@ func (q *Queries) GetSmallThumbnailMediaAssetForServing(ctx context.Context, arg
 
 const getSubtitleMediaAssetForServing = `-- name: GetSubtitleMediaAssetForServing :one
 SELECT s.id, c.rel_path, s.size_bytes, c.store
-FROM media_assets s
-JOIN media_assets e
-  ON e.recording_id = s.recording_id AND e.kind = 'encoded' AND e.profile = s.profile
- AND e.derived_generation = s.derived_generation
+FROM current_subtitle_assets v
+JOIN media_assets s ON s.id = v.id
 JOIN recordings r ON r.id = s.recording_id
 JOIN LATERAL (
     SELECT copy.rel_path, copy.store
-    FROM preferred_readable_media_asset_copy(s.id, $3::text, $4::text[]) copy
+    FROM preferred_readable_media_asset_copy(s.id, $1::text, $2::text[]) copy
 ) c ON true
-WHERE s.recording_id = $1
-  AND s.kind = 'subtitle'
-  AND s.profile = $2
+WHERE v.recording_id = $3
+  AND v.profile = $4::text
   AND r.deleted_at IS NULL
 `
 
 type GetSubtitleMediaAssetForServingParams struct {
-	RecordingID    int64
-	Profile        *string
 	PreferredStore *string
 	ReadableStores []string
+	RecordingID    int64
+	Profile        string
 }
 
 type GetSubtitleMediaAssetForServingRow struct {
@@ -654,10 +651,10 @@ type GetSubtitleMediaAssetForServingRow struct {
 // 配信対象の字幕を引く（?profile=&track=subtitles）。同じ profile の encoded と同じ世代の字幕だけを配る。
 func (q *Queries) GetSubtitleMediaAssetForServing(ctx context.Context, arg GetSubtitleMediaAssetForServingParams) (GetSubtitleMediaAssetForServingRow, error) {
 	row := q.db.QueryRow(ctx, getSubtitleMediaAssetForServing,
-		arg.RecordingID,
-		arg.Profile,
 		arg.PreferredStore,
 		arg.ReadableStores,
+		arg.RecordingID,
+		arg.Profile,
 	)
 	var i GetSubtitleMediaAssetForServingRow
 	err := row.Scan(

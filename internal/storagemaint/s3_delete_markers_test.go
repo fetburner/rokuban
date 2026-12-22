@@ -131,7 +131,7 @@ func TestDeleteMarkersOnS3(t *testing.T) {
 				if tc.fail {
 					mediaDelete = failingPendingDelete{empty}
 				}
-				derivedDeleteStores, err := store.NewDerivedObjectDeleteStores(mediaDelete, empty, empty)
+				derivedDeleteStores, err := store.NewDerivedObjectDeleteStores(mediaDelete, empty, empty, empty)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -188,4 +188,8 @@ func (f *emptyDeleteStores) ListObsoleteSubtitleAssetsToDelete(context.Context, 
 
 func (f *emptyDeleteStores) ListSubtitleBackfillItems(context.Context, int64, int32) ([]store.SubtitleBackfillItem, error) {
 	return nil, nil
+}
+
+func (f *emptyDeleteStores) CompleteSubtitleBackfill(context.Context, store.SubtitleBackfillItem, *store.BackfilledSubtitle) (bool, error) {
+	return false, nil
 }

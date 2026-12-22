@@ -445,11 +445,3 @@ func TestOrphanCandidateRecordRechecksStoreMarkerAfterWalk(t *testing.T) {
 func (*markerTestMediaDelete) ListObsoleteSubtitleAssetsToDelete(context.Context, int32) ([]store.MediaDeleteAsset, error) {
 	return nil, nil
 }
-
-func (*markerTestMediaDelete) ListSubtitleBackfillItems(context.Context, int64, int32) ([]store.SubtitleBackfillItem, error) {
-	return nil, nil
-}
-
-func (*markerTestMediaDelete) CompleteSubtitleBackfill(context.Context, store.SubtitleBackfillItem, *store.BackfilledSubtitle) (bool, error) {
-	return false, nil
-}

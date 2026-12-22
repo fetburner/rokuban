@@ -219,7 +219,7 @@ func (s *Media) GetSubtitleMediaAssetForServing(ctx context.Context, recordingID
 	preferred, readable := s.servingSelection()
 	row, err := sqlcgen.New(s.pool).GetSubtitleMediaAssetForServing(ctx, sqlcgen.GetSubtitleMediaAssetForServingParams{
 		RecordingID:    recordingID,
-		Profile:        &profile,
+		Profile:        profile,
 		PreferredStore: preferred,
 		ReadableStores: readable,
 	})

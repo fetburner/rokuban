@@ -73,9 +73,17 @@ CREATE TABLE missing_media_assets (
 
 字幕はエンコード版に付く別の派生物で、古くなった字幕は view が、未確認の既存ファイルは queue の表が表す。
 
-`kind = 'subtitle'` は encoded の版に付く WebVTT である。`profile` は元の encoded と同じで、`derived_generation` が encoded と同じ行だけが現行である。寿命は[字幕サイドカーの扱い](../../storage/subtitles.md)にある。
+`kind = 'subtitle'` は encoded の版に付く WebVTT である。`profile` は元の encoded と同じで、`derived_generation` が encoded と同じ行だけが現行で、配信と一覧は view `current_subtitle_assets` を引く。寿命は[字幕サイドカーの扱い](../../storage/subtitles.md)にある。
 
 ```sql
+CREATE VIEW current_subtitle_assets AS
+SELECT s.id, s.recording_id, s.profile
+FROM media_assets s
+JOIN media_assets e
+  ON e.recording_id = s.recording_id AND e.kind = 'encoded' AND e.profile = s.profile
+ AND e.derived_generation = s.derived_generation
+WHERE s.kind = 'subtitle';
+
 CREATE VIEW obsolete_subtitle_assets AS
 SELECT s.id AS asset_id, s.recording_id
 FROM media_assets s

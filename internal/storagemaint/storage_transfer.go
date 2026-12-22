@@ -1300,6 +1300,11 @@ func (w *StorageTransferWorker) handleTransferMismatch(ctx context.Context, tran
 		log.Error("storage transfer: retired corrupt derived source for recreation", "reason", reason, "sha256", fmt.Sprintf("%x", sourceSHA))
 		return nil
 	}
+	if transfer.Kind == store.AssetKindSubtitle {
+		log.Error("storage transfer: subtitle source is inconsistent; subtitles are not rebuilt on their own, so it is kept",
+			"reason", reason, "sha256", fmt.Sprintf("%x", sourceSHA))
+		return w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("subtitle source mismatch: %s", reason))
+	}
 	log.Error("storage transfer: derived source is inconsistent but no present original copy can rebuild it",
 		"reason", reason, "sha256", fmt.Sprintf("%x", sourceSHA))
 	return w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("derived source mismatch without a present original: %s", reason))

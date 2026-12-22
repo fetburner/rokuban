@@ -34,7 +34,15 @@ type objectDeleteCandidates struct {
 }
 
 func (c objectDeleteCandidates) total() int {
-	return len(c.trash) + len(c.removedEncoded) + len(c.obsoleteSubtitle) + len(c.oldGeneration) + len(c.agedPending)
+	n := len(c.obsoleteSubtitle)
+	for _, rows := range [][]store.MediaDeleteAsset{c.trash, c.removedEncoded, c.oldGeneration, c.agedPending} {
+		for _, row := range rows {
+			if countsTowardBreaker(row.Kind) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // objectStorePass は独立した派生物の置き場 1 つ分の削除 reconcile を 1 パス実行する。
@@ -266,7 +274,7 @@ func (w *DeleteReconcileWorker) reclaimPendingObjectCopy(ctx context.Context, t 
 	log := slog.With("media_asset_id", t.MediaAssetID, "media_asset_copy_id", t.ID, "rel_path", t.RelPath,
 		"source", "pending_reclaim", "store", w.DerivedObjectStoreName)
 	reclaimed, err := w.DerivedObjectDeleteStores.PendingCopyReclaim().ReclaimPendingMediaAssetCopy(ctx, t.ID, before, func([]string) error {
-		return deletePendingObjectKey(ctx, w.DerivedObjects, t.RelPath)
+		return deleteObjectKey(ctx, w.DerivedObjects, t.RelPath)
 	})
 	if err != nil {
 		log.Error("delete_reconcile: reclaiming pending object copy", "err", err)
@@ -283,15 +291,6 @@ func deleteObjectKey(ctx context.Context, objects objstore.Store, key string) er
 	if err := objects.Delete(ctx, key); err != nil {
 		objstore.RecordError("delete", err)
 		return fmt.Errorf("deleting derived object %q: %w", key, err)
-	}
-	return nil
-}
-
-// deletePendingObjectKey は公開されていない派生物の key を消す。
-func deletePendingObjectKey(ctx context.Context, objects objstore.Store, key string) error {
-	if err := objects.Delete(ctx, key); err != nil {
-		objstore.RecordError("delete", err)
-		return fmt.Errorf("deleting pending derived object %q: %w", key, err)
 	}
 	return nil
 }

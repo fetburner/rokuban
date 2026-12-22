@@ -139,35 +139,36 @@ func (s *Streamer) RecordingFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid track", http.StatusBadRequest)
 		return
 	}
-	asset, err := s.lookupAsset(r, id, profile)
+	var asset serveAsset
+	if track == "subtitles" {
+		asset, err = s.lookupSubtitle(r, id, profile)
+	} else {
+		asset, err = s.lookupAsset(r, id, profile)
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		slog.Error("streamer: looking up media asset", "recording_id", id, "profile", profile, "err", err)
+		slog.Error("streamer: looking up media asset", "recording_id", id, "profile", profile, "track", track, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if track == "subtitles" {
-		// 字幕は encoded と同じ世代の字幕の行がある版にだけある。encoded のパスからは推測しない。
-		row, err := s.media.GetSubtitleMediaAssetForServing(r.Context(), id, profile)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				http.NotFound(w, r)
-				return
-			}
-			slog.Error("streamer: looking up subtitle asset", "recording_id", id, "profile", profile, "err", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		asset = serveAsset{
-			relPath: row.RelPath, store: row.Store, sizeBytes: row.SizeBytes, derived: true,
-			contentType: "text/vtt; charset=utf-8",
-		}
-	}
 
 	s.serveAsset(w, r, id, asset)
+}
+
+// lookupSubtitle は profile の版の字幕を引く。字幕は encoded と同じ世代の字幕の行がある版にだけある。
+// encoded のパスからは推測しない。
+func (s *Streamer) lookupSubtitle(r *http.Request, id int64, profile string) (serveAsset, error) {
+	row, err := s.media.GetSubtitleMediaAssetForServing(r.Context(), id, profile)
+	if err != nil {
+		return serveAsset{}, err
+	}
+	return serveAsset{
+		relPath: row.RelPath, store: row.Store, sizeBytes: row.SizeBytes, derived: true,
+		contentType: "text/vtt; charset=utf-8",
+	}, nil
 }
 
 // RecordingThumbnail は GET /api/media/recordings/{id}/thumbnail を処理する。

@@ -89,6 +89,13 @@ type CurrentInspectedOriginal struct {
 	MediaAssetID int64
 }
 
+// current_subtitle_assets は、同じ録画・profile の encoded と世代が一致する現行の字幕を表す。
+type CurrentSubtitleAsset struct {
+	ID          int64
+	RecordingID int64
+	Profile     *string
+}
+
 type CurrentTsScannedOriginal struct {
 	MediaAssetID int64
 }

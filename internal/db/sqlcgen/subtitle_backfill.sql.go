@@ -75,6 +75,8 @@ JOIN media_asset_copies c ON c.id = q.media_asset_copy_id
 JOIN media_assets a ON a.id = c.media_asset_id
 WHERE c.store = $1
   AND c.id > $2
+  -- 実体が無いと観測されたコピーは後回しにする。調べ終えられない行が、1 パスの持ち時間を使い続けないためである。
+  AND NOT EXISTS (SELECT 1 FROM missing_media_assets m WHERE m.media_asset_copy_id = c.id)
 ORDER BY c.id
 LIMIT $3
 `
@@ -124,14 +126,21 @@ func (q *Queries) ListSubtitleBackfillItems(ctx context.Context, arg ListSubtitl
 }
 
 const upsertBackfilledSubtitleAsset = `-- name: UpsertBackfilledSubtitleAsset :one
-INSERT INTO media_assets (recording_id, kind, profile, size_bytes, derived_generation)
+INSERT INTO media_assets AS existing (recording_id, kind, profile, size_bytes, derived_generation)
 VALUES ($1, 'subtitle', $2::text, $3, $4)
 ON CONFLICT (recording_id, kind, profile) DO UPDATE SET
-    size_bytes = CASE WHEN EXCLUDED.derived_generation > media_assets.derived_generation
-                      THEN EXCLUDED.size_bytes ELSE media_assets.size_bytes END,
-    sha256 = CASE WHEN EXCLUDED.derived_generation > media_assets.derived_generation
-                  THEN NULL ELSE media_assets.sha256 END,
-    derived_generation = GREATEST(media_assets.derived_generation, EXCLUDED.derived_generation),
+    (size_bytes, sha256, derived_generation) = (
+        SELECT CASE WHEN adopt THEN EXCLUDED.size_bytes ELSE existing.size_bytes END,
+               CASE WHEN adopt THEN NULL::bytea ELSE existing.sha256 END,
+               CASE WHEN adopt THEN EXCLUDED.derived_generation ELSE existing.derived_generation END
+        FROM (SELECT EXCLUDED.derived_generation > existing.derived_generation
+                  OR NOT EXISTS (
+                      SELECT 1 FROM media_asset_copies c
+                      WHERE c.media_asset_id = existing.id
+                        AND c.generation = existing.derived_generation
+                        AND c.state = 'active'
+                  ) AS adopt) decision
+    ),
     updated_at = now()
 RETURNING id
 `
@@ -143,8 +152,9 @@ type UpsertBackfilledSubtitleAssetParams struct {
 	DerivedGeneration int64
 }
 
-// 取り込む字幕の論理行を書く。同じ (recording_id, profile) の行があれば、世代は下げない。
-// サイズと sha256 は、より新しい世代を書くときだけ差し替える。
+// 取り込む字幕の論理行を書く。同じ (recording_id, profile) の行があるときは、取り込む側がより新しい世代か、
+// 行の現行世代に active なコピーが無い（公開に至らなかった予約が作った行）場合だけ、取り込む側の
+// 世代とサイズに差し替え、sha256 を未計測に戻す。
 func (q *Queries) UpsertBackfilledSubtitleAsset(ctx context.Context, arg UpsertBackfilledSubtitleAssetParams) (int64, error) {
 	row := q.db.QueryRow(ctx, upsertBackfilledSubtitleAsset,
 		arg.RecordingID,

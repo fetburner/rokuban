@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/objstore"
@@ -18,9 +19,15 @@ import (
 // subtitleBackfillPageSize は queue を 1 回に読む件数。
 const subtitleBackfillPageSize = 500
 
+// subtitleBackfillBudget は、1 パスで 1 つの置き場の取り込みに使う時間の上限である。調べる件数が多くても、
+// 同じジョブの締切の中で削除が進むようにする。残りは次のパスが拾う。
+const subtitleBackfillBudget = 2 * time.Minute
+
 // backfillSubtitles は copies の置き場の queue を 1 回なめる。guard は置き場のマウントを確かめる。
-// 1 件でも調べ終えられなければ error を返し、残りは次のパスが拾う。
-func backfillSubtitles(ctx context.Context, copies store.SubtitleBackfill, objects objstore.Store, storeName string, guard func(string) error) error {
+// 1 件でも調べ終えられなければ error を返し、残りは次のパスが拾う。budget を使い切ったときは、
+// 少なくとも 1 件を調べた後で打ち切って nil を返す。
+func backfillSubtitles(ctx context.Context, copies store.SubtitleBackfill, objects objstore.Store, storeName string, guard func(string) error, budget time.Duration) error {
+	deadline := time.Now().Add(budget)
 	var after int64
 	var failed int
 	var firstErr error
@@ -42,15 +49,25 @@ func backfillSubtitles(ctx context.Context, copies store.SubtitleBackfill, objec
 				slog.Warn("delete_reconcile: could not check the subtitle sidecar; retrying next pass",
 					"store", storeName, "media_asset_copy_id", item.CopyID, "rel_path", item.RelPath, "err", err)
 			}
+			if !time.Now().Before(deadline) {
+				slog.Info("delete_reconcile: stopped checking subtitle sidecars for this pass; continuing next pass",
+					"store", storeName, "after_media_asset_copy_id", after)
+				return backfillError(storeName, failed, firstErr)
+			}
 		}
 		if len(items) < subtitleBackfillPageSize {
 			break
 		}
 	}
-	if failed > 0 {
-		return fmt.Errorf("backfilling subtitles in store %q: %d items failed: %w", storeName, failed, firstErr)
+	return backfillError(storeName, failed, firstErr)
+}
+
+// backfillError は調べ終えられなかった件数をまとめた error を返す。無ければ nil。
+func backfillError(storeName string, failed int, firstErr error) error {
+	if failed == 0 {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("backfilling subtitles in store %q: %d items failed: %w", storeName, failed, firstErr)
 }
 
 // backfillSubtitle は 1 コピーの隣の字幕を調べ、結果が決まれば queue から消す。
@@ -101,6 +118,8 @@ func backfillSubtitle(ctx context.Context, copies store.SubtitleBackfill, object
 	case headErr == nil && object.Size > 0:
 		return complete(&store.BackfilledSubtitle{RelPath: sidecar, SizeBytes: object.Size})
 	case mainMissing:
+		slog.Warn("delete_reconcile: could not check the subtitle sidecar; neither it nor the encoded object is there",
+			"media_asset_copy_id", item.CopyID, "rel_path", item.RelPath)
 		return nil
 	default:
 		return complete(nil)
