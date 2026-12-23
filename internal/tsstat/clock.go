@@ -43,6 +43,7 @@ const (
 	// AnchorPCRInvalidBeforeTOT は組にできる TOT より先に PCR の時計が無効になった。
 	AnchorPCRInvalidBeforeTOT = "pcr_invalid_before_tot"
 	// AnchorTOTBeforePCROnly は有効な TOT が最初の PCR より前にしか無かった。
+	// PCR を 1 つも観測しなかった原本もこれに含む。
 	AnchorTOTBeforePCROnly = "tot_before_pcr_only"
 )
 
