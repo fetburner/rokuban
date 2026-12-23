@@ -53,6 +53,8 @@ func (s *Catalog) Restore(ctx context.Context, doc *catalogdoc.Document, options
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("committing catalog restore: %w", mapDatabaseError(err))
 	}
+	// 予約一覧の勝者は、復元した規則と予約に対して、コミットの後に書き直す（全件の再評価と同じ扱い）。
+	recheckReservationSeriesCache(ctx, s.pool)
 	return result, nil
 }
 

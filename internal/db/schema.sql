@@ -1752,7 +1752,7 @@ CREATE TABLE public.reservation_series_cache (
     program_id bigint NOT NULL,
     name text NOT NULL,
     generation bigint NOT NULL,
-    rule_id bigint
+    label_rule_id bigint
 );
 
 --
@@ -2670,7 +2670,7 @@ CREATE TRIGGER label_rule_hits_shelves_dirty AFTER INSERT OR DELETE OR UPDATE ON
 -- Name: label_rules label_rules_generation_bump; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE TRIGGER label_rules_generation_bump AFTER INSERT OR DELETE OR UPDATE OR TRUNCATE ON public.label_rules FOR EACH STATEMENT EXECUTE FUNCTION public.label_rule_generation_bump();
+CREATE TRIGGER label_rules_generation_bump BEFORE INSERT OR DELETE OR UPDATE OR TRUNCATE ON public.label_rules FOR EACH STATEMENT EXECUTE FUNCTION public.label_rule_generation_bump();
 
 --
 -- Name: label_rules label_rules_notify; Type: TRIGGER; Schema: public; Owner: -

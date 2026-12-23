@@ -50,16 +50,11 @@ type RulerPassFixture struct {
 	// エンコード後の原本削除や物理削除の後の状態である。
 	DeleteOriginalCopies func(t *testing.T, recordingID int64)
 
-	// LabelRules と LabelRuleReevaluation は、予約ごとに持つ実効シリーズの勝者の契約に使う分類ルールの実装である。
+	// LabelRules と LabelRuleReevaluation は、予約の実効シリーズが分類ルールの編集に追従する契約に使う分類ルールの実装である。
 	LabelRules            store.LabelRules
 	LabelRuleReevaluation store.LabelRuleReevaluation
 	// RenameProgram は EPG の番組名を変える。予約のスナップショットは変えない。
 	RenameProgram func(t *testing.T, program RulerProgram, name string)
-	// SeriesWinner は、予約の番組について持っている勝者の行（評価した番組名と勝者の分類ルール）を返す。
-	// 行が無ければ found が false である。
-	SeriesWinner func(t *testing.T, program RulerProgram) (name string, ruleID *int64, found bool)
-	// SetSeriesWinnerRule は、持っている勝者の行の分類ルールだけを書き換える。番組名と世代は変えない。
-	SetSeriesWinnerRule func(t *testing.T, program RulerProgram, ruleID int64)
 }
 
 // RulerOriginalInspection は、重複排除の契約テストが原本に書く検査の結果である。
@@ -84,7 +79,7 @@ func RunRulerPass(t *testing.T, newStore NewRulerPassStore) {
 		f := newStore(t)
 		if f.Pass == nil || f.Bumper == nil || f.Reservations == nil || f.Breakers == nil || f.NewProgram == nil || f.NewRule == nil || f.NewFinishedRecording == nil || f.SetProgramStarts == nil || f.SetDedupeWindow == nil || f.SetRecordingStartAt == nil || f.FailBreakerTrip == nil || f.SetRuleOrder == nil || f.CommitOriginal == nil ||
 			f.SetRecordingStatus == nil || f.MarkRecordBroken == nil || f.InspectOriginal == nil || f.TrashRecording == nil || f.DeleteOriginalCopies == nil ||
-			f.LabelRules == nil || f.LabelRuleReevaluation == nil || f.RenameProgram == nil || f.SeriesWinner == nil || f.SetSeriesWinnerRule == nil {
+			f.LabelRules == nil || f.LabelRuleReevaluation == nil || f.RenameProgram == nil {
 			t.Fatal("incomplete ruler pass fixture")
 		}
 		return f
@@ -103,61 +98,24 @@ func RunRulerPass(t *testing.T, newStore NewRulerPassStore) {
 	t.Run("dedupe skips only on complete history", func(t *testing.T) { runRulerDedupeSourceQuality(t, checkedStore) })
 	t.Run("program ID reuse detection uses the supplied time", func(t *testing.T) { runRulerProgramIDReuseTime(t, checkedStore) })
 	t.Run("snapshot pruning uses the supplied cutoff", func(t *testing.T) { runRulerSnapshotPruneTime(t, checkedStore) })
-	t.Run("reservation series winners are kept per reservation", func(t *testing.T) { runRulerReservationSeriesWinners(t, checkedStore) })
+	t.Run("reservation series follow rule and program changes", func(t *testing.T) { runRulerReservationSeriesFollowsChanges(t, checkedStore) })
 }
 
-// runRulerReservationSeriesWinners は、予約ごとに持つ実効シリーズの勝者（docs/data/series.md「勝者を事前に計算して持つ案」）を確かめる。
-//
-//   - ruler のパスが作った予約には、勝者の行ができる
-//   - 読み取りは、番組名と分類ルールの世代が今と合う行を使う（行の勝者を書き換えると、読み取りもそれを返す）
-//   - 番組名が変わった行と、分類ルールの編集で世代が進んだ行は使わず、その場で評価する
-//   - 全件の再評価が、外れた行を書き直し、予約の無い行を消す
-//
-// 名前か世代を見ない実装は、改名の直後か規則の編集の直後に、古い勝者を返して落ちる。
-func runRulerReservationSeriesWinners(t *testing.T, newStore NewRulerPassStore) {
+// runRulerReservationSeriesFollowsChanges は、予約の実効シリーズが、番組の改名と分類ルールの追加・編集・削除を
+// 次の読み取りに反映することを確かめる（docs/data/series.md「勝者を事前に計算して持つ案」）。
+// 実装が勝者を前もって持つかどうかは契約にしない。持つ実装が古い勝者を返すと落ちるよう、変更の直後と、
+// 全件の再評価（持つ実装はここで書き直す）の後の両方で読む。勝者が無い予約へのルールの追加と、
+// 勝者のルールを消して次点に移る場合も含める。
+func runRulerReservationSeriesFollowsChanges(t *testing.T, newStore NewRulerPassStore) {
 	f := newStore(t)
 	ctx := context.Background()
-	ruleA, err := f.LabelRules.Create(ctx, "series", "シリーズA", "作品A", 10)
-	if err != nil {
-		t.Fatalf("creating label rule A: %v", err)
-	}
-	ruleB, err := f.LabelRules.Create(ctx, "series", "シリーズB", "作品B", 5)
-	if err != nil {
-		t.Fatalf("creating label rule B: %v", err)
-	}
-	program := f.NewProgram(t, "作品A　第1話")
-	ruleID := f.NewRule(t, "series winners", false, 0)
-	seedRulerReservation(t, f, program, ruleID, json.RawMessage(`{"priority":1}`))
-
-	requireSeries := func(when, want string) {
+	createRule := func(value, keyword string, priority int32) store.LabelRule {
 		t.Helper()
-		detail, err := f.Reservations.GetReservation(ctx, program.Site, program.ProgramID)
+		rule, err := f.LabelRules.Create(ctx, "series", value, keyword, priority)
 		if err != nil {
-			t.Fatalf("GetReservation(%s) = %v", when, err)
+			t.Fatalf("creating label rule %q: %v", value, err)
 		}
-		if detail.Series == nil || *detail.Series != want {
-			t.Fatalf("GetReservation(%s) series = %s, want %q", when, seriesText(detail.Series), want)
-		}
-		list, err := f.Reservations.ListReservations(ctx)
-		if err != nil {
-			t.Fatalf("ListReservations(%s) = %v", when, err)
-		}
-		for _, row := range list {
-			if row.Reservation.Site == program.Site && row.Reservation.ProgramID == program.ProgramID {
-				if row.Series == nil || *row.Series != want {
-					t.Fatalf("ListReservations(%s) series = %s, want %q", when, seriesText(row.Series), want)
-				}
-				return
-			}
-		}
-		t.Fatalf("ListReservations(%s) has no row for program %d", when, program.ProgramID)
-	}
-	requireWinner := func(when, wantName string, wantRule int64) {
-		t.Helper()
-		name, rule, found := f.SeriesWinner(t, program)
-		if !found || name != wantName || rule == nil || *rule != wantRule {
-			t.Fatalf("SeriesWinner(%s) = (%q, %v, %v), want (%q, %d, true)", when, name, rule, found, wantName, wantRule)
-		}
+		return rule
 	}
 	reevaluate := func(when string) {
 		t.Helper()
@@ -165,48 +123,94 @@ func runRulerReservationSeriesWinners(t *testing.T, newStore NewRulerPassStore) 
 			t.Fatalf("ReevaluateAll(%s) = %v", when, err)
 		}
 	}
+	createRule("シリーズA", "作品A", 10)
+	createRule("シリーズB", "作品B", 5)
+	ruleID := f.NewRule(t, "series follows changes", false, 0)
+	matched := f.NewProgram(t, "作品A　第1話")
+	unmatched := f.NewProgram(t, "無関係　第1話")
+	seedRulerReservation(t, f, matched, ruleID, json.RawMessage(`{"priority":1}`))
+	seedRulerReservation(t, f, unmatched, ruleID, json.RawMessage(`{"priority":1}`))
 
-	requireWinner("after the ruler pass created the reservation", "作品A　第1話", ruleA.ID)
-	requireSeries("after the ruler pass", "シリーズA")
-
-	// 行が使われていることを、行の勝者だけを書き換えて確かめる。
-	f.SetSeriesWinnerRule(t, program, ruleB.ID)
-	requireSeries("after rewriting the kept winner", "シリーズB")
-	reevaluate("before the rename")
-	requireWinner("after re-evaluation with an unchanged rule set", "作品A　第1話", ruleB.ID)
-
-	// 改名した番組は、行の名前と合わないのでその場で評価する。
-	f.RenameProgram(t, program, "作品B　第1話")
-	requireSeries("after the rename", "シリーズB")
-	f.SetSeriesWinnerRule(t, program, ruleA.ID)
-	requireSeries("after the rename with a kept winner for the old name", "シリーズB")
-	reevaluate("after the rename")
-	requireWinner("after re-evaluation following the rename", "作品B　第1話", ruleB.ID)
-
-	// 規則の編集は世代を進めるので、書き直す前の行は使わない。
-	if _, err := f.LabelRules.Update(ctx, ruleA.ID, "シリーズA", "第1話", 30); err != nil {
-		t.Fatalf("updating label rule A: %v", err)
+	// series は、変更の直後と全件の再評価の後の両方で want になる。
+	requireBoth := func(when string, program RulerProgram, want string) {
+		t.Helper()
+		requireReservationSeries(t, f.Reservations, when, program, want)
+		reevaluate(when)
+		requireReservationSeries(t, f.Reservations, when+" and re-evaluation", program, want)
 	}
-	requireSeries("after the rule edit", "シリーズA")
-	reevaluate("after the rule edit")
-	requireWinner("after re-evaluation following the rule edit", "作品B　第1話", ruleA.ID)
-	requireSeries("after re-evaluation following the rule edit", "シリーズA")
+	requireBoth("after the ruler pass", matched, "シリーズA")
+	unmatchedSeries := reservationSeries(t, f.Reservations, "before any rule matches", unmatched)
+	if unmatchedSeries == nil || *unmatchedSeries == "シリーズC" {
+		t.Fatalf("series of the unmatched program = %s, want its own automatic key", seriesText(unmatchedSeries))
+	}
 
-	// 予約が消えた行は、全件の再評価が消す。
-	result, err := f.Pass.ApplyPass(ctx, program.Site, store.RulerPassPlan{
-		InputRevision:     currentRulerInputRevision(t, f.Pass, program.Site),
-		DeleteProgramIDs:  []int64{program.ProgramID},
-		Now:               time.Now().UTC(),
-		MaxDeletesPerPass: 10,
-		BreakerName:       breaker.RulerDeletes,
-	})
-	if err != nil || result.Deleted != 1 {
-		t.Fatalf("ApplyPass(delete) = (%+v, %v), want one deletion", result, err)
+	f.RenameProgram(t, matched, "作品B　第1話")
+	requireBoth("after the rename", matched, "シリーズB")
+
+	// 勝者の無い予約に、当たるルールを足す。
+	createRule("シリーズC", "無関係", 50)
+	requireBoth("after adding a rule for a program without a winner", unmatched, "シリーズC")
+
+	// 勝者のルールを消すと、次点のルールに移る。
+	ruleD := createRule("シリーズD", "作品B", 20)
+	requireBoth("after adding a higher rule", matched, "シリーズD")
+	if err := f.LabelRules.Delete(ctx, ruleD.ID); err != nil {
+		t.Fatalf("deleting label rule D: %v", err)
 	}
-	reevaluate("after the reservation was deleted")
-	if name, rule, found := f.SeriesWinner(t, program); found {
-		t.Fatalf("SeriesWinner(after the reservation was deleted) = (%q, %v), want no row", name, rule)
+	requireBoth("after deleting the winning rule", matched, "シリーズB")
+
+	// ルールの編集で勝者が変わる。
+	rules, err := f.LabelRules.List(ctx)
+	if err != nil {
+		t.Fatalf("listing label rules: %v", err)
 	}
+	for _, rule := range rules {
+		if rule.Value == "シリーズA" {
+			if _, err := f.LabelRules.Update(ctx, rule.ID, "シリーズA", "第1話", 60); err != nil {
+				t.Fatalf("updating label rule A: %v", err)
+			}
+		}
+	}
+	requireBoth("after editing a rule", matched, "シリーズA")
+	requireReservationSeries(t, f.Reservations, "after editing a rule", unmatched, "シリーズA")
+}
+
+// reservationSeries は予約の実効シリーズを GetReservation で読み、ListReservations も同じ値を返すことを確かめる。
+func reservationSeries(t *testing.T, reservations store.Reservations, when string, program RulerProgram) *string {
+	t.Helper()
+	ctx := context.Background()
+	detail, err := reservations.GetReservation(ctx, program.Site, program.ProgramID)
+	if err != nil {
+		t.Fatalf("GetReservation(%s) = %v", when, err)
+	}
+	list, err := reservations.ListReservations(ctx)
+	if err != nil {
+		t.Fatalf("ListReservations(%s) = %v", when, err)
+	}
+	for _, row := range list {
+		if row.Reservation.Site == program.Site && row.Reservation.ProgramID == program.ProgramID {
+			if seriesText(row.Series) != seriesText(detail.Series) {
+				t.Fatalf("ListReservations(%s) series = %s, GetReservation = %s", when, seriesText(row.Series), seriesText(detail.Series))
+			}
+			return detail.Series
+		}
+	}
+	t.Fatalf("ListReservations(%s) has no row for program %d", when, program.ProgramID)
+	return nil
+}
+
+// requireReservationSeries は予約の実効シリーズが want であることを確かめる。
+func requireReservationSeries(t *testing.T, reservations store.Reservations, when string, program RulerProgram, want string) {
+	t.Helper()
+	if got := reservationSeries(t, reservations, when, program); got == nil || *got != want {
+		t.Fatalf("series of program %d %s = %s, want %q", program.ProgramID, when, seriesText(got), want)
+	}
+}
+
+// SeedRulerReservation は、ruler のパスで program の予約を 1 件作る。各 DB のテストが、パスの後の振る舞いを確かめるのに使う。
+func SeedRulerReservation(t *testing.T, f RulerPassFixture, program RulerProgram, ruleID int64) {
+	t.Helper()
+	seedRulerReservation(t, f, program, ruleID, json.RawMessage(`{"priority":1}`))
 }
 
 func runRulerDeleteRechecksInvestment(t *testing.T, newStore NewRulerPassStore) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -141,6 +142,7 @@ func (s *LabelRules) ReevaluateAll(ctx context.Context) (int64, error) {
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("committing label rule re-evaluation: %w", err)
 	}
+	recheckReservationSeriesCache(ctx, s.pool)
 	return changed, nil
 }
 
@@ -157,15 +159,24 @@ func reevaluateLabelRulesTx(ctx context.Context, tx pgx.Tx) (int64, error) {
 			return 0, fmt.Errorf("notifying recordings after label rule re-evaluation: %w", err)
 		}
 	}
-	// 予約一覧の勝者も同じ契機で書き直す。規則の編集の後と定期の再評価で走るので、世代が進んで
-	// 外れた行と、EPG の改名で外れた行が、ここで追いつく。値は返さない（通知の要否は録画の当たりで決める）。
-	if _, err := q.RefreshReservationSeriesCache(ctx, nil); err != nil {
-		return 0, fmt.Errorf("refreshing reservation series winners: %w", err)
+	return int64(changed), nil
+}
+
+// recheckReservationSeriesCache は、全件の再評価と catalog の復元がコミットした後に、予約一覧の勝者を全サイトで
+// 計算し直し、違う行を書き直して、予約の無い行を消す。規則の編集の後と定期の再評価で走るので、世代が進んで
+// 外れた行・EPG の改名で外れた行・判定そのものが変わってずれた行が、ここで追いつく。
+//
+// 持つ表は正本ではないので、本体の tx に入れず、失敗しても本体を失敗にしない。書けなかった行は、読むときに
+// その場で評価されるか（外れた行）、次の再評価が直す（判定が変わった行）。
+func recheckReservationSeriesCache(ctx context.Context, db sqlcgen.DBTX) {
+	q := sqlcgen.New(db)
+	if _, err := q.RecheckReservationSeriesCache(ctx); err != nil {
+		slog.Warn("rechecking reservation series winners", "error", err)
+		return
 	}
 	if _, err := q.DeleteOrphanReservationSeriesCache(ctx); err != nil {
-		return 0, fmt.Errorf("deleting reservation series winners without reservations: %w", err)
+		slog.Warn("deleting reservation series winners without reservations", "error", err)
 	}
-	return int64(changed), nil
 }
 
 func labelRuleFromSQL(row sqlcgen.LabelRule) store.LabelRule {

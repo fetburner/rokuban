@@ -16,7 +16,7 @@ import (
 )
 
 // Restore は catalog の全表を 1 tx で書き、分類ルールを再評価する。
-// 順序: 再評価の名前付きロック → rules（+ 子）→ rule_import_keys → label_rules →
+// 順序: 再評価の名前付きロック → 分類ルールの世代 → rules（+ 子）→ rule_import_keys → label_rules →
 // program_snapshots → program_intents / program_overrides → recordings → recording_purge_requests →
 // recording_watched → recording_processing_policy → media_assets と物理コピー → チャプター所有 2 表 →
 // drop_stats → drop_positions → media_asset_inspections（TS の完了）→ 分類ルールの全件再評価 → ruler 入力の版の更新。
@@ -45,6 +45,8 @@ func (s *Catalog) Restore(ctx context.Context, doc *catalogdoc.Document, options
 	if err != nil {
 		return nil, fmt.Errorf("restoring catalog: %w", err)
 	}
+	// 予約一覧の勝者は、復元した規則と予約に対して、コミットの後に書き直す（全件の再評価と同じ扱い）。
+	recheckReservationSeriesCache(ctx, s.db)
 	return result, nil
 }
 
@@ -92,6 +94,10 @@ func applyDocument(ctx context.Context, tx *sql.Tx, doc *catalogdoc.Document, op
 	// 再評価の名前付きロックは最初の書き込みより前に取る（ロック順序は docs/data/store-contracts.md §直列化）。
 	if err := lockLabelRuleReconcile(ctx, tx); err != nil {
 		return nil, fmt.Errorf("locking label rule re-evaluation: %w", err)
+	}
+	// 分類ルールの世代の行も、規則の行より先に取る（lockLabelRuleGeneration の理由と同じ）。
+	if err := lockLabelRuleGeneration(ctx, tx); err != nil {
+		return nil, err
 	}
 	if err := applyRules(ctx, tx, doc.Rules, res); err != nil {
 		return nil, err

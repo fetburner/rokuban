@@ -411,7 +411,7 @@ func rebuildSeriesCache(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, `DELETE FROM reservation_series_cache`); err != nil {
 		return fmt.Errorf("clearing the kept winners: %w", err)
 	}
-	if err := refreshReservationSeriesCache(ctx, db, nil); err != nil {
+	if err := refreshReservationSeriesCache(ctx, db, nil, true); err != nil {
 		return err
 	}
 	rows, err := db.QueryContext(ctx, `ANALYZE TABLE reservation_series_cache`)
@@ -648,7 +648,7 @@ func TestReservationSeriesCache_MySQLBenchmark(t *testing.T) {
 	}))
 	site := store.DefaultSite
 	t.Logf("書き込み 外れの無い書き直し（ruler のパスの後）: %s", timeSeriesCacheWrite(t, "refreshing with nothing stale", 50, func(int) error {
-		return refreshReservationSeriesCache(ctx, db, &site)
+		return refreshReservationSeriesCache(ctx, db, &site, false)
 	}))
 
 	// 判定 1: 書き直した直後。測る本番の形が ListReservations と同じ文であることも、結果で確かめる。
@@ -656,7 +656,7 @@ func TestReservationSeriesCache_MySQLBenchmark(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cacheRows, ruleHits int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(rule_id) FROM reservation_series_cache`).Scan(&cacheRows, &ruleHits); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(label_rule_id) FROM reservation_series_cache`).Scan(&cacheRows, &ruleHits); err != nil {
 		t.Fatal(err)
 	}
 	want := read("持つ前の形", before)

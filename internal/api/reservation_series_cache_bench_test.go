@@ -59,6 +59,7 @@ func TestReservationSeriesCache_Benchmark(t *testing.T) {
 
 	shipped := sqlcQueryText(t, "../db/sqlcgen/reservations.sql.go", "listReservationsFull")
 	before := uncachedSeriesSQL(t, shipped)
+	recheck := sqlcQueryText(t, "../db/sqlcgen/reservation_series_cache.sql.go", "recheckReservationSeriesCache")
 	refresh := sqlcQueryText(t, "../db/sqlcgen/reservation_series_cache.sql.go", "refreshReservationSeriesCache")
 
 	{
@@ -68,12 +69,23 @@ func TestReservationSeriesCache_Benchmark(t *testing.T) {
 				t.Fatal(err)
 			}
 			start := time.Now()
-			if _, err := conn.Exec(ctx, refresh, nil); err != nil {
-				t.Fatalf("refreshing every reservation: %v", err)
+			if _, err := conn.Exec(ctx, recheck); err != nil {
+				t.Fatalf("rechecking every reservation: %v", err)
 			}
 			ds = append(ds, time.Since(start))
 		}
-		t.Logf("書き込み 全件を書き直す: %s", durations(ds))
+		t.Logf("書き込み 空から全件を書く: %s", durations(ds))
+	}
+	{
+		var ds []time.Duration
+		for range 50 {
+			start := time.Now()
+			if _, err := conn.Exec(ctx, recheck); err != nil {
+				t.Fatalf("rechecking with nothing changed: %v", err)
+			}
+			ds = append(ds, time.Since(start))
+		}
+		t.Logf("書き込み 変化の無い全件の計算し直し（全件の再評価の後）: %s", durations(ds))
 	}
 	{
 		var ds []time.Duration
@@ -116,8 +128,35 @@ ON CONFLICT (singleton) DO UPDATE SET generation = label_rule_generation.generat
 		t.Fatalf("世代が進んだ直後の series が持つ前の形と違う: %s", firstDiff(got, seriesOf(t, pool, before)))
 	}
 	for _, f := range forms {
-		t.Logf("読み取り 世代が進んだ直後 %s 並列 1: %s", f.name, measureParallel(t, pool, f.sql, 1, nil))
+		t.Logf("読み取り 世代が進んだ直後 %s 並列 1: %s、勝者の関数の呼び出し %d 回", f.name, measureParallel(t, pool, f.sql, 1, nil), winnerCalls(t, pool, f.sql))
 	}
+}
+
+// winnerCalls は、sql を 1 回読む間に勝者の関数（label_rule_winner）を呼んだ回数を返す。
+func winnerCalls(t *testing.T, pool *pgxpool.Pool, sql string) int64 {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SET LOCAL track_functions = 'all'`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(ctx, sql)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	var calls int64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(pg_stat_get_xact_function_calls('public.label_rule_winner(text)'::regprocedure), 0)`).Scan(&calls); err != nil {
+		t.Fatal(err)
+	}
+	return calls
 }
 
 // uncachedSeriesSQL は、本番の文から勝者の行の結合を外し、予約ごとに勝者の関数を呼ぶ持つ前の形を作る。
@@ -125,14 +164,17 @@ func uncachedSeriesSQL(t *testing.T, shipped string) string {
 	t.Helper()
 	cachedJoin := `LEFT JOIN reservation_series_cache c
     ON c.site = r.site AND c.program_id = r.program_id AND c.name = p.name
-   AND c.generation = COALESCE((SELECT g.generation FROM label_rule_generation g), 0)
-LEFT JOIN label_rules lr
-    ON lr.id = CASE WHEN c.site IS NOT NULL THEN c.rule_id ELSE public.label_rule_winner(p.name) END`
-	if !strings.Contains(shipped, cachedJoin) {
-		t.Fatalf("the shipped query no longer has the kept-winner join:\n%s", shipped)
+   AND c.generation = COALESCE((SELECT g.generation FROM label_rule_generation g), 0)`
+	cachedValue := `COALESCE(
+           (SELECT CAST(lr.value_key AS text) FROM label_rules lr
+            WHERE lr.id = CASE WHEN c.site IS NOT NULL THEN c.label_rule_id ELSE public.label_rule_winner(p.name) END),
+           p.series_key) AS series`
+	if !strings.Contains(shipped, cachedJoin) || !strings.Contains(shipped, cachedValue) {
+		t.Fatalf("the shipped query no longer has the kept-winner join and value:\n%s", shipped)
 	}
-	return strings.Replace(shipped, cachedJoin, `LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
+	before := strings.Replace(shipped, cachedJoin, `LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
 LEFT JOIN label_rules lr ON lr.id = m.id`, 1)
+	return strings.Replace(before, cachedValue, `COALESCE(CAST(lr.value_key AS text), p.series_key) AS series`, 1)
 }
 
 func seriesOf(t *testing.T, pool *pgxpool.Pool, sql string) []string {

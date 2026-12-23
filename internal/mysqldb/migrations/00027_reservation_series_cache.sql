@@ -11,18 +11,21 @@ CREATE TABLE label_rule_generation (
 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
 -- 予約の (site, program_id) ごとに、評価した EPG の番組名・そのときの世代・勝者のラベル規則（無ければ NULL）を持つ。
--- 予約と規則への FK を持たない理由は PostgreSQL と同じである。予約の無い行は全件の再評価が消す。
+-- 列の名前と、予約と規則への FK を持たない理由は PostgreSQL と同じである。予約の無い行は全件の再評価が消す。
 CREATE TABLE reservation_series_cache (
     site VARCHAR(255) NOT NULL,
     program_id BIGINT NOT NULL,
     name LONGTEXT NOT NULL,
     generation BIGINT NOT NULL,
-    rule_id BIGINT,
+    label_rule_id BIGINT,
     PRIMARY KEY (site, program_id)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_0900_as_cs;
 
 -- MySQL のトリガーは行ごとにしか書けないので、変えた行の数だけ進む。読み手は一致だけを見るので、進む幅は問わない。
 -- 持つ行の書き手は一貫性読み取りで世代と勝者を読むので、この行のロックを待たない。
+-- 行のトリガーは規則の行を書いた後に世代の行を取るので、規則を書く Go の経路（分類ルールの CRUD と catalog の復元）は
+-- tx の最初に世代を進め、世代の行のロックを規則の行より先に取る（lockLabelRuleGeneration）。順が逆の書き手が並ぶと
+-- デッドロックするからである。トリガーは、Go を通らない書き手（手で流す SQL など）のために残す。
 -- +goose StatementBegin
 CREATE TRIGGER label_rules_generation_bump_insert AFTER INSERT ON label_rules FOR EACH ROW
 BEGIN

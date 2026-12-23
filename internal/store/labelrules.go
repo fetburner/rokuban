@@ -45,5 +45,8 @@ type LabelRuleReevaluation interface {
 	// 当たりが変わったときだけ、録画のトピックへ 1 回通知する（契約テストでは未検証）。
 	// 同時に実行できる再評価は 1 本だけである。後から始まった再評価は、先に
 	// commit されたルールの集合で評価する。
+	// コミットの後に、予約一覧の実効シリーズの勝者（予約ごとに持つ値）も全件計算し直して書き直し、予約の無い行を消す。
+	// これは読み取りを速くするためだけの値で、書き直しに失敗しても再評価は失敗にしない（返す changed にも数えない）。
+	// 検査: `RunRulerPass` の「reservation series follow rule and program changes」と、各 DB の勝者の表のテスト。
 	ReevaluateAll(ctx context.Context) (changed int64, err error)
 }

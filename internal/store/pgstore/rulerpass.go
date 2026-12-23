@@ -319,7 +319,7 @@ func (s *Reservations) ApplyPass(ctx context.Context, site string, plan store.Ru
 // 作ったばかりの予約と、EPG の改名で外れた行が対象である。持つ表は正本ではないので、パスの tx に入れず、
 // 失敗してもパスを失敗にしない。書けなかった行は読むときにその場で評価され、次の書き直しが追いつく。
 func refreshReservationSeriesCache(ctx context.Context, db sqlcgen.DBTX, site string) {
-	if _, err := sqlcgen.New(db).RefreshReservationSeriesCache(ctx, &site); err != nil {
+	if _, err := sqlcgen.New(db).RefreshReservationSeriesCache(ctx, site); err != nil {
 		slog.Warn("refreshing reservation series winners after ruler pass", "site", site, "error", err)
 	}
 }

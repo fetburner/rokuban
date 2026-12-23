@@ -533,11 +533,11 @@ type Reservation struct {
 }
 
 type ReservationSeriesCache struct {
-	Site       string
-	ProgramID  int64
-	Name       string
-	Generation int64
-	RuleID     *int64
+	Site        string
+	ProgramID   int64
+	Name        string
+	Generation  int64
+	LabelRuleID *int64
 }
 
 type Rule struct {

@@ -51,6 +51,9 @@ func (s *LabelRules) Get(ctx context.Context, id int64) (store.LabelRule, error)
 func (s *LabelRules) Create(ctx context.Context, key, value, keyword string, priority int32) (store.LabelRule, error) {
 	var created store.LabelRule
 	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
+		if err := lockLabelRuleGeneration(ctx, tx); err != nil {
+			return err
+		}
 		valueKey, err := labelRuleValueKey(value)
 		if err != nil {
 			return err
@@ -78,6 +81,9 @@ func (s *LabelRules) Create(ctx context.Context, key, value, keyword string, pri
 func (s *LabelRules) Update(ctx context.Context, id int64, value, keyword string, priority int32) (store.LabelRule, error) {
 	var updated store.LabelRule
 	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
+		if err := lockLabelRuleGeneration(ctx, tx); err != nil {
+			return err
+		}
 		// 先読みで存在を見るのは、MySQL の UPDATE の件数が一致した行数でなく変わった行数だからである。
 		if err := lockLabelRule(ctx, tx, id); err != nil {
 			return err
@@ -104,6 +110,9 @@ func (s *LabelRules) Update(ctx context.Context, id int64, value, keyword string
 // Delete は id の分類ルールを削除する。当たりは FK の CASCADE で消え、次点への移動は再評価が行う。
 func (s *LabelRules) Delete(ctx context.Context, id int64) error {
 	return runTx(ctx, s.db, func(tx *sql.Tx) error {
+		if err := lockLabelRuleGeneration(ctx, tx); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM label_rules WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("deleting label rule %d: %w", id, err)
@@ -147,6 +156,7 @@ func (s *LabelRules) ReevaluateAll(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	recheckReservationSeriesCache(ctx, s.db)
 	return changed, nil
 }
 
@@ -199,14 +209,6 @@ func reevaluateLabelRules(ctx context.Context, tx *sql.Tx) (int64, error) {
 		if err != nil {
 			return 0, fmt.Errorf("applying label rule hit for recording %d: %w", c.recordingID, err)
 		}
-	}
-	// 予約一覧の勝者も同じ契機で書き直す。規則の編集の後と定期の再評価で走るので、世代が進んで
-	// 外れた行と、EPG の改名で外れた行が、ここで追いつく。読む値は上の差分と同じスナップショットである。
-	if err := refreshReservationSeriesCache(ctx, tx, nil); err != nil {
-		return 0, err
-	}
-	if err := deleteOrphanReservationSeriesCache(ctx, tx); err != nil {
-		return 0, err
 	}
 	if len(changes) == 0 {
 		return 0, nil
