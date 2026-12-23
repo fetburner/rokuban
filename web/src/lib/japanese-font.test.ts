@@ -30,6 +30,7 @@ describe('scheduleJapaneseFont', () => {
 
   afterEach(() => {
     queryClient.clear()
+    vi.restoreAllMocks()
     vi.useRealTimers()
   })
 
@@ -51,6 +52,30 @@ describe('scheduleJapaneseFont', () => {
     await queryClient.fetchQuery({ queryKey: ['channels'], queryFn: () => Promise.resolve(['NHK']) })
     await vi.advanceTimersByTimeAsync(5_000)
     expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('応答を描いたフレームの requestAnimationFrame の中では読まず、そのフレームの描画の後に読む', async () => {
+    // 応答を描く重いフレームでは、2 回目の requestAnimationFrame の後に行の描画（LCP）が来る。
+    // その中で読むと、字種チャンクの要求が LCP より前に始まる。
+    let inFrame = false
+    const requestFrame = window.requestAnimationFrame.bind(window)
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => requestFrame((time) => {
+      inFrame = true
+      try {
+        callback(time)
+      } finally {
+        inFrame = false
+      }
+    }))
+    const calls: boolean[] = []
+    const load = vi.fn(() => {
+      calls.push(inFrame)
+      return Promise.resolve()
+    })
+    scheduleJapaneseFont(queryClient, load)
+    await queryClient.fetchQuery({ queryKey: ['recordings'], queryFn: () => Promise.resolve(['録画']) })
+    await frames()
+    expect(calls).toEqual([false])
   })
 
   it('並んで取得中のクエリが残っていれば、先に届いた分だけでは読まない', async () => {

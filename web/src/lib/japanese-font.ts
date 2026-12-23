@@ -45,8 +45,9 @@ export interface ScheduleJapaneseFontOptions {
  * 帯域を奪う。
  *
  * 最初の画面の準備ができた後（screenReady）、取得中のクエリが無く、どれかが応答を持った状態が
- * 2 フレーム続いたら読む。応答を描いた直後に次のクエリ（前の応答に依存するクエリ）が始まる画面では、
- * その応答まで待つ。準備ができてから timeoutMs（既定 3 秒）が経ったら、データの有無によらず読む。
+ * 2 フレーム続いたら読む。1 フレームは、requestAnimationFrame の後の描画が済んでからのタスクまでと数える。
+ * requestAnimationFrame の中で読むと、応答を描く重いフレームでは、行の描画（LCP）より前に要求が始まる。
+ * 応答を描いた直後に次のクエリ（前の応答に依存するクエリ）が始まる画面では、その応答まで待つ。準備ができてから timeoutMs（既定 3 秒）が経ったら、データの有無によらず読む。
  * データの描画を待つのは最長でこの時間である。実回線で API の応答がこれを超えると、帯域を取り合う。
  *
  * 読み込みが一度成功した端末には印を付け、次回からは待たずにすぐ読む（キャッシュ済みなら、
@@ -59,6 +60,7 @@ export function scheduleJapaneseFont(
 ): () => void {
   const cache = queryClient.getQueryCache()
   let frame = 0
+  let afterFrame: number | undefined
   let timer: number | undefined
   let unsubscribe: (() => void) | undefined
   let unsubscribeScreen: (() => void) | undefined
@@ -68,7 +70,10 @@ export function scheduleJapaneseFont(
     unsubscribe?.()
     unsubscribe = undefined
     window.clearTimeout(timer)
+    window.clearTimeout(afterFrame)
     window.cancelAnimationFrame(frame)
+    frame = 0
+    afterFrame = undefined
   }
   const start = () => {
     stop()
@@ -80,14 +85,25 @@ export function scheduleJapaneseFont(
     return stop
   }
   const settled = () => queryClient.isFetching() === 0 && cache.getAll().some((query) => query.state.status !== 'pending')
-  const check = () => {
-    if (frame !== 0 || !settled()) return
+  // 次のフレームの描画が済んでから next を呼ぶ。requestAnimationFrame はそのフレームの描画の前に走るので、
+  // 描画の後のタスク（setTimeout）まで待つ。
+  const afterPaint = (next: () => void) => {
     frame = window.requestAnimationFrame(() => {
-      frame = window.requestAnimationFrame(() => {
-        frame = 0
-        if (settled()) start()
-      })
+      frame = 0
+      afterFrame = window.setTimeout(() => {
+        afterFrame = undefined
+        next()
+      }, 0)
     })
+  }
+  let pending = false
+  const check = () => {
+    if (pending || !settled()) return
+    pending = true
+    afterPaint(() => afterPaint(() => {
+      pending = false
+      if (settled()) start()
+    }))
   }
   let waiting = false
   const wait = () => {
