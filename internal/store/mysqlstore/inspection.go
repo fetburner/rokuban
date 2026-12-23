@@ -73,7 +73,7 @@ LIMIT ?`, func(rows *sql.Rows) (int64, error) {
 // CommitTSInspection は読んだ内容のリビジョン・サイズが現在も一致する原本の TS 詳細と検査記録を 1 tx で置き換える。
 // 資産の行を取った後に、active・内容のリビジョン・サイズ・検査の有無を判定し直す。
 // 判定が外れたら何も書かずに false, nil を返す。
-func (s *Media) CommitTSInspection(ctx context.Context, source store.InspectionSource, inspector string, scannedSizeBytes int64, stats []store.RecordingDropStat, positions []store.RecordingDropPosition) (bool, error) {
+func (s *Media) CommitTSInspection(ctx context.Context, source store.InspectionSource, inspector string, scannedSizeBytes int64, details store.TSDetails) (bool, error) {
 	assetID := source.ID
 	applied := false
 	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
@@ -105,26 +105,29 @@ FOR UPDATE OF a, c`, s.storeName, assetID, source.ContentRevision).Scan(&current
 		if _, err := tx.ExecContext(ctx, `DELETE FROM drop_positions WHERE media_asset_id = ?`, assetID); err != nil {
 			return fmt.Errorf("deleting drop_positions for media asset %d: %w", assetID, err)
 		}
-		statRows := make([][]any, 0, len(stats))
-		for _, stat := range stats {
+		statRows := make([][]any, 0, len(details.Stats))
+		for _, stat := range details.Stats {
 			statRows = append(statRows, []any{assetID, stat.Pid, stat.Packets, stat.Drops, stat.Errors, stat.Scrambled, optionalValue(stat.PidType)})
 		}
 		if err := insertTSScanRows(ctx, tx, "drop_stats", "media_asset_id, pid, packets, drops, errors, scrambled, pid_type", statRows); err != nil {
 			return err
 		}
-		positionRows := make([][]any, 0, len(positions))
-		for _, position := range positions {
+		positionRows := make([][]any, 0, len(details.Positions))
+		for _, position := range details.Positions {
 			positionRows = append(positionRows, []any{assetID, position.ByteOffset, position.Pid, optionalValue(position.ElapsedMs)})
 		}
 		if err := insertTSScanRows(ctx, tx, "drop_positions", "media_asset_id, byte_offset, pid, elapsed_ms", positionRows); err != nil {
 			return err
 		}
+		if err := replaceTSClockRows(ctx, tx, assetID, details); err != nil {
+			return fmt.Errorf("replacing clock rows for media asset %d: %w", assetID, err)
+		}
 		// 印のリビジョンは source.ContentRevision を書く。上の判定で a.content_revision = source.ContentRevision を
 		// 確かめており、その行は tx の終わりまでロックしているので、書く値は a.content_revision と同じである。
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision) VALUES (?, ?, ?, ?) AS new
-ON DUPLICATE KEY UPDATE inspector = new.inspector, scanned_size_bytes = new.scanned_size_bytes, content_revision = new.content_revision`,
-			assetID, inspector, scannedSizeBytes, source.ContentRevision); err != nil {
+INSERT INTO media_asset_inspections (media_asset_id, inspector, inspector_version, scanned_size_bytes, content_revision) VALUES (?, ?, ?, ?, ?) AS new
+ON DUPLICATE KEY UPDATE inspector = new.inspector, inspector_version = new.inspector_version, scanned_size_bytes = new.scanned_size_bytes, content_revision = new.content_revision`,
+			assetID, inspector, store.TSInspectionVersion, scannedSizeBytes, source.ContentRevision); err != nil {
 			return fmt.Errorf("upserting inspection marker for media asset %d: %w", assetID, err)
 		}
 		applied = true
@@ -134,6 +137,29 @@ ON DUPLICATE KEY UPDATE inspector = new.inspector, scanned_size_bytes = new.scan
 		return false, fmt.Errorf("replacing inspection for media asset %d: %w", assetID, err)
 	}
 	return applied, nil
+}
+
+// replaceTSClockRows はアンカーと先頭 PTS を置き換える。今回観測しなかった値の行は残さない。
+func replaceTSClockRows(ctx context.Context, tx *sql.Tx, assetID int64, details store.TSDetails) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_clock_anchors WHERE media_asset_id = ?`, assetID); err != nil {
+		return fmt.Errorf("deleting clock anchor: %w", err)
+	}
+	if a := details.ClockAnchor; a != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO media_asset_clock_anchors (media_asset_id, jst_time, pcr_base, elapsed_ms, pcr_invalid_at_byte) VALUES (?, ?, ?, ?, ?)`,
+			assetID, a.JSTTime.UTC(), a.PCRBase, a.ElapsedMs, optionalValue(a.PCRInvalidAtByte)); err != nil {
+			return fmt.Errorf("inserting clock anchor: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_video_starts WHERE media_asset_id = ?`, assetID); err != nil {
+		return fmt.Errorf("deleting video start: %w", err)
+	}
+	if details.VideoStartPTS != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO media_asset_video_starts (media_asset_id, start_pts) VALUES (?, ?)`,
+			assetID, *details.VideoStartPTS); err != nil {
+			return fmt.Errorf("inserting video start: %w", err)
+		}
+	}
+	return nil
 }
 
 // insertTSScanRows は行を tsScanBatchSize ごとの複数行 INSERT で書く。行が無ければ何もしない。

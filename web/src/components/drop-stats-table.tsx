@@ -1,7 +1,7 @@
 import { useListRecordingDropStats, type DropStat, type KeepRange, type Recording } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
 import { DetailHeading, DetailSummary } from '@/components/detail-heading'
-import { formatPlaybackTime, formatPlaybackTimeMs } from '@/lib/format'
+import { formatPlaybackTime, formatPlaybackTimeMs, formatTimeSeconds } from '@/lib/format'
 import { originalMsToKeptCutMs } from '@/lib/playback-position'
 import { cn } from '@/lib/utils'
 
@@ -25,7 +25,7 @@ type DropPosition = NonNullable<DropStat['positions']>[number]
 
 /**
  * ドロップ位置 1 件。`keepRanges` があれば（カット版の再生中）カット版の時刻を主に出し、
- * 原本の経過時間を添える。
+ * 原本の経過時間を添える。放送時刻が分かる位置は括弧の中に添える。
  */
 function DropPositionText({
   position,
@@ -36,10 +36,16 @@ function DropPositionText({
 }) {
   const byte = `byte ${position.byteOffset.toLocaleString()}`
   const original = position.elapsedMs == null ? undefined : formatPlaybackTimeMs(position.elapsedMs / 1000)
+  // TOT の秒切り捨てなどで数秒ずれうるので「約」。
+  const broadcast = position.broadcastAt == null ? '' : `放送 約 ${formatTimeSeconds(position.broadcastAt)}、`
   if (position.elapsedMs == null || keepRanges === undefined) {
     return (
       <span>
-        {original ?? '時刻不明'} <span className="text-muted-foreground">（{byte}）</span>
+        {original ?? '時刻不明'}{' '}
+        <span className="inline-block text-muted-foreground">
+          （{broadcast}
+          {byte}）
+        </span>
       </span>
     )
   }
@@ -50,7 +56,8 @@ function DropPositionText({
       {cutMs === null ? 'カット済み区間' : `約 ${formatPlaybackTime(cutMs / 1000)}`}{' '}
       {/* 狭い画面で折り返すときは、原本の経過と byte をまとめて次の行へ送る。 */}
       <span className="inline-block text-muted-foreground">
-        （原本 {original}、{byte}）
+        （原本 {original}、{broadcast}
+        {byte}）
       </span>
     </span>
   )

@@ -22,7 +22,7 @@ func runCatalogRestoreKeepsContentScan(t *testing.T, newStore NewCatalogStore) {
 		if size < 0 {
 			return nil
 		}
-		return []catalogdoc.MediaAssetTSScan{{MediaAssetID: 10, ScannedSizeBytes: size}}
+		return []catalogdoc.MediaAssetTSScan{{MediaAssetID: 10, ScannedSizeBytes: size, InspectorVersion: store.TSInspectionVersion}}
 	}
 	for _, tc := range []struct {
 		name string

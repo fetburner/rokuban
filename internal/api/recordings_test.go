@@ -54,7 +54,7 @@ func seedIngestedScan(t *testing.T, pool *pgxpool.Pool, recordingID, size int64,
 		t.Fatalf("loading original of recording %d for drop scan: %v", recordingID, err)
 	}
 	// 計測サイズには原本サイズを渡す。一致しなければ書かれないので、false はテストの失敗にする。
-	stored, err := media.CommitTSInspection(ctx, source, "ts", size, stats, positions)
+	stored, err := media.CommitTSInspection(ctx, source, "ts", size, store.TSDetails{Stats: stats, Positions: positions})
 	if err != nil {
 		t.Fatalf("storing drop scan of recording %d: %v", recordingID, err)
 	}

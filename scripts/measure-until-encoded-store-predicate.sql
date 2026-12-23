@@ -98,8 +98,8 @@ UNION ALL
 SELECT id + 60000, id, 'seek_tiles', NULL::text, 'active', format('seek-tiles/%s.jpg', id), 1000000
 FROM recordings WHERE id <= 18800;
 
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
-SELECT id, 'ts', size_bytes FROM media_assets WHERE kind = 'original' AND recording_id <= 19000;
+INSERT INTO media_asset_inspections (media_asset_id, inspector, inspector_version, scanned_size_bytes)
+SELECT id, 'ts', 2, size_bytes FROM media_assets WHERE kind = 'original' AND recording_id <= 19000;
 
 INSERT INTO recording_cm_detections (recording_id, cm_ranges)
 SELECT id, '{[0,1000)}'::int8multirange FROM recordings WHERE id % 10 = 0;

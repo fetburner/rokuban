@@ -280,8 +280,8 @@ func TestTSScan_ReplacementRollsBackStatisticsAndMarkerTogether(t *testing.T) {
 		t.Fatalf("seeding old drop_positions: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
-		VALUES ($1, 'ts', $2)`, assetID, len(oldBytes)); err != nil {
+		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version)
+		VALUES ($1, 'ts', $2, 2)`, assetID, len(oldBytes)); err != nil {
 		t.Fatalf("seeding old scan marker: %v", err)
 	}
 	oldStats, oldPositions := readTSScanRows(t, pool, assetID)
@@ -360,7 +360,7 @@ func TestTSScanReconcile_EnqueuesOnlyUnmeasuredCurrentOriginals(t *testing.T) {
 		{assetID: missingAssetID, size: 1},
 	} {
 		if _, err := pool.Exec(ctx,
-			`INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes) VALUES ($1, 'ts', $2)`,
+			`INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version) VALUES ($1, 'ts', $2, 2)`,
 			row.assetID, row.size,
 		); err != nil {
 			t.Fatalf("seeding scan record for %d: %v", row.assetID, err)

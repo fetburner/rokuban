@@ -145,6 +145,12 @@ RETURNING id`, assetID, storeName, fmt.Sprintf("sites/%s/store-contract/current/
 				}
 				return assetID
 			},
+			SetInspectionVersion: func(t *testing.T, assetID int64, version int) {
+				t.Helper()
+				if _, err := pool.Exec(t.Context(), `UPDATE media_asset_inspections SET inspector_version = $2 WHERE media_asset_id = $1`, assetID, version); err != nil {
+					t.Fatalf("setting inspection version: %v", err)
+				}
+			},
 			NewUntilEncodedOriginal: func(t *testing.T) (int64, int64) {
 				t.Helper()
 				recordingID := newRecording(t)
@@ -154,8 +160,8 @@ RETURNING id`, assetID, storeName, fmt.Sprintf("sites/%s/store-contract/current/
 				newAsset(t, recordingID, store.AssetKindThumbnail, nil)
 				newAsset(t, recordingID, store.AssetKindSeekTiles, nil)
 				if _, err := pool.Exec(context.Background(), `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
-SELECT id, 'ts', size_bytes FROM media_assets WHERE id = $1`, originalID); err != nil {
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version)
+SELECT id, 'ts', size_bytes, 2 FROM media_assets WHERE id = $1`, originalID); err != nil {
 					t.Fatalf("seeding original TS scan marker: %v", err)
 				}
 				if _, err := pool.Exec(context.Background(), `

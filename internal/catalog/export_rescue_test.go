@@ -69,9 +69,7 @@ func TestExportRescue_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetActiveOriginalForInspection: %v", err)
 	}
-	scanned, err := media.CommitTSInspection(ctx, source, "ts", 999_000,
-		[]store.RecordingDropStat{{Pid: 0x100, Packets: 10000, Drops: 3, PidType: &pidType}},
-		[]store.RecordingDropPosition{{Pid: 0x100, ByteOffset: 188, ElapsedMs: &elapsedMs}})
+	scanned, err := media.CommitTSInspection(ctx, source, "ts", 999_000, store.TSDetails{Stats: []store.RecordingDropStat{{Pid: 0x100, Packets: 10000, Drops: 3, PidType: &pidType}}, Positions: []store.RecordingDropPosition{{Pid: 0x100, ByteOffset: 188, ElapsedMs: &elapsedMs}}})
 	if err != nil || !scanned {
 		t.Fatalf("CommitTSInspection: scanned=%v err=%v, want a written scan", scanned, err)
 	}

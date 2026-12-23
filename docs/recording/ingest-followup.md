@@ -151,9 +151,11 @@ cm_detect ジョブは `(recording_id, recording_duration_ms)`、cm_logo_candida
 
 #### 原本の検査の定期パス
 
-原本の検査も、コミット後のヒントと定期パスの二重で埋める。定期パスは現在の検査の完了が無い原本を候補にする。読み出しに失敗した検査に終端記録は作らず、後続の reconcile が再投入する。
+原本の検査も、コミット後のヒントと定期パスの二重で埋める。定期パスは現在の検査の完了が無い原本を候補にする。版の古い完了は現在と数えない（[ingest](ingest.md) §5.2）。読み出しに失敗した検査に終端記録は作らず、後続の reconcile が再投入する。
 
-検査ジョブは active な original を先頭から全体読み、完了を `media_asset_inspections` に記録する。TS の inspector は同じ tx で `drop_stats` / `drop_positions` を置き換える。完了の行は内容のリビジョンとサイズを持ち、サイズが変わるか内容が差し替われば再検査する。ごみ箱の録画と `missing_media_assets` の原本は候補から除外する。候補の判定は view `current_inspected_originals`（inspector を問わない）にまとめてある。TS の詳細を表示する側だけが `current_ts_scanned_originals` を使う。理由は [削除エンジン](../storage/retention.md) の「削除可否の述語に名前を与える」を参照。
+検査ジョブは active な original を先頭から全体読み、完了を `media_asset_inspections` に記録する。TS の inspector は同じ tx で `drop_stats` / `drop_positions` / `media_asset_clock_anchors` / `media_asset_video_starts` を置き換える。
+
+完了の行は内容のリビジョン・サイズ・検査の版を持ち、どれかが現在と合わなければ再検査する。ごみ箱の録画と `missing_media_assets` の原本は候補から除外する。候補の判定は view `current_inspected_originals`（inspector を問わない）にまとめてある。TS の詳細を表示する側だけが `current_ts_scanned_originals` を使う。理由は [削除エンジン](../storage/retention.md) の「削除可否の述語に名前を与える」を参照。
 
 候補は recording ID の keyset pagination で拾う。ページが上限に達したら、次のカーソルを持つ reconcile ジョブを投入する。KEDA の `--once` で reconcile ワーカーが再起動しても、先頭に未検査の失敗が残る候補集合から後続ページへ進める。検査の timeout は有限（6 時間。未検証）で、プロセスが死んだ `running` ジョブは River の rescuer が回収する。検査は冪等で再実行できるので、advisory lock は持たない。timeout が最長の原本より短いと、その原本の検査は timeout と再試行を繰り返す。
 

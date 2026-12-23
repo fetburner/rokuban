@@ -334,7 +334,9 @@ func TestOriginalInspectionsMigrationKeepsTSCompletions(t *testing.T) {
 		t.Fatalf("inspections after migration = %v, want %v", inspectors, want)
 	}
 
-	for _, view := range []string{"current_inspected_originals", "current_ts_scanned_originals"} {
+	// 版 2 より前の完了は drop summary（current_ts_scanned_originals）には残るが、
+	// 削除可否の current_inspected_originals には入らない（読み直しを待つ）。
+	for view, wantIDs := range map[string][]int64{"current_inspected_originals": nil, "current_ts_scanned_originals": {currentID}} {
 		var got []int64
 		viewRows, err := pool.Query(ctx, `SELECT media_asset_id FROM `+view+` WHERE media_asset_id = ANY($1::bigint[]) ORDER BY media_asset_id`,
 			[]int64{currentID, staleSizeID, staleRevisionID})
@@ -349,8 +351,8 @@ func TestOriginalInspectionsMigrationKeepsTSCompletions(t *testing.T) {
 			got = append(got, id)
 		}
 		viewRows.Close()
-		if !reflect.DeepEqual(got, []int64{currentID}) {
-			t.Errorf("%s = %v, want only the current completion [%d]", view, got, currentID)
+		if !reflect.DeepEqual(got, wantIDs) {
+			t.Errorf("%s = %v, want %v", view, got, wantIDs)
 		}
 	}
 

@@ -112,8 +112,8 @@ func TestRulerDedupeQuality_MySQLCost(t *testing.T) {
  INSERT INTO media_assets (recording_id, kind, size_bytes, content_revision)
  SELECT id, 'original', `+shape.sizeSQL+`, 1 FROM recordings WHERE status = 'finished'`)
 			execFixture(t, db, `
- INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
- SELECT id, size_bytes, content_revision, 'ts' FROM media_assets WHERE kind = 'original'`)
+ INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector, inspector_version)
+ SELECT id, size_bytes, content_revision, 'ts', 2 FROM media_assets WHERE kind = 'original'`)
 			execFixture(t, db, `
  INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled)
  WITH RECURSIVE pids (pid) AS (SELECT 256 UNION ALL SELECT pid + 1 FROM pids WHERE pid < 267)

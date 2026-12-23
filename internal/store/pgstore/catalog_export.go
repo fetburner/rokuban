@@ -87,6 +87,12 @@ func (s *Catalog) Export(ctx context.Context) (*catalogdoc.Document, error) {
 	if doc.MediaAssetTSScans, err = exportMediaAssetTSScans(ctx, q); err != nil {
 		return nil, err
 	}
+	if doc.MediaAssetClockAnchors, err = exportClockAnchors(ctx, q); err != nil {
+		return nil, err
+	}
+	if doc.MediaAssetVideoStarts, err = exportVideoStarts(ctx, q); err != nil {
+		return nil, err
+	}
 	if doc.RecordingChapterOwnerships, err = exportRecordingChapterOwnerships(ctx, q); err != nil {
 		return nil, err
 	}
@@ -337,7 +343,37 @@ func exportMediaAssetTSScans(ctx context.Context, q *sqlcgen.Queries) ([]catalog
 		out = append(out, catalogdoc.MediaAssetTSScan{
 			MediaAssetID:     s.MediaAssetID,
 			ScannedSizeBytes: s.ScannedSizeBytes,
+			InspectorVersion: s.InspectorVersion,
 		})
+	}
+	return out, nil
+}
+
+// exportClockAnchors は media_asset_clock_anchors を文書の型付き行に変換する。
+func exportClockAnchors(ctx context.Context, q *sqlcgen.Queries) ([]catalogdoc.MediaAssetClockAnchor, error) {
+	rows, err := q.CatalogListClockAnchors(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing media_asset_clock_anchors: %w", err)
+	}
+	out := make([]catalogdoc.MediaAssetClockAnchor, 0, len(rows))
+	for _, a := range rows {
+		out = append(out, catalogdoc.MediaAssetClockAnchor{
+			MediaAssetID: a.MediaAssetID, JSTTime: a.JstTime.UTC(), PCRBase: a.PcrBase,
+			ElapsedMs: a.ElapsedMs, PCRInvalidAtByte: a.PcrInvalidAtByte,
+		})
+	}
+	return out, nil
+}
+
+// exportVideoStarts は media_asset_video_starts を文書の型付き行に変換する。
+func exportVideoStarts(ctx context.Context, q *sqlcgen.Queries) ([]catalogdoc.MediaAssetVideoStart, error) {
+	rows, err := q.CatalogListVideoStarts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing media_asset_video_starts: %w", err)
+	}
+	out := make([]catalogdoc.MediaAssetVideoStart, 0, len(rows))
+	for _, v := range rows {
+		out = append(out, catalogdoc.MediaAssetVideoStart{MediaAssetID: v.MediaAssetID, StartPTS: v.StartPts})
 	}
 	return out, nil
 }

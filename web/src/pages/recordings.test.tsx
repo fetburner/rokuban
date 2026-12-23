@@ -120,6 +120,35 @@ describe('DropStatsTable', () => {
     expect(screen.queryByText(/件中/)).not.toBeInTheDocument()
   })
 
+  it('放送時刻がある位置だけに放送時刻を添える', async () => {
+    const broadcastAt = new Date(2026, 11, 23, 21, 3, 15).toISOString()
+    renderTable([
+      {
+        ...stat(0x100, 'video'),
+        drops: 2,
+        positions: [
+          { byteOffset: 188, elapsedMs: 1000, broadcastAt },
+          { byteOffset: 376, elapsedMs: 2000 },
+        ],
+      },
+    ])
+
+    expect(await screen.findByText(/放送 約 21:03:15、byte 188/)).toBeInTheDocument()
+    expect(screen.getByText('（byte 376）')).toBeInTheDocument()
+    expect(screen.getAllByText(/放送 約/)).toHaveLength(1)
+  })
+
+  it('カット版の表示でも放送時刻を添える', async () => {
+    const broadcastAt = new Date(2026, 11, 23, 21, 3, 15).toISOString()
+    renderTable(
+      [{ ...stat(0x100, 'video'), drops: 1, positions: [{ byteOffset: 188, elapsedMs: 1000, broadcastAt }] }],
+      7,
+      [{ startMs: 0, endMs: 10_000 }],
+    )
+
+    expect(await screen.findByText(/原本 0:01\.000、放送 約 21:03:15、byte 188/)).toBeInTheDocument()
+  })
+
   it('カット版の keep 区間があれば、カット版の時刻を主に出して原本の経過時間を添え、切られた位置は「カット済み区間」にする', async () => {
     renderTable(
       [

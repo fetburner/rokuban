@@ -565,12 +565,11 @@ func TestCounter_DropPositionsAreCappedPerPIDButDropsAreNot(t *testing.T) {
 	}
 }
 
-func TestCounter_PCRBackwardDisablesElapsedPositions(t *testing.T) {
-	var buf bytes.Buffer
-	c := NewCounter(&buf)
+// PCR base の一周（終端の直前から先頭の直後へ）は時計を無効にせず、経過時間を続ける。
+func TestCounter_PCRWrapKeepsElapsedPositions(t *testing.T) {
+	c := NewCounter(io.Discard)
 
 	mustWrite(t, c, makePacket(0x100, 0, withPCRBase((1<<33)-90000)))
-	// PCR base の一周をまたいだ直後。ここで時計を無効にし、以後も NULL にする。
 	mustWrite(t, c, makePacket(0x100, 3, withPCRBase(0)))
 	mustWrite(t, c, makePacket(0x100, 0, withPCRBase(90000)))
 
@@ -578,10 +577,47 @@ func TestCounter_PCRBackwardDisablesElapsedPositions(t *testing.T) {
 	if len(positions) != 2 {
 		t.Fatalf("positions = %d, want 2", len(positions))
 	}
-	for i, position := range positions {
-		if position.ElapsedMs != nil {
-			t.Errorf("positions[%d].elapsed_ms = %d, want nil after PCR wrap", i, *position.ElapsedMs)
+	for i, want := range []int64{1000, 2000} {
+		if got := positions[i].ElapsedMs; got == nil || *got != want {
+			t.Errorf("positions[%d].elapsed_ms = %v, want %d", i, fmtElapsed(got), want)
 		}
+	}
+}
+
+func fmtElapsed(v *int64) any {
+	if v == nil {
+		return "nil"
+	}
+	return *v
+}
+
+// 一周ではない逆行では、以後の経過時刻を無効にする。
+func TestCounter_PCRBackwardDisablesElapsedPositions(t *testing.T) {
+	const window = uint64(10 * 60 * 90000)
+	const modulus = uint64(1) << 33
+	for name, bases := range map[string][2]uint64{
+		"small step back":                 {900000, 810000},
+		"large step back from the middle": {modulus / 4 * 3, 90000},
+		"just outside the end window":     {modulus - window - 1, 0},
+		"just outside the start window":   {modulus - 90000, window},
+		"small step back across the wrap": {90000, modulus - 90000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := NewCounter(io.Discard)
+			mustWrite(t, c, makePacket(0x100, 0, withPCRBase(bases[0])))
+			mustWrite(t, c, makePacket(0x100, 3, withPCRBase(bases[1])))
+			mustWrite(t, c, makePacket(0x100, 0, withPCRBase(bases[1]+90000)))
+
+			positions := c.Stats()[0x100].Positions
+			if len(positions) != 2 {
+				t.Fatalf("positions = %d, want 2", len(positions))
+			}
+			for i, position := range positions {
+				if position.ElapsedMs != nil {
+					t.Errorf("positions[%d].elapsed_ms = %d, want nil", i, *position.ElapsedMs)
+				}
+			}
+		})
 	}
 }
 

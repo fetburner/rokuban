@@ -60,6 +60,12 @@ func (s *Catalog) Export(ctx context.Context) (*catalogdoc.Document, error) {
 		if doc.MediaAssetTSScans, err = exportMediaAssetTSScans(ctx, tx); err != nil {
 			return err
 		}
+		if doc.MediaAssetClockAnchors, err = exportClockAnchors(ctx, tx); err != nil {
+			return err
+		}
+		if doc.MediaAssetVideoStarts, err = exportVideoStarts(ctx, tx); err != nil {
+			return err
+		}
 		if doc.RecordingChapterOwnerships, err = exportRecordingChapterOwnerships(ctx, tx); err != nil {
 			return err
 		}
@@ -403,15 +409,47 @@ func exportDropPositions(ctx context.Context, q rowQuerier) ([]catalogdoc.DropPo
 // exportMediaAssetTSScans は現在の内容のリビジョンと一致する TS の完了だけを読む（Postgres 版の JOIN と同じ）。
 func exportMediaAssetTSScans(ctx context.Context, q rowQuerier) ([]catalogdoc.MediaAssetTSScan, error) {
 	return queryRows(ctx, q, "media_asset_ts_scans", `
- SELECT s.media_asset_id, s.scanned_size_bytes
+ SELECT s.media_asset_id, s.scanned_size_bytes, s.inspector_version
  FROM media_asset_inspections s
  JOIN media_assets a ON a.id = s.media_asset_id AND a.content_revision = s.content_revision
  WHERE s.inspector = 'ts'
  ORDER BY s.media_asset_id`,
 		func(rows *sql.Rows) (catalogdoc.MediaAssetTSScan, error) {
 			var s catalogdoc.MediaAssetTSScan
-			err := rows.Scan(&s.MediaAssetID, &s.ScannedSizeBytes)
+			err := rows.Scan(&s.MediaAssetID, &s.ScannedSizeBytes, &s.InspectorVersion)
 			return s, err
+		})
+}
+
+// currentTSInspectionJoin は現在の内容のリビジョンの TS の完了がある資産に絞る（Postgres 版の JOIN と同じ）。
+const currentTSInspectionJoin = `
+ JOIN media_assets a ON a.id = t.media_asset_id
+ JOIN media_asset_inspections s
+   ON s.media_asset_id = a.id AND s.content_revision = a.content_revision AND s.inspector = 'ts'
+ ORDER BY t.media_asset_id`
+
+func exportClockAnchors(ctx context.Context, q rowQuerier) ([]catalogdoc.MediaAssetClockAnchor, error) {
+	return queryRows(ctx, q, "media_asset_clock_anchors", `
+ SELECT t.media_asset_id, t.jst_time, t.pcr_base, t.elapsed_ms, t.pcr_invalid_at_byte
+ FROM media_asset_clock_anchors t`+currentTSInspectionJoin,
+		func(rows *sql.Rows) (catalogdoc.MediaAssetClockAnchor, error) {
+			var a catalogdoc.MediaAssetClockAnchor
+			var invalidAt sql.Null[int64]
+			err := rows.Scan(&a.MediaAssetID, &a.JSTTime, &a.PCRBase, &a.ElapsedMs, &invalidAt)
+			a.PCRInvalidAtByte = nullPtr(invalidAt)
+			a.JSTTime = a.JSTTime.UTC()
+			return a, err
+		})
+}
+
+func exportVideoStarts(ctx context.Context, q rowQuerier) ([]catalogdoc.MediaAssetVideoStart, error) {
+	return queryRows(ctx, q, "media_asset_video_starts", `
+ SELECT t.media_asset_id, t.start_pts
+ FROM media_asset_video_starts t`+currentTSInspectionJoin,
+		func(rows *sql.Rows) (catalogdoc.MediaAssetVideoStart, error) {
+			var v catalogdoc.MediaAssetVideoStart
+			err := rows.Scan(&v.MediaAssetID, &v.StartPTS)
+			return v, err
 		})
 }
 

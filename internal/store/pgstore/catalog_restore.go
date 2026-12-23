@@ -190,6 +190,12 @@ func applyDocument(ctx context.Context, tx pgx.Tx, doc *catalogdoc.Document, opt
 	if err := applyMediaAssetTSScans(ctx, q, doc.MediaAssetTSScans, res); err != nil {
 		return nil, err
 	}
+	if err := applyClockAnchors(ctx, q, doc.MediaAssetClockAnchors, res); err != nil {
+		return nil, err
+	}
+	if err := applyVideoStarts(ctx, q, doc.MediaAssetVideoStarts, res); err != nil {
+		return nil, err
+	}
 
 	// label_rule_hits は catalog に入れない導出値なので、ここで全件を再評価して
 	// 閉じる。トリガーは title が変わった行と新規行しか見ないので、DB に残っていた
@@ -731,12 +737,40 @@ func applyMediaAssetTSScans(ctx context.Context, q *sqlcgen.Queries, scans []cat
 		if err := q.UpsertMediaAssetInspection(ctx, sqlcgen.UpsertMediaAssetInspectionParams{
 			MediaAssetID:     s.MediaAssetID,
 			Inspector:        "ts",
+			InspectorVersion: max(s.InspectorVersion, 1),
 			ScannedSizeBytes: s.ScannedSizeBytes,
 		}); err != nil {
 			return fmt.Errorf("upserting media_asset_ts_scan asset=%d: %w", s.MediaAssetID, err)
 		}
 	}
 	res.MediaAssetTSScans = len(scans)
+	return nil
+}
+
+// applyClockAnchors は放送時刻のアンカーを復元し、件数を res.MediaAssetClockAnchors に書く。
+func applyClockAnchors(ctx context.Context, q *sqlcgen.Queries, anchors []catalogdoc.MediaAssetClockAnchor, res *store.RestoreResult) error {
+	for _, a := range anchors {
+		if err := q.CatalogUpsertClockAnchor(ctx, sqlcgen.CatalogUpsertClockAnchorParams{
+			MediaAssetID: a.MediaAssetID, JstTime: a.JSTTime, PcrBase: a.PCRBase,
+			ElapsedMs: a.ElapsedMs, PcrInvalidAtByte: a.PCRInvalidAtByte,
+		}); err != nil {
+			return fmt.Errorf("upserting media_asset_clock_anchor asset=%d: %w", a.MediaAssetID, err)
+		}
+	}
+	res.MediaAssetClockAnchors = len(anchors)
+	return nil
+}
+
+// applyVideoStarts は先頭の映像 PTS を復元し、件数を res.MediaAssetVideoStarts に書く。
+func applyVideoStarts(ctx context.Context, q *sqlcgen.Queries, starts []catalogdoc.MediaAssetVideoStart, res *store.RestoreResult) error {
+	for _, v := range starts {
+		if err := q.CatalogUpsertVideoStart(ctx, sqlcgen.CatalogUpsertVideoStartParams{
+			MediaAssetID: v.MediaAssetID, StartPts: v.StartPTS,
+		}); err != nil {
+			return fmt.Errorf("upserting media_asset_video_start asset=%d: %w", v.MediaAssetID, err)
+		}
+	}
+	res.MediaAssetVideoStarts = len(starts)
 	return nil
 }
 

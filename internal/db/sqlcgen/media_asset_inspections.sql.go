@@ -7,7 +7,17 @@ package sqlcgen
 
 import (
 	"context"
+	"time"
 )
+
+const deleteClockAnchorForTSScan = `-- name: DeleteClockAnchorForTSScan :exec
+DELETE FROM media_asset_clock_anchors WHERE media_asset_id = $1
+`
+
+func (q *Queries) DeleteClockAnchorForTSScan(ctx context.Context, mediaAssetID int64) error {
+	_, err := q.db.Exec(ctx, deleteClockAnchorForTSScan, mediaAssetID)
+	return err
+}
 
 const deleteDropPositionsForTSScan = `-- name: DeleteDropPositionsForTSScan :exec
 DELETE FROM drop_positions WHERE media_asset_id = $1
@@ -25,6 +35,15 @@ DELETE FROM drop_stats WHERE media_asset_id = $1
 // 同じ asset の再計測は置き換える。古い結果を追記で残さない。
 func (q *Queries) DeleteDropStatsForTSScan(ctx context.Context, mediaAssetID int64) error {
 	_, err := q.db.Exec(ctx, deleteDropStatsForTSScan, mediaAssetID)
+	return err
+}
+
+const deleteVideoStartForTSScan = `-- name: DeleteVideoStartForTSScan :exec
+DELETE FROM media_asset_video_starts WHERE media_asset_id = $1
+`
+
+func (q *Queries) DeleteVideoStartForTSScan(ctx context.Context, mediaAssetID int64) error {
+	_, err := q.db.Exec(ctx, deleteVideoStartForTSScan, mediaAssetID)
 	return err
 }
 
@@ -66,6 +85,44 @@ func (q *Queries) GetActiveOriginalForInspection(ctx context.Context, arg GetAct
 		&i.ContentRevision,
 	)
 	return i, err
+}
+
+const insertClockAnchor = `-- name: InsertClockAnchor :exec
+INSERT INTO media_asset_clock_anchors (media_asset_id, jst_time, pcr_base, elapsed_ms, pcr_invalid_at_byte)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertClockAnchorParams struct {
+	MediaAssetID     int64
+	JstTime          time.Time
+	PcrBase          int64
+	ElapsedMs        int64
+	PcrInvalidAtByte *int64
+}
+
+func (q *Queries) InsertClockAnchor(ctx context.Context, arg InsertClockAnchorParams) error {
+	_, err := q.db.Exec(ctx, insertClockAnchor,
+		arg.MediaAssetID,
+		arg.JstTime,
+		arg.PcrBase,
+		arg.ElapsedMs,
+		arg.PcrInvalidAtByte,
+	)
+	return err
+}
+
+const insertVideoStart = `-- name: InsertVideoStart :exec
+INSERT INTO media_asset_video_starts (media_asset_id, start_pts) VALUES ($1, $2)
+`
+
+type InsertVideoStartParams struct {
+	MediaAssetID int64
+	StartPts     int64
+}
+
+func (q *Queries) InsertVideoStart(ctx context.Context, arg InsertVideoStartParams) error {
+	_, err := q.db.Exec(ctx, insertVideoStart, arg.MediaAssetID, arg.StartPts)
+	return err
 }
 
 const listMissingInspectionRecordings = `-- name: ListMissingInspectionRecordings :many
@@ -155,15 +212,16 @@ func (q *Queries) LockActiveOriginalForInspection(ctx context.Context, arg LockA
 }
 
 const upsertMediaAssetInspection = `-- name: UpsertMediaAssetInspection :exec
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision)
-SELECT a.id, $1::text, $2::bigint, a.content_revision
-FROM media_assets a WHERE a.id = $3
+INSERT INTO media_asset_inspections (media_asset_id, inspector, inspector_version, scanned_size_bytes, content_revision)
+SELECT a.id, $1::text, $2::integer, $3::bigint, a.content_revision
+FROM media_assets a WHERE a.id = $4
 ON CONFLICT (media_asset_id) DO UPDATE
-SET inspector = EXCLUDED.inspector, scanned_size_bytes = EXCLUDED.scanned_size_bytes, content_revision = EXCLUDED.content_revision
+SET inspector = EXCLUDED.inspector, inspector_version = EXCLUDED.inspector_version, scanned_size_bytes = EXCLUDED.scanned_size_bytes, content_revision = EXCLUDED.content_revision
 `
 
 type UpsertMediaAssetInspectionParams struct {
 	Inspector        string
+	InspectorVersion int32
 	ScannedSizeBytes int64
 	MediaAssetID     int64
 }
@@ -172,6 +230,11 @@ type UpsertMediaAssetInspectionParams struct {
 // 検査済みの定義は view current_inspected_originals にある。詳細行（drop_stats など）は
 // inspector の adapter が同じ tx で書く。
 func (q *Queries) UpsertMediaAssetInspection(ctx context.Context, arg UpsertMediaAssetInspectionParams) error {
-	_, err := q.db.Exec(ctx, upsertMediaAssetInspection, arg.Inspector, arg.ScannedSizeBytes, arg.MediaAssetID)
+	_, err := q.db.Exec(ctx, upsertMediaAssetInspection,
+		arg.Inspector,
+		arg.InspectorVersion,
+		arg.ScannedSizeBytes,
+		arg.MediaAssetID,
+	)
 	return err
 }

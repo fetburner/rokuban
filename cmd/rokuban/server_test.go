@@ -2235,8 +2235,8 @@ func TestServerCmd_WorkerPassesDerivedStoreToUntilEncodedDelete(t *testing.T) {
 	seed("thumbnail", nil, "thumbnails/derived-wiring.jpg")
 	seed("seek_tiles", nil, "thumbnails/derived-wiring-tiles.jpg")
 	if _, err := pool.Exec(ctx, `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
-SELECT id, 'ts', size_bytes FROM media_assets WHERE id = $1`, originalID); err != nil {
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version)
+SELECT id, 'ts', size_bytes, 2 FROM media_assets WHERE id = $1`, originalID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `

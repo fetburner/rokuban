@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,7 +164,8 @@ func TestMigration00021RoundTrip(t *testing.T) {
 
 // TestMigration00024KeepsTSCompletions は、00023 の TS 計測記録が 00024 で
 // inspector = 'ts' の検査の完了として残り、現在のサイズに一致する行だけが
-// 削除可否の述語 current_inspected_originals に現れることを固定する。
+// drop summary の current_ts_scanned_originals に現れることを固定する。版 2 より前の完了は
+// 削除可否の述語 current_inspected_originals には入らない（読み直しを待つ）。
 // 版を名指しするのは、後続の migration が増えても 00024 を検査し続けるためである。
 func TestMigration00024KeepsTSCompletions(t *testing.T) {
 	db := mysqltest.SetupMigratedDB(t)
@@ -205,7 +207,7 @@ func TestMigration00024KeepsTSCompletions(t *testing.T) {
 			t.Fatalf("inspector for asset %d = %q, err %v, want ts", id, inspector, err)
 		}
 	}
-	for _, view := range []string{"current_inspected_originals", "current_ts_scanned_originals"} {
+	for view, wantIDs := range map[string][]int64{"current_inspected_originals": nil, "current_ts_scanned_originals": {currentID}} {
 		rows, err := db.QueryContext(ctx, `SELECT media_asset_id FROM `+view+` ORDER BY media_asset_id`)
 		if err != nil {
 			t.Fatalf("querying %s: %v", view, err)
@@ -219,8 +221,8 @@ func TestMigration00024KeepsTSCompletions(t *testing.T) {
 			got = append(got, id)
 		}
 		_ = rows.Close()
-		if len(got) != 1 || got[0] != currentID {
-			t.Errorf("%s = %v, want only [%d]", view, got, currentID)
+		if !slices.Equal(got, wantIDs) {
+			t.Errorf("%s = %v, want %v", view, got, wantIDs)
 		}
 	}
 	var n int

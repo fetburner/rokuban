@@ -477,7 +477,7 @@ WHERE recording_id = $1 AND profile = $2`, recordingID, profile, attemptCount)
 			t.Fatalf("reading size of media asset %d: %v", assetID, err)
 		}
 		if err := sqlcgen.New(pool).UpsertMediaAssetInspection(ctx, sqlcgen.UpsertMediaAssetInspectionParams{
-			MediaAssetID: assetID, Inspector: "ts", ScannedSizeBytes: sizeBytes,
+			MediaAssetID: assetID, Inspector: "ts", InspectorVersion: store.TSInspectionVersion, ScannedSizeBytes: sizeBytes,
 		}); err != nil {
 			t.Fatalf("marking media asset %d as scanned: %v", assetID, err)
 		}

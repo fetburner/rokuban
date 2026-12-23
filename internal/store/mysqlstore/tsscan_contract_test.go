@@ -26,7 +26,12 @@ func newTSScanContractFixture(t *testing.T) contracttest.TSScanFixture {
 	media := NewMediaInStore(db, "tokyo", zero)
 	inPlaceEvent := mediaContractEventSeq.Add(1)
 	return contracttest.TSScanFixture{
-		Store:             media,
+		Store:  media,
+		Reader: media,
+		SetInspectionVersion: func(t *testing.T, assetID int64, version int) {
+			t.Helper()
+			execFixture(t, db, `UPDATE media_asset_inspections SET inspector_version = ? WHERE media_asset_id = ?`, version, assetID)
+		},
 		Catalog:           NewCatalog(db, []string{store.DefaultSite}, "tokyo"),
 		InPlace:           media,
 		OtherStoreInPlace: NewMediaInStore(db, "other-store", zero),
@@ -76,15 +81,15 @@ WHERE media_asset_id = ?`, state, state, assetID)
 		SetInspection: func(t *testing.T, assetID int64, inspector string, scannedSizeBytes, contentRevision int64) {
 			t.Helper()
 			execFixture(t, db, `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision) VALUES (?, ?, ?, ?) AS incoming
-ON DUPLICATE KEY UPDATE inspector = incoming.inspector, scanned_size_bytes = incoming.scanned_size_bytes, content_revision = incoming.content_revision`,
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision, inspector_version) VALUES (?, ?, ?, ?, 2) AS incoming
+ON DUPLICATE KEY UPDATE inspector = incoming.inspector, inspector_version = incoming.inspector_version, scanned_size_bytes = incoming.scanned_size_bytes, content_revision = incoming.content_revision`,
 				assetID, inspector, scannedSizeBytes, contentRevision)
 		},
 		SetScannedSize: func(t *testing.T, assetID, scannedSizeBytes int64) {
 			t.Helper()
 			execFixture(t, db, `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes) VALUES (?, 'ts', ?) AS incoming
-ON DUPLICATE KEY UPDATE inspector = incoming.inspector, scanned_size_bytes = incoming.scanned_size_bytes`, assetID, scannedSizeBytes)
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version) VALUES (?, 'ts', ?, 2) AS incoming
+ON DUPLICATE KEY UPDATE inspector = incoming.inspector, inspector_version = incoming.inspector_version, scanned_size_bytes = incoming.scanned_size_bytes`, assetID, scannedSizeBytes)
 		},
 		SeedSnapshot: func(t *testing.T, assetID int64, snapshot contracttest.TSScanSnapshot) {
 			t.Helper()
@@ -99,7 +104,7 @@ INSERT INTO drop_positions (media_asset_id, byte_offset, pid, elapsed_ms) VALUES
 					assetID, position.ByteOffset, position.Pid, optionalValue(position.ElapsedMs))
 			}
 			if snapshot.ScannedSizeBytes >= 0 {
-				execFixture(t, db, `INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes) VALUES (?, 'ts', ?)`,
+				execFixture(t, db, `INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version) VALUES (?, 'ts', ?, 2)`,
 					assetID, snapshot.ScannedSizeBytes)
 			}
 		},
@@ -110,8 +115,8 @@ INSERT INTO drop_positions (media_asset_id, byte_offset, pid, elapsed_ms) VALUES
 		SetScanMarker: func(t *testing.T, assetID, scannedSizeBytes, contentRevision int64) {
 			t.Helper()
 			execFixture(t, db, `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision) VALUES (?, 'ts', ?, ?) AS incoming
-ON DUPLICATE KEY UPDATE inspector = incoming.inspector, scanned_size_bytes = incoming.scanned_size_bytes, content_revision = incoming.content_revision`,
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision, inspector_version) VALUES (?, 'ts', ?, ?, 2) AS incoming
+ON DUPLICATE KEY UPDATE inspector = incoming.inspector, inspector_version = incoming.inspector_version, scanned_size_bytes = incoming.scanned_size_bytes, content_revision = incoming.content_revision`,
 				assetID, scannedSizeBytes, contentRevision)
 		},
 		NewInPlaceOriginalInput: func(t *testing.T, relPath string, sizeBytes int64) store.InPlaceInput {

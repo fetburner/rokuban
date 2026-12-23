@@ -193,10 +193,16 @@ ORDER BY d.pid;
 
 -- 位置は PID 別統計とは別の行集合として読み、API 層で PID ごとの配列にまとめる。
 -- jsonb_agg の型推論に依存せず、elapsed_ms の NULL を sqlc のポインタ型で保つ。
+-- アンカーは、ドロップ統計と同じく現在の内容の検査があるときだけ使う
+-- （内容が入れ替わった後の古いアンカーで放送時刻を出さない）。
 -- name: ListRecordingDropPositions :many
-SELECT p.pid, p.byte_offset, p.elapsed_ms
+SELECT p.pid, p.byte_offset, p.elapsed_ms,
+       c.jst_time AS anchor_jst_time, c.elapsed_ms AS anchor_elapsed_ms
 FROM drop_positions p
 JOIN media_assets a ON a.id = p.media_asset_id
+LEFT JOIN media_asset_clock_anchors c
+  ON c.media_asset_id = p.media_asset_id
+ AND EXISTS (SELECT 1 FROM current_ts_scanned_originals s WHERE s.media_asset_id = c.media_asset_id)
 WHERE a.recording_id = $1 AND a.kind = 'original'
 ORDER BY p.pid, p.byte_offset;
 

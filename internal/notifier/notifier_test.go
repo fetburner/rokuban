@@ -322,7 +322,7 @@ func seedIngested(t *testing.T, pool *pgxpool.Pool, recordingID, size int64, sta
 	for pid, s := range stats {
 		statRows = append(statRows, store.RecordingDropStat{Pid: pid, Packets: s[0], Drops: s[1], Errors: s[2], Scrambled: s[3]})
 	}
-	written, err := media.CommitTSInspection(t.Context(), source, "ts", size, statRows, nil)
+	written, err := media.CommitTSInspection(t.Context(), source, "ts", size, store.TSDetails{Stats: statRows})
 	if err != nil || !written {
 		t.Fatalf("CommitTSInspection for recording %d: written=%v err=%v", recordingID, written, err)
 	}

@@ -46,6 +46,17 @@ export function formatDateTimeSeconds(iso: string): string {
   return dateTimeSecondsFormatter.format(new Date(iso))
 }
 
+const timeSecondsFormatter = new Intl.DateTimeFormat('ja-JP', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+
+/** formatTimeSeconds は 19:00:30 の形式で返す。 */
+export function formatTimeSeconds(iso: string): string {
+  return timeSecondsFormatter.format(new Date(iso))
+}
+
 /** formatTimeRange は整形済みの両端を「開始〜終了」の形で返す。片端だけの範囲にも使う。 */
 export function formatTimeRange(start: string | undefined, end: string | undefined): string {
   return `${start ?? ''}〜${end ?? ''}`

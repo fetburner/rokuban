@@ -395,6 +395,8 @@ SHA-256 待ちは、同じ River job を snooze し、結果の 3 値と duratio
 
 各 scan の成否は、`rokuban_ts_scan_jobs_total` と River のジョブ状態で確認する。`rokuban_ts_scan_*` の名前は、共通の検査ジョブになった後も変えない。ダッシュボードとアラートの互換のためで、現在の検査は TS だけである。TS パケットを 1 つも数えられないファイル・読み出し失敗・古い結果では検査の完了を書かないので、原本は削除されない。
 
+放送時刻のアンカーを採れずに完了した検査は、`rokuban_ts_scan_missing_clock_anchors_total` が理由ごとに数える。検査は成功し、その録画ではドロップ位置の放送時刻が出ないだけである。
+
 TS パケットを 1 つも数えられない原本は、空のファイルを含めて、reconcile のたびに検査が失敗し、`rokuban_ts_scan_jobs_total{result="failure"}` が増え続ける。ingest に 0 バイトを弾く処理は無く、空の録画も原本としてコミットされうる。ジョブのエラーに `original is not in the inspector's format: no transport stream packet in the file` が出ていれば、読み出し失敗ではなくこの症状である。検査のたびにファイル全体を読み直す。
 
 <details><summary>根拠</summary>

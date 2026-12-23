@@ -40,7 +40,7 @@ func (s *Media) ListMissingInspectionRecordings(ctx context.Context, afterRecord
 }
 
 // CommitTSInspection は読んだ内容のリビジョン・サイズが現在も一致する原本の TS 詳細と検査記録を 1 tx で置き換える。
-func (s *Media) CommitTSInspection(ctx context.Context, source store.InspectionSource, inspector string, scannedSizeBytes int64, stats []store.RecordingDropStat, positions []store.RecordingDropPosition) (bool, error) {
+func (s *Media) CommitTSInspection(ctx context.Context, source store.InspectionSource, inspector string, scannedSizeBytes int64, details store.TSDetails) (bool, error) {
 	assetID := source.ID
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -70,11 +70,14 @@ func (s *Media) CommitTSInspection(ctx context.Context, source store.InspectionS
 	if err := q.DeleteDropPositionsForTSScan(ctx, assetID); err != nil {
 		return false, fmt.Errorf("deleting drop_positions for media asset %d: %w", assetID, err)
 	}
-	if err := replaceTSScanRows(ctx, q, assetID, stats, positions); err != nil {
+	if err := replaceTSScanRows(ctx, q, assetID, details.Stats, details.Positions); err != nil {
 		return false, fmt.Errorf("replacing TS detail rows for media asset %d: %w", assetID, mapDatabaseError(err))
 	}
+	if err := replaceTSClockRows(ctx, q, assetID, details); err != nil {
+		return false, fmt.Errorf("replacing clock rows for media asset %d: %w", assetID, mapDatabaseError(err))
+	}
 	if err := q.UpsertMediaAssetInspection(ctx, sqlcgen.UpsertMediaAssetInspectionParams{
-		MediaAssetID: assetID, Inspector: inspector, ScannedSizeBytes: scannedSizeBytes,
+		MediaAssetID: assetID, Inspector: inspector, InspectorVersion: store.TSInspectionVersion, ScannedSizeBytes: scannedSizeBytes,
 	}); err != nil {
 		return false, fmt.Errorf("upserting inspection marker for media asset %d: %w", assetID, err)
 	}
@@ -115,6 +118,33 @@ func replaceTSScanRows(ctx context.Context, q *sqlcgen.Queries, assetID int64, s
 	for start := 0; start < len(positionRows); start += tsScanBatchSize {
 		if err := execTSScanBatch(q.InsertDropPosition(ctx, positionRows[start:min(start+tsScanBatchSize, len(positionRows))])); err != nil {
 			return fmt.Errorf("inserting drop_positions batch: %w", err)
+		}
+	}
+	return nil
+}
+
+// replaceTSClockRows はアンカーと先頭 PTS を置き換える。今回観測しなかった値の行は
+// 残さない。
+func replaceTSClockRows(ctx context.Context, q *sqlcgen.Queries, assetID int64, details store.TSDetails) error {
+	if err := q.DeleteClockAnchorForTSScan(ctx, assetID); err != nil {
+		return fmt.Errorf("deleting clock anchor: %w", err)
+	}
+	if a := details.ClockAnchor; a != nil {
+		if err := q.InsertClockAnchor(ctx, sqlcgen.InsertClockAnchorParams{
+			MediaAssetID: assetID, JstTime: a.JSTTime, PcrBase: a.PCRBase,
+			ElapsedMs: a.ElapsedMs, PcrInvalidAtByte: a.PCRInvalidAtByte,
+		}); err != nil {
+			return fmt.Errorf("inserting clock anchor: %w", err)
+		}
+	}
+	if err := q.DeleteVideoStartForTSScan(ctx, assetID); err != nil {
+		return fmt.Errorf("deleting video start: %w", err)
+	}
+	if details.VideoStartPTS != nil {
+		if err := q.InsertVideoStart(ctx, sqlcgen.InsertVideoStartParams{
+			MediaAssetID: assetID, StartPts: *details.VideoStartPTS,
+		}); err != nil {
+			return fmt.Errorf("inserting video start: %w", err)
 		}
 	}
 	return nil

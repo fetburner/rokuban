@@ -131,7 +131,7 @@ var _ inspection.Committer[framedDetails] = framedCommitter{}
 
 func (c framedCommitter) CommitInspection(ctx context.Context, source store.InspectionSource, readSizeBytes int64, details framedDetails) (bool, error) {
 	*c.got = details
-	return c.media.CommitTSInspection(ctx, source, framedInspectorName, readSizeBytes, nil, nil)
+	return c.media.CommitTSInspection(ctx, source, framedInspectorName, readSizeBytes, store.TSDetails{})
 }
 
 func TestFramedInspectorAcceptsOnlyWholeFramedOriginals(t *testing.T) {

@@ -405,8 +405,8 @@ SELECT r.site, 'bench-' || r.id, r.id, r.id,
        CASE WHEN r.id % 50 = 0 THEN 'failed' ELSE 'finished' END
 FROM recordings r;
 
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision)
-SELECT a.id, 'ts', a.size_bytes, a.content_revision
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision, inspector_version)
+SELECT a.id, 'ts', a.size_bytes, a.content_revision, 2
 FROM media_assets a
 WHERE a.kind = 'original';
 

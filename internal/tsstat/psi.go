@@ -66,11 +66,15 @@ const (
 
 	// section_length は 12 ビットだが上位 2 ビットは 0 なので最大 1021。
 	maxSectionLength = 1021
-	// minSectionLength は受け付ける section_length の下限。
+	// minSectionLength は受け付ける section_length の下限（TDT / TOT 以外）。
 	// PSI の共通ヘッダの後に拡張ヘッダ 5 バイト + CRC 4 バイトが必ず付くので 9 未満は
 	// 構文として成立しない。PAT は最低 12（プログラム 0 個）、PMT は最低 13 なので
 	// 12 を共通の下限にする。
 	minSectionLength = 12
+	// TDT / TOT は短形式で、拡張ヘッダが無い。TDT は JST_time 5 バイトだけ、TOT は
+	// JST_time 5 + descriptors_loop_length 2 + CRC 4 が最小である。
+	minTDTSectionLength = 5
+	minTOTSectionLength = 11
 
 	// crcLen はセクション末尾の CRC_32 の長さ。
 	crcLen = 4
@@ -97,6 +101,18 @@ var (
 	parsePMT = psi.NewPMT
 )
 
+// minSectionLengthFor は table_id ごとの section_length の下限を返す。
+func minSectionLengthFor(tableID byte) int {
+	switch tableID {
+	case tableIDTDT:
+		return minTDTSectionLength
+	case tableIDTOT:
+		return minTOTSectionLength
+	default:
+		return minSectionLength
+	}
+}
+
 // sectionReassembler は 1 つの PID の PSI セクションを TS パケットの payload から復元する。
 //
 // payload_unit_start_indicator と pointer_field でセクションの先頭を割り出し、
@@ -109,6 +125,9 @@ type sectionReassembler struct {
 	// active は収集中かどうか。PUSI を見るまでは、パケットの途中から
 	// 始まるセクションを取り込まないために false。
 	active bool
+	// chain が真なら、完成したセクションの直後に続くセクションも取り出す。
+	// PID 0x14 は TDT と TOT が 1 パケットに並びうるので使う。
+	chain bool
 }
 
 func (r *sectionReassembler) reset() {
@@ -157,21 +176,30 @@ func (r *sectionReassembler) add(b []byte, emit func(section []byte)) {
 	}
 	r.buf = append(r.buf, b...)
 
-	if r.want == 0 {
-		if len(r.buf) < 3 {
+	for {
+		if r.want == 0 {
+			if len(r.buf) < 3 {
+				return
+			}
+			sectionLength := int(r.buf[1]&0x03)<<8 | int(r.buf[2])
+			if sectionLength < minSectionLengthFor(r.buf[0]) || sectionLength > maxSectionLength {
+				r.reset()
+				return
+			}
+			r.want = 3 + sectionLength
+		}
+
+		if len(r.buf) < r.want {
 			return
 		}
-		sectionLength := int(r.buf[1]&0x03)<<8 | int(r.buf[2])
-		if sectionLength < minSectionLength || sectionLength > maxSectionLength {
+		emit(r.buf[:r.want])
+		rest := r.buf[r.want:]
+		if !r.chain || len(rest) == 0 || rest[0] == stuffingByte {
 			r.reset()
 			return
 		}
-		r.want = 3 + sectionLength
-	}
-
-	if len(r.buf) >= r.want {
-		emit(r.buf[:r.want])
-		r.reset()
+		r.buf = append(r.buf[:0], rest...)
+		r.want = 0
 	}
 }
 

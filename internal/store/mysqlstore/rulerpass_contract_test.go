@@ -81,8 +81,8 @@ func newRulerPassFixture(t *testing.T, db *sql.DB) contracttest.RulerPassFixture
 				sizeLag = 1
 			}
 			execFixture(t, db, `
-    INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
-    SELECT id, size_bytes + ?, content_revision - ?, ? FROM media_assets WHERE recording_id = ? AND kind = 'original'
+    INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector, inspector_version)
+    SELECT id, size_bytes + ?, content_revision - ?, ?, 2 FROM media_assets WHERE recording_id = ? AND kind = 'original'
     `, sizeLag, revisionLag, inspection.Inspector, recordingID)
 			execFixture(t, db, `
     INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type)

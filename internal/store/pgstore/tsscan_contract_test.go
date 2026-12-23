@@ -32,7 +32,14 @@ func newTSScanContractFixture(t *testing.T) contracttest.TSScanFixture {
 	pool := testutil.SetupDB(t)
 	media := testMedia(pool, dbtest.StoreName, "")
 	return contracttest.TSScanFixture{
-		Store:   media,
+		Store:  media,
+		Reader: media,
+		SetInspectionVersion: func(t *testing.T, assetID int64, version int) {
+			t.Helper()
+			if _, err := pool.Exec(context.Background(), `UPDATE media_asset_inspections SET inspector_version = $2 WHERE media_asset_id = $1`, assetID, version); err != nil {
+				t.Fatalf("setting inspection version: %v", err)
+			}
+		},
 		Catalog: NewCatalog(pool, []string{store.DefaultSite}, dbtest.StoreName),
 		NewOriginal: func(t *testing.T, sizeBytes int64, trashed bool) (int64, int64) {
 			t.Helper()
@@ -83,8 +90,8 @@ func newTSScanContractFixture(t *testing.T) contracttest.TSScanFixture {
 		SetInspection: func(t *testing.T, assetID int64, inspector string, scannedSizeBytes, contentRevision int64) {
 			t.Helper()
 			if _, err := pool.Exec(context.Background(), `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision) VALUES ($1, $2, $3, $4)
-ON CONFLICT (media_asset_id) DO UPDATE SET inspector = EXCLUDED.inspector, scanned_size_bytes = EXCLUDED.scanned_size_bytes, content_revision = EXCLUDED.content_revision`,
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision, inspector_version) VALUES ($1, $2, $3, $4, 2)
+ON CONFLICT (media_asset_id) DO UPDATE SET inspector = EXCLUDED.inspector, inspector_version = EXCLUDED.inspector_version, scanned_size_bytes = EXCLUDED.scanned_size_bytes, content_revision = EXCLUDED.content_revision`,
 				assetID, inspector, scannedSizeBytes, contentRevision); err != nil {
 				t.Fatalf("setting inspection marker: %v", err)
 			}
@@ -92,9 +99,9 @@ ON CONFLICT (media_asset_id) DO UPDATE SET inspector = EXCLUDED.inspector, scann
 		SetScannedSize: func(t *testing.T, assetID, scannedSizeBytes int64) {
 			t.Helper()
 			if _, err := pool.Exec(context.Background(), `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
-VALUES ($1, 'ts', $2)
-ON CONFLICT (media_asset_id) DO UPDATE SET inspector = EXCLUDED.inspector, scanned_size_bytes = EXCLUDED.scanned_size_bytes`, assetID, scannedSizeBytes); err != nil {
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version)
+VALUES ($1, 'ts', $2, 2)
+ON CONFLICT (media_asset_id) DO UPDATE SET inspector = EXCLUDED.inspector, inspector_version = EXCLUDED.inspector_version, scanned_size_bytes = EXCLUDED.scanned_size_bytes`, assetID, scannedSizeBytes); err != nil {
 				t.Fatalf("setting TS scan marker: %v", err)
 			}
 		},
@@ -117,7 +124,7 @@ VALUES ($1, $2, $3, $4)`, assetID, position.ByteOffset, position.Pid, position.E
 			}
 			if snapshot.ScannedSizeBytes >= 0 {
 				if _, err := pool.Exec(ctx, `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes) VALUES ($1, 'ts', $2)`, assetID, snapshot.ScannedSizeBytes); err != nil {
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version) VALUES ($1, 'ts', $2, 2)`, assetID, snapshot.ScannedSizeBytes); err != nil {
 					t.Fatalf("seeding TS scan marker: %v", err)
 				}
 			}
@@ -137,8 +144,8 @@ INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_byt
 		SetScanMarker: func(t *testing.T, assetID, scannedSizeBytes, contentRevision int64) {
 			t.Helper()
 			if _, err := pool.Exec(context.Background(), `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision) VALUES ($1, 'ts', $2, $3)
-ON CONFLICT (media_asset_id) DO UPDATE SET inspector = EXCLUDED.inspector, scanned_size_bytes = EXCLUDED.scanned_size_bytes, content_revision = EXCLUDED.content_revision`,
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision, inspector_version) VALUES ($1, 'ts', $2, $3, 2)
+ON CONFLICT (media_asset_id) DO UPDATE SET inspector = EXCLUDED.inspector, inspector_version = EXCLUDED.inspector_version, scanned_size_bytes = EXCLUDED.scanned_size_bytes, content_revision = EXCLUDED.content_revision`,
 				assetID, scannedSizeBytes, contentRevision); err != nil {
 				t.Fatalf("setting TS scan marker: %v", err)
 			}

@@ -27,7 +27,7 @@ func runTSScanInPlaceInvalidation(t *testing.T, newStore NewTSScanStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 188, nil, nil); err != nil || !applied {
+	if applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 188, store.TSDetails{}); err != nil || !applied {
 		t.Fatalf("initial CommitTSInspection = %v, %v, want applied", applied, err)
 	}
 	assertCurrentTSScanMarker(t, f, result.RecordingID, 188)
@@ -89,7 +89,7 @@ func runTSScanInPlaceReplacementInFlight(t *testing.T, newStore NewTSScanStore) 
 			if replaced.AssetIDs[0] != source.ID {
 				t.Fatal("replacement did not update original")
 			}
-			applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 188, []store.RecordingDropStat{{Pid: 256, Packets: 1}}, nil)
+			applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 188, store.TSDetails{Stats: []store.RecordingDropStat{{Pid: 256, Packets: 1}}})
 			if err != nil || applied {
 				t.Fatalf("stale CommitTSInspection = %v, %v, want false, nil", applied, err)
 			}
@@ -100,7 +100,7 @@ func runTSScanInPlaceReplacementInFlight(t *testing.T, newStore NewTSScanStore) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if applied, err := f.Store.CommitTSInspection(ctx, fresh, tsInspector, 188, nil, nil); err != nil || !applied {
+			if applied, err := f.Store.CommitTSInspection(ctx, fresh, tsInspector, 188, store.TSDetails{}); err != nil || !applied {
 				t.Fatalf("fresh CommitTSInspection = %v, %v, want applied", applied, err)
 			}
 			assertCurrentTSScanMarker(t, f, result.RecordingID, 188)
@@ -124,7 +124,7 @@ func runTSScanCatalogRestoreInFlight(t *testing.T, newStore NewTSScanStore) {
 	if _, err := f.Catalog.Restore(ctx, document, store.RestoreOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, []store.RecordingDropStat{{Pid: 256, Packets: 1}}, nil)
+	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, store.TSDetails{Stats: []store.RecordingDropStat{{Pid: 256, Packets: 1}}})
 	if err != nil || applied {
 		t.Fatalf("CommitTSInspection after catalog restore = %v, %v, want false, nil", applied, err)
 	}
@@ -135,7 +135,7 @@ func runTSScanCatalogRestoreInFlight(t *testing.T, newStore NewTSScanStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := f.Store.CommitTSInspection(ctx, fresh, tsInspector, 6, nil, nil); err != nil || !applied {
+	if applied, err := f.Store.CommitTSInspection(ctx, fresh, tsInspector, 6, store.TSDetails{}); err != nil || !applied {
 		t.Fatalf("fresh CommitTSInspection after catalog restore = %v, %v, want applied", applied, err)
 	}
 }

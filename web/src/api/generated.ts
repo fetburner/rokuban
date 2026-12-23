@@ -1117,6 +1117,11 @@ export interface DropPosition {
   byteOffset: number;
   /** 録画開始からの経過ミリ秒。PCR を得られない場合は省略 */
   elapsedMs?: number;
+  /**
+     * この位置の放送時刻。原本の TOT と PCR を組にした 1 点から導出する（誤差は数秒以内の見込みで、
+     * 実録画では未検証）。elapsedMs が無い位置と、TOT を観測できなかった原本では省略
+     */
+  broadcastAt?: string;
 }
 
 export interface DropStat {
@@ -1146,9 +1151,10 @@ export interface DropStat {
      * `drops`（真のドロップ件数）と配列の長さは一致しないことがある。
      * `byteOffset` は原本 TS の先頭からのバイト位置、`elapsedMs` は最初に
      * 観測した PCR を録画開始とみなした録画開始からの経過ミリ秒。
-     * PCR をまだ観測していない、または PCR の逆行 / PCR を運ぶパケット自身の
+     * PCR base（33 ビット）の一周をまたいでも経過は続く。
+     * PCR をまだ観測していない、または一周ではない PCR の逆行 / PCR を運ぶパケット自身の
      * discontinuity で時計を無効にした行では `elapsedMs` を省略する
-     * （他 PID の discontinuity では無効にしない）。絶対放送時刻ではない。
+     * （他 PID の discontinuity では無効にしない）。放送時刻は `broadcastAt`。
      */
   positions: DropPosition[];
 }

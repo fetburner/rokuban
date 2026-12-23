@@ -32,6 +32,8 @@ type RestoreResult struct {
 	DropStats               int
 	DropPositions           int
 	MediaAssetTSScans       int
+	MediaAssetClockAnchors  int
+	MediaAssetVideoStarts   int
 	ProgramSnapshots        int
 	ProgramIntents          int
 	ProgramOverrides        int
