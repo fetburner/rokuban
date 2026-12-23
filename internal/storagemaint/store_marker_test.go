@@ -441,3 +441,7 @@ func TestOrphanCandidateRecordRechecksStoreMarkerAfterWalk(t *testing.T) {
 		})
 	}
 }
+
+func (*markerTestMediaDelete) ListObsoleteSubtitleAssetsToDelete(context.Context, int32) ([]store.MediaDeleteAsset, error) {
+	return nil, nil
+}

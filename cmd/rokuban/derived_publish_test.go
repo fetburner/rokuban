@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/fetburner/rokuban/internal/config"
@@ -363,16 +362,27 @@ func TestFailedDerivedTransferDoesNotReencode(t *testing.T) {
 
 	backlog, err := deps.UnscopedStorageTransfer.CountMediaAssetTransferBacklogBySourceStore(ctx, []string{dbtest.StoreName}, store.MediaAssetTransferAttemptLimit)
 	testutil.RequireNoError(t, err, "counting transfer backlog")
-	if backlog[dbtest.StoreName] != 1 {
-		t.Fatalf("transfer backlog = %v, want one staged encoded asset", backlog)
+	// encoded と字幕は別の派生 asset として、それぞれ遠隔へ送る。
+	if backlog[dbtest.StoreName] != 2 {
+		t.Fatalf("transfer backlog = %v, want the staged encoded and subtitle assets", backlog)
 	}
 	testutil.RequireNoError(t, registry.Work(ctx, jobs.StorageTransferReconcileArgs{}), "reconciling transfer")
-	if len(enqueuer.args) != 1 {
-		t.Fatalf("jobs after transfer reconcile = %v, want one derived transfer", enqueuer.args)
+	if len(enqueuer.args) != 2 {
+		t.Fatalf("jobs after transfer reconcile = %v, want two derived transfers", enqueuer.args)
 	}
-	transfer, ok := enqueuer.args[0].(jobs.StorageTransferArgs)
-	if !ok || transfer.Store != "cloud" || transfer.SourceStore != dbtest.StoreName {
-		t.Fatalf("transfer job = %#v, want FS to cloud", enqueuer.args[0])
+	transfers := map[string]jobs.StorageTransferArgs{}
+	for _, args := range enqueuer.args {
+		job, ok := args.(jobs.StorageTransferArgs)
+		if !ok || job.Store != "cloud" || job.SourceStore != dbtest.StoreName {
+			t.Fatalf("transfer job = %#v, want FS to cloud", args)
+		}
+		var kind string
+		testutil.RequireNoError(t, pool.QueryRow(ctx, `SELECT kind FROM media_assets WHERE id = $1`, job.MediaAssetID).Scan(&kind), "reading transferred asset kind")
+		transfers[kind] = job
+	}
+	transfer, subtitleTransfer := transfers[store.AssetKindEncoded], transfers[store.AssetKindSubtitle]
+	if transfer.MediaAssetID == 0 || subtitleTransfer.MediaAssetID == 0 {
+		t.Fatalf("transfer jobs = %v, want one for the encoded and one for the subtitle asset", transfers)
 	}
 	enqueuer.args = nil
 	testutil.RequireNoError(t, registry.Work(ctx, transfer), "recording remote upload failure")
@@ -403,7 +413,10 @@ WHERE c.media_asset_id = $1 AND c.store = 'cloud' AND c.state = 'pending'
 	if state != "active" || key != reservedKey {
 		t.Fatalf("cloud copy = (%q, %q), want (%q, active)", key, state, reservedKey)
 	}
-	for objectKey, want := range map[string]string{key: "encoded", strings.TrimSuffix(key, ".mp4") + ".vtt": "WEBVTT\n"} {
+	testutil.RequireNoError(t, registry.Work(ctx, subtitleTransfer), "transferring subtitle")
+	var subtitleKey string
+	testutil.RequireNoError(t, pool.QueryRow(ctx, `SELECT rel_path FROM media_asset_copies WHERE media_asset_id = $1 AND store = 'cloud' AND state = 'active'`, subtitleTransfer.MediaAssetID).Scan(&subtitleKey), "reading cloud subtitle copy")
+	for objectKey, want := range map[string]string{key: "encoded", subtitleKey: "WEBVTT\n"} {
 		got, err := os.ReadFile(filepath.Join(remoteRoot, filepath.FromSlash(objectKey)))
 		testutil.RequireNoError(t, err, "reading transferred object")
 		if string(got) != want {

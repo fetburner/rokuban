@@ -27,6 +27,9 @@ const (
 	AssetKindThumbSmall = "thumb_sm"
 	// AssetKindThumbXSmall は一覧の行用の、さらに小さいサムネイル。thumb_sm と同じジョブが同じコマから作る。
 	AssetKindThumbXSmall = "thumb_xs"
+	// AssetKindSubtitle は encoded に添える WebVTT 字幕。profile は元の encoded と同じで、
+	// derived_generation が一致する encoded がある間だけ現行である。
+	AssetKindSubtitle = "subtitle"
 )
 
 // IsSmallThumbnailKind は kind が本体サムネイルを縮小した小さい版（thumb_sm か thumb_xs）なら true を返す。

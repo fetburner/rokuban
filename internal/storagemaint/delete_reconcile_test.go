@@ -245,7 +245,7 @@ SELECT EXISTS (
 func buildDeleteReconcileWorker(t *testing.T, pool *pgxpool.Pool, mediaDir string, opts ...func(*DeleteReconcileWorker)) *DeleteReconcileWorker {
 	t.Helper()
 	w := &DeleteReconcileWorker{
-		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pgstoretest.Media(pool), RecordingPurge: pgstoretest.Recordings(pool)}, Storage: pgstoretest.Media(pool),
+		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: pgstoretest.Media(pool), RecordingPurge: pgstoretest.Recordings(pool), SubtitleBackfill: pgstoretest.Media(pool)}, Storage: pgstoretest.Media(pool),
 		Breakers: pgstoretest.Breakers(pool),
 		Mount:    storemarker.MountedStore{Name: "", Root: mediaDir}, StorageObjects: testStorageObjects(t, "", mediaDir),
 		DerivedObjects: testFilesystemObjectStore(t, mediaDir),
@@ -268,8 +268,9 @@ func TestDeleteReconcileWorker_TrashPastRetention_Deletes(t *testing.T) {
 	profile := "h264"
 	seedEncodedOrThumbnailAsset(t, pool, mediaDir, recordingID, store.AssetKindEncoded, &profile,
 		"past/retention_h264.mp4", []byte("encoded"))
+	seedEncodedOrThumbnailAsset(t, pool, mediaDir, recordingID, store.AssetKindSubtitle, &profile,
+		"past/retention_h264.vtt", []byte("WEBVTT\n\n"))
 	subtitlePath := filepath.Join(mediaDir, "past", "retention_h264.vtt")
-	testutil.RequireNoError(t, os.WriteFile(subtitlePath, []byte("WEBVTT\n\n"), 0o644), "writing subtitle sidecar")
 
 	past := time.Now().Add(-40 * 24 * time.Hour)
 	testutil.MustExec(t, pool, "marking recording deleted", "UPDATE recordings SET deleted_at = $1 WHERE id = $2", past, recordingID)
@@ -286,7 +287,7 @@ func TestDeleteReconcileWorker_TrashPastRetention_Deletes(t *testing.T) {
 		t.Error("file still exists on disk, want removed")
 	}
 	if fileExists(subtitlePath) {
-		t.Error("subtitle sidecar still exists on disk, want removed with encoded asset")
+		t.Error("subtitle file still exists on disk, want removed with the recording")
 	}
 	// issue #135: 完全削除が完了したので purged_at が立ち、ごみ箱一覧から消える。
 	if got := purgedAt(t, pool, recordingID); got == nil {
@@ -1432,44 +1433,6 @@ func TestDeleteReconcileWorker_WalksMediaDirOncePerPass(t *testing.T) {
 		"SELECT count(*) FROM orphan_files WHERE rel_path = $1", orphanRelPath).Scan(&orphanCount), "querying orphan_files")
 	if orphanCount != 1 {
 		t.Errorf("orphan_files count = %d, want 1 (orphan audit must inspect the shared walk)", orphanCount)
-	}
-}
-
-// encoded の隣接 .vtt サイドカーは孤児候補にならない（独立した media_assets 行を
-// 持たないため、既知パス集合には encoded の rel_path しか無い --- 除外は
-// reconcileOrphanCandidates が SubtitleRelPath で明示的に補う。issue #430）。
-//
-// 壊し方: reconcileOrphanCandidates の sidecar 除外（knownSet への追加）を消すと、
-// .vtt が本当に孤児候補として orphan_files に記録されてしまい落ちる。
-func TestDeleteReconcileWorker_Orphan_EncodedSidecar_NotRegistered(t *testing.T) {
-	t.Parallel()
-	pool := testutil.SetupDB(t)
-	mediaDir := t.TempDir()
-	recordingID := dbtest.Recording(t, pool)
-
-	profile := "h264"
-	seedEncodedOrThumbnailAsset(t, pool, mediaDir, recordingID, store.AssetKindEncoded, &profile,
-		"subs/program_h264.mp4", []byte("encoded"))
-	subtitleRel := "subs/program_h264.vtt"
-	subtitlePath := filepath.Join(mediaDir, filepath.FromSlash(subtitleRel))
-	testutil.RequireNoError(t, os.WriteFile(subtitlePath, []byte("WEBVTT\n\n"), 0o644), "writing subtitle sidecar")
-	// 孤児候補の mtime 猶予を確実に超えさせる。
-	old := time.Now().Add(-30 * 24 * time.Hour)
-	testutil.RequireNoError(t, os.Chtimes(subtitlePath, old, old), "chtimes")
-
-	w := buildDeleteReconcileWorker(t, pool, mediaDir, func(w *DeleteReconcileWorker) {
-		w.Cleanup.OrphanMTimeGrace = 7 * 24 * time.Hour
-	})
-	testutil.RequireNoError(t, jobqfaketest.RunWorkerOnce(context.Background(), w, jobs.DeleteReconcileArgs{}), "Work() error")
-
-	var count int
-	testutil.RequireNoError(t, pool.QueryRow(context.Background(),
-		"SELECT count(*) FROM orphan_files WHERE rel_path = $1", subtitleRel).Scan(&count), "querying orphan_files")
-	if count != 0 {
-		t.Errorf("orphan_files count for sidecar %q = %d, want 0 (adjacent .vtt of an active encoded asset must not be an orphan candidate)", subtitleRel, count)
-	}
-	if !fileExists(subtitlePath) {
-		t.Error("sidecar file was removed, want kept (must not be treated as an orphan)")
 	}
 }
 

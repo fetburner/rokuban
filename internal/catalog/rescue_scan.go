@@ -122,7 +122,11 @@ func rescueStorage(ctx context.Context, mediaPublish store.MediaPublish, mediaDi
 		if title == "" {
 			title = relPath
 		}
-		_, err = inplace.Register(ctx, mediaPublish, realMediaDir, inplace.Input{
+		assets, err := rescueAssets(path, relPath, kind, profile)
+		if err != nil {
+			return err
+		}
+		input := inplace.Input{
 			Recording: store.InPlaceRecording{
 				// ストレージ再スキャンには予約も program_intents も残っていない。
 				// ユーザーの明示的な意図を示す材料が無いので manual ではなく
@@ -142,8 +146,9 @@ func rescueStorage(ctx context.Context, mediaPublish store.MediaPublish, mediaDi
 				StartedAt:      &at,
 				EndedAt:        &at,
 			},
-			Assets: []inplace.Asset{{Kind: kind, Profile: profile, RelPath: relPath}},
-		})
+			Assets: assets,
+		}
+		registered, err := registerRescued(ctx, mediaPublish, realMediaDir, input)
 		if errors.Is(err, os.ErrNotExist) {
 			// The walk observation is a hint; Register checks the file again before publishing.
 			result.MissingMediaFiles++
@@ -164,7 +169,7 @@ func rescueStorage(ctx context.Context, mediaPublish store.MediaPublish, mediaDi
 			return fmt.Errorf("registering rescue candidate %q: %w", relPath, err)
 		}
 		result.Recordings++
-		result.MediaAssets++
+		result.MediaAssets += registered
 		// 登録が成功した後でだけ数える --- 途中で失敗したファイルまで
 		// summary の count に含めると、実際に復元できた件数と log の
 		// count が食い違う。
@@ -185,6 +190,48 @@ func rescueStorage(ctx context.Context, mediaPublish store.MediaPublish, mediaDi
 		return nil, fmt.Errorf("scanning media_dir for rescue: %w", err)
 	}
 	return result, nil
+}
+
+// rescueAssets は走査で見つけた 1 ファイルから登録する資産を返す。先頭がそのファイルで、encoded の隣に
+// 字幕の .vtt があれば続けて字幕を返す。catalog の無い rescue は名前から台帳を組み直すので、
+// ここでだけ隣のパスを調べる。
+func rescueAssets(path, relPath, kind string, profile *string) ([]inplace.Asset, error) {
+	assets := []inplace.Asset{{Kind: kind, Profile: profile, RelPath: relPath}}
+	if kind != store.AssetKindEncoded {
+		return assets, nil
+	}
+	sidecarPath, err := mediapath.SubtitleSibling(path)
+	if err != nil {
+		return nil, fmt.Errorf("deriving rescue subtitle path of %q: %w", path, err)
+	}
+	info, err := os.Lstat(sidecarPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return assets, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("stating rescue subtitle %q: %w", sidecarPath, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return assets, nil
+	}
+	sidecarRelPath, err := mediapath.SubtitleSibling(relPath)
+	if err != nil {
+		return nil, fmt.Errorf("deriving rescue subtitle key of %q: %w", relPath, err)
+	}
+	return append(assets, inplace.Asset{Kind: store.AssetKindSubtitle, Profile: profile, RelPath: sidecarRelPath}), nil
+}
+
+// registerRescued は input を登録し、登録した資産の数を返す。
+func registerRescued(ctx context.Context, mediaPublish store.MediaPublish, mediaDir string, input inplace.Input) (int, error) {
+	_, err := inplace.Register(ctx, mediaPublish, mediaDir, input)
+	if errors.Is(err, store.ErrConflict) && len(input.Assets) > 1 {
+		// 字幕だけが台帳と両立しないことがある（同じ basename の .mp4 と .mkv は 1 つの .vtt を指す）。
+		// 動画は登録する。
+		slog.Warn("rescue: registering the video without its subtitle", "rel_path", input.Assets[0].RelPath, "err", err)
+		input.Assets = input.Assets[:1]
+		_, err = inplace.Register(ctx, mediaPublish, mediaDir, input)
+	}
+	return len(input.Assets), err
 }
 
 func rescueAssetKind(name string) (kind string, profile *string, ok bool) {

@@ -46,7 +46,7 @@ func TestStorageTransferWorkerRejectsDerivedDestinationWithoutResumableSupport(t
 	objects["archive"] = target
 	worker := StorageTransferWorker{
 		Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots,
-		ObjectStores: objects, ScratchDir: t.TempDir(),
+		ObjectStores: objects,
 	}
 
 	err = worker.Work(context.Background(), jobs.StorageTransferArgs{
@@ -95,7 +95,7 @@ func TestStorageTransferWorkerRejectsDerivedSourceWithoutRangeSupport(t *testing
 	objects["test-store"] = &storeWithoutRangeReader{Store: objects["test-store"]}
 	worker := StorageTransferWorker{
 		Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots,
-		ObjectStores: objects, ScratchDir: t.TempDir(),
+		ObjectStores: objects,
 	}
 
 	err = worker.Work(context.Background(), jobs.StorageTransferArgs{

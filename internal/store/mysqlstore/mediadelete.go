@@ -72,6 +72,9 @@ const trashDeletableAssetSQL = `EXISTS (SELECT 1 FROM recordings r WHERE r.id = 
 // removedEncodedAssetSQL は removed_encoded_assets の述語である（view を引くだけで、引数は無い）。
 const removedEncodedAssetSQL = `EXISTS (SELECT 1 FROM removed_encoded_assets x WHERE x.asset_id = a.id)`
 
+// obsoleteSubtitleAssetSQL は obsolete_subtitle_assets の述語である（view を引くだけで、引数は無い）。
+const obsoleteSubtitleAssetSQL = `EXISTS (SELECT 1 FROM obsolete_subtitle_assets x WHERE x.asset_id = a.id)`
+
 // oldGenerationCopySQL は old_generation_media_asset_copies の述語である。? は overlap の cutoff。
 const oldGenerationCopySQL = `EXISTS (
   SELECT 1 FROM old_generation_media_asset_copies o
@@ -108,7 +111,7 @@ type deletionArm struct {
 	args []any
 }
 
-// deletionArms は削除条件の 5 つの腕を、pgstore の削除述語と同じ順で返す。
+// deletionArms は削除条件の腕を、pgstore の削除述語と同じ順で返す。
 // 配置の腕は PlacementPolicy で判定する（配置削除が無効な方針では派生物も原本も動かない。pgstore と同じ）。
 func (s *Media) deletionArms(graceCutoff, overlapCutoff time.Time) ([]deletionArm, error) {
 	placement := s.policy.PlacementPolicy()
@@ -125,6 +128,7 @@ func (s *Media) deletionArms(graceCutoff, overlapCutoff time.Time) ([]deletionAr
 		{trashDeletableAssetSQL, []any{graceCutoff}},
 		{untilEncodedDeletableSQL, untilEncodedArgs(desired)},
 		{removedEncodedAssetSQL, nil},
+		{obsoleteSubtitleAssetSQL, nil},
 		{oldGenerationCopySQL, []any{overlapCutoff}},
 		{prunableCopySQL, []any{string(rules), derived, overlapCutoff}},
 	}, nil
@@ -242,6 +246,11 @@ func (s *Media) ListUntilEncodedOriginalsToDelete(ctx context.Context, limit int
 // ListRemovedEncodedAssetsToDelete は利用者が外した encoded コピーを返す。
 func (s *Media) ListRemovedEncodedAssetsToDelete(ctx context.Context, limit int32) ([]store.MediaDeleteAsset, error) {
 	return s.listMediaDeleteAssets(ctx, "removed encoded asset copies to delete", "active", removedEncodedAssetSQL, nil, limit)
+}
+
+// ListObsoleteSubtitleAssetsToDelete は元の encoded が無くなった字幕のコピーを返す。
+func (s *Media) ListObsoleteSubtitleAssetsToDelete(ctx context.Context, limit int32) ([]store.MediaDeleteAsset, error) {
+	return s.listMediaDeleteAssets(ctx, "obsolete subtitle asset copies to delete", "active", obsoleteSubtitleAssetSQL, nil, limit)
 }
 
 // MarkDeleting は active コピーを deleting にする。

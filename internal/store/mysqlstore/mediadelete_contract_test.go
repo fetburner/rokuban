@@ -37,8 +37,20 @@ func newMediaDeleteContractFixture(t *testing.T) contracttest.MediaDeleteFixture
 		StoreWithPlacement: func(rules []store.OriginalStoreRule, derivedStore string, enabled bool) store.MediaDelete {
 			return NewMediaInStore(db, bound, store.NewStoragePolicy(rules, nil, derivedStore).WithPlacementEnabled(enabled))
 		},
-		Serving: NewMediaInStore(db, bound, zero),
+		Serving:  NewMediaInStore(db, bound, zero),
+		Backfill: NewMediaInStore(db, bound, store.NewStoragePolicy(nil, nil, bound)),
+		PreparePending: func(t *testing.T, pending store.PendingMediaAssetCopy) {
+			t.Helper()
+			if err := NewMediaInStore(db, bound, zero).PreparePendingMediaAssetCopy(t.Context(), pending); err != nil {
+				t.Fatalf("preparing a pending copy: %v", err)
+			}
+		},
+		Query:   NewRecordingQueries(db, bound),
 		Catalog: NewCatalog(db, []string{store.DefaultSite}, bound),
+		QueueSubtitleBackfill: func(t *testing.T, copyID int64) {
+			t.Helper()
+			execFixture(t, db, `INSERT INTO subtitle_sidecar_backfill (media_asset_copy_id) VALUES (?)`, copyID)
+		},
 		MarkMissing: func(t *testing.T, copyID int64) {
 			t.Helper()
 			execFixture(t, db, `

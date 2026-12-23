@@ -8,6 +8,8 @@ type DeleteReconcileStores struct {
 	MediaPendingReclaim PendingCopyReclaim
 	StorageTransfer     StorageTransfer
 	RecordingPurge      RecordingPurge
+	// SubtitleBackfill は、行の無い字幕サイドカーの取り込みである。nil なら取り込まない。
+	SubtitleBackfill SubtitleBackfill
 	// DerivedObjectDeleteStores は、派生物の置き場を掃く独立した削除パスの契約である。
 	// nil なら、この置き場の worker は S3 の独立パスを持たない（置き場の種類で決まる正常な状態）。
 	DerivedObjectDeleteStores *DerivedObjectDeleteStores

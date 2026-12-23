@@ -812,11 +812,11 @@ CREATE TABLE public.media_assets (
     derived_generation bigint DEFAULT 0 NOT NULL,
     sha256 bytea,
     content_revision bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT media_assets_check CHECK (((kind = 'encoded'::text) = (profile IS NOT NULL))),
+    CONSTRAINT media_assets_check CHECK (((kind = ANY (ARRAY['encoded'::text, 'subtitle'::text])) = (profile IS NOT NULL))),
     CONSTRAINT media_assets_derived_generation_check CHECK ((((kind <> 'original'::text) OR (derived_generation = 0)) AND (derived_generation >= 0))),
     CONSTRAINT media_assets_ingest_generation_kind_check CHECK (((kind = 'original'::text) OR (ingest_generation IS NULL))),
     CONSTRAINT media_assets_ingest_generation_positive_check CHECK (((ingest_generation IS NULL) OR (ingest_generation > 0))),
-    CONSTRAINT media_assets_kind_check CHECK ((kind = ANY (ARRAY['original'::text, 'encoded'::text, 'thumbnail'::text, 'seek_tiles'::text, 'thumb_sm'::text, 'thumb_xs'::text]))),
+    CONSTRAINT media_assets_kind_check CHECK ((kind = ANY (ARRAY['original'::text, 'encoded'::text, 'thumbnail'::text, 'seek_tiles'::text, 'thumb_sm'::text, 'thumb_xs'::text, 'subtitle'::text]))),
     CONSTRAINT media_assets_sha256_length_check CHECK (((sha256 IS NULL) OR (octet_length(sha256) = 32)))
 );
 
@@ -1015,6 +1015,24 @@ CREATE VIEW public.current_inspected_originals AS
 --
 
 COMMENT ON VIEW public.current_inspected_originals IS '現在の内容のリビジョンとサイズに一致する検査の完了を持つ原本を表す。inspector を問わない。';
+
+--
+-- Name: current_subtitle_assets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.current_subtitle_assets AS
+ SELECT s.id,
+    s.recording_id,
+    s.profile
+   FROM (public.media_assets s
+     JOIN public.media_assets e ON (((e.recording_id = s.recording_id) AND (e.kind = 'encoded'::text) AND (e.profile = s.profile) AND (e.derived_generation = s.derived_generation))))
+  WHERE (s.kind = 'subtitle'::text);
+
+--
+-- Name: VIEW current_subtitle_assets; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON VIEW public.current_subtitle_assets IS 'current_subtitle_assets は、同じ録画・profile の encoded と世代が一致する現行の字幕を表す。';
 
 --
 -- Name: current_ts_scanned_originals; Type: VIEW; Schema: public; Owner: -
@@ -1401,6 +1419,25 @@ CREATE TABLE public.never_scheduled_events (
     observed_at timestamp with time zone DEFAULT now() NOT NULL,
     program_start_at timestamp with time zone NOT NULL
 );
+
+--
+-- Name: obsolete_subtitle_assets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.obsolete_subtitle_assets AS
+ SELECT s.id AS asset_id,
+    s.recording_id
+   FROM (public.media_assets s
+     JOIN public.media_assets e ON (((e.recording_id = s.recording_id) AND (e.kind = 'encoded'::text) AND (e.profile = s.profile))))
+  WHERE ((s.kind = 'subtitle'::text) AND ((e.derived_generation > s.derived_generation) OR (NOT (EXISTS ( SELECT 1
+           FROM public.media_asset_copies c
+          WHERE ((c.media_asset_id = e.id) AND (c.state <> 'deleted'::text)))))));
+
+--
+-- Name: VIEW obsolete_subtitle_assets; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON VIEW public.obsolete_subtitle_assets IS 'obsolete_subtitle_assets は、元の encoded が無くなった字幕を表す。encoded がより新しい世代で公開されたか、encoded の未削除のコピーが 1 つも無い。';
 
 --
 -- Name: old_generation_media_asset_copies; Type: VIEW; Schema: public; Owner: -
@@ -1922,6 +1959,14 @@ CREATE TABLE public.storage_sync (
 COMMENT ON COLUMN public.storage_sync.store IS 'Store whose filesystem root was observed';
 
 --
+-- Name: subtitle_sidecar_backfill; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.subtitle_sidecar_backfill (
+    media_asset_copy_id bigint NOT NULL
+);
+
+--
 -- Name: transfer_backlog_snapshots; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2408,6 +2453,13 @@ ALTER TABLE ONLY public.schedule_sync_snapshots
 
 ALTER TABLE ONLY public.storage_sync
     ADD CONSTRAINT storage_sync_pkey PRIMARY KEY (store, root);
+
+--
+-- Name: subtitle_sidecar_backfill subtitle_sidecar_backfill_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.subtitle_sidecar_backfill
+    ADD CONSTRAINT subtitle_sidecar_backfill_pkey PRIMARY KEY (media_asset_copy_id);
 
 --
 -- Name: transfer_backlog_snapshots transfer_backlog_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -3017,6 +3069,13 @@ ALTER TABLE ONLY public.rule_text_matches
 
 ALTER TABLE ONLY public.rule_times
     ADD CONSTRAINT rule_times_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES public.rules(id) ON DELETE CASCADE;
+
+--
+-- Name: subtitle_sidecar_backfill subtitle_sidecar_backfill_media_asset_copy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.subtitle_sidecar_backfill
+    ADD CONSTRAINT subtitle_sidecar_backfill_media_asset_copy_id_fkey FOREIGN KEY (media_asset_copy_id) REFERENCES public.media_asset_copies(id) ON DELETE CASCADE;
 
 --
 -- PostgreSQL database dump complete

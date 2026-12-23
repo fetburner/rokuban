@@ -294,6 +294,12 @@ k8s の構成で、旧 worker を止めてから再開するまでの手順で�
    3. 実行中の Job は完了した。その後 16 秒（polling 3 周期分）の間、Job 数は 1 のまま、追加した行は `available` のままだった。
    4. pause を外すと Job がもう 1 つ作られ、最終状態は `completed:2`、queue は 0 になった。
 
+#### 字幕を DB の行にする版への更新
+
+旧版の encode と転送は字幕の行を書かないので、旧 worker を「旧 worker の停止と再開（k8s）」の手順で止めてから migration を適用する。単一プロセス構成では、migration の前に旧プロセスを正常停止する。
+
+既存の字幕は、移行後の削除 reconcile が取り込む。取り込みが終わるまで、その録画の再生画面に字幕は出ない。ファイルの移動や手作業は要らない。残りは `SELECT count(*) FROM subtitle_sidecar_backfill` で見る。行が残り続けるときは、worker のログの `could not check the subtitle sidecar` を見る。実体が無いと観測されたコピーの行は、観測が消えるまで調べないので残る。
+
 #### 旧 worker を先に止める版への更新
 
 tombstone も含む全体の一意索引へ広げる migration を含む版では、旧 worker を先に止めなければならない。止めないと、旧 worker による tombstone のパスへの INSERT が失敗し続ける。

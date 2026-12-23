@@ -15,11 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/fetburner/rokuban/internal/mediapath"
 	"github.com/fetburner/rokuban/internal/metrics"
 	"github.com/fetburner/rokuban/internal/objstore"
 	"github.com/fetburner/rokuban/internal/store"
@@ -30,12 +27,22 @@ import (
 type objectDeleteCandidates struct {
 	trash          []store.MediaDeleteAsset
 	removedEncoded []store.MediaDeleteAsset
-	oldGeneration  []store.MediaDeleteAsset
-	agedPending    []store.MediaDeleteAsset
+	// obsoleteSubtitle は元の encoded が無くなった字幕である。
+	obsoleteSubtitle []store.MediaDeleteAsset
+	oldGeneration    []store.MediaDeleteAsset
+	agedPending      []store.MediaDeleteAsset
 }
 
 func (c objectDeleteCandidates) total() int {
-	return len(c.trash) + len(c.removedEncoded) + len(c.oldGeneration) + len(c.agedPending)
+	n := len(c.obsoleteSubtitle)
+	for _, rows := range [][]store.MediaDeleteAsset{c.trash, c.removedEncoded, c.oldGeneration, c.agedPending} {
+		for _, row := range rows {
+			if countsTowardBreaker(row.Kind) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // objectStorePass は独立した派生物の置き場 1 つ分の削除 reconcile を 1 パス実行する。
@@ -79,6 +86,9 @@ func (w *DeleteReconcileWorker) objectStorePass(
 	if c.removedEncoded, err = derivedMediaDelete.ListRemovedEncodedAssetsToDelete(ctx, deleteReconcileRowLimit); err != nil {
 		return fmt.Errorf("listing removed encoded object copies: %w", err)
 	}
+	if c.obsoleteSubtitle, err = derivedMediaDelete.ListObsoleteSubtitleAssetsToDelete(ctx, deleteReconcileRowLimit); err != nil {
+		return fmt.Errorf("listing obsolete subtitle object copies: %w", err)
+	}
 	if c.oldGeneration, err = derivedMediaDelete.ListOldGenerationMediaAssetCopiesToDelete(ctx, overlapCutoff, deleteReconcileRowLimit); err != nil {
 		return fmt.Errorf("listing old-generation object copies: %w", err)
 	}
@@ -98,6 +108,9 @@ func (w *DeleteReconcileWorker) objectStorePass(
 	}
 	for _, copy := range c.removedEncoded {
 		w.deleteObjectCopy(ctx, copy, "removed_encoded")
+	}
+	for _, copy := range c.obsoleteSubtitle {
+		w.deleteObjectCopy(ctx, copy, "obsolete_subtitle")
 	}
 	for _, copy := range c.oldGeneration {
 		w.deleteObjectCopy(ctx, copy, "old_generation")
@@ -121,14 +134,9 @@ func (w *DeleteReconcileWorker) reconcileObjectOrphans(ctx context.Context, orph
 	if err != nil {
 		return fmt.Errorf("listing known derived object keys: %w", err)
 	}
-	knownSet := make(map[string]struct{}, len(known)*2)
+	knownSet := make(map[string]struct{}, len(known))
 	for _, key := range known {
 		knownSet[key] = struct{}{}
-		if canHaveSubtitleSidecar(key) {
-			if sidecar, pathErr := mediapath.SubtitleSibling(key); pathErr == nil {
-				knownSet[sidecar] = struct{}{}
-			}
-		}
 	}
 	objectsByKey := make(map[string]objstore.Object, len(objects))
 	for _, object := range objects {
@@ -239,7 +247,7 @@ func (w *DeleteReconcileWorker) deleteObjectCopyWithStore(ctx context.Context, o
 			return
 		}
 	}
-	if err := deleteObjectKey(ctx, objects, t.RelPath, t.Kind); err != nil {
+	if err := deleteObjectKey(ctx, objects, t.RelPath); err != nil {
 		log.Error("delete_reconcile: deleting object", "err", err)
 		return
 	}
@@ -266,7 +274,7 @@ func (w *DeleteReconcileWorker) reclaimPendingObjectCopy(ctx context.Context, t 
 	log := slog.With("media_asset_id", t.MediaAssetID, "media_asset_copy_id", t.ID, "rel_path", t.RelPath,
 		"source", "pending_reclaim", "store", w.DerivedObjectStoreName)
 	reclaimed, err := w.DerivedObjectDeleteStores.PendingCopyReclaim().ReclaimPendingMediaAssetCopy(ctx, t.ID, before, func([]string) error {
-		return deletePendingObjectKey(ctx, w.DerivedObjects, t.RelPath, t.Kind)
+		return deleteObjectKey(ctx, w.DerivedObjects, t.RelPath)
 	})
 	if err != nil {
 		log.Error("delete_reconcile: reclaiming pending object copy", "err", err)
@@ -278,52 +286,11 @@ func (w *DeleteReconcileWorker) reclaimPendingObjectCopy(ctx context.Context, t 
 	}
 }
 
-// deleteObjectKey は key と、encoded に隣接する字幕の sidecar を消す。object の削除は冪等である。
-func deleteObjectKey(ctx context.Context, objects objstore.Store, key, kind string) error {
+// deleteObjectKey は派生物の key を消す。object の削除は冪等である。
+func deleteObjectKey(ctx context.Context, objects objstore.Store, key string) error {
 	if err := objects.Delete(ctx, key); err != nil {
 		objstore.RecordError("delete", err)
 		return fmt.Errorf("deleting derived object %q: %w", key, err)
 	}
-	if kind == store.AssetKindEncoded && canHaveSubtitleSidecar(key) {
-		sidecar, err := mediapath.SubtitleSibling(key)
-		if err != nil {
-			slog.Warn("delete_reconcile: building subtitle sidecar key; continuing without removing it", "key", key, "err", err)
-			return nil
-		}
-		if err := objects.Delete(ctx, sidecar); err != nil {
-			objstore.RecordError("delete", err)
-			slog.Warn("delete_reconcile: deleting subtitle sidecar; continuing", "key", sidecar, "err", err)
-		}
-	}
 	return nil
-}
-
-// deletePendingObjectKey は公開されていない encoded copy の subtitle を先に消し、失敗時には本体を残す。
-func deletePendingObjectKey(ctx context.Context, objects objstore.Store, key, kind string) error {
-	if kind == store.AssetKindEncoded && canHaveSubtitleSidecar(key) {
-		sidecar, err := mediapath.SubtitleSibling(key)
-		if err != nil {
-			return fmt.Errorf("building pending subtitle object key for %q: %w", key, err)
-		}
-		if err := objects.Delete(ctx, sidecar); err != nil {
-			objstore.RecordError("delete", err)
-			return fmt.Errorf("deleting pending subtitle object %q: %w", sidecar, err)
-		}
-	}
-	if err := objects.Delete(ctx, key); err != nil {
-		objstore.RecordError("delete", err)
-		return fmt.Errorf("deleting pending derived object %q: %w", key, err)
-	}
-	return nil
-}
-
-// canHaveSubtitleSidecar は、key の拡張子が字幕の sidecar（同名の .vtt）を持ちうる動画か返す。
-// encode が字幕を作るのは .mp4 と .mkv の出力だけである。
-func canHaveSubtitleSidecar(key string) bool {
-	switch strings.ToLower(filepath.Ext(key)) {
-	case ".mp4", ".mkv":
-		return true
-	default:
-		return false
-	}
 }

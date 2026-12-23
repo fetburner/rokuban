@@ -278,6 +278,20 @@ WHERE a.recording_id = $1
   AND a.profile = $2
   AND r.deleted_at IS NULL;
 
+-- 配信対象の字幕を引く（?profile=&track=subtitles）。同じ profile の encoded と同じ世代の字幕だけを配る。
+-- name: GetSubtitleMediaAssetForServing :one
+SELECT s.id, c.rel_path, s.size_bytes, c.store
+FROM current_subtitle_assets v
+JOIN media_assets s ON s.id = v.id
+JOIN recordings r ON r.id = s.recording_id
+JOIN LATERAL (
+    SELECT copy.rel_path, copy.store
+    FROM preferred_readable_media_asset_copy(s.id, sqlc.narg('preferred_store')::text, sqlc.narg('readable_stores')::text[]) copy
+) c ON true
+WHERE v.recording_id = sqlc.arg('recording_id')
+  AND v.profile = sqlc.arg('profile')::text
+  AND r.deleted_at IS NULL;
+
 -- 原本を読むジョブを積む側が置き場のキューを選ぶための、録画ごとの active な原本のコピーの置き場。
 -- 候補の件数に比例して問い合わせないよう、ページ単位でまとめて引く。複数の置き場にあれば名前順で先頭。
 -- name: ListActiveOriginalStores :many

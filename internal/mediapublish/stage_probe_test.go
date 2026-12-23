@@ -152,7 +152,7 @@ func TestStageProbe_PreparedFlagWithoutReservation(t *testing.T) {
 	p := newStageProbe(t)
 	commitCalled := false
 	_, published, err := mediapublish.PublishPreparedObject(context.Background(), mustTestDerivedPublishTarget(p.env.objects, p.env.media), mediapublish.PreparedCopy{}, p.scratch, "image/jpeg", nil,
-		func(object store.PublishedObject) (bool, error) {
+		func(object store.PublishedObject, _ []store.PublishedObject) (bool, error) {
 			commitCalled = true
 			return p.env.media.PublishThumbnail(context.Background(), p.input(object), func() error { return nil })
 		})
@@ -188,7 +188,7 @@ func TestPublishPreparedObjectRejectsACopyThatWasNotPrepared(t *testing.T) {
 	objects := &touchRecordingStore{Store: p.env.objects}
 	commitCalled := false
 	_, published, err := mediapublish.PublishPreparedObject(context.Background(), mustTestDerivedPublishTarget(objects, p.env.media), mediapublish.PreparedCopy{}, p.scratch, "image/jpeg", nil,
-		func(store.PublishedObject) (bool, error) {
+		func(store.PublishedObject, []store.PublishedObject) (bool, error) {
 			commitCalled = true
 			return true, nil
 		})

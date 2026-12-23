@@ -412,19 +412,19 @@ var (
 // 削除 reconcile（M3-8、docs/storage.md §7）のメトリクス。
 var (
 	// DeleteReconcileDeleted は物理削除したアセット件数。source は
-	// trash / until_encoded / removed_encoded / old_generation / pending（前パスの deleting 再開）/
+	// trash / until_encoded / removed_encoded / obsolete_subtitle / old_generation / pending（前パスの deleting 再開）/
 	// pending_reclaim / placement / pending_transfer_reclaim / orphan。
 	DeleteReconcileDeleted = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "rokuban_delete_reconcile_deleted_total",
-		Help: "Physically deleted assets by source: trash, until_encoded, removed_encoded, old_generation, pending, pending_reclaim, placement, pending_transfer_reclaim, or orphan.",
+		Help: "Physically deleted assets by source: trash, until_encoded, removed_encoded, obsolete_subtitle, old_generation, pending, pending_reclaim, placement, pending_transfer_reclaim, or orphan.",
 	}, []string{"source"})
 
 	// DeleteReconcileBytes は物理削除で解放したバイト数。source は
-	// trash / until_encoded / removed_encoded / old_generation / pending / placement / orphan。
+	// trash / until_encoded / removed_encoded / obsolete_subtitle / old_generation / pending / placement / orphan。
 	// pending_reclaim と pending_transfer_reclaim はバイト数を足さず、件数だけを DeleteReconcileDeleted で数える。
 	DeleteReconcileBytes = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "rokuban_delete_reconcile_bytes_total",
-		Help: "Bytes freed by physical deletion, by source: trash, until_encoded, removed_encoded, old_generation, pending, placement, or orphan.",
+		Help: "Bytes freed by physical deletion, by source: trash, until_encoded, removed_encoded, obsolete_subtitle, old_generation, pending, placement, or orphan.",
 	}, []string{"source"})
 
 	// MediaAssetsMissing は state='active' なのに実体ファイルが無いと確認できた

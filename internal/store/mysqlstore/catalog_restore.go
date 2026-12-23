@@ -138,6 +138,10 @@ func applyDocument(ctx context.Context, tx *sql.Tx, doc *catalogdoc.Document, op
 	if err := applyMediaAssets(ctx, tx, doc.MediaAssets, res, options.MissingAssetCopyKeys); err != nil {
 		return nil, err
 	}
+	// 字幕の行を持たない版の catalog から復元しても、置き場の .vtt を取り込めるようにする。
+	if err := enqueueSubtitleBackfill(ctx, tx); err != nil {
+		return nil, err
+	}
 	// チャプターの所有 2 表は media_assets の後（区間は所有の行を FK で指す）。
 	if err := applyRecordingChapterOwnerships(ctx, tx, doc.RecordingChapterOwnerships, res); err != nil {
 		return nil, err

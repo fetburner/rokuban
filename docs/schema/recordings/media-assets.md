@@ -8,9 +8,9 @@
 CREATE TABLE media_assets (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     recording_id bigint NOT NULL REFERENCES recordings (id),
-    kind         text   NOT NULL CHECK (kind IN ('original', 'encoded', 'thumbnail', 'seek_tiles', 'thumb_sm', 'thumb_xs')),
-    profile      text,                -- kind = 'encoded' のみ: エンコードプロファイル名
-    CHECK ((kind = 'encoded') = (profile IS NOT NULL)),
+    kind         text   NOT NULL CHECK (kind IN ('original', 'encoded', 'thumbnail', 'seek_tiles', 'thumb_sm', 'thumb_xs', 'subtitle')),
+    profile      text,                -- kind = 'encoded' / 'subtitle' のみ: エンコードプロファイル名
+    CHECK ((kind IN ('encoded', 'subtitle')) = (profile IS NOT NULL)),
     size_bytes   bigint NOT NULL,
     content_revision bigint NOT NULL DEFAULT 0, -- 内容を差し替える書き手が進め、検査記録の照合に使う、この DB の中だけの値。catalog 文書には出さない
     sha256       bytea,                -- 作り手が公開の transaction で書く内容の SHA-256。in-place 登録の行は NULL。コピー数によらず 1 回だけ持つ
@@ -24,7 +24,7 @@ CREATE TABLE media_assets (
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now(),
 
-    -- 1 録画につき original / thumbnail / seek_tiles / thumb_sm / thumb_xs は 1 つ、encoded はプロファイルごとに 1 つ
+    -- 1 録画につき original / thumbnail / seek_tiles / thumb_sm / thumb_xs は 1 つ、encoded と subtitle はプロファイルごとに 1 つ
     -- recording_id で引く読み手はこの索引の先頭列で引ける。単列の索引は重複になるので張らない
     UNIQUE NULLS NOT DISTINCT (recording_id, kind, profile)
 );
@@ -68,6 +68,38 @@ CREATE TABLE missing_media_assets (
 配信・一覧・派生物の有無を調べる読み手は `active_media_asset_copies` または `preferred_active_media_asset_copy` を使う。両者は active かつ現行世代のコピーだけを返す。CM 検出と TS 解析は original だけを読むので、世代の述語は要らない。削除・棚卸し・rescue・パス名前空間の検査は古い世代も含む全物理行を読む。
 
 `missing_media_assets` の行は、走査が観測できなかった物理コピーの ID を主キーに持つ。コピーのパス・置き場・論理資産はコピー表から引く。同じ論理資産に複数の世代や置き場があっても、観測できなかったコピーを個別に記録でき、コピーが削除されると観測も cascade で消える。
+
+### 字幕の行と取り込みの queue
+
+字幕はエンコード版に付く別の派生物で、古くなった字幕は view が、未確認の既存ファイルは queue の表が表す。
+
+`kind = 'subtitle'` は encoded の版に付く WebVTT である。`profile` は元の encoded と同じで、`derived_generation` が encoded と同じ行だけが現行で、配信と一覧は view `current_subtitle_assets` を引く。寿命は[字幕サイドカーの扱い](../../storage/subtitles.md)にある。
+
+```sql
+CREATE VIEW current_subtitle_assets AS
+SELECT s.id, s.recording_id, s.profile
+FROM media_assets s
+JOIN media_assets e
+  ON e.recording_id = s.recording_id AND e.kind = 'encoded' AND e.profile = s.profile
+ AND e.derived_generation = s.derived_generation
+WHERE s.kind = 'subtitle';
+
+CREATE VIEW obsolete_subtitle_assets AS
+SELECT s.id AS asset_id, s.recording_id
+FROM media_assets s
+JOIN media_assets e
+  ON e.recording_id = s.recording_id AND e.kind = 'encoded' AND e.profile = s.profile
+WHERE s.kind = 'subtitle'
+  AND (e.derived_generation > s.derived_generation
+       OR NOT EXISTS (SELECT 1 FROM media_asset_copies c
+                      WHERE c.media_asset_id = e.id AND c.state <> 'deleted'));
+
+CREATE TABLE subtitle_sidecar_backfill (
+    media_asset_copy_id bigint PRIMARY KEY REFERENCES media_asset_copies (id) ON DELETE CASCADE
+);
+```
+
+`subtitle_sidecar_backfill` の行は、隣の `.vtt` をまだ調べていない encoded のコピーを表す。調べ終えたら行を消す。
 
 ### media_asset_transfer_objects — 転送が作成したキー
 

@@ -386,7 +386,7 @@ func TestObjectPublishCleansKeyWrittenAfterPendingCopyWasReclaimed(t *testing.T)
 					return err
 				},
 			}
-			_, published, err := mediapublish.PublishPreparedObject(ctx, mustTestDerivedPublishTarget(objects, env.media), prepared, scratch, "image/jpeg", nil, func(object store.PublishedObject) (bool, error) {
+			_, published, err := mediapublish.PublishPreparedObject(ctx, mustTestDerivedPublishTarget(objects, env.media), prepared, scratch, "image/jpeg", nil, func(object store.PublishedObject, _ []store.PublishedObject) (bool, error) {
 				return env.media.PublishThumbnail(ctx, store.ThumbnailPublishInput{
 					RecordingID: recordingID, SeekMs: 1000, InputAssetID: originalID, Object: object,
 				}, func() error { return nil })
@@ -422,6 +422,7 @@ func TestObjectPublishCleansMainKeyWhenCompanionPutFailsAfterReclaim(t *testing.
 	recordingID := dbtest.Recording(t, env.pool)
 	key := "thumbnails/poster.jpg"
 	companionKey := "subtitles/reclaimed.vtt"
+	profile := "web"
 	pending := store.PendingMediaAssetCopy{
 		RecordingID: recordingID, Kind: store.AssetKindThumbnail, RelPath: key,
 	}
@@ -457,10 +458,18 @@ func TestObjectPublishCleansMainKeyWhenCompanionPutFailsAfterReclaim(t *testing.
 		},
 	}
 	commitCalled := false
-	_, published, err := mediapublish.PublishGeneratedObject(ctx, mustTestDerivedPublishTarget(objects, env.media), pending, mainScratch, "image/jpeg", nil, func(store.PublishedObject) (bool, error) {
+	target := mustTestDerivedPublishTarget(objects, env.media)
+	prepared, err := mediapublish.PrepareGeneratedObject(ctx, target, pending)
+	if err != nil {
+		t.Fatalf("preparing the main object: %v", err)
+	}
+	_, published, err := mediapublish.PublishPreparedObject(ctx, target, prepared, mainScratch, "image/jpeg", nil, func(store.PublishedObject, []store.PublishedObject) (bool, error) {
 		commitCalled = true
 		return false, nil
-	}, mediapublish.ObjectCompanion{Key: companionKey, Path: companionScratch, ContentType: "text/vtt"})
+	}, mediapublish.ObjectCompanion{
+		Pending: store.PendingMediaAssetCopy{RecordingID: recordingID, Kind: store.AssetKindSubtitle, Profile: &profile, RelPath: companionKey},
+		Path:    companionScratch, ContentType: "text/vtt",
+	})
 	if !reclaimed {
 		t.Fatal("pending copy was not reclaimed during the main Put")
 	}
