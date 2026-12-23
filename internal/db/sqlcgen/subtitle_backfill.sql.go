@@ -9,6 +9,35 @@ import (
 	"context"
 )
 
+const adoptBackfilledSubtitleAsset = `-- name: AdoptBackfilledSubtitleAsset :exec
+UPDATE media_assets a
+SET size_bytes = $1, sha256 = NULL,
+    derived_generation = $2, updated_at = now()
+WHERE a.id = $3
+  AND (
+      $2::bigint > a.derived_generation
+      OR NOT EXISTS (
+          SELECT 1 FROM media_asset_copies c
+          WHERE c.media_asset_id = a.id AND c.generation = a.derived_generation AND c.state = 'active'
+      )
+  )
+`
+
+type AdoptBackfilledSubtitleAssetParams struct {
+	SizeBytes         int64
+	DerivedGeneration int64
+	MediaAssetID      int64
+}
+
+// 取り込む字幕の論理行を差し替える。取り込む側がより新しい世代か、行の現行世代に active なコピーが無い
+// （公開に至らなかった予約が作った行）場合だけ、取り込む側の世代とサイズにして sha256 を未計測に戻す。
+// 呼び出し側は LockMediaAssetForPendingCopy で行を先にロックする。同じ文で行のロックを待つと、コピー表を
+// 待つ前の snapshot で読み、公開の commit で active になったコピーを見落とすためである。
+func (q *Queries) AdoptBackfilledSubtitleAsset(ctx context.Context, arg AdoptBackfilledSubtitleAssetParams) error {
+	_, err := q.db.Exec(ctx, adoptBackfilledSubtitleAsset, arg.SizeBytes, arg.DerivedGeneration, arg.MediaAssetID)
+	return err
+}
+
 const deleteSubtitleBackfillItem = `-- name: DeleteSubtitleBackfillItem :exec
 DELETE FROM subtitle_sidecar_backfill WHERE media_asset_copy_id = $1
 `
@@ -123,46 +152,4 @@ func (q *Queries) ListSubtitleBackfillItems(ctx context.Context, arg ListSubtitl
 		return nil, err
 	}
 	return items, nil
-}
-
-const upsertBackfilledSubtitleAsset = `-- name: UpsertBackfilledSubtitleAsset :one
-INSERT INTO media_assets AS existing (recording_id, kind, profile, size_bytes, derived_generation)
-VALUES ($1, 'subtitle', $2::text, $3, $4)
-ON CONFLICT (recording_id, kind, profile) DO UPDATE SET
-    (size_bytes, sha256, derived_generation) = (
-        SELECT CASE WHEN adopt THEN EXCLUDED.size_bytes ELSE existing.size_bytes END,
-               CASE WHEN adopt THEN NULL::bytea ELSE existing.sha256 END,
-               CASE WHEN adopt THEN EXCLUDED.derived_generation ELSE existing.derived_generation END
-        FROM (SELECT EXCLUDED.derived_generation > existing.derived_generation
-                  OR NOT EXISTS (
-                      SELECT 1 FROM media_asset_copies c
-                      WHERE c.media_asset_id = existing.id
-                        AND c.generation = existing.derived_generation
-                        AND c.state = 'active'
-                  ) AS adopt) decision
-    ),
-    updated_at = now()
-RETURNING id
-`
-
-type UpsertBackfilledSubtitleAssetParams struct {
-	RecordingID       int64
-	Profile           string
-	SizeBytes         int64
-	DerivedGeneration int64
-}
-
-// 取り込む字幕の論理行を書く。同じ (recording_id, profile) の行があるときは、取り込む側がより新しい世代か、
-// 行の現行世代に active なコピーが無い（公開に至らなかった予約が作った行）場合だけ、取り込む側の
-// 世代とサイズに差し替え、sha256 を未計測に戻す。
-func (q *Queries) UpsertBackfilledSubtitleAsset(ctx context.Context, arg UpsertBackfilledSubtitleAssetParams) (int64, error) {
-	row := q.db.QueryRow(ctx, upsertBackfilledSubtitleAsset,
-		arg.RecordingID,
-		arg.Profile,
-		arg.SizeBytes,
-		arg.DerivedGeneration,
-	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
 }

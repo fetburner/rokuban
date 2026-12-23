@@ -48,6 +48,7 @@ func newMediaContractFixtureOn(db *sql.DB) contracttest.MediaFixture {
 		WriterState: tokyo,
 		Progress:    tokyo,
 		Publisher:   tokyo,
+		Backfill:    tokyo,
 		Query:       NewRecordingQueries(db, "tokyo"),
 		Catalog:     NewCatalog(db, []string{store.DefaultSite}, "tokyo"),
 		Chapters:    NewChapterEdits(db),

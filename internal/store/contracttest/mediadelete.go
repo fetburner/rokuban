@@ -123,6 +123,7 @@ func RunMediaDelete(t *testing.T, newStore NewMediaDeleteStore) {
 	t.Run("subtitle backfill keeps a newer current subtitle", func(t *testing.T) { runSubtitleBackfillKeepsNewerCurrent(t, newStore) })
 	t.Run("subtitle backfill replaces an unpublished reservation", func(t *testing.T) { runSubtitleBackfillOverUnpublishedReservation(t, newStore) })
 	t.Run("subtitle backfill without a registrable file", func(t *testing.T) { runSubtitleBackfillSkips(t, newStore) })
+	t.Run("subtitle backfill defers a missing copy", func(t *testing.T) { runSubtitleBackfillDefersMissingCopy(t, newStore) })
 	t.Run("catalog restore queues subtitle backfill", func(t *testing.T) { runSubtitleBackfillEnqueuedByRestore(t, newStore) })
 }
 

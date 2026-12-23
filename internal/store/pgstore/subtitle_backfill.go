@@ -2,7 +2,10 @@ package pgstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/fetburner/rokuban/internal/db/sqlcgen"
 	"github.com/fetburner/rokuban/internal/store"
@@ -49,12 +52,15 @@ func (s *Media) registerBackfilledSubtitle(ctx context.Context, item store.Subti
 	}
 	defer rollback(tx)
 	q := sqlcgen.New(tx)
-	assetID, err := q.UpsertBackfilledSubtitleAsset(ctx, sqlcgen.UpsertBackfilledSubtitleAssetParams{
-		RecordingID: item.RecordingID, Profile: item.Profile,
-		SizeBytes: subtitle.SizeBytes, DerivedGeneration: item.Generation,
-	})
+	assetID, err := lockBackfilledSubtitleAsset(ctx, q, item, subtitle)
 	if err != nil {
-		return false, fmt.Errorf("upserting backfilled subtitle for recording %d profile %q: %w", item.RecordingID, item.Profile, mapDatabaseError(err))
+		return false, err
+	}
+	// 行のロックを取った後の別の文で判定する。並走した公開の commit をここで見るためである。
+	if err := q.AdoptBackfilledSubtitleAsset(ctx, sqlcgen.AdoptBackfilledSubtitleAssetParams{
+		MediaAssetID: assetID, SizeBytes: subtitle.SizeBytes, DerivedGeneration: item.Generation,
+	}); err != nil {
+		return false, fmt.Errorf("updating backfilled subtitle for recording %d profile %q: %w", item.RecordingID, item.Profile, mapDatabaseError(err))
 	}
 	inserted, err := q.InsertBackfilledSubtitleCopy(ctx, sqlcgen.InsertBackfilledSubtitleCopyParams{
 		MediaAssetID: assetID, Store: s.storeName, RelPath: subtitle.RelPath, Generation: item.Generation,
@@ -72,4 +78,25 @@ func (s *Media) registerBackfilledSubtitle(ctx context.Context, item store.Subti
 		return false, fmt.Errorf("committing subtitle backfill of %q: %w", subtitle.RelPath, mapDatabaseError(err))
 	}
 	return true, nil
+}
+
+// lockBackfilledSubtitleAsset は字幕の論理行を、無ければ作った上でロックし、その ID を返す。
+// PreparePendingMediaAssetCopy と同じ順で、公開と予約に直列化する。
+func lockBackfilledSubtitleAsset(ctx context.Context, q *sqlcgen.Queries, item store.SubtitleBackfillItem, subtitle store.BackfilledSubtitle) (int64, error) {
+	assetID, err := q.InsertMediaAssetForPendingCopy(ctx, sqlcgen.InsertMediaAssetForPendingCopyParams{
+		RecordingID: item.RecordingID, Kind: store.AssetKindSubtitle, Profile: &item.Profile,
+		SizeBytes: subtitle.SizeBytes, DerivedGeneration: item.Generation,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		assetID, err = q.GetMediaAssetIDForPendingCopy(ctx, sqlcgen.GetMediaAssetIDForPendingCopyParams{
+			RecordingID: item.RecordingID, Kind: store.AssetKindSubtitle, Profile: &item.Profile,
+		})
+	}
+	if err != nil {
+		return 0, fmt.Errorf("reserving subtitle media asset for recording %d profile %q: %w", item.RecordingID, item.Profile, mapDatabaseError(err))
+	}
+	if _, err := q.LockMediaAssetForPendingCopy(ctx, assetID); err != nil {
+		return 0, fmt.Errorf("locking subtitle media asset %d: %w", assetID, mapDatabaseError(err))
+	}
+	return assetID, nil
 }

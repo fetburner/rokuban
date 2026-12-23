@@ -520,3 +520,55 @@ func runEncodedSubtitleGenerationMismatch(t *testing.T, newFixture NewMediaFixtu
 		t.Fatalf("PublishEncoded with an older subtitle = (%t, %v) with %d publish calls; want ErrInvalidPublishedObject and none", published, err, calls)
 	}
 }
+
+// runSubtitleBackfillDuringPublication は、字幕の公開が commit する前に始まった取り込みが公開の終了を待ち、
+// 公開した字幕を古い世代に戻さないことを検査する。
+func runSubtitleBackfillDuringPublication(t *testing.T, newFixture NewMediaFixture) {
+	f, id, profile, attempt := newEncodedPendingCopyFixture(t, newFixture)
+	ctx := t.Context()
+	generation := int64(1)
+	primary := f.OpenStore("tokyo")
+	video := fmt.Sprintf("sites/%s/%d/encoded/raced.g%d.mp4", f.Site, id, generation)
+	captions := fmt.Sprintf("sites/%s/%d/encoded/raced.g%d.vtt", f.Site, id, generation)
+	object := reservedObject(t, primary.Publisher, encodedPending(id, profile, video, generation), nil)
+	subtitle := reservedObject(t, primary.Publisher, subtitlePending(id, profile, captions, generation), nil)
+
+	// 置き換わる前の版の隣の .vtt を見つけた取り込み。queue の行は判定に関係しないので CopyID は使わない。
+	item := store.SubtitleBackfillItem{RecordingID: id, Profile: profile, Generation: 0, State: "active"}
+	found := &store.BackfilledSubtitle{RelPath: fmt.Sprintf("sites/%s/%d/encoded/raced.vtt", f.Site, id), SizeBytes: 8}
+	backfill := make(chan error, 1)
+	finishedInPublish := false
+	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
+		RecordingID: id, Profile: profile, Attempt: attempt, Object: object, Subtitle: &subtitle,
+	}, func() error {
+		go func() {
+			_, err := f.Backfill.CompleteSubtitleBackfill(ctx, item, found)
+			backfill <- err
+		}()
+		select {
+		case err := <-backfill:
+			finishedInPublish = true
+			backfill <- err
+		case <-time.After(serializationGrace):
+		}
+		return nil
+	})
+	if err != nil || !published {
+		t.Fatalf("PublishEncoded = (%t, %v), want published", published, err)
+	}
+	if finishedInPublish {
+		t.Fatal("subtitle backfill finished while the publication was in progress, want it to wait")
+	}
+	select {
+	case err := <-backfill:
+		if err != nil {
+			t.Fatalf("subtitle backfill after the publication = %v, want success", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("subtitle backfill did not finish after the publication committed")
+	}
+	served, err := f.Serving.GetSubtitleMediaAssetForServing(ctx, id, profile)
+	if err != nil || served.RelPath != captions {
+		t.Fatalf("served subtitle = %+v, %v; want the published %q", served, err, captions)
+	}
+}

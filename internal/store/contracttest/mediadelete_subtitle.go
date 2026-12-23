@@ -227,6 +227,15 @@ func runSubtitleBackfillSkips(t *testing.T, newFixture func(*testing.T) MediaDel
 	}
 }
 
+// runSubtitleBackfillDefersMissingCopy は、実体が無いと観測されたコピーを取り込みの対象にしないことを検査する。
+func runSubtitleBackfillDefersMissingCopy(t *testing.T, newFixture func(*testing.T) MediaDeleteFixture) {
+	f := newFixture(t)
+	_, _, copyID := queuedEncoded(t, f)
+	onlyBackfillItem(t, f, copyID)
+	f.MarkMissing(t, copyID)
+	requireNoBackfillItems(t, f)
+}
+
 // runSubtitleBackfillEnqueuedByRestore は、catalog の復元が字幕の行を持たない encoded のコピーを
 // 取り込みの queue に積むことを検査する。
 func runSubtitleBackfillEnqueuedByRestore(t *testing.T, newFixture func(*testing.T) MediaDeleteFixture) {

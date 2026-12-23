@@ -66,7 +66,8 @@ func deleteSubtitleBackfillItem(ctx context.Context, db execer, copyID int64) er
 
 // registerBackfilledSubtitle は字幕の行を書いて item を消す。同じ (recording_id, profile) の行があるときは、
 // 取り込む側がより新しい世代か、行の現行世代に active なコピーが無い場合だけ、取り込む側の世代とサイズに差し替える
-// （pgstore の UpsertBackfilledSubtitleAsset と同じ）。
+// （pgstore の AdoptBackfilledSubtitleAsset と同じ）。
+// 行は FOR UPDATE でロックし、コピーの有無は後の文で読む（接続は READ COMMITTED）。
 func registerBackfilledSubtitle(ctx context.Context, tx *sql.Tx, storeName string, item store.SubtitleBackfillItem, subtitle store.BackfilledSubtitle) error {
 	now, err := transactionTime(ctx, tx)
 	if err != nil {

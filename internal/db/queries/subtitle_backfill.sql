@@ -16,27 +16,22 @@ LIMIT sqlc.arg('row_limit');
 -- name: DeleteSubtitleBackfillItem :exec
 DELETE FROM subtitle_sidecar_backfill WHERE media_asset_copy_id = sqlc.arg('copy_id');
 
--- 取り込む字幕の論理行を書く。同じ (recording_id, profile) の行があるときは、取り込む側がより新しい世代か、
--- 行の現行世代に active なコピーが無い（公開に至らなかった予約が作った行）場合だけ、取り込む側の
--- 世代とサイズに差し替え、sha256 を未計測に戻す。
--- name: UpsertBackfilledSubtitleAsset :one
-INSERT INTO media_assets AS existing (recording_id, kind, profile, size_bytes, derived_generation)
-VALUES (sqlc.arg('recording_id'), 'subtitle', sqlc.arg('profile')::text, sqlc.arg('size_bytes'), sqlc.arg('derived_generation'))
-ON CONFLICT (recording_id, kind, profile) DO UPDATE SET
-    (size_bytes, sha256, derived_generation) = (
-        SELECT CASE WHEN adopt THEN EXCLUDED.size_bytes ELSE existing.size_bytes END,
-               CASE WHEN adopt THEN NULL::bytea ELSE existing.sha256 END,
-               CASE WHEN adopt THEN EXCLUDED.derived_generation ELSE existing.derived_generation END
-        FROM (SELECT EXCLUDED.derived_generation > existing.derived_generation
-                  OR NOT EXISTS (
-                      SELECT 1 FROM media_asset_copies c
-                      WHERE c.media_asset_id = existing.id
-                        AND c.generation = existing.derived_generation
-                        AND c.state = 'active'
-                  ) AS adopt) decision
-    ),
-    updated_at = now()
-RETURNING id;
+-- 取り込む字幕の論理行を差し替える。取り込む側がより新しい世代か、行の現行世代に active なコピーが無い
+-- （公開に至らなかった予約が作った行）場合だけ、取り込む側の世代とサイズにして sha256 を未計測に戻す。
+-- 呼び出し側は LockMediaAssetForPendingCopy で行を先にロックする。同じ文で行のロックを待つと、コピー表を
+-- 待つ前の snapshot で読み、公開の commit で active になったコピーを見落とすためである。
+-- name: AdoptBackfilledSubtitleAsset :exec
+UPDATE media_assets a
+SET size_bytes = sqlc.arg('size_bytes'), sha256 = NULL,
+    derived_generation = sqlc.arg('derived_generation'), updated_at = now()
+WHERE a.id = sqlc.arg('media_asset_id')
+  AND (
+      sqlc.arg('derived_generation')::bigint > a.derived_generation
+      OR NOT EXISTS (
+          SELECT 1 FROM media_asset_copies c
+          WHERE c.media_asset_id = a.id AND c.generation = a.derived_generation AND c.state = 'active'
+      )
+  );
 
 -- catalog の復元の後に、字幕の行が無い encoded のコピーを積む。字幕の行を持たない版の catalog から
 -- 復元しても、置き場の .vtt を取り込めるようにする。

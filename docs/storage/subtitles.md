@@ -19,7 +19,7 @@
 
 行の無い既存の `.vtt` は、削除 reconcile が取り込む。migration と catalog の復元は、調べていない encoded のコピーを `subtitle_sidecar_backfill` に積む。削除 reconcile は置き場を Head し、`.vtt` があれば字幕の行を作り、無ければ queue から消す。本体も `.vtt` も見えないコピーは queue に残す。置き場の不調と区別できないためである。取り込みはファイルを書き換えない。取り込みに失敗しても、削除は進める。
 
-取り込みは 1 パスで置き場ごとに 2 分までで打ち切り、残りは次のパスが拾う。実体が無いと観測されたコピーは、観測が消えるまで調べない。
+取り込みは 1 パスで置き場ごとに 2 分までで打ち切り、残りは次のパスが拾う。FS の置き場では、実体が無いと観測されたコピーを、観測が消えるまで調べない。S3 の置き場にはこの観測が無いので、毎回先頭から調べ直す。
 
 同じ版の字幕の行が既にあるときは、取り込む側がより新しい世代か、行の現行世代に active なコピーが無い場合だけ差し替える。
 
@@ -38,6 +38,9 @@
 - 取り込みの打ち切り: `TestBackfillSubtitles_StopsAtTimeBudget`
 - 結果を書く前のマウント確認: `TestBackfillSubtitles_RechecksMountBeforeRecordingTheResult`
 - 空の `.vtt` は登録しない: `TestDeleteReconcileWorker_SubtitleBackfillSkipsEmptySidecar`
+- 公開と重なった取り込みは公開を待つ（両 DB）:
+  - `subtitle backfill waits for a concurrent publication`
+- 実体が無いと観測されたコピーは調べない（両 DB）: `subtitle backfill defers a missing copy`
 - 壊れた字幕の転送元を残す: `TestStorageTransferWorkerKeepsCorruptSubtitleSource`
 - 行の無い `.vtt` は配信しない: `TestRecordingFile_Subtitles_FileWithoutRow_NotFound`
 
