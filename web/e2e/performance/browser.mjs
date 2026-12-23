@@ -211,7 +211,7 @@ export async function measureSample({ env, chrome, headless, work, out, conditio
         await writeFile(join(out, filename), report)
         result[ext] = filename
       }
-      result.diagnosis = diagnose(lh.lhr)
+      result.diagnosis = diagnose(lh.lhr, lh.artifacts?.Trace?.traceEvents)
       const metrics = readSample(lh.lhr, condition, { url, scriptURL: env.bundle.scriptURL, chromeVersion: chrome.version,
         throttlingMethod })
       const { observedNavigationStartTs, observedTraceEndTs } = lh.lhr.audits?.metrics?.details?.items?.[0] ?? {}
