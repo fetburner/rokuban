@@ -243,6 +243,26 @@ type tcpFault struct {
 	mu    sync.Mutex
 	l     net.Listener
 	conns map[net.Conn]struct{}
+
+	delay atomic.Int64 // 読んだ塊ごとに、送る前に待つ時間（ナノ秒）
+}
+
+// relay は src を dst へ流し、終わったら dst を閉じる。
+func (f *tcpFault) relay(dst, src net.Conn) {
+	defer func() { _ = dst.Close() }()
+	buf := make([]byte, 64<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			time.Sleep(time.Duration(f.delay.Load()))
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
 }
 
 func newTCPFault(t *testing.T, backend string) *tcpFault {
@@ -276,8 +296,8 @@ func (f *tcpFault) up(t *testing.T) {
 			f.mu.Lock()
 			f.conns[c], f.conns[b] = struct{}{}, struct{}{}
 			f.mu.Unlock()
-			go func() { _, _ = io.Copy(b, c); _ = b.Close() }()
-			go func() { _, _ = io.Copy(c, b); _ = c.Close() }()
+			go f.relay(b, c)
+			go f.relay(c, b)
 		}
 	}()
 }
@@ -308,6 +328,9 @@ type stack struct {
 	peerMock string
 	peer     *httpFault
 	sites    []string
+
+	dbURL      string // 中継を通らない接続先
+	recordSize int    // 置く録画の大きさ
 
 	proc   *exec.Cmd
 	exited chan struct{}
@@ -346,7 +369,7 @@ func newSitedStack(t *testing.T, name string, peerPrograms int, dbConfig string)
 	}
 	t.Cleanup(func() { _ = logFile.Close() })
 
-	s := &stack{bin: bin, log: logFile, pool: pool, mock: freeAddr(t)}
+	s := &stack{bin: bin, log: logFile, pool: pool, mock: freeAddr(t), dbURL: dbURL, recordSize: recordBytes}
 
 	startMock(t, bin, s.mock, mockPrograms)
 
@@ -534,8 +557,8 @@ func (s *stack) putIntent(t *testing.T, siteName string, event int, action strin
 }
 
 // tsBody は null パケットだけの TS を返す。録画ごとに中身が変わるように番号を埋める。
-func tsBody(seed int) []byte {
-	body := make([]byte, recordBytes/188*188)
+func tsBody(seed, size int) []byte {
+	body := make([]byte, size/188*188)
 	for i := 0; i < len(body); i += 188 {
 		copy(body[i:], []byte{0x47, 0x1f, 0xff, 0x10, byte(seed >> 8), byte(seed)})
 	}
@@ -560,7 +583,7 @@ func (s *stack) finishRecord(t *testing.T, event int) {
 func (s *stack) finishRecordOn(t *testing.T, mock string, event int) {
 	t.Helper()
 	resp, err := http.Post(fmt.Sprintf("http://%s/mock/records?programId=%d", mock, programID(event)),
-		"video/mp2t", bytes.NewReader(tsBody(event)))
+		"video/mp2t", bytes.NewReader(tsBody(event, s.recordSize)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +607,7 @@ const (
 
 func (s *stack) verifyOriginal(t *testing.T, event int) {
 	t.Helper()
-	want := tsBody(event)
+	want := tsBody(event, s.recordSize)
 	sum := sha256.Sum256(want)
 	if !s.query(t, `SELECT EXISTS (
 	  SELECT 1 FROM recordings r
@@ -622,18 +645,26 @@ func (s *stack) observeMirakc(t *testing.T, origin time.Time, event int) sample 
 
 func observeFunc(t *testing.T, origin time.Time, limit time.Duration, what string, done func() bool) sample {
 	t.Helper()
-	var out sample
+	out, ok := poll(origin, limit, done)
+	if !ok {
+		t.Errorf("%s 以内に収束しない: %s", limit, what)
+	}
+	return out
+}
+
+// poll は done が真になるか limit を超えるまで見る。超えたら ok は偽で、
+// firstPositive は打ち切った時刻になる。
+func poll(origin time.Time, limit time.Duration, done func() bool) (out sample, ok bool) {
 	for {
 		started := time.Since(origin)
 		if done() {
 			out.firstPositive = time.Since(origin)
-			return out
+			return out, true
 		}
 		out.lastNegative = started
 		if started > limit {
-			t.Errorf("%s 以内に収束しない: %s", limit, what)
 			out.firstPositive = time.Since(origin)
-			return out
+			return out, false
 		}
 		time.Sleep(pollInterval)
 	}
