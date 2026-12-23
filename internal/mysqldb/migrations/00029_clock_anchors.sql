@@ -20,6 +20,8 @@ CREATE TABLE media_asset_video_starts (
 ALTER TABLE media_asset_inspections
     ADD COLUMN inspector_version INT NOT NULL DEFAULT 1,
     ADD CONSTRAINT media_asset_inspections_inspector_version_check CHECK (inspector_version > 0);
+-- 既定値は既存の行を版 1 で埋めるためだけに使う（理由は PostgreSQL の 00089 と同じ）。
+ALTER TABLE media_asset_inspections ALTER COLUMN inspector_version DROP DEFAULT;
 
 -- 'ts' の必要版は store.TSInspectionVersion と一致させる。
 CREATE OR REPLACE VIEW current_inspected_originals AS

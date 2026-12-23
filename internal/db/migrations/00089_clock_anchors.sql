@@ -28,6 +28,9 @@ COMMENT ON TABLE media_asset_video_starts IS 'MediaAssetVideoStart は原本で�
 -- current_ts_scanned_originals は版を見ない（原本を消した録画の統計を残す）。
 ALTER TABLE media_asset_inspections
     ADD COLUMN inspector_version integer NOT NULL DEFAULT 1 CHECK (inspector_version > 0);
+-- 既定値は既存の行を版 1 で埋めるためだけに使う。残すと、版を書かない INSERT（旧バイナリを
+-- 含む）が黙って古い版の完了になり、原本を読み直し続けて until_encoded の削除も止まる。
+ALTER TABLE media_asset_inspections ALTER COLUMN inspector_version DROP DEFAULT;
 
 -- 'ts' の必要版は store.TSInspectionVersion と一致させる。
 CREATE OR REPLACE VIEW current_inspected_originals AS

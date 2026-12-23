@@ -415,9 +415,14 @@ TS パケットを 1 つも数えられない原本は、空のファイルを�
 - 新しい録画の検査は、River では読み直しの待ちより先に実行される。実行中の 1 件は中断しない。asynq では優先度が効かず、投入順に待つ（実行の順は未検証）
 - ingest のヒントを落とした録画は定期 reconcile が拾うので、読み直しと同じ優先度で待つ
 
+バイナリだけを前の版へ戻してはならない。前の版は検査の版を書かないので、検査の完了を書けない。検査は失敗と読み直しを続け、その原本の `until_encoded` の削除も止まる。
+
+戻すときは、rokuban を止め、新しい版のバイナリで `rokuban migrate down` を実行してから前の版を起動する。`migrate down` は 1 回で 1 段だけ戻す。検査の版を足した段を戻すと、アンカーと先頭 PTS の表が消える。原本を既に消した録画の分は、採り直せない。
+
 <details><summary>根拠</summary>
 
 - 定期 reconcile の投入が ingest のヒントより低い優先度になること: `TestReconcileWorkerEnqueuesBelowTheIngestHint`
+- 版を書かない検査の完了が拒まれること: `TestInspectionRequiresAnInspectorVersion`
 
 </details>
 

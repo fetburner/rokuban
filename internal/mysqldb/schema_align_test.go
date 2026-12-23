@@ -3,12 +3,14 @@ package mysqldb_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/pressly/goose/v3"
 
 	"github.com/fetburner/rokuban/internal/mysqldb"
@@ -159,6 +161,32 @@ func TestMigration00021RoundTrip(t *testing.T) {
 	}
 	if err := insertAlignTransferObject(db, copyID); !mysqldb.IsUniqueViolation(err) {
 		t.Fatalf("duplicate insert after Up error = %v, want unique violation", err)
+	}
+}
+
+// TestInspectionRequiresAnInspectorVersion は、版を書かない検査の完了が拒まれることを固定する。
+// PostgreSQL の同名のテストと同じ主張である。
+func TestInspectionRequiresAnInspectorVersion(t *testing.T) {
+	db := mysqltest.SetupMigratedDB(t)
+	ctx := context.Background()
+	res, err := db.ExecContext(ctx, `INSERT INTO media_assets (recording_id, kind, size_bytes) VALUES (?, 'original', 1)`,
+		seedAlignRecording(t, db))
+	if err != nil {
+		t.Fatalf("seeding media asset: %v", err)
+	}
+	assetID, err := res.LastInsertId()
+	if err != nil {
+		t.Fatalf("reading media asset ID: %v", err)
+	}
+
+	_, err = db.ExecContext(ctx, `
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+VALUES (?, 'ts', 1)`, assetID)
+
+	// 1364 は ER_NO_DEFAULT_FOR_FIELD。
+	var mysqlErr *mysql.MySQLError
+	if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1364 || !strings.Contains(mysqlErr.Message, "inspector_version") {
+		t.Fatalf("inserting without inspector_version: err = %v, want error 1364 for inspector_version", err)
 	}
 }
 

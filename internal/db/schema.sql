@@ -1009,7 +1009,7 @@ CREATE TABLE public.media_asset_inspections (
     scanned_size_bytes bigint NOT NULL,
     content_revision bigint DEFAULT 0 NOT NULL,
     inspector text NOT NULL,
-    inspector_version integer DEFAULT 1 NOT NULL,
+    inspector_version integer NOT NULL,
     CONSTRAINT media_asset_inspections_inspector_check CHECK ((inspector <> ''::text)),
     CONSTRAINT media_asset_inspections_inspector_version_check CHECK ((inspector_version > 0)),
     CONSTRAINT media_asset_inspections_scanned_size_bytes_check CHECK ((scanned_size_bytes >= 0))

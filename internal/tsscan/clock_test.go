@@ -43,8 +43,8 @@ func TestTSScan_ReinspectionAddsClockRows(t *testing.T) {
 	radioAsset := seedOriginalAsset(t, pool, mediaDir, radioRecording, "clock/radio.m2ts", radio)
 	for _, asset := range []int64{videoAsset, radioAsset} {
 		testutil.MustExec(t, pool, "seeding a version 1 inspection", `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
-SELECT id, 'ts', size_bytes FROM media_assets WHERE id = $1`, asset)
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version)
+SELECT id, 'ts', size_bytes, 1 FROM media_assets WHERE id = $1`, asset)
 	}
 
 	media := pgstoretest.Media(pool)
