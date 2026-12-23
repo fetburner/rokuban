@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useLayoutEffect } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { EmptyState, ErrorState, ListSkeleton, PageHeader, Skeleton } from '@/components/page'
@@ -50,6 +51,34 @@ describe('PageHeader', () => {
   it('leading を渡さなければ何も描画しない', () => {
     render(<PageHeader title="録画の詳細" />)
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('同じ commit でマウントされた兄弟の layout effect が、ヘッダーの高さの変数を読める', () => {
+    // 番組表グリッドの初期スクロールは、この変数で決まる高さを layout effect で読む。
+    // 変数が ResizeObserver の通知まで書かれないと、その位置が変数の無い高さで決まる。
+    const seen: string[] = []
+    function Reader() {
+      useLayoutEffect(() => {
+        const main = document.querySelector('main')
+        seen.push(main?.style.getPropertyValue('--page-header-height') ?? '')
+      }, [])
+      return null
+    }
+    render(
+      <main>
+        <PageHeader title="番組表" />
+        <Reader />
+      </main>,
+    )
+    // jsdom はレイアウトを計算しないので高さは 0 だが、値は書かれている。
+    expect(seen).toEqual(['0px'])
+  })
+
+  it('外したときに変数を消す', () => {
+    const { unmount, container } = render(<PageHeader title="番組表" />)
+    expect(container.style.getPropertyValue('--page-header-height')).toBe('0px')
+    unmount()
+    expect(container.style.getPropertyValue('--page-header-height')).toBe('')
   })
 })
 

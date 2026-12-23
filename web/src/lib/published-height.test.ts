@@ -7,6 +7,7 @@ type Callback = (entries: Partial<ResizeObserverEntry>[]) => void
 /** 通知をテスト側から起こせる ResizeObserver。 */
 function stubResizeObserver() {
   const observers: { callback: Callback; disconnected: boolean }[] = []
+  const observed: (ResizeObserverOptions | undefined)[] = []
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -15,7 +16,9 @@ function stubResizeObserver() {
         this.record = { callback, disconnected: false }
         observers.push(this.record)
       }
-      observe() {}
+      observe(_target: Element, options?: ResizeObserverOptions) {
+        observed.push(options)
+      }
       unobserve() {}
       disconnect() {
         this.record.disconnected = true
@@ -29,7 +32,7 @@ function stubResizeObserver() {
       ])
     }
   }
-  return { observers, notify }
+  return { observers, observed, notify }
 }
 
 describe('observeHeight', () => {
@@ -49,6 +52,12 @@ describe('observeHeight', () => {
     notify(el, 56.4)
     expect(write).toHaveBeenCalledWith('56px')
     expect(offsetHeight).not.toHaveBeenCalled()
+  })
+
+  it('border box を監視する（padding や border だけの変化も通知される）', () => {
+    const { observed } = stubResizeObserver()
+    observeHeight(document.createElement('div'), '', vi.fn())
+    expect(observed).toEqual([{ box: 'border-box' }])
   })
 
   it('今の値と同じ高さは書かず、変わったときだけ書く', () => {

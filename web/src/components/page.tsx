@@ -36,9 +36,15 @@ export function PageHeader({
 
     // CSS 変数は子孫にしか継承されないので、ヘッダ自身ではなく親に書く。
     // 日付ヘッダはヘッダの兄弟なので、共通の親を経由しないと値が届かない。
-    const stop = observeHeight(header, parent.style.getPropertyValue('--page-header-height'), (value) =>
-      parent.style.setProperty('--page-header-height', value),
-    )
+    //
+    // 最初の値だけは、この layout effect の中で offsetHeight を読んで書く（レイアウトを 1 回強制する）。
+    // 同じ commit でマウントされた子孫の layout effect（番組表グリッドの初期スクロール、録画詳細の
+    // シリーズ棚の中央寄せ）が、この変数で決まる高さを読むためである。ResizeObserver の通知まで
+    // 待つと、それらは変数の無い高さで位置を決め、後から直らない。その後の変化は通知で追う。
+    const write = (value: string) => parent.style.setProperty('--page-header-height', value)
+    const initial = `${header.offsetHeight}px`
+    if (parent.style.getPropertyValue('--page-header-height') !== initial) write(initial)
+    const stop = observeHeight(header, initial, write)
     return () => {
       stop()
       parent.style.removeProperty('--page-header-height')
