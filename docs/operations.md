@@ -13,6 +13,7 @@
 | §3 | DB 運用: 輻輳時の隔離（プール上限 / statement_timeout）/ セッション依存機構 / autovacuum / datadir と scratch の分離 / バックアップ | [operations/database.md](operations/database.md) |
 | §4 | ストレージ運用: 録画バッファのサイジング / アーカイブの速度要件 / disaster recovery（catalog + rescue） | [operations/storage.md](operations/storage.md) |
 | §5 | k8s 運用: ロールとキュー購読の関係 / キューの site 修飾と置き場所 / KEDA ScaledJob / CronJob による定期投入 / シングルトンロールのリーダー選出 / マニフェストの配布形式（kustomize） | [operations/k8s.md](operations/k8s.md) |
+| §5 | スケーラに渡す値: 件数と推定仕事量の比較 / 背圧 / 見直す条件 | [operations/scaling-metric.md](operations/scaling-metric.md) |
 | §5 | streamer のスケール | [operations/k8s-streamer.md](operations/k8s-streamer.md) |
 | §5 | k8s のヘルスチェックと障害対応 / asynq 構成の Redis の喪失と切断からの回復 | [operations/k8s-availability.md](operations/k8s-availability.md) |
 | §5 | mirakc の停止と録画: 止め方ごとに残るもの / 止める前に録画中の一覧が空になるのを待つ / EPG の保存 / 録画を別の mirakc に引き継ぐ方式は採らない | [operations/mirakc-stop.md](operations/mirakc-stop.md) |
