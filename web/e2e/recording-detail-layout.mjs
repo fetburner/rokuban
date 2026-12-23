@@ -851,16 +851,25 @@ for (const width of [360, 1280]) {
       // 位置の列は、見出しの行の 7 番目と、PID ごとの行の 7 番目。
       const grid = viewport.firstElementChild
       const cells = [grid.children[6], ...[...grid.children].slice(7).map((row) => row.children[6])]
-      // grid の項目は行の高さまで伸びるので、要素の高さではなく文字の行ボックスを数える。
+      // grid の項目は行の高さまで伸びるので、要素の高さではなく文字の行を数える。
+      // 要素を含む Range は要素の箱の矩形も返し、文字の矩形と上端がずれるので、テキストノードごとに測る。
       // `lines` は置いた行の数、`rows` は実際に描かれた行の数。
+      const textTops = (element) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+        const tops = new Set()
+        for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          for (const rect of range.getClientRects()) if (rect.width > 0) tops.add(Math.round(rect.top))
+        }
+        return tops.size
+      }
       const positions = cells.map((cell) => {
-        const range = document.createRange()
-        range.selectNodeContents(cell)
         const column = cell.querySelector('.flex-col')
         return {
           text: cell.textContent,
           lines: column === null ? 1 : column.childNodes.length,
-          rows: new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size,
+          rows: textTops(cell),
         }
       })
       return {
