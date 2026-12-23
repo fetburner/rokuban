@@ -45,8 +45,7 @@ function DropPositionText({
   }
   const cutMs = originalMsToKeptCutMs(position.elapsedMs, keepRanges)
   return (
-    // 狭い画面では列幅がほぼ無くなり 1 文字ずつ折り返すので、表の横スクロールに任せる。
-    <span className="whitespace-nowrap">
+    <span>
       {/* 経過時間の起点（最初の PCR）と、切り出しが keep 区間を当てる起点（入力の最早 start_time）がずれるので「約」。 */}
       {cutMs === null ? 'カット済み区間' : `約 ${formatPlaybackTime(cutMs / 1000)}`}{' '}
       <span className="text-muted-foreground">
@@ -83,14 +82,23 @@ export function DropStatsTable({
         <DetailHeading compact>PID 別ドロップ統計</DetailHeading>
       </DetailSummary>
       <div className="min-w-0 max-w-full overflow-x-auto">
-        <div className="grid grid-cols-[auto_auto_1fr_1fr_1fr_1fr_minmax(0,2fr)] gap-x-3 gap-y-0.5">
+        {/* カット版の表示は位置の行が長い。位置の列を中身の幅まで広げ、どの行も折り返さず、
+            枠に収まらない分は表の横スクロールに任せる。 */}
+        <div
+          className={cn(
+            'grid gap-x-3 gap-y-0.5',
+            keepRanges === undefined
+              ? 'grid-cols-[auto_auto_1fr_1fr_1fr_1fr_minmax(0,2fr)]'
+              : 'whitespace-nowrap grid-cols-[auto_auto_1fr_1fr_1fr_1fr_minmax(max-content,2fr)]',
+          )}
+        >
           <span className="text-muted-foreground">PID</span>
           <span className="text-muted-foreground">種別</span>
           <span className="text-right text-muted-foreground">packets</span>
           <span className="text-right text-muted-foreground">ドロップ</span>
           <span className="text-right text-muted-foreground">エラー</span>
           <span className="text-right text-muted-foreground">スクランブル</span>
-          <span className={cn('text-muted-foreground', keepRanges !== undefined && 'whitespace-nowrap')}>
+          <span className="text-muted-foreground">
             {keepRanges === undefined ? '録画開始からの経過' : 'カット版の時刻（原本の経過）'}
           </span>
           {stats.map((s) => {
