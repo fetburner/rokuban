@@ -608,6 +608,8 @@ func applyDropPositions(ctx context.Context, tx *sql.Tx, positions []catalogdoc.
 // applyMediaAssetTSScans は TS の検査の完了を復元し、件数を res.MediaAssetTSScans に書く。
 // 計測の内容のリビジョンは、復元後の media_assets の値を写す（Postgres 版の INSERT ... SELECT と同じ）。
 // media_assets の行が無い計測は書かない。
+// アンカーを採る版の完了を復元する資産は、DB に残るアンカーと先頭 PTS の行を先に消す
+// （理由は Postgres 版の applyMediaAssetTSScans と同じ）。
 func applyMediaAssetTSScans(ctx context.Context, tx *sql.Tx, scans []catalogdoc.MediaAssetTSScan, res *store.RestoreResult) error {
 	for _, s := range scans {
 		var revision int64
@@ -623,6 +625,15 @@ func applyMediaAssetTSScans(ctx context.Context, tx *sql.Tx, scans []catalogdoc.
  ON DUPLICATE KEY UPDATE inspector = new.inspector, inspector_version = new.inspector_version, scanned_size_bytes = new.scanned_size_bytes, content_revision = new.content_revision`,
 			s.MediaAssetID, max(s.InspectorVersion, 1), s.ScannedSizeBytes, revision); err != nil {
 			return fmt.Errorf("upserting media_asset_ts_scan asset=%d: %w", s.MediaAssetID, err)
+		}
+		if s.InspectorVersion < store.TSClockAnchorInspectionVersion {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_clock_anchors WHERE media_asset_id = ?`, s.MediaAssetID); err != nil {
+			return fmt.Errorf("deleting clock anchor asset=%d: %w", s.MediaAssetID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_video_starts WHERE media_asset_id = ?`, s.MediaAssetID); err != nil {
+			return fmt.Errorf("deleting video start asset=%d: %w", s.MediaAssetID, err)
 		}
 	}
 	res.MediaAssetTSScans = len(scans)

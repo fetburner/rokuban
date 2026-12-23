@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/fetburner/rokuban/internal/catalogdoc"
@@ -43,6 +44,69 @@ func runCatalogRestoreKeepsContentScan(t *testing.T, newStore NewCatalogStore) {
 			}
 			if !reflect.DeepEqual(exported.MediaAssetTSScans, tc.want) {
 				t.Fatalf("exported scans = %+v, want %+v", exported.MediaAssetTSScans, tc.want)
+			}
+		})
+	}
+}
+
+// runCatalogRestoreClockObservations は、アンカーと先頭 PTS の行がある DB への復元で、
+// それらを採る版（2）の完了は文書の内容に置き換え、古い版の完了は残った行を消さないことを確かめる。
+func runCatalogRestoreClockObservations(t *testing.T, newStore NewCatalogStore) {
+	before := roundTripCatalogDocument()
+	replacedAnchor := before.MediaAssetClockAnchors[0]
+	replacedAnchor.PCRBase, replacedAnchor.ElapsedMs, replacedAnchor.PCRInvalidAtByte = 12345, 678, nil
+	replacedStart := before.MediaAssetVideoStarts[0]
+	replacedStart.StartPTS = 90000
+	for _, tc := range []struct {
+		name    string
+		version int32
+		anchors []catalogdoc.MediaAssetClockAnchor
+		starts  []catalogdoc.MediaAssetVideoStart
+
+		wantAnchors []catalogdoc.MediaAssetClockAnchor
+		wantStarts  []catalogdoc.MediaAssetVideoStart
+	}{
+		{
+			name: "version 2 without rows removes them", version: 2,
+			wantAnchors: []catalogdoc.MediaAssetClockAnchor{}, wantStarts: []catalogdoc.MediaAssetVideoStart{},
+		},
+		{
+			name: "version 1 keeps them", version: 1,
+			wantAnchors: before.MediaAssetClockAnchors, wantStarts: before.MediaAssetVideoStarts,
+		},
+		{
+			name: "a completion without a version keeps them", version: 0,
+			wantAnchors: before.MediaAssetClockAnchors, wantStarts: before.MediaAssetVideoStarts,
+		},
+		{
+			name: "version 2 with rows replaces them", version: 2,
+			anchors:     []catalogdoc.MediaAssetClockAnchor{replacedAnchor},
+			starts:      []catalogdoc.MediaAssetVideoStart{replacedStart},
+			wantAnchors: []catalogdoc.MediaAssetClockAnchor{replacedAnchor},
+			wantStarts:  []catalogdoc.MediaAssetVideoStart{replacedStart},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStore(t)
+			restoreCopyDoc(t, f, roundTripCatalogDocument())
+			doc := roundTripCatalogDocument()
+			doc.MediaAssetTSScans[0].InspectorVersion = tc.version
+			doc.MediaAssetClockAnchors, doc.MediaAssetVideoStarts = tc.anchors, tc.starts
+			restoreCopyDoc(t, f, doc)
+
+			exported, err := f.Store.Export(context.Background())
+			if err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			gotAnchors := slices.Clone(exported.MediaAssetClockAnchors)
+			for i := range gotAnchors {
+				gotAnchors[i].JSTTime = gotAnchors[i].JSTTime.UTC()
+			}
+			if !reflect.DeepEqual(gotAnchors, tc.wantAnchors) {
+				t.Errorf("clock anchors = %+v, want %+v", gotAnchors, tc.wantAnchors)
+			}
+			if !reflect.DeepEqual(exported.MediaAssetVideoStarts, tc.wantStarts) {
+				t.Errorf("video starts = %+v, want %+v", exported.MediaAssetVideoStarts, tc.wantStarts)
 			}
 		})
 	}

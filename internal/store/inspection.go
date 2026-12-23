@@ -11,6 +11,12 @@ import (
 // （contracttest.RunTSScan の「a completion of an older inspection version is not current」）。
 const TSInspectionVersion = 2
 
+// TSClockAnchorInspectionVersion は放送時刻のアンカーと先頭の映像 PTS を採り始めた版。
+// この版以上の検査の完了にアンカー（先頭 PTS）の行が無ければ「観測しなかった」を意味し、
+// それより古い完了は何も述べていない。catalog の復元がこの区別で残りの行を消すかを決める。
+// TSInspectionVersion を上げても、この値は変えない。
+const TSClockAnchorInspectionVersion = 2
+
 // ClockAnchor は放送時刻と録画内の位置を結ぶ 1 点の観測値（media_asset_clock_anchors）。
 type ClockAnchor struct {
 	JSTTime          time.Time

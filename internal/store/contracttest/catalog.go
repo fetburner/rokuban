@@ -105,6 +105,9 @@ func RunCatalog(t *testing.T, newStore NewCatalogStore) {
 	t.Run("restore keeps the content scan of the current revision", func(t *testing.T) {
 		runCatalogRestoreKeepsContentScan(t, newStore)
 	})
+	t.Run("restore replaces clock observations only for a completion that collects them", func(t *testing.T) {
+		runCatalogRestoreClockObservations(t, newStore)
+	})
 	t.Run("restore round trips rule import keys", func(t *testing.T) {
 		runCatalogRuleImportKeys(t, newStore)
 	})

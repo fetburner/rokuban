@@ -53,12 +53,15 @@ rescue は、同じトランザクションの末尾で全件を再評価して�
 
 TS 計測記録は、原本ごとに TS 計測時のサイズを記録する。計測記録の無い原本は未計測のまま復元し、復旧後の TS 計測ジョブが読み直す。
 
+放送時刻のアンカーと先頭 PTS を採る版の計測記録は、行が無いことが「観測しなかった」を意味する。そのため、DB に残る行を消してから文書の行を書く。upsert だけだと、別の内容の古い値が現在のものとして読まれる。それより古い版の記録では消さない。原本が既に無ければ、消した行は採り直せない。
+
 内容のリビジョンはこの DB の中だけの値なので文書には出さず、export は現在のリビジョンと一致する計測記録だけを出す。復元は、同じ文書から戻した計測記録に現在のリビジョンを付ける。
 
 <details><summary>根拠</summary>
 
 - 書き込み順: `recordings → media_assets → チャプターの所有 2 表 → drop_stats → drop_positions → media_asset_inspections`
 - 検査の完了の後に書く表: `media_asset_clock_anchors`、`media_asset_video_starts` の順
+- アンカーを採り始めた版: `store.TSClockAnchorInspectionVersion`
 - 2 回目の受け方: `ON CONFLICT DO NOTHING`
 - 検査の完了と計測時のサイズの記録: `media_asset_inspections`
 - 古いリビジョンの計測記録の除外: `TestCatalogExportExcludesStaleContentScan`
