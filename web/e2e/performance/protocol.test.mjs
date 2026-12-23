@@ -201,9 +201,9 @@ test('the diagnosis lists the late LCP candidates, the requests just before LCP 
     'network-requests': { details: { items: requests } },
   } }
   const report = diagnose(lhr, [candidate(380.4, 'text', 900), { name: 'other', ts: start }, candidate(400, 'image', 50, false),
-    candidate(590, 'text', 1500)])
-  // 子フレームの候補は実測の LCP にならないので出さない。
-  assert.deepEqual(report.lcpCandidates, [[380, 'text', 900], [590, 'text', 1500]])
+    candidate(590, 'text', 1500), { name: 'largestContentfulPaint::Invalidate', ts: start + 595_000, args: { data: {} } }])
+  // 子フレームの候補は実測の LCP にならないので出さない。取り消しは時刻と印で並べる。
+  assert.deepEqual(report.lcpCandidates, [[380, 'text', 900], [590, 'text', 1500], [595, 'invalidate']])
   assert.equal(report.network.timeline.length, 40)
   // 45 本の script と 1 枚の画像が LCP より前に始まり、時刻表から漏れた最後の 12 本を出す。
   assert.deepEqual(report.network.lastBeforeLcp.map(([name]) => name),

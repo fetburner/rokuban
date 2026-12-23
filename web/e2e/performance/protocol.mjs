@@ -177,7 +177,7 @@ export const TIMELINE_LIMIT = 40
 /** LAST_BEFORE_LCP_LIMIT は、時刻表が切れたときに LCP の直前から出す要求の数である。 */
 export const LAST_BEFORE_LCP_LIMIT = 12
 
-/** LCP_CANDIDATE_LIMIT は出す LCP の候補の数である。最後の方を残す。 */
+/** LCP_CANDIDATE_LIMIT は出す LCP の候補と取り消しの数である。最後の方を残す。 */
 export const LCP_CANDIDATE_LIMIT = 8
 
 /**
@@ -230,17 +230,25 @@ export function diagnose(lhr, traceEvents) {
     timeline: byStart.slice(0, TIMELINE_LIMIT).map(timelineItem),
     // 時刻表が上限で切れたときの、LCP の直前に始まった要求。描画の直前に何が割り込んだかを見る。
     lastBeforeLcp: byStart.length > TIMELINE_LIMIT ? byStart.slice(-LAST_BEFORE_LCP_LIMIT).map(timelineItem) : [],
-    // Lantern の楽観的な経路は優先度の低い画像を除き、悲観的な経路は含める。推計の LCP は両者の平均である。
+    // 優先度の低い画像の量。Lantern の悲観的な経路はこれを含める。楽観的な経路が除くかは LCP の種類で変わる
+    // （LCP が画像で要求を特定できれば FCP の経路と LCP の画像で組み、文字の LCP が FCP と同じフレームなら
+    // FCP の経路を使う）。推計の LCP は両者の平均である。
     lowPriorityImages: { count: lowImages.length, KiB: kib(lowImages.reduce((sum, item) => sum + (item.transferSize ?? 0), 0)) },
   }
   // CLS を作ったシフトを大きい順に出す。原因（Web font loaded、Unsized image element など）が分かる。
   const layoutShifts = (audits['layout-shifts']?.details?.items ?? []).slice(0, 5)
     .map((item) => [snippetOf(item.node), Math.round((item.score ?? 0) * 10000) / 10000, (item.subItems?.items ?? []).map((sub) => sub.cause).filter(Boolean)])
-  // LCP の候補が出た時刻と種類と面積。最後の候補が実測の LCP である。字の差し替えなどで候補が後から替わったかが分かる。
+  // LCP の候補が出た時刻と種類と面積。字の差し替えなどで候補が後から替わったかが分かる。候補を取り消す
+  // Invalidate も [時刻, 'invalidate'] として並べる。Lighthouse は取り消された候補を LCP にしないので、
+  // 最後の候補が実測の LCP とは限らない。
   const navigationStartTs = audits.metrics?.details?.items?.[0]?.observedNavigationStartTs
-  const lcpCandidates = Number.isFinite(navigationStartTs) ? (traceEvents ?? [])
-    .filter((event) => event?.name === 'largestContentfulPaint::Candidate' && event.args?.data?.isOutermostMainFrame !== false)
-    .map((event) => [Math.round((event.ts - navigationStartTs) / 1000), event.args?.data?.type, event.args?.data?.size])
+  const lcpEvent = (event) => event?.args?.data?.isOutermostMainFrame !== false &&
+    (event?.name === 'largestContentfulPaint::Candidate' || event?.name === 'largestContentfulPaint::Invalidate')
+  const lcpCandidates = Number.isFinite(navigationStartTs) ? (traceEvents ?? []).filter(lcpEvent)
+    .map((event) => {
+      const ms = Math.round((event.ts - navigationStartTs) / 1000)
+      return event.name === 'largestContentfulPaint::Invalidate' ? [ms, 'invalidate'] : [ms, event.args?.data?.type, event.args?.data?.size]
+    })
     .slice(-LCP_CANDIDATE_LIMIT) : []
   return { metricScores, lcpElement: snippetOf(lcpAudit?.details), lcpPhases, lcpCandidates, opportunities, mainThread, bootup, longTasks,
     layoutShifts, network }
