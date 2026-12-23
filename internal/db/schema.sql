@@ -242,6 +242,20 @@ CREATE FUNCTION public.genre_lv1_of(g jsonb) RETURNS smallint[]
 $_$;
 
 --
+-- Name: label_rule_generation_bump(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.label_rule_generation_bump() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO label_rule_generation (generation) VALUES (1)
+    ON CONFLICT (singleton) DO UPDATE SET generation = label_rule_generation.generation + 1;
+    RETURN NULL;
+END;
+$$;
+
+--
 -- Name: label_rule_match(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1215,6 +1229,17 @@ CREATE SEQUENCE public.ingest_temp_generation_seq
     CACHE 1;
 
 --
+-- Name: label_rule_generation; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.label_rule_generation (
+    singleton boolean DEFAULT true NOT NULL,
+    generation bigint NOT NULL,
+    CONSTRAINT label_rule_generation_generation_check CHECK ((generation > 0)),
+    CONSTRAINT label_rule_generation_singleton_check CHECK (singleton)
+);
+
+--
 -- Name: label_rule_hits; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1756,6 +1781,18 @@ CREATE VIEW public.removed_encoded_assets AS
 COMMENT ON VIEW public.removed_encoded_assets IS 'removed_encoded_assets は、ユーザーが外した encoded 版のうち、他の版に active・実体ありのコピーが残るものを表す。他の版は active_present_media_asset_copies で判定し、実体無しの観測を最後の版を消さない根拠にする。外す encoded 自身は実体無しでも除かない。削除側は unlink の ErrNotExist から削除済みの確定まで進むので、除くと実体無しの行が残り続ける。';
 
 --
+-- Name: reservation_series_cache; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.reservation_series_cache (
+    site text NOT NULL,
+    program_id bigint NOT NULL,
+    name text NOT NULL,
+    generation bigint NOT NULL,
+    label_rule_id bigint
+);
+
+--
 -- Name: reservations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2112,6 +2149,13 @@ ALTER TABLE ONLY public.epg_services
     ADD CONSTRAINT epg_services_pkey PRIMARY KEY (site, network_id, service_id);
 
 --
+-- Name: label_rule_generation label_rule_generation_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.label_rule_generation
+    ADD CONSTRAINT label_rule_generation_pkey PRIMARY KEY (singleton);
+
+--
 -- Name: label_rule_hits label_rule_hits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2355,6 +2399,13 @@ ALTER TABLE ONLY public.recording_watched
 
 ALTER TABLE ONLY public.recordings
     ADD CONSTRAINT recordings_pkey PRIMARY KEY (id);
+
+--
+-- Name: reservation_series_cache reservation_series_cache_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reservation_series_cache
+    ADD CONSTRAINT reservation_series_cache_pkey PRIMARY KEY (site, program_id);
 
 --
 -- Name: reservations reservations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2666,6 +2717,12 @@ CREATE TRIGGER circuit_breakers_notify AFTER INSERT OR DELETE OR UPDATE ON publi
 --
 
 CREATE TRIGGER label_rule_hits_shelves_dirty AFTER INSERT OR DELETE OR UPDATE ON public.label_rule_hits FOR EACH STATEMENT EXECUTE FUNCTION public.recording_shelves_dirty();
+
+--
+-- Name: label_rules label_rules_generation_bump; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER label_rules_generation_bump BEFORE INSERT OR DELETE OR UPDATE OR TRUNCATE ON public.label_rules FOR EACH STATEMENT EXECUTE FUNCTION public.label_rule_generation_bump();
 
 --
 -- Name: label_rules label_rules_notify; Type: TRIGGER; Schema: public; Owner: -

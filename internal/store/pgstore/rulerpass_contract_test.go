@@ -20,73 +20,84 @@ var rulerPassEventCounter atomic.Int32
 func TestRulerPassContract(t *testing.T) {
 	t.Parallel()
 	contracttest.RunRulerPass(t, func(t *testing.T) contracttest.RulerPassFixture {
-		pool := testutil.SetupDB(t)
-		reservations := NewReservations(pool)
-		return contracttest.RulerPassFixture{
-			Pass: reservations, Bumper: reservations, Reservations: reservations, Breakers: NewBreakers(pool),
-			NewProgram: func(t *testing.T, title string) contracttest.RulerProgram {
-				return seedRulerPassProgram(t, pool, title)
-			},
-			NewRule: func(t *testing.T, name string, dedupeEnabled bool, threshold float32) int64 {
-				return seedRulerPassRule(t, pool, name, dedupeEnabled, threshold)
-			},
-			NewFinishedRecording: func(t *testing.T, ruleID int64, program contracttest.RulerProgram, title string) int64 {
-				return dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
-					p.RuleID = &ruleID
-					p.Source = "rule"
-					p.Status = "finished"
-					p.Site = program.Site
-					p.NetworkID = 32736
-					p.EventID = program.EventID
-					p.Title = title
-					p.ProgramStartAt = program.StartAt.Add(-48 * time.Hour)
-				})
-			},
-			SetRuleOrder: func(t *testing.T, ruleID int64, enabled bool, priority int32) {
-				if _, err := pool.Exec(context.Background(), `UPDATE rules SET enabled = $2, priority = $3 WHERE id = $1`, ruleID, enabled, priority); err != nil {
-					t.Fatal(err)
-				}
-			},
-			CommitOriginal: func(t *testing.T, recordingID int64) {
-				dbtest.MediaAsset(t, pool, recordingID)
-			},
-			SetProgramStarts: func(t *testing.T, program contracttest.RulerProgram, snapshotStart, projectionStart time.Time) {
-				setRulerPassProgramStarts(t, pool, program, snapshotStart, projectionStart)
-			},
-			SetDedupeWindow: func(t *testing.T, ruleID int64, window time.Duration) {
-				setRulerPassDedupeWindow(t, pool, ruleID, window)
-			},
-			SetRecordingStartAt: func(t *testing.T, recordingID int64, start time.Time) {
-				setRulerPassRecordingStartAt(t, pool, recordingID, start)
-			},
-			FailBreakerTrip: func(t *testing.T, name string) {
-				installRulerPassBreakerFailure(t, pool, name)
-			},
-			SetRecordingStatus: func(t *testing.T, recordingID int64, status string) {
-				testutil.MustExec(t, pool, "setting ruler pass recording status", `
+		return newRulerPassFixture(t, testutil.SetupDB(t))
+	})
+}
+
+// newRulerPassFixture は、pool の DB で ruler pass の契約の fixture を作る。
+func newRulerPassFixture(t *testing.T, pool *pgxpool.Pool) contracttest.RulerPassFixture {
+	t.Helper()
+	reservations := NewReservations(pool)
+	return contracttest.RulerPassFixture{
+		Pass: reservations, Bumper: reservations, Reservations: reservations, Breakers: NewBreakers(pool),
+		NewProgram: func(t *testing.T, title string) contracttest.RulerProgram {
+			return seedRulerPassProgram(t, pool, title)
+		},
+		NewRule: func(t *testing.T, name string, dedupeEnabled bool, threshold float32) int64 {
+			return seedRulerPassRule(t, pool, name, dedupeEnabled, threshold)
+		},
+		NewFinishedRecording: func(t *testing.T, ruleID int64, program contracttest.RulerProgram, title string) int64 {
+			return dbtest.Recording(t, pool, func(p *dbtest.RecordingParams) {
+				p.RuleID = &ruleID
+				p.Source = "rule"
+				p.Status = "finished"
+				p.Site = program.Site
+				p.NetworkID = 32736
+				p.EventID = program.EventID
+				p.Title = title
+				p.ProgramStartAt = program.StartAt.Add(-48 * time.Hour)
+			})
+		},
+		SetRuleOrder: func(t *testing.T, ruleID int64, enabled bool, priority int32) {
+			if _, err := pool.Exec(context.Background(), `UPDATE rules SET enabled = $2, priority = $3 WHERE id = $1`, ruleID, enabled, priority); err != nil {
+				t.Fatal(err)
+			}
+		},
+		CommitOriginal: func(t *testing.T, recordingID int64) {
+			dbtest.MediaAsset(t, pool, recordingID)
+		},
+		SetProgramStarts: func(t *testing.T, program contracttest.RulerProgram, snapshotStart, projectionStart time.Time) {
+			setRulerPassProgramStarts(t, pool, program, snapshotStart, projectionStart)
+		},
+		SetDedupeWindow: func(t *testing.T, ruleID int64, window time.Duration) {
+			setRulerPassDedupeWindow(t, pool, ruleID, window)
+		},
+		SetRecordingStartAt: func(t *testing.T, recordingID int64, start time.Time) {
+			setRulerPassRecordingStartAt(t, pool, recordingID, start)
+		},
+		FailBreakerTrip: func(t *testing.T, name string) {
+			installRulerPassBreakerFailure(t, pool, name)
+		},
+		SetRecordingStatus: func(t *testing.T, recordingID int64, status string) {
+			testutil.MustExec(t, pool, "setting ruler pass recording status", `
 UPDATE recordings SET status = $2 WHERE id = $1`, recordingID, status)
-			},
-			MarkRecordBroken: func(t *testing.T, recordingID int64) {
-				testutil.MustExec(t, pool, "marking ruler pass recording broken", `
+		},
+		MarkRecordBroken: func(t *testing.T, recordingID int64) {
+			testutil.MustExec(t, pool, "marking ruler pass recording broken", `
 UPDATE recordings
 SET quality_events = quality_events || '[{"at": "2026-12-01T21:05:00+09:00", "event": "recording.record-broken", "reason": {"type": "resync"}}]'::jsonb
 WHERE id = $1`, recordingID)
-			},
-			InspectOriginal: func(t *testing.T, recordingID int64, inspection contracttest.RulerOriginalInspection) {
-				inspectRulerPassOriginal(t, pool, recordingID, inspection)
-			},
-			TrashRecording: func(t *testing.T, recordingID int64, purged bool) {
-				testutil.MustExec(t, pool, "trashing ruler pass recording", `
+		},
+		InspectOriginal: func(t *testing.T, recordingID int64, inspection contracttest.RulerOriginalInspection) {
+			inspectRulerPassOriginal(t, pool, recordingID, inspection)
+		},
+		TrashRecording: func(t *testing.T, recordingID int64, purged bool) {
+			testutil.MustExec(t, pool, "trashing ruler pass recording", `
 UPDATE recordings SET deleted_at = now(), purged_at = CASE WHEN $2 THEN now() END WHERE id = $1`, recordingID, purged)
-			},
-			DeleteOriginalCopies: func(t *testing.T, recordingID int64) {
-				testutil.MustExec(t, pool, "deleting ruler pass original copies", `
+		},
+		DeleteOriginalCopies: func(t *testing.T, recordingID int64) {
+			testutil.MustExec(t, pool, "deleting ruler pass original copies", `
 UPDATE media_asset_copies c SET state = 'deleted', deleted_at = now()
 FROM media_assets a
 WHERE a.id = c.media_asset_id AND a.recording_id = $1 AND a.kind = 'original'`, recordingID)
-			},
-		}
-	})
+		},
+		LabelRules:            NewLabelRules(pool),
+		LabelRuleReevaluation: NewLabelRules(pool),
+		RenameProgram: func(t *testing.T, program contracttest.RulerProgram, name string) {
+			testutil.MustExec(t, pool, "renaming ruler pass EPG program", `
+UPDATE epg_programs SET name = $3 WHERE site = $1 AND program_id = $2`, program.Site, program.ProgramID, name)
+		},
+	}
 }
 
 func seedRulerPassProgram(t *testing.T, pool *pgxpool.Pool, title string) contracttest.RulerProgram {
