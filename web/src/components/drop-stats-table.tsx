@@ -1,7 +1,8 @@
-import { useListRecordingDropStats, type Recording } from '@/api/generated'
+import { useListRecordingDropStats, type DropStat, type KeepRange, type Recording } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
 import { DetailHeading, DetailSummary } from '@/components/detail-heading'
-import { formatPlaybackTimeMs } from '@/lib/format'
+import { formatPlaybackTime, formatPlaybackTimeMs } from '@/lib/format'
+import { originalMsToKeptCutMs } from '@/lib/playback-position'
 import { cn } from '@/lib/utils'
 
 // pidTypeLabels は PID 種別（M2-13）の表示名。
@@ -20,9 +21,52 @@ const pidTypeLabels: Record<string, string> = {
   tot: 'TOT',
 }
 
-export function DropStatsTable({ recordingId }: { recordingId: Recording['id'] }) {
+type DropPosition = NonNullable<DropStat['positions']>[number]
+
+/**
+ * ドロップ位置 1 件。`keepRanges` があれば（カット版の再生中）カット版の時刻を主に出し、
+ * 原本の経過時間を添える。
+ */
+function DropPositionText({
+  position,
+  keepRanges,
+}: {
+  position: DropPosition
+  keepRanges: readonly KeepRange[] | undefined
+}) {
+  const byte = `byte ${position.byteOffset.toLocaleString()}`
+  const original = position.elapsedMs == null ? undefined : formatPlaybackTimeMs(position.elapsedMs / 1000)
+  if (position.elapsedMs == null || keepRanges === undefined) {
+    return (
+      <span>
+        {original ?? '時刻不明'} <span className="text-muted-foreground">（{byte}）</span>
+      </span>
+    )
+  }
+  const cutMs = originalMsToKeptCutMs(position.elapsedMs, keepRanges)
+  return (
+    <span>
+      {/* 経過時間の起点（最初の PCR）と、切り出しが keep 区間を当てる起点（入力の最早 start_time）がずれるので「約」。 */}
+      {cutMs === null ? 'カット済み区間' : `約 ${formatPlaybackTime(cutMs / 1000)}`}{' '}
+      {/* 狭い画面で折り返すときは、原本の経過と byte をまとめて次の行へ送る。 */}
+      <span className="inline-block text-muted-foreground">
+        （原本 {original}、{byte}）
+      </span>
+    </span>
+  )
+}
+
+export function DropStatsTable({
+  recordingId,
+  keepRanges,
+}: {
+  recordingId: Recording['id']
+  /** 再生中のカット版の keep 区間。原本・カットしない版の再生中と、再生していないときは省く。 */
+  keepRanges?: readonly KeepRange[]
+}) {
   const query = useListRecordingDropStats(recordingId)
   const stats = unwrap(query.data) ?? []
+  const cutView = keepRanges !== undefined
 
   if (query.isPending) {
     return (
@@ -40,18 +84,26 @@ export function DropStatsTable({ recordingId }: { recordingId: Recording['id'] }
         <DetailHeading compact>PID 別ドロップ統計</DetailHeading>
       </DetailSummary>
       <div className="min-w-0 max-w-full overflow-x-auto">
-        <div className="grid grid-cols-[auto_auto_1fr_1fr_1fr_1fr_minmax(0,2fr)] gap-x-3 gap-y-0.5">
+        {/* カット版の表示は位置の行が長く、7 列目に置くと右が切れる。位置は PID の行の下に全幅で置く。 */}
+        <div
+          className={cn(
+            'grid gap-x-3 gap-y-0.5',
+            cutView ? 'grid-cols-[auto_auto_1fr_1fr_1fr_1fr]' : 'grid-cols-[auto_auto_1fr_1fr_1fr_1fr_minmax(0,2fr)]',
+          )}
+        >
           <span className="text-muted-foreground">PID</span>
           <span className="text-muted-foreground">種別</span>
           <span className="text-right text-muted-foreground">packets</span>
           <span className="text-right text-muted-foreground">ドロップ</span>
           <span className="text-right text-muted-foreground">エラー</span>
           <span className="text-right text-muted-foreground">スクランブル</span>
-          <span className="text-muted-foreground">録画開始からの経過</span>
+          <span className={cn('text-muted-foreground', cutView && 'col-span-full pl-4')}>
+            {cutView ? 'カット版の時刻（原本の経過）' : '録画開始からの経過'}
+          </span>
           {stats.map((s) => {
             const positions = s.positions ?? []
             return (
-              <div key={s.pid} className="col-span-7 grid grid-cols-subgrid">
+              <div key={s.pid} className={cn('grid grid-cols-subgrid', cutView ? 'col-span-full' : 'col-span-7')}>
                 <span>0x{s.pid.toString(16).padStart(4, '0')}</span>
                 {/* 分類できなかった PID は種別なし（PID 番号だけで統計は成立する） */}
                 <span className="text-muted-foreground">
@@ -67,26 +119,24 @@ export function DropStatsTable({ recordingId }: { recordingId: Recording['id'] }
                 <span className={cn('text-right', s.scrambled > 0 && 'text-destructive')}>
                   {s.scrambled.toLocaleString()}
                 </span>
-                <div className="min-w-0">
-                  <div className="flex flex-col">
-                    {positions.map((position) => (
-                      <span key={position.byteOffset}>
-                        {position.elapsedMs == null ? '時刻不明' : formatPlaybackTimeMs(position.elapsedMs / 1000)}{' '}
+                {/* カット版の表示は位置が別の行になるので、ドロップが無い PID の「—」は省く。 */}
+                {!(cutView && positions.length === 0 && s.drops === 0) && (
+                  <div className={cn('min-w-0', cutView && 'col-span-full pl-4')}>
+                    <div className="flex flex-col">
+                      {positions.map((position) => (
+                        <DropPositionText key={position.byteOffset} position={position} keepRanges={keepRanges} />
+                      ))}
+                      {/* 上限で切り詰めた場合だけ「N 件中 M 件」。positions が 0 件なのは
+                          上限ではなく未採取（この機能より前の録画）なので別の文言にする。 */}
+                      {positions.length > 0 && s.drops > positions.length && (
                         <span className="text-muted-foreground">
-                          （byte {position.byteOffset.toLocaleString()}）
+                          {s.drops.toLocaleString()} 件中 {positions.length.toLocaleString()} 件を表示
                         </span>
-                      </span>
-                    ))}
-                    {/* 上限で切り詰めた場合だけ「N 件中 M 件」。positions が 0 件なのは
-                        上限ではなく未採取（この機能より前の録画）なので別の文言にする。 */}
-                    {positions.length > 0 && s.drops > positions.length && (
-                      <span className="text-muted-foreground">
-                        {s.drops.toLocaleString()} 件中 {positions.length.toLocaleString()} 件を表示
-                      </span>
-                    )}
-                    {positions.length === 0 && (s.drops === 0 ? '—' : '位置は未採取')}
+                      )}
+                      {positions.length === 0 && (s.drops === 0 ? '—' : '位置は未採取')}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )
           })}

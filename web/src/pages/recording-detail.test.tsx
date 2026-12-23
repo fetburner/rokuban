@@ -3213,3 +3213,98 @@ describe('RecordingDetailPage 版を 1 本ずつ削除する', () => {
     }
   })
 })
+
+describe('RecordingDetailPage のドロップ位置', () => {
+  const cutAsset = { profile: 'cut', cut: true, sizeBytes: 400_000, keepRanges: [{ startMs: 60_000, endMs: 600_000 }] }
+  const webAsset = { profile: 'web', sizeBytes: 500_000 }
+  const dropSummary = { packets: 1000, drops: 1, errors: 0, scrambled: 0 }
+  const dropStats = [
+    { pid: 256, pidType: 'video', packets: 1000, drops: 1, errors: 0, scrambled: 0, positions: [{ byteOffset: 1880, elapsedMs: 90_000 }] },
+  ]
+
+  async function expectOriginalAxis() {
+    await selectDetailTab('記録')
+    expect(await screen.findByText('録画開始からの経過')).toBeInTheDocument()
+    expect(screen.getByText(/^1:30\.000/)).toBeInTheDocument()
+    expect(screen.queryByText(/約 /)).not.toBeInTheDocument()
+  }
+
+  async function expectCutAxis() {
+    await selectDetailTab('記録')
+    expect(await screen.findByText('約 0:30')).toBeInTheDocument()
+    expect(screen.getByText('（原本 1:30.000、byte 1,880）')).toBeInTheDocument()
+  }
+
+  it('版を切り替えると、ドロップ位置が切り替え先の版の時刻に追従する', async () => {
+    createFakeServer({
+      recording: sampleRecording({ sizeBytes: 1_000_000, encodedAssets: [webAsset, cutAsset], dropSummary }),
+      dropStats,
+    })
+    await renderAt('/recordings/3')
+    // 既定はカットしない版。
+    await expectOriginalAxis()
+
+    await selectDetailTab('版')
+    fireEvent.click(screen.getByRole('button', { name: 'カット版 (cut)を再生' }))
+    await expectCutAxis()
+
+    await selectDetailTab('版')
+    fireEvent.click(screen.getByRole('button', { name: 'webを再生' }))
+    await expectOriginalAxis()
+  })
+
+  it('記録タブを開いたままプレイヤーの画質メニューで切り替えても追従する', async () => {
+    createFakeServer({
+      recording: sampleRecording({ sizeBytes: 1_000_000, encodedAssets: [webAsset, cutAsset], dropSummary }),
+      dropStats,
+    })
+    await renderAt('/recordings/3')
+    await expectOriginalAxis()
+
+    fireEvent.click(screen.getByRole('button', { name: '再生設定' }))
+    fireEvent.click(within(screen.getByTestId('playback-settings')).getByRole('menuitem', { name: '画質' }))
+    fireEvent.click(within(screen.getByTestId('playback-settings')).getByRole('menuitemradio', { name: /cut/ }))
+
+    expect(await screen.findByText('約 0:30')).toBeInTheDocument()
+  })
+
+  it('原本を消してカット版だけが残った録画でも、カット版の時刻を出す', async () => {
+    createFakeServer({
+      recording: sampleRecording({
+        encodedAssets: [cutAsset],
+        media: recordingMedia(3, [cutAsset], { original: false }),
+        dropSummary,
+      }),
+      dropStats,
+    })
+    await renderAt('/recordings/3')
+    await expectCutAxis()
+  })
+
+  it('原本 TS を再生元にしている間は原本の経過時間のままで、カット版に切り替えると変わる', async () => {
+    createFakeServer({
+      recording: sampleRecording({
+        sizeBytes: 1_000_000,
+        playbackUrl: '/api/media/stores/takamatsu/recordings/3/ts/v1',
+        encodedAssets: [cutAsset],
+        dropSummary,
+      }),
+      dropStats,
+    })
+    await renderAt('/recordings/3')
+    await expectOriginalAxis()
+
+    await selectDetailTab('版')
+    fireEvent.click(screen.getByRole('button', { name: 'カット版 (cut)を再生' }))
+    await expectCutAxis()
+  })
+
+  it('keep 区間が無いカット版では原本の経過時間のままにする', async () => {
+    createFakeServer({
+      recording: sampleRecording({ encodedAssets: [{ profile: 'cut', cut: true, sizeBytes: 400_000 }], dropSummary }),
+      dropStats,
+    })
+    await renderAt('/recordings/3')
+    await expectOriginalAxis()
+  })
+})

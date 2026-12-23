@@ -18,7 +18,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 
-import { ListRecordingsResponseItem } from '../src/api/zod.ts'
+import { ListRecordingDropStatsResponseItem, ListRecordingsResponseItem } from '../src/api/zod.ts'
 import {
   finish,
   installApiStubs,
@@ -146,6 +146,48 @@ const noSeriesRecording = {
   series: null,
 }
 
+// 原本を消してカット版だけが残り、ドロップがある録画。
+const cutOnlyRecording = {
+  ...noSeriesRecording,
+  id: 6,
+  title: 'カット版だけが残った録画',
+  media: recordingMedia(6, ['h264-cut'], { original: false }),
+  sizeBytes: undefined,
+  encodedAssets: [{ profile: 'h264-cut', cut: true, sizeBytes: 450_000_000, keepRanges: [{ startMs: 60_000, endMs: 9_000_000 }] }],
+  encodeProfiles: ['h264-cut'],
+  dropSummary: { packets: 1_800_000, drops: 714, errors: 0, scrambled: 0 },
+}
+
+const cutOnlyDropStats = [
+  {
+    pid: 256,
+    pidType: 'video',
+    packets: 1_500_000,
+    drops: 500,
+    errors: 0,
+    scrambled: 0,
+    // 切られた行、残る行、2 時間台で byte offset が 10 GB 台の行、時刻不明の行、「N 件中 M 件を表示」の行。
+    positions: [
+      { byteOffset: 123_456, elapsedMs: 30_000 },
+      { byteOffset: 9_123_456, elapsedMs: 90_000 },
+      { byteOffset: 10_737_418_240, elapsedMs: 7_800_000 },
+      { byteOffset: 10_737_500_000 },
+    ],
+  },
+  // 「位置は未採取」の行。
+  { pid: 272, pidType: 'audio', packets: 200_000, drops: 214, errors: 0, scrambled: 0, positions: [] },
+  // ドロップが無い PID。
+  { pid: 0, pidType: 'pat', packets: 100_000, drops: 0, errors: 0, scrambled: 0, positions: [] },
+]
+
+// 右にシリーズの棚が並ぶと、広い画面でも表の枠が狭くなる。
+const cutOnlySeriesRecording = {
+  ...cutOnlyRecording,
+  id: 7,
+  series: 'ニュース７',
+  media: recordingMedia(7, ['h264-cut'], { original: false }),
+}
+
 const chapters = {
   source: 'auto',
   version: 'auto:detected:1',
@@ -237,13 +279,15 @@ async function apiHandler({ path: apiPath, url, json, route }) {
   }
   const recordingMatch = /^\/api\/recordings\/(\d+)$/.exec(apiPath)
   if (recordingMatch && method === 'GET') {
-    const item = [recording, nextRecording, trashRecording, inProgressRecording, noSeriesRecording, ...longRecordings, ...midRecordings]
+    const item = [recording, nextRecording, trashRecording, inProgressRecording, noSeriesRecording, cutOnlyRecording, cutOnlySeriesRecording, ...longRecordings, ...midRecordings]
       .find((candidate) => candidate.id === Number(recordingMatch[1]))
     return item ? json(item) : json({ error: 'not found' }, 404)
   }
   const chaptersMatch = /^\/api\/recordings\/(\d+)\/chapters$/.exec(apiPath)
   if (chaptersMatch && method === 'GET') return json(chapters)
-  if (/^\/api\/recordings\/\d+\/drop-stats$/.test(apiPath) && method === 'GET') return json([])
+  if (/^\/api\/recordings\/\d+\/drop-stats$/.test(apiPath) && method === 'GET') {
+    return json(/^\/api\/recordings\/[67]\/drop-stats$/.test(apiPath) ? cutOnlyDropStats : [])
+  }
   if (/^\/api\/media\/recordings\/\d+\/thumbnail$/.test(apiPath)) {
     return route.fulfill({
       status: 200,
@@ -326,6 +370,10 @@ await validateFixturesOrExit([
   ['trashRecording', ListRecordingsResponseItem, trashRecording],
   ['inProgressRecording', ListRecordingsResponseItem, inProgressRecording],
   ['noSeriesRecording', ListRecordingsResponseItem, noSeriesRecording],
+  ['cutOnlyRecording', ListRecordingsResponseItem, cutOnlyRecording],
+  ['cutOnlySeriesRecording', ListRecordingsResponseItem, cutOnlySeriesRecording],
+  ['cutOnlyDropStats[0]', ListRecordingDropStatsResponseItem, cutOnlyDropStats[0]],
+  ['cutOnlyDropStats[1]', ListRecordingDropStatsResponseItem, cutOnlyDropStats[1]],
   ['longRecordings[0]', ListRecordingsResponseItem, longRecordings[0]],
   ['midRecordings[0]', ListRecordingsResponseItem, midRecordings[0]],
 ], ng)
@@ -794,5 +842,75 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720
 }
 
 if (shelfBrowser !== browser) await shelfBrowser.close()
+
+// カット版の再生中のドロップ位置（issue #2727）。シリーズの有無と画面幅によらず、ページ本体も表も
+// 横スクロールしない。位置の行は、360px では 2 行まで、それより広い画面では 1 行に収まる。
+// `isMobile: true` は layout viewport が内容幅へ広がって横はみ出し判定が空虚に通るので使わない。
+for (const item of [cutOnlyRecording, cutOnlySeriesRecording]) {
+  for (const width of [360, 768, 1280, 1920]) {
+    const label = `drop positions ${item.series ? 'series' : 'single'} ${width}px`
+    const context = await browser.newContext({ viewport: { width, height: 800 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
+    await context.clock.setFixedTime(new Date('2026-09-30T11:00:00.000Z'))
+    const page = await context.newPage()
+    await installApiStubs(page, apiHandler)
+    await page.goto(`${URL_BASE}/recordings/${item.id}`, { waitUntil: 'domcontentloaded' })
+    try {
+      await page.getByRole('tab', { name: '記録' }).click({ timeout: 15000 })
+      await page.getByTestId('drop-stats-details').locator('summary').click({ timeout: 15000 })
+      await page.getByText('約 0:30').waitFor({ timeout: 8000 })
+      await page.getByText('カット済み区間').waitFor({ timeout: 8000 })
+      const measured = await page.evaluate(() => {
+        const details = document.querySelector('[data-testid="drop-stats-details"]')
+        const viewport = details.querySelector('.overflow-x-auto')
+        // grid の項目は行の高さまで伸びるので、要素の高さではなく文字の行を数える。
+        // 要素を含む Range は要素の箱の矩形も返し、文字の矩形と上端がずれるので、テキストノードごとに測る。
+        const textRows = (node) => {
+          const nodes = []
+          if (node.nodeType === Node.TEXT_NODE) nodes.push(node)
+          else {
+            const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+            for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) nodes.push(text)
+          }
+          const tops = new Set()
+          for (const text of nodes) {
+            const range = document.createRange()
+            range.selectNodeContents(text)
+            for (const rect of range.getClientRects()) if (rect.width > 0) tops.add(Math.round(rect.top))
+          }
+          return tops.size
+        }
+        const lines = [...details.querySelectorAll('.flex-col')].flatMap((column) =>
+          [...column.childNodes].map((node) => ({ text: node.textContent, rows: textRows(node) })),
+        )
+        return {
+          viewportWidth: innerWidth,
+          documentWidth: document.documentElement.scrollWidth,
+          tableClientWidth: viewport.clientWidth,
+          tableScrollWidth: viewport.scrollWidth,
+          lines,
+        }
+      })
+      log(`\n=== ${label}: ${JSON.stringify(measured)} ===`)
+      if (measured.documentWidth > measured.viewportWidth) {
+        ng.push(`${label}: ページ本体が横スクロールする（${measured.documentWidth}px > ${measured.viewportWidth}px）`)
+      }
+      if (measured.tableScrollWidth > measured.tableClientWidth) {
+        ng.push(`${label}: 表が横スクロールする（${measured.tableScrollWidth}px > ${measured.tableClientWidth}px）`)
+      }
+      // 映像の PID は位置 4 行と「N 件中 M 件を表示」、音声の PID は「位置は未採取」。
+      const lines = measured.lines.filter((line) => line.text !== '—')
+      const maxRows = width === 360 ? 2 : 1
+      if (lines.length !== 6 || lines.some((line) => line.rows < 1 || line.rows > maxRows)) {
+        ng.push(`${label}: 位置の行が ${maxRows} 行に収まらない ${JSON.stringify(measured.lines)}`)
+      }
+      if (EVIDENCE_DIR) {
+        await page.getByTestId('drop-stats-details').screenshot({ path: path.join(EVIDENCE_DIR, `drop-positions-cut-${item.id}-${width}.png`), animations: 'disabled' })
+      }
+    } catch (error) {
+      ng.push(`${label}: カット版の時刻が出ない（${error.message.split('\n')[0]}）`)
+    }
+    await context.close()
+  }
+}
 
 await finish(ng, browser)

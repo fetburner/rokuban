@@ -8,6 +8,7 @@ import {
   loadChapterEditPlaybackRate,
   loadPlaybackRate,
   originalMsToCutMs,
+  originalMsToKeptCutMs,
   persistPlaybackPosition,
   playbackPositionWrite,
   playbackResumeSeconds,
@@ -48,6 +49,17 @@ describe('カット版と原本の位置変換', () => {
     for (const vector of vectors.outsideOriginalToCut) {
       expect(originalMsToCutMs(vector.fromMs, vectors.ranges)).toBe(vector.toMs)
     }
+  })
+
+  it('keep 区間（半開区間）に残る位置だけをカット後の ms にし、切られた位置は null にする', () => {
+    const ranges = [{ startMs: 1000, endMs: 2000 }, { startMs: 5000, endMs: 6000 }]
+    expect(originalMsToKeptCutMs(999, ranges)).toBeNull()
+    expect(originalMsToKeptCutMs(1000, ranges)).toBe(0)
+    expect(originalMsToKeptCutMs(1999, ranges)).toBe(999)
+    expect(originalMsToKeptCutMs(2000, ranges)).toBeNull()
+    expect(originalMsToKeptCutMs(4999, ranges)).toBeNull()
+    expect(originalMsToKeptCutMs(5000, ranges)).toBe(1000)
+    expect(originalMsToKeptCutMs(6000, ranges)).toBeNull()
   })
 
   it('原本の再開 ms を再生中のカット版 seconds へ変換する', () => {

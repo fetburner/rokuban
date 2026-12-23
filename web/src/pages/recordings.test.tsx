@@ -13,6 +13,7 @@ import {
   useListRecordingDropStats,
   type DropStat,
   type EncodeProfileSummary,
+  type KeepRange,
   type Recording,
   type Rule,
   type Service,
@@ -27,17 +28,17 @@ import { createLoadedAppRouter } from '@/test/app-router'
  * 「種別が無い行に何も出ない」系の確認は、クエリが解決したあとの状態を見る必要が
  * あるため（解決前だと stats が空で通ってしまう）。
  */
-function Harness({ recordingId }: { recordingId: number }) {
+function Harness({ recordingId, keepRanges }: { recordingId: number; keepRanges?: readonly KeepRange[] }) {
   const query = useListRecordingDropStats(recordingId)
   return (
     <>
       <div data-testid="query-status">{query.status}</div>
-      <DropStatsTable recordingId={recordingId} />
+      <DropStatsTable recordingId={recordingId} keepRanges={keepRanges} />
     </>
   )
 }
 
-function renderTable(stats: DropStat[], recordingId = 7) {
+function renderTable(stats: DropStat[], recordingId = 7, keepRanges?: readonly KeepRange[]) {
   globalThis.fetch = vi.fn(() =>
     Promise.resolve(
       new Response(JSON.stringify(stats), {
@@ -52,7 +53,7 @@ function renderTable(stats: DropStat[], recordingId = 7) {
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <Harness recordingId={recordingId} />
+      <Harness recordingId={recordingId} keepRanges={keepRanges} />
     </QueryClientProvider>,
   )
 }
@@ -117,6 +118,37 @@ describe('DropStatsTable', () => {
     expect(screen.getByText(/byte 188/)).toBeInTheDocument()
     expect(screen.getByText(/時刻不明/)).toBeInTheDocument()
     expect(screen.queryByText(/件中/)).not.toBeInTheDocument()
+  })
+
+  it('カット版の keep 区間があれば、カット版の時刻を主に出して原本の経過時間を添え、切られた位置は「カット済み区間」にする', async () => {
+    renderTable(
+      [
+        stat(0x0, 'pat'),
+        {
+          ...stat(0x100, 'video'),
+          drops: 5,
+          positions: [
+            { byteOffset: 1, elapsedMs: 9_999 },
+            { byteOffset: 2, elapsedMs: 10_000 },
+            { byteOffset: 3, elapsedMs: 75_500 },
+            { byteOffset: 4, elapsedMs: 100_000 },
+            { byteOffset: 5 },
+          ],
+        },
+      ],
+      7,
+      [{ startMs: 10_000, endMs: 100_000 }],
+    )
+
+    expect(await screen.findByText('カット版の時刻（原本の経過）')).toBeInTheDocument()
+    const line = (byte: number) => screen.getByText(new RegExp(`byte ${byte}）`)).parentElement
+    expect(line(1)).toHaveTextContent(/^カット済み区間 （原本 0:09\.999、byte 1）$/)
+    expect(line(2)).toHaveTextContent(/^約 0:00 （原本 0:10\.000、byte 2）$/)
+    expect(line(3)).toHaveTextContent(/^約 1:05 （原本 1:15\.500、byte 3）$/)
+    expect(line(4)).toHaveTextContent(/^カット済み区間 （原本 1:40\.000、byte 4）$/)
+    expect(line(5)).toHaveTextContent(/^時刻不明 （byte 5）$/)
+    // 位置が別の行になるので、ドロップが無い PID の「—」は出さない。
+    expect(screen.queryByText('—')).not.toBeInTheDocument()
   })
 
   it('保存上限に達した PID は真の件数と表示件数を分ける', async () => {

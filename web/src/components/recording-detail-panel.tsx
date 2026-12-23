@@ -434,6 +434,14 @@ export function RecordingDetail({
     selectedPlaybackProfile !== undefined && encodedAssets.some((asset) => asset.profile === selectedPlaybackProfile)
       ? selectedPlaybackProfile
       : preferredPlaybackProfile
+  // ドロップ位置をカット版の時刻で出すための keep 区間。いま読み込んでいるカット版に
+  // 凍結された値を使う（現在のチャプターから導出すると、直した後に再生中のファイルと食い違う）。
+  const playingAsset = showEncoded && playbackState.kind === 'player'
+    ? encodedAssets.find((asset) => asset.profile === activePlaybackProfile)
+    : undefined
+  const playingKeepRanges = playingAsset?.cut === true && (playingAsset.keepRanges?.length ?? 0) > 0
+    ? playingAsset.keepRanges
+    : undefined
   const showAddEncodePrompt =
     !trash &&
     recording.status === 'finished' &&
@@ -1036,7 +1044,7 @@ export function RecordingDetail({
                     <span>スクランブル {recording.dropSummary.scrambled.toLocaleString()}</span>
                   </div>
                 )}
-                {hasDrops && <DropStatsTable recordingId={recording.id} />}
+                {hasDrops && <DropStatsTable recordingId={recording.id} keepRanges={playingKeepRanges} />}
                 {(recording.qualityEvents?.length ?? 0) > 0 && (
                   <details data-testid="recording-quality-events-details" className="text-muted-foreground">
                     <summary className="pointer-coarse:min-h-11 cursor-pointer">品質イベント {recording.qualityEvents?.length} 件</summary>
