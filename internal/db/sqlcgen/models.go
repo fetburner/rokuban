@@ -226,7 +226,8 @@ type MediaAsset struct {
 // MediaAssetClockAnchor は原本の TOT の JST_time と PCR を組にした 1 点の観測値。放送時刻は読むときに jst_time + (位置の elapsed_ms - elapsed_ms) で導出する。
 type MediaAssetClockAnchor struct {
 	MediaAssetID int64
-	JstTime      time.Time
+	// TOT の JST_time を日本標準時（+09:00）として解釈した絶対時刻
+	JstTime time.Time
 	// jst_time と組にした PCR base の生の 33 ビット
 	PcrBase int64
 	// 同じ時点の、最初の PCR からの経過時間

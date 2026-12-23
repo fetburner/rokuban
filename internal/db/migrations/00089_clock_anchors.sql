@@ -11,6 +11,7 @@ CREATE TABLE media_asset_clock_anchors (
 );
 
 COMMENT ON TABLE media_asset_clock_anchors IS 'MediaAssetClockAnchor は原本の TOT の JST_time と PCR を組にした 1 点の観測値。放送時刻は読むときに jst_time + (位置の elapsed_ms - elapsed_ms) で導出する。';
+COMMENT ON COLUMN media_asset_clock_anchors.jst_time IS 'TOT の JST_time を日本標準時（+09:00）として解釈した絶対時刻';
 COMMENT ON COLUMN media_asset_clock_anchors.pcr_base IS 'jst_time と組にした PCR base の生の 33 ビット';
 COMMENT ON COLUMN media_asset_clock_anchors.elapsed_ms IS '同じ時点の、最初の PCR からの経過時間';
 COMMENT ON COLUMN media_asset_clock_anchors.pcr_invalid_at_byte IS 'アンカーの後に PCR の時計が無効になった位置。NULL なら最後まで有効';

@@ -1,6 +1,7 @@
 -- +goose Up
 -- 放送時刻のアンカーと先頭の映像 PTS を原本の検査で採る（issue #2728）。形は
 -- PostgreSQL の 00089_clock_anchors と同じである。
+-- jst_time は TOT の JST_time を日本標準時として解釈した絶対時刻で、値は UTC で入る。
 CREATE TABLE media_asset_clock_anchors (
     media_asset_id BIGINT NOT NULL PRIMARY KEY,
     jst_time DATETIME(6) NOT NULL,

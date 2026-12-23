@@ -1300,6 +1300,12 @@ CREATE TABLE public.media_asset_clock_anchors (
 COMMENT ON TABLE public.media_asset_clock_anchors IS 'MediaAssetClockAnchor は原本の TOT の JST_time と PCR を組にした 1 点の観測値。放送時刻は読むときに jst_time + (位置の elapsed_ms - elapsed_ms) で導出する。';
 
 --
+-- Name: COLUMN media_asset_clock_anchors.jst_time; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.media_asset_clock_anchors.jst_time IS 'TOT の JST_time を日本標準時（+09:00）として解釈した絶対時刻';
+
+--
 -- Name: COLUMN media_asset_clock_anchors.pcr_base; Type: COMMENT; Schema: public; Owner: -
 --
 
