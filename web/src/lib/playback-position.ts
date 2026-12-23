@@ -33,6 +33,15 @@ export function originalMsToCutMs(originalMs: number, keepRanges: readonly KeepR
   return cutOffset
 }
 
+/**
+ * 原本の ms が、カット版に残っていればカット後の ms を、切られていれば null を返す。
+ * keep 区間は半開区間 `[startMs, endMs)`。`originalMsToCutMs` は区間の外を次の区間の先頭へ
+ * 寄せるので、内外の区別が要る表示はこちらを使う。
+ */
+export function originalMsToKeptCutMs(originalMs: number, keepRanges: readonly KeepRange[]): number | null {
+  return originalMsToCutMs(originalMs, keepRanges)
+}
+
 /** カット後の ms を原本の ms へ戻す。内部境界は次の keep 区間の先頭へ寄せる。 */
 export function cutMsToOriginalMs(cutMs: number, keepRanges: readonly KeepRange[]): number {
   if (keepRanges.length === 0) return 0

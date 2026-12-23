@@ -18,7 +18,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 
-import { ListRecordingsResponseItem } from '../src/api/zod.ts'
+import { ListRecordingDropStatsResponseItem, ListRecordingsResponseItem } from '../src/api/zod.ts'
 import {
   finish,
   installApiStubs,
@@ -146,6 +146,33 @@ const noSeriesRecording = {
   series: null,
 }
 
+// 原本を消してカット版だけが残り、ドロップがある録画。
+const cutOnlyRecording = {
+  ...noSeriesRecording,
+  id: 6,
+  title: 'カット版だけが残った録画',
+  media: recordingMedia(6, ['h264-cut'], { original: false }),
+  sizeBytes: undefined,
+  encodedAssets: [{ profile: 'h264-cut', cut: true, sizeBytes: 450_000_000, keepRanges: [{ startMs: 60_000, endMs: 1_500_000 }] }],
+  encodeProfiles: ['h264-cut'],
+  dropSummary: { packets: 1_500_000, drops: 2, errors: 0, scrambled: 0 },
+}
+
+const cutOnlyDropStats = [
+  {
+    pid: 256,
+    pidType: 'video',
+    packets: 1_500_000,
+    drops: 2,
+    errors: 0,
+    scrambled: 0,
+    positions: [
+      { byteOffset: 123_456, elapsedMs: 30_000 },
+      { byteOffset: 9_123_456, elapsedMs: 90_000 },
+    ],
+  },
+]
+
 const chapters = {
   source: 'auto',
   version: 'auto:detected:1',
@@ -237,13 +264,15 @@ async function apiHandler({ path: apiPath, url, json, route }) {
   }
   const recordingMatch = /^\/api\/recordings\/(\d+)$/.exec(apiPath)
   if (recordingMatch && method === 'GET') {
-    const item = [recording, nextRecording, trashRecording, inProgressRecording, noSeriesRecording, ...longRecordings, ...midRecordings]
+    const item = [recording, nextRecording, trashRecording, inProgressRecording, noSeriesRecording, cutOnlyRecording, ...longRecordings, ...midRecordings]
       .find((candidate) => candidate.id === Number(recordingMatch[1]))
     return item ? json(item) : json({ error: 'not found' }, 404)
   }
   const chaptersMatch = /^\/api\/recordings\/(\d+)\/chapters$/.exec(apiPath)
   if (chaptersMatch && method === 'GET') return json(chapters)
-  if (/^\/api\/recordings\/\d+\/drop-stats$/.test(apiPath) && method === 'GET') return json([])
+  if (/^\/api\/recordings\/\d+\/drop-stats$/.test(apiPath) && method === 'GET') {
+    return json(apiPath === '/api/recordings/6/drop-stats' ? cutOnlyDropStats : [])
+  }
   if (/^\/api\/media\/recordings\/\d+\/thumbnail$/.test(apiPath)) {
     return route.fulfill({
       status: 200,
@@ -326,6 +355,8 @@ await validateFixturesOrExit([
   ['trashRecording', ListRecordingsResponseItem, trashRecording],
   ['inProgressRecording', ListRecordingsResponseItem, inProgressRecording],
   ['noSeriesRecording', ListRecordingsResponseItem, noSeriesRecording],
+  ['cutOnlyRecording', ListRecordingsResponseItem, cutOnlyRecording],
+  ['cutOnlyDropStats[0]', ListRecordingDropStatsResponseItem, cutOnlyDropStats[0]],
   ['longRecordings[0]', ListRecordingsResponseItem, longRecordings[0]],
   ['midRecordings[0]', ListRecordingsResponseItem, midRecordings[0]],
 ], ng)
@@ -794,5 +825,53 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720
 }
 
 if (shelfBrowser !== browser) await shelfBrowser.close()
+
+// カット版の再生中のドロップ位置（issue #2727）。狭い画面でページ本体が横スクロールせず、
+// 位置の行が 1 文字ずつ折り返さない。`isMobile: true` は layout viewport が内容幅へ広がって
+// 横はみ出し判定が空虚に通るので使わない。
+{
+  const context = await browser.newContext({ viewport: { width: 360, height: 800 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
+  await context.clock.setFixedTime(new Date('2026-09-30T11:00:00.000Z'))
+  const page = await context.newPage()
+  await installApiStubs(page, apiHandler)
+  await page.goto(`${URL_BASE}/recordings/6`, { waitUntil: 'domcontentloaded' })
+  try {
+    await page.getByRole('tab', { name: '記録' }).click({ timeout: 15000 })
+    await page.getByTestId('drop-stats-details').locator('summary').click({ timeout: 15000 })
+    await page.getByText('約 0:30').waitFor({ timeout: 8000 })
+    await page.getByText('カット済み区間').waitFor({ timeout: 8000 })
+    const measured = await page.evaluate(() => {
+      const details = document.querySelector('[data-testid="drop-stats-details"]')
+      const viewport = details.querySelector('.overflow-x-auto')
+      const lines = [...details.querySelectorAll('span.whitespace-nowrap')].map((element) => ({
+        text: element.textContent,
+        height: element.getBoundingClientRect().height,
+        lineHeight: parseFloat(getComputedStyle(element).lineHeight),
+      }))
+      return {
+        viewportWidth: innerWidth,
+        documentWidth: document.documentElement.scrollWidth,
+        tableClientWidth: viewport.clientWidth,
+        tableScrollWidth: viewport.scrollWidth,
+        tableHeight: viewport.getBoundingClientRect().height,
+        lines,
+      }
+    })
+    log(`\n=== カット版のドロップ位置 360px: ${JSON.stringify(measured)} ===`)
+    if (measured.documentWidth > measured.viewportWidth) {
+      ng.push(`drop positions: ページ本体が横スクロールする（${measured.documentWidth}px > ${measured.viewportWidth}px）`)
+    }
+    // 見出し 1 つと位置 2 行。
+    if (measured.lines.length !== 3 || measured.lines.some((line) => !(line.height < line.lineHeight * 1.5))) {
+      ng.push(`drop positions: 見出しか位置の行が折り返している ${JSON.stringify(measured.lines)}`)
+    }
+    if (EVIDENCE_DIR) {
+      await page.getByTestId('drop-stats-details').screenshot({ path: path.join(EVIDENCE_DIR, 'drop-positions-cut-360.png'), animations: 'disabled' })
+    }
+  } catch (error) {
+    ng.push(`drop positions: カット版の時刻が出ない（${error.message.split('\n')[0]}）`)
+  }
+  await context.close()
+}
 
 await finish(ng, browser)

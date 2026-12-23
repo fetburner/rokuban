@@ -1,7 +1,8 @@
-import { useListRecordingDropStats, type Recording } from '@/api/generated'
+import { useListRecordingDropStats, type DropStat, type KeepRange, type Recording } from '@/api/generated'
 import { unwrap } from '@/api/unwrap'
 import { DetailHeading, DetailSummary } from '@/components/detail-heading'
-import { formatPlaybackTimeMs } from '@/lib/format'
+import { formatPlaybackTime, formatPlaybackTimeMs } from '@/lib/format'
+import { originalMsToKeptCutMs } from '@/lib/playback-position'
 import { cn } from '@/lib/utils'
 
 // pidTypeLabels は PID 種別（M2-13）の表示名。
@@ -20,7 +21,49 @@ const pidTypeLabels: Record<string, string> = {
   tot: 'TOT',
 }
 
-export function DropStatsTable({ recordingId }: { recordingId: Recording['id'] }) {
+type DropPosition = NonNullable<DropStat['positions']>[number]
+
+/**
+ * ドロップ位置 1 件。`keepRanges` があれば（カット版の再生中）カット版の時刻を主に出し、
+ * 原本の経過時間を添える。
+ */
+function DropPositionText({
+  position,
+  keepRanges,
+}: {
+  position: DropPosition
+  keepRanges: readonly KeepRange[] | undefined
+}) {
+  const byte = `byte ${position.byteOffset.toLocaleString()}`
+  const original = position.elapsedMs == null ? undefined : formatPlaybackTimeMs(position.elapsedMs / 1000)
+  if (position.elapsedMs == null || keepRanges === undefined) {
+    return (
+      <span>
+        {original ?? '時刻不明'} <span className="text-muted-foreground">（{byte}）</span>
+      </span>
+    )
+  }
+  const cutMs = originalMsToKeptCutMs(position.elapsedMs, keepRanges)
+  return (
+    // 狭い画面では列幅がほぼ無くなり 1 文字ずつ折り返すので、表の横スクロールに任せる。
+    <span className="whitespace-nowrap">
+      {/* 経過時間の起点（最初の PCR）と keep 区間の起点（最初の映像フレーム）がずれるので「約」。 */}
+      {cutMs === null ? 'カット済み区間' : `約 ${formatPlaybackTime(cutMs / 1000)}`}{' '}
+      <span className="text-muted-foreground">
+        （原本 {original}、{byte}）
+      </span>
+    </span>
+  )
+}
+
+export function DropStatsTable({
+  recordingId,
+  keepRanges,
+}: {
+  recordingId: Recording['id']
+  /** 再生中のカット版の keep 区間。原本・カットしない版の再生中と、再生していないときは省く。 */
+  keepRanges?: readonly KeepRange[]
+}) {
   const query = useListRecordingDropStats(recordingId)
   const stats = unwrap(query.data) ?? []
 
@@ -47,7 +90,9 @@ export function DropStatsTable({ recordingId }: { recordingId: Recording['id'] }
           <span className="text-right text-muted-foreground">ドロップ</span>
           <span className="text-right text-muted-foreground">エラー</span>
           <span className="text-right text-muted-foreground">スクランブル</span>
-          <span className="text-muted-foreground">録画開始からの経過</span>
+          <span className={cn('text-muted-foreground', keepRanges !== undefined && 'whitespace-nowrap')}>
+            {keepRanges === undefined ? '録画開始からの経過' : 'カット版の時刻（原本の経過）'}
+          </span>
           {stats.map((s) => {
             const positions = s.positions ?? []
             return (
@@ -70,12 +115,7 @@ export function DropStatsTable({ recordingId }: { recordingId: Recording['id'] }
                 <div className="min-w-0">
                   <div className="flex flex-col">
                     {positions.map((position) => (
-                      <span key={position.byteOffset}>
-                        {position.elapsedMs == null ? '時刻不明' : formatPlaybackTimeMs(position.elapsedMs / 1000)}{' '}
-                        <span className="text-muted-foreground">
-                          （byte {position.byteOffset.toLocaleString()}）
-                        </span>
-                      </span>
+                      <DropPositionText key={position.byteOffset} position={position} keepRanges={keepRanges} />
                     ))}
                     {/* 上限で切り詰めた場合だけ「N 件中 M 件」。positions が 0 件なのは
                         上限ではなく未採取（この機能より前の録画）なので別の文言にする。 */}
