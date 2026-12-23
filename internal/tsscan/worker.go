@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 
 	"github.com/fetburner/rokuban/internal/inspection"
@@ -79,6 +80,8 @@ func (c Committer) CommitInspection(ctx context.Context, source store.Inspection
 	applied, err := c.Media.CommitTSInspection(ctx, source, InspectorName, readSizeBytes, details.TSDetails)
 	if err == nil && applied && details.ClockAnchorMissing != "" {
 		metrics.TSScanMissingClockAnchors.WithLabelValues(details.ClockAnchorMissing).Inc()
+		// --once の検査 Pod は scrape されないので、どの原本がなぜ採れなかったかはログに残す。
+		slog.Info("ts_scan: no clock anchor", "media_asset_id", source.ID, "reason", details.ClockAnchorMissing)
 	}
 	return applied, err
 }

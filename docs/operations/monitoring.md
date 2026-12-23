@@ -397,6 +397,8 @@ SHA-256 待ちは、同じ River job を snooze し、結果の 3 値と duratio
 
 放送時刻のアンカーを採れずに完了した検査は、`rokuban_ts_scan_missing_clock_anchors_total` が理由ごとに数える。検査は成功し、その録画ではドロップ位置の放送時刻が出ないだけである。理由の `tot_before_pcr_only` には、PCR を 1 つも観測しなかった原本も含む。
 
+参照構成の検査は `--once` の Pod で動き、このカウンタは scrape できない。どの原本がなぜ採れなかったかは、worker の `ts_scan: no clock anchor` のログ（`media_asset_id` と `reason`）で見る。ログを集めていないと、終わった Job の掃除と一緒に消える。
+
 TS パケットを 1 つも数えられない原本は、空のファイルを含めて、reconcile のたびに検査が失敗し、`rokuban_ts_scan_jobs_total{result="failure"}` が増え続ける。ingest に 0 バイトを弾く処理は無く、空の録画も原本としてコミットされうる。ジョブのエラーに `original is not in the inspector's format: no transport stream packet in the file` が出ていれば、読み出し失敗ではなくこの症状である。検査のたびにファイル全体を読み直す。
 
 <details><summary>根拠</summary>
@@ -415,6 +417,18 @@ TS パケットを 1 つも数えられない原本は、空のファイルを�
 - 新しい録画の検査は、River では読み直しの待ちより先に実行される。実行中の 1 件は中断しない。asynq では優先度が効かず、投入順に待つ（実行の順は未検証）
 - ingest のヒントを落とした録画は定期 reconcile が拾うので、読み直しと同じ優先度で待つ
 
+検査が必要なまま残っている録画の件数は、次の SQL で数える（PostgreSQL 用）。検査が失敗し続ける原本があると 0 にならない。
+
+```sql
+SELECT count(DISTINCT a.recording_id)
+FROM media_assets a
+JOIN LATERAL active_present_media_asset_copies(a.id, NULL) c ON true
+JOIN recordings r ON r.id = a.recording_id
+WHERE a.kind = 'original'
+  AND r.deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM current_inspected_originals s WHERE s.media_asset_id = a.id);
+```
+
 バイナリだけを前の版へ戻してはならない。前の版は検査の版を書かないので、検査の完了を書けない。検査は失敗と読み直しを続け、その原本の `until_encoded` の削除も止まる。
 
 戻すときは、rokuban を止め、新しい版のバイナリで `rokuban migrate down` を実行してから前の版を起動する。`migrate down` は 1 回で 1 段だけ戻す。検査の版を足した段を戻すと、アンカーと先頭 PTS の表が消える。原本を既に消した録画の分は、採り直せない。
@@ -422,6 +436,7 @@ TS パケットを 1 つも数えられない原本は、空のファイルを�
 <details><summary>根拠</summary>
 
 - 定期 reconcile の投入が ingest のヒントより低い優先度になること: `TestReconcileWorkerEnqueuesBelowTheIngestHint`
+- 件数の条件は候補の列挙と揃える: `ListMissingInspectionRecordings`
 - 版を書かない検査の完了が拒まれること: `TestInspectionRequiresAnInspectorVersion`
 
 </details>
