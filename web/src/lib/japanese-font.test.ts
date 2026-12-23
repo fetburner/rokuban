@@ -166,6 +166,10 @@ describe('scheduleJapaneseFont', () => {
       expect(load).not.toHaveBeenCalled()
 
       hero.dispatchEvent(new Event('load'))
+      await vi.advanceTimersByTimeAsync(0)
+      // 読み終わっても、デコードして画面に出る（LCP）までは読まない
+      expect(load).not.toHaveBeenCalled()
+      await frames()
       expect(load).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(5_000)
       expect(load).toHaveBeenCalledTimes(1)
@@ -182,6 +186,7 @@ describe('scheduleJapaneseFont', () => {
       first.dispatchEvent(new Event('error'))
       expect(load).not.toHaveBeenCalled()
       second.dispatchEvent(new Event('load'))
+      await frames()
       expect(load).toHaveBeenCalledTimes(1)
     })
 

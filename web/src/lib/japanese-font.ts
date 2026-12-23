@@ -44,6 +44,11 @@ export interface ScheduleJapaneseFontOptions {
   pendingImages?: () => HTMLImageElement[]
 }
 
+/** decoded は画像のデコードが済むか失敗するまで待つ。decode の無い環境ではすぐ返る。 */
+function decoded(image: HTMLImageElement): Promise<void> {
+  return typeof image.decode === 'function' ? image.decode().catch(() => undefined) : Promise.resolve()
+}
+
 /**
  * eagerPendingImages は、文書の中の遅延読み込みでない画像のうち、まだ読み終わっていないものを返す。
  * ホームの主画像のように、最初の画面で一番大きな要素が画像のとき、その画像はデータの描画の後に
@@ -61,7 +66,8 @@ export function eagerPendingImages(): HTMLImageElement[] {
  * 帯域を奪う。
  *
  * 最初の画面の準備ができた後（screenReady）、取得中のクエリが無く、どれかが応答を持った状態が
- * 2 フレーム続き、そのとき読み込み中の遅延読み込みでない画像（pendingImages）が読み終わったら読む。
+ * 2 フレーム続き、そのとき読み込み中の遅延読み込みでない画像（pendingImages）が読み終わり、デコードして
+ * 2 フレーム描いたら読む。
  * 応答を描いた直後に次のクエリ（前の応答に依存するクエリ）が始まる画面では、その応答まで待つ。準備ができてから timeoutMs（既定 3 秒）が経ったら、データの有無によらず読む。
  * データの描画を待つのは最長でこの時間である。実回線で API の応答がこれを超えると、帯域を取り合う。
  *
@@ -114,6 +120,15 @@ export function scheduleJapaneseFont(
       })
     })
   }
+  // 次のフレームの描画が済んでから next を呼ぶ。requestAnimationFrame はそのフレームの描画の前に走るので、
+  // 描画の後のタスク（setTimeout）まで待つ。画像は読み終わってもデコードと描画がまだで、そこで要求を
+  // 始めると、主画像が画面に出る（LCP）より前に字種チャンクが並ぶ。
+  const afterPaint = (next: () => void) => {
+    frame = window.requestAnimationFrame(() => {
+      frame = 0
+      window.setTimeout(next, 0)
+    })
+  }
   // 画像を待つ間もキャッシュの購読と時間切れは生きている。時間切れになれば、画像を待たずに読む。
   const startAfterImages = () => {
     if (waitingImages) return
@@ -126,7 +141,7 @@ export function scheduleJapaneseFont(
     let remaining = images.length
     const done = () => {
       remaining -= 1
-      if (remaining === 0) start()
+      if (remaining === 0) void Promise.all(images.map((image) => decoded(image))).then(() => afterPaint(() => afterPaint(start)))
     }
     for (const image of images) {
       if (image.complete) {
