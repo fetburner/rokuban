@@ -6,9 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/fetburner/rokuban/internal/inspection"
+	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -222,5 +224,40 @@ func TestScanWorkerReportsCommitFailure(t *testing.T) {
 	committer.err = errors.New("commit rejected")
 	if err := worker.Work(context.Background(), inspection.ScanArgs{RecordingID: 7}); err == nil {
 		t.Fatal("ScanWorker.Work = nil, want the commit error")
+	}
+}
+
+type candidateCatalog struct{ fakeCatalog }
+
+func (candidateCatalog) ListMissingInspectionRecordings(context.Context, int64, int32) ([]int64, error) {
+	return []int64{7}, nil
+}
+
+type fakeLocator struct{ store.OriginalLocator }
+
+func (fakeLocator) OriginalStores(context.Context, []int64) (map[int64]string, error) {
+	return map[int64]string{7: "test-store"}, nil
+}
+
+type priorityEnqueuer struct{ priorities []int }
+
+func (e *priorityEnqueuer) Enqueue(_ context.Context, args jobq.Args, opts ...jobq.EnqueueOpt) (jobq.Result, error) {
+	e.priorities = append(e.priorities, jobq.EffectivePriority(args.Spec(), opts...))
+	return jobq.Result{}, nil
+}
+
+// TestReconcileWorkerEnqueuesBelowTheIngestHint は、定期パスの投入が ingest のヒント
+// （1 が最高）より低い優先度になることを固定する。
+func TestReconcileWorkerEnqueuesBelowTheIngestHint(t *testing.T) {
+	enqueuer := &priorityEnqueuer{}
+	worker := &inspection.ReconcileWorker{Catalog: candidateCatalog{}, Enqueuer: enqueuer, Locator: fakeLocator{}}
+	if err := worker.Work(context.Background(), inspection.ReconcileArgs{}); err != nil {
+		t.Fatalf("ReconcileWorker.Work: %v", err)
+	}
+	if err := inspection.EnqueueScan(context.Background(), enqueuer, 8, "test-store"); err != nil {
+		t.Fatalf("EnqueueScan: %v", err)
+	}
+	if want := []int{2, 1}; !slices.Equal(enqueuer.priorities, want) {
+		t.Fatalf("priorities of [reconcile pass, ingest hint] = %v, want %v", enqueuer.priorities, want)
 	}
 }
