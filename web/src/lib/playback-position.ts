@@ -39,7 +39,8 @@ export function originalMsToCutMs(originalMs: number, keepRanges: readonly KeepR
  * 寄せるので、内外の区別が要る表示はこちらを使う。
  */
 export function originalMsToKeptCutMs(originalMs: number, keepRanges: readonly KeepRange[]): number | null {
-  return originalMsToCutMs(originalMs, keepRanges)
+  const kept = keepRanges.some((range) => originalMs >= range.startMs && originalMs < range.endMs)
+  return kept ? originalMsToCutMs(originalMs, keepRanges) : null
 }
 
 /** カット後の ms を原本の ms へ戻す。内部境界は次の keep 区間の先頭へ寄せる。 */

@@ -3249,7 +3249,7 @@ describe('RecordingDetailPage のドロップ位置', () => {
     await expectCutAxis()
 
     await selectDetailTab('版')
-    fireEvent.click(screen.getByRole('button', { name: 'web を再生' }))
+    fireEvent.click(screen.getByRole('button', { name: 'webを再生' }))
     await expectOriginalAxis()
   })
 
