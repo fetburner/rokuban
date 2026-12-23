@@ -123,6 +123,7 @@ describe('DropStatsTable', () => {
   it('カット版の keep 区間があれば、カット版の時刻を主に出して原本の経過時間を添え、切られた位置は「カット済み区間」にする', async () => {
     renderTable(
       [
+        stat(0x0, 'pat'),
         {
           ...stat(0x100, 'video'),
           drops: 5,
@@ -146,6 +147,8 @@ describe('DropStatsTable', () => {
     expect(line(3)).toHaveTextContent(/^約 1:05 （原本 1:15\.500、byte 3）$/)
     expect(line(4)).toHaveTextContent(/^カット済み区間 （原本 1:40\.000、byte 4）$/)
     expect(line(5)).toHaveTextContent(/^時刻不明 （byte 5）$/)
+    // 位置が別の行になるので、ドロップが無い PID の「—」は出さない。
+    expect(screen.queryByText('—')).not.toBeInTheDocument()
   })
 
   it('保存上限に達した PID は真の件数と表示件数を分ける', async () => {
