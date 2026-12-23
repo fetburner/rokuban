@@ -53,6 +53,8 @@ func (s *Catalog) Restore(ctx context.Context, doc *catalogdoc.Document, options
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("committing catalog restore: %w", mapDatabaseError(err))
 	}
+	// 予約一覧の勝者は、復元した規則と予約に対して、コミットの後に書き直す（全件の再評価と同じ扱い）。
+	recheckReservationSeriesCache(ctx, s.pool)
 	return result, nil
 }
 
@@ -159,6 +161,10 @@ func applyDocument(ctx context.Context, tx pgx.Tx, doc *catalogdoc.Document, opt
 
 	if err := applyMediaAssets(ctx, tx, q, doc.MediaAssets, res, options.MissingAssetCopyKeys); err != nil {
 		return nil, err
+	}
+	// 字幕の行を持たない版の catalog から復元しても、置き場の .vtt を取り込めるようにする。
+	if err := q.EnqueueSubtitleBackfill(ctx); err != nil {
+		return nil, fmt.Errorf("queueing subtitle backfill: %w", err)
 	}
 
 	// チャプターの所有 2 表は media_assets の後（区間が所有の行を FK で指すので

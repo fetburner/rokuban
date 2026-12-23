@@ -52,8 +52,18 @@ func TestMediaDeleteStoreContract(t *testing.T) {
 			StoreWithPlacement: func(rules []store.OriginalStoreRule, derivedStore string, enabled bool) store.MediaDelete {
 				return NewMediaInStore(pool, dbtest.StoreName, store.NewStoragePolicy(rules, nil, derivedStore).WithPlacementEnabled(enabled))
 			},
-			Serving: storage,
+			Serving:  storage,
+			Backfill: testMedia(pool, dbtest.StoreName, dbtest.StoreName),
+			PreparePending: func(t *testing.T, pending store.PendingMediaAssetCopy) {
+				t.Helper()
+				testutil.RequireNoError(t, testMedia(pool, dbtest.StoreName, dbtest.StoreName).PreparePendingMediaAssetCopy(t.Context(), pending), "preparing a pending copy")
+			},
+			Query:   NewRecordings(pool, dbtest.StoreName),
 			Catalog: NewCatalog(pool, []string{store.DefaultSite}, dbtest.StoreName),
+			QueueSubtitleBackfill: func(t *testing.T, copyID int64) {
+				t.Helper()
+				testutil.MustExec(t, pool, "queueing subtitle backfill", `INSERT INTO subtitle_sidecar_backfill (media_asset_copy_id) VALUES ($1)`, copyID)
+			},
 			MarkMissing: func(t *testing.T, copyID int64) {
 				t.Helper()
 				if err := storage.UpsertMissingMediaAsset(t.Context(), copyID); err != nil {

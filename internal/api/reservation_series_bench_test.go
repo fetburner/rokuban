@@ -71,6 +71,7 @@ func TestReservationSeries_PlanAndHTTPBenchmark(t *testing.T) {
 	oldSQL := listReservationsFullBeforeChange
 	newSQL := sqlcQueryText(t, "../db/sqlcgen/reservations.sql.go", "listReservationsFull")
 	hubSQL := sqlcQueryText(t, "../db/sqlcgen/epg_series.sql.go", "listUpcomingProgramsBySeries")
+	recheckSQL := sqlcQueryText(t, "../db/sqlcgen/reservation_series_cache.sql.go", "recheckReservationSeriesCache")
 
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
@@ -84,6 +85,11 @@ func TestReservationSeries_PlanAndHTTPBenchmark(t *testing.T) {
 				name := fmt.Sprintf("%d reservations / +%d unrelated EPG / %d rules", n, unrelated, rules)
 				t.Run(name, func(t *testing.T) {
 					recordingID := seedReservationSeriesPoint(t, conn.Conn(), n, unrelated, rules)
+					// 予約ごとに持つ勝者を、本番の全件の再評価と同じ文で書く。運用中の一覧は、規則の編集の直後を除いて
+					// この状態で読む（docs/data/series.md「世代と書き手」）。
+					if _, err := conn.Exec(ctx, recheckSQL); err != nil {
+						t.Fatalf("writing the kept reservation series winners: %v", err)
+					}
 					measureReservationSeriesSQL(t, ctx, conn.Conn(), n, oldSQL, newSQL)
 					measureReservationSeriesPlan(t, ctx, conn.Conn(), n, unrelated, rules, recordingID, oldSQL, newSQL, hubSQL)
 					measureReservationSeriesHTTP(t, httpPool, n, unrelated, rules)
@@ -302,7 +308,8 @@ func measureReservationSeriesHTTP(t *testing.T, pool *pgxpool.Pool, n, unrelated
 	t.Helper()
 	srv := NewTestServer(t, pool)
 	client := srv.Client()
-	paths := []string{"/api/reservations", "/api/reservations/schedule"}
+	// 予約画面の既定のシリーズ表示が読むのは compact の grouping=series である。
+	paths := []string{"/api/reservations", "/api/reservations/compact?grouping=series", "/api/reservations/schedule"}
 	const discard, requests = 10, 120
 	for i := 0; i < discard; i++ {
 		for _, path := range paths {

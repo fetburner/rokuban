@@ -337,7 +337,9 @@ WHERE copy_id = sqlc.arg('copy_id');
 -- generation has no active copy and publishes a replacement. The caller locks the
 -- recording and then the derived asset row before this statement, the same order
 -- as MarkUntilEncodedDeleting, so the original check below cannot race with an
--- until_encoded original deletion.
+-- until_encoded original deletion. Subtitle assets are never retired here: they
+-- are only published together with an encode, so nothing would rebuild a retired
+-- subtitle by itself. The transfer failure is recorded instead.
 -- name: MarkMediaAssetCopyCorruptDeleting :execrows
 UPDATE media_asset_copies c
 SET state = 'deleting', deleted_at = NULL
@@ -349,7 +351,7 @@ WHERE c.id = sqlc.arg('copy_id')
   AND a.recording_id = sqlc.arg('recording_id')
   AND c.generation = a.derived_generation
   AND c.state = 'active'
-  AND a.kind <> 'original'
+  AND a.kind NOT IN ('original', 'subtitle')
   AND EXISTS (
       SELECT 1
       FROM media_assets original

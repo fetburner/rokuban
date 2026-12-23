@@ -112,7 +112,7 @@ func TestDeleteReconcileWorker_StaleFilesystemDerivedCopyIsDeletedThroughItsFile
 	const relPath = "encoded/old-copy.mp4"
 	assetID := seedEncodedOrThumbnailAsset(t, pool, mediaDir, recordingID, store.AssetKindEncoded, &profile, relPath, []byte("encoded"))
 	const subtitleRelPath = "encoded/old-copy.vtt"
-	testutil.RequireNoError(t, os.WriteFile(filepath.Join(mediaDir, filepath.FromSlash(subtitleRelPath)), []byte("WEBVTT\n\n"), 0o644), "os.WriteFile")
+	subtitleID := seedEncodedOrThumbnailAsset(t, pool, mediaDir, recordingID, store.AssetKindSubtitle, &profile, subtitleRelPath, []byte("WEBVTT\n\n"))
 	markRecordingTrashed(t, pool, recordingID)
 
 	recorder := &callRecordingStore{Store: testFilesystemObjectStore(t, mediaDir)}
@@ -124,6 +124,9 @@ func TestDeleteReconcileWorker_StaleFilesystemDerivedCopyIsDeletedThroughItsFile
 
 	if got := singleCopyState(t, pool, assetID); got != "deleted" {
 		t.Errorf("filesystem derived copy state = %q, want deleted", got)
+	}
+	if got := singleCopyState(t, pool, subtitleID); got != "deleted" {
+		t.Errorf("filesystem subtitle copy state = %q, want deleted", got)
 	}
 	_, deletes := recorder.calls()
 	for _, key := range []string{relPath, subtitleRelPath} {

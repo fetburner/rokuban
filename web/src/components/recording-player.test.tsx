@@ -114,6 +114,22 @@ describe('RecordingPlayer の字幕サイドカー', () => {
     expect(track?.kind).toBe('subtitles')
     expect(track?.src).toBe('http://localhost:3000/api/media/recordings/7/file?profile=h264&track=subtitles&fixture=1')
   })
+
+  it('subtitlesUrl の無い版には track も字幕の切り替えも出さない', () => {
+    const encodedAssets = [{ profile: 'h264', sizeBytes: 123 }]
+    const media = recordingMedia(7, encodedAssets)
+    const { container, queryByRole } = render(
+      <RecordingPlayer
+        recordingId={7}
+        encodedAssets={encodedAssets}
+        media={{ ...media, encoded: media.encoded.map(({ profile, url }) => ({ profile, url })) }}
+      />,
+    )
+    expect(container.querySelector('track')).toBeNull()
+    const settings = openPlaybackSettings(container)
+    expect(within(settings).queryByRole('menuitemcheckbox', { name: '字幕' })).toBeNull()
+    expect(queryByRole('button', { name: '字幕' })).toBeNull()
+  })
 })
 
 describe('RecordingPlayer のサーバー再生位置', () => {

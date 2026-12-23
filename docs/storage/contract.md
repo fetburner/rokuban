@@ -138,9 +138,9 @@ rm -rf -- "$MEDIA_ROOT/.rokuban-locks"
 
 ### 字幕サイドカー
 
-字幕を有効にしたエンコードは、エンコード済みファイルの隣に同じ basename の字幕サイドカーを置く。
+字幕はエンコード済みファイルとは別の派生物として行を持ち、公開・配信・削除はその行で決まる。
 
-サイドカーの拡張子は `.vtt` で、字幕は `media_assets.kind` を増やさず、`/file?profile=X&track=subtitles` で encoded アセットから解決する。ARIB 外字・ルビは libaribcaption のテキスト化により Unicode 私用領域または近似字へ落ちるため、画像字幕と同じ見た目を保証しない。
+寿命と既存ファイルの取り込みは [字幕サイドカーの扱い](subtitles.md) に従う。
 
 ### thumbnail / seek tiles の公開
 

@@ -916,6 +916,7 @@ func newStoreScopedDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.
 			MediaPendingReclaim: mediaStore,
 			StorageTransfer:     mediaStore,
 			RecordingPurge:      recordingStore,
+			SubtitleBackfill:    mediaStore,
 		},
 		TSScan:             tsscan.Stores{Media: mediaStore},
 		StorageObservation: mediaStore,
@@ -951,7 +952,7 @@ func newStoreScopedDeps(pool *dbHandle, cfg *config.Config, storagePolicy store.
 	if storageObjects[derivedName] != nil && derivedName != name &&
 		!derived.IsFilesystem() && len(fsNames) > 0 && name == fsNames[0] {
 		derivedMedia := pool.MediaForDerivedStore(derivedName, name, storagePolicy)
-		derivedDeleteStores, err := store.NewDerivedObjectDeleteStores(derivedMedia, derivedMedia, derivedMedia)
+		derivedDeleteStores, err := store.NewDerivedObjectDeleteStores(derivedMedia, derivedMedia, derivedMedia, derivedMedia)
 		if err != nil {
 			return nil, fmt.Errorf("configuring derived object delete stores for %q: %w", name, err)
 		}

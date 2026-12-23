@@ -70,9 +70,9 @@ func checkAsset(mediaDir, realMediaDir string, asset Asset) (store.InPlaceAsset,
 	}
 
 	switch asset.Kind {
-	case store.AssetKindEncoded:
+	case store.AssetKindEncoded, store.AssetKindSubtitle:
 		if asset.Profile == nil || strings.TrimSpace(*asset.Profile) == "" {
-			return store.InPlaceAsset{}, fmt.Errorf("encoded asset %q requires a profile", relPath)
+			return store.InPlaceAsset{}, fmt.Errorf("%s asset %q requires a profile", asset.Kind, relPath)
 		}
 	case store.AssetKindOriginal, store.AssetKindThumbnail, store.AssetKindSeekTiles:
 		if asset.Profile != nil {

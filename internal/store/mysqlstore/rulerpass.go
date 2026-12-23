@@ -261,6 +261,7 @@ func (s *Reservations) ApplyPass(ctx context.Context, site string, plan store.Ru
 	if err != nil {
 		return store.RulerPassResult{}, fmt.Errorf("applying ruler pass for %q: %w", site, err)
 	}
+	refreshReservationSeriesCacheAfterPass(ctx, s.db, site)
 	return result, nil
 }
 

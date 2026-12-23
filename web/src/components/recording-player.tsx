@@ -630,7 +630,7 @@ export function RecordingPlayer({
           setActivePlaybackRate(applied)
           saveActivePlaybackRate(applied)
         }}
-        onToggleSubtitles={() => {
+        onToggleSubtitles={selectedMedia?.subtitlesUrl === undefined ? undefined : () => {
           const video = videoRef.current
           if (!video) return
           const enabled = !subtitlesEnabled
@@ -739,12 +739,14 @@ export function RecordingPlayer({
               chapterPlayback.rescheduleStop(e.currentTarget)
             }}
           >
-            <track
-              kind="subtitles"
-              srcLang="ja"
-              label="日本語"
-              src={selectedMedia?.subtitlesUrl}
-            />
+            {selectedMedia?.subtitlesUrl !== undefined && (
+              <track
+                kind="subtitles"
+                srcLang="ja"
+                label="日本語"
+                src={selectedMedia.subtitlesUrl}
+              />
+            )}
           </video>
         )}
       />

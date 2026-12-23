@@ -313,6 +313,9 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 	if err := in.Object.Validate(); err != nil {
 		return false, fmt.Errorf("publishing encoded media: %w", err)
 	}
+	if err := in.ValidateSubtitle(); err != nil {
+		return false, fmt.Errorf("publishing encoded media: %w", err)
+	}
 	published := false
 	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
 		now, err := transactionTime(ctx, tx)
@@ -361,6 +364,11 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 			}
 			return fmt.Errorf("recording encoded media asset copy: %w", err)
 		}
+		if in.Subtitle != nil {
+			if err := publishSubtitle(ctx, tx, now, s.storeName, in); err != nil {
+				return err
+			}
+		}
 		if in.Cut {
 			if err := replaceCutTx(ctx, tx, id, in.KeepRanges); err != nil {
 				return err
@@ -376,6 +384,26 @@ func (s *Media) PublishEncoded(ctx context.Context, in store.EncodedPublishInput
 		return false, err
 	}
 	return published, nil
+}
+
+// publishSubtitle は encoded の公開と同じ tx で、予約した字幕の pending を active にする。
+func publishSubtitle(ctx context.Context, tx *sql.Tx, now time.Time, storeName string, in store.EncodedPublishInput) error {
+	object := *in.Subtitle
+	profile := in.Profile
+	id, stale, err := upsertDerivedMediaAsset(ctx, tx, now, in.RecordingID, store.AssetKindSubtitle, &profile, object.SizeBytes(), object.DerivedGeneration(), object.SHA256())
+	if err != nil {
+		return err
+	}
+	if stale {
+		return stalePublishPlanAfterPendingCopyCheck(ctx, tx, storeName, object.RelPath())
+	}
+	if err := activatePendingCopy(ctx, tx, now, id, storeName, object.RelPath(), object.DerivedGeneration()); err != nil {
+		if errors.Is(err, store.ErrStalePublishPlan) {
+			return err
+		}
+		return fmt.Errorf("recording subtitle media asset copy: %w", err)
+	}
+	return nil
 }
 
 // encodeAttemptRunning は、この公開の試行が現行の running の試行かを FOR UPDATE で確かめる。

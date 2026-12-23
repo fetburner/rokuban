@@ -1073,7 +1073,7 @@ WHERE c.id = $1
   AND a.recording_id = $4
   AND c.generation = a.derived_generation
   AND c.state = 'active'
-  AND a.kind <> 'original'
+  AND a.kind NOT IN ('original', 'subtitle')
   AND EXISTS (
       SELECT 1
       FROM media_assets original
@@ -1098,7 +1098,9 @@ type MarkMediaAssetCopyCorruptDeletingParams struct {
 // generation has no active copy and publishes a replacement. The caller locks the
 // recording and then the derived asset row before this statement, the same order
 // as MarkUntilEncodedDeleting, so the original check below cannot race with an
-// until_encoded original deletion.
+// until_encoded original deletion. Subtitle assets are never retired here: they
+// are only published together with an encode, so nothing would rebuild a retired
+// subtitle by itself. The transfer failure is recorded instead.
 func (q *Queries) MarkMediaAssetCopyCorruptDeleting(ctx context.Context, arg MarkMediaAssetCopyCorruptDeletingParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markMediaAssetCopyCorruptDeleting,
 		arg.CopyID,

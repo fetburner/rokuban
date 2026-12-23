@@ -2341,9 +2341,9 @@ type RecordingChaptersSource string
 type RecordingEncodedMedia struct {
 	Profile string `json:"profile"`
 
-	// SubtitlesUrl encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。
-	SubtitlesUrl string `json:"subtitlesUrl"`
-	Url          string `json:"url"`
+	// SubtitlesUrl この版の WebVTT 字幕の URL。字幕の無い版では省略する。
+	SubtitlesUrl *string `json:"subtitlesUrl,omitempty"`
+	Url          string  `json:"url"`
 }
 
 // RecordingMedia 録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。

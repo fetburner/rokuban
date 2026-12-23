@@ -470,3 +470,105 @@ func runThumbnailReplacementPresence(t *testing.T, newFixture NewMediaFixture) {
 		t.Fatalf("replacement after input is found = %v, %v; calls %d, want true, nil and one callback", ok, err, calls)
 	}
 }
+
+// subtitlePending は、契約テストが予約する字幕の pending のコピー行を作る。
+func subtitlePending(recordingID int64, profile, relPath string, generation int64) store.PendingMediaAssetCopy {
+	pending := encodedPending(recordingID, profile, relPath, generation)
+	pending.Kind = store.AssetKindSubtitle
+	return pending
+}
+
+// runEncodedSubtitlePublication は、encoded と字幕を 1 回の公開で書き、字幕が配信できることを検査する。
+func runEncodedSubtitlePublication(t *testing.T, newFixture NewMediaFixture) {
+	f, id, profile, attempt := newEncodedPendingCopyFixture(t, newFixture)
+	ctx := t.Context()
+	generation := int64(5)
+	primary := f.OpenStore("tokyo")
+	video := fmt.Sprintf("sites/%s/%d/encoded/captioned.g%d.mp4", f.Site, id, generation)
+	captions := fmt.Sprintf("sites/%s/%d/encoded/captioned.g%d.vtt", f.Site, id, generation)
+	object := reservedObject(t, primary.Publisher, encodedPending(id, profile, video, generation), nil)
+	subtitle := reservedObject(t, primary.Publisher, subtitlePending(id, profile, captions, generation), nil)
+
+	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
+		RecordingID: id, Profile: profile, Attempt: attempt, Object: object, Subtitle: &subtitle,
+	}, func() error { return nil })
+	if err != nil || !published {
+		t.Fatalf("PublishEncoded with a subtitle = (%t, %v), want published", published, err)
+	}
+	served, err := f.Serving.GetSubtitleMediaAssetForServing(ctx, id, profile)
+	if err != nil || served.RelPath != captions {
+		t.Fatalf("served subtitle = %+v, %v; want %q", served, err, captions)
+	}
+	if _, err := f.Serving.GetSubtitleMediaAssetForServing(ctx, id, "other"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("subtitle of another profile = %v, want ErrNotFound", err)
+	}
+}
+
+// runEncodedSubtitleGenerationMismatch は、encoded と世代の違う字幕を公開の tx に入れないことを検査する。
+func runEncodedSubtitleGenerationMismatch(t *testing.T, newFixture NewMediaFixture) {
+	f, id, profile, attempt := newEncodedPendingCopyFixture(t, newFixture)
+	ctx := t.Context()
+	primary := f.OpenStore("tokyo")
+	object := reservedObject(t, primary.Publisher, encodedPending(id, profile, fmt.Sprintf("sites/%s/%d/encoded/mismatch.g5.mp4", f.Site, id), 5), nil)
+	subtitle := reservedObject(t, primary.Publisher, subtitlePending(id, profile, fmt.Sprintf("sites/%s/%d/encoded/mismatch.g4.vtt", f.Site, id), 4), nil)
+
+	calls := 0
+	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
+		RecordingID: id, Profile: profile, Attempt: attempt, Object: object, Subtitle: &subtitle,
+	}, func() error { calls++; return nil })
+	if published || !errors.Is(err, store.ErrInvalidPublishedObject) || calls != 0 {
+		t.Fatalf("PublishEncoded with an older subtitle = (%t, %v) with %d publish calls; want ErrInvalidPublishedObject and none", published, err, calls)
+	}
+}
+
+// runSubtitleBackfillDuringPublication は、字幕の公開が commit する前に始まった取り込みが公開の終了を待ち、
+// 公開した字幕を古い世代に戻さないことを検査する。
+func runSubtitleBackfillDuringPublication(t *testing.T, newFixture NewMediaFixture) {
+	f, id, profile, attempt := newEncodedPendingCopyFixture(t, newFixture)
+	ctx := t.Context()
+	generation := int64(1)
+	primary := f.OpenStore("tokyo")
+	video := fmt.Sprintf("sites/%s/%d/encoded/raced.g%d.mp4", f.Site, id, generation)
+	captions := fmt.Sprintf("sites/%s/%d/encoded/raced.g%d.vtt", f.Site, id, generation)
+	object := reservedObject(t, primary.Publisher, encodedPending(id, profile, video, generation), nil)
+	subtitle := reservedObject(t, primary.Publisher, subtitlePending(id, profile, captions, generation), nil)
+
+	// 置き換わる前の版の隣の .vtt を見つけた取り込み。queue の行は判定に関係しないので CopyID は使わない。
+	item := store.SubtitleBackfillItem{RecordingID: id, Profile: profile, Generation: 0, State: "active"}
+	found := &store.BackfilledSubtitle{RelPath: fmt.Sprintf("sites/%s/%d/encoded/raced.vtt", f.Site, id), SizeBytes: 8}
+	backfill := make(chan error, 1)
+	finishedInPublish := false
+	published, err := f.Publisher.PublishEncoded(ctx, store.EncodedPublishInput{
+		RecordingID: id, Profile: profile, Attempt: attempt, Object: object, Subtitle: &subtitle,
+	}, func() error {
+		go func() {
+			_, err := f.Backfill.CompleteSubtitleBackfill(ctx, item, found)
+			backfill <- err
+		}()
+		select {
+		case err := <-backfill:
+			finishedInPublish = true
+			backfill <- err
+		case <-time.After(serializationGrace):
+		}
+		return nil
+	})
+	if err != nil || !published {
+		t.Fatalf("PublishEncoded = (%t, %v), want published", published, err)
+	}
+	if finishedInPublish {
+		t.Fatal("subtitle backfill finished while the publication was in progress, want it to wait")
+	}
+	select {
+	case err := <-backfill:
+		if err != nil {
+			t.Fatalf("subtitle backfill after the publication = %v, want success", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("subtitle backfill did not finish after the publication committed")
+	}
+	served, err := f.Serving.GetSubtitleMediaAssetForServing(ctx, id, profile)
+	if err != nil || served.RelPath != captions {
+		t.Fatalf("served subtitle = %+v, %v; want the published %q", served, err, captions)
+	}
+}

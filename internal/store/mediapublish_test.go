@@ -144,9 +144,9 @@ func TestPendingMediaAssetCopyValidate(t *testing.T) {
 		{name: "generation is negative", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, DerivedGeneration: -1}, wantErr: "pending copy requires a positive recording ID and non-negative size and generation"},
 		{name: "kind validation precedes numeric validation", input: store.PendingMediaAssetCopy{Kind: store.AssetKindOriginal, RecordingID: 0}, wantErr: `pending copy kind "original" is not a derived media asset`},
 		{name: "numeric validation precedes profile validation", input: store.PendingMediaAssetCopy{Kind: store.AssetKindEncoded, RecordingID: 0, Profile: &emptyProfile}, wantErr: "pending copy requires a positive recording ID and non-negative size and generation"},
-		{name: "encoded profile is missing", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindEncoded}, wantErr: "encoded pending copy requires a profile; other derived kinds must not have one"},
-		{name: "encoded profile is empty", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindEncoded, Profile: &emptyProfile}, wantErr: "encoded pending copy requires a profile; other derived kinds must not have one"},
-		{name: "thumbnail must not have profile", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, Profile: &profile}, wantErr: "encoded pending copy requires a profile; other derived kinds must not have one"},
+		{name: "encoded profile is missing", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindEncoded}, wantErr: "an encoded or subtitle pending copy requires a profile; other derived kinds must not have one"},
+		{name: "encoded profile is empty", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindEncoded, Profile: &emptyProfile}, wantErr: "an encoded or subtitle pending copy requires a profile; other derived kinds must not have one"},
+		{name: "thumbnail must not have profile", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, Profile: &profile}, wantErr: "an encoded or subtitle pending copy requires a profile; other derived kinds must not have one"},
 		{name: "thumbnail accepts empty profile", input: store.PendingMediaAssetCopy{RecordingID: 1, Kind: store.AssetKindThumbnail, Profile: &emptyProfile}},
 	}
 	for _, tt := range tests {

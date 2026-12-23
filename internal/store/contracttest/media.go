@@ -15,14 +15,16 @@ import (
 
 // MediaFixture はメディア契約の実装と状態を作るフックをまとめる。
 type MediaFixture struct {
-	Serving     store.MediaServing
-	Reconcile   store.MediaReconcile
-	Precheck    store.IngestPrecheck
-	Storage     store.StorageObservation
-	Reader      store.MediaReader
-	Query       store.RecordingQuery
-	Catalog     store.Catalog
-	Publisher   store.MediaPublish
+	Serving   store.MediaServing
+	Reconcile store.MediaReconcile
+	Precheck  store.IngestPrecheck
+	Storage   store.StorageObservation
+	Reader    store.MediaReader
+	Query     store.RecordingQuery
+	Catalog   store.Catalog
+	Publisher store.MediaPublish
+	// Backfill は tokyo の置き場の、行の無い字幕の取り込みである。
+	Backfill    store.SubtitleBackfill
 	Progress    store.EncodeProgressReporter
 	WriterState store.IngestWriterStateReader
 
@@ -188,6 +190,9 @@ func RunMediaPublish(t *testing.T, newFixture NewMediaFixture) {
 	t.Run("encoded publication rechecks attempt and desired profiles", func(t *testing.T) { runEncodedPublicationRechecks(t, newFixture) })
 	t.Run("encoded pending copy adopts its matching observed generation", func(t *testing.T) { runEncodedPendingCopyAdoption(t, newFixture) })
 	t.Run("encoded pending copy with a different generation skips", func(t *testing.T) { runEncodedPendingCopyDifferentGenerationSkips(t, newFixture) })
+	t.Run("encoded publication writes its subtitle in the same transaction", func(t *testing.T) { runEncodedSubtitlePublication(t, newFixture) })
+	t.Run("subtitle backfill waits for a concurrent publication", func(t *testing.T) { runSubtitleBackfillDuringPublication(t, newFixture) })
+	t.Run("encoded publication rejects a subtitle of another generation", func(t *testing.T) { runEncodedSubtitleGenerationMismatch(t, newFixture) })
 	t.Run("encoded callback failure rolls back asset", func(t *testing.T) { runEncodedPublicationRollback(t, newFixture) })
 	t.Run("publish rejects an object not built from a reservation", func(t *testing.T) { runPublishRejectsUnbuiltObject(t, newFixture) })
 	t.Run("thumbnail and seek tiles publish through one callback", func(t *testing.T) { runDerivedPublication(t, newFixture) })

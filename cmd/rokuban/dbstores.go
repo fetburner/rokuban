@@ -98,6 +98,7 @@ type mediaStores interface {
 	store.MediaReconcile
 	store.IngestPrecheck
 	store.MediaDelete
+	store.SubtitleBackfill
 	store.TSInspection
 	store.StorageObservation
 	store.StorageTransfer

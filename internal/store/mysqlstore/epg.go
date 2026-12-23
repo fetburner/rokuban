@@ -344,12 +344,21 @@ func (s *EPG) GetProgram(ctx context.Context, site string, programID int64) (sto
 // この式を使う。ビューは選択リストに副問い合わせを持つので外側の文に畳み込めず、絞り込みの前に
 // 全番組ぶん評価する。2 つが同じ値を返すことは TestEPGProgramSeriesValueMatchesView が確かめる。
 const epgProgramSeriesValue = `COALESCE((
-           SELECT lr.value_key
+           SELECT lr.value_key` + epgProgramSeriesWinnerFrom + `
+       ), p.series_key) COLLATE utf8mb4_0900_bin`
+
+// epgProgramSeriesWinnerID は、別名 p の EPG 番組の勝者のラベル規則の id（当たりが無ければ NULL）を求める式である。
+// 予約ごとに持つ勝者（reservation_series_cache）を書くのに使う。勝者の選び方を epgProgramSeriesValue と共有する。
+const epgProgramSeriesWinnerID = `(
+           SELECT lr.id` + epgProgramSeriesWinnerFrom + `
+       )`
+
+// epgProgramSeriesWinnerFrom は、別名 p の EPG 番組の勝者のラベル規則を 1 行選ぶ FROM 以降である。
+const epgProgramSeriesWinnerFrom = `
            FROM label_rules lr
            WHERE p.search_name COLLATE utf8mb4_0900_bin LIKE CONCAT('%', lr.keyword_key, '%') ESCAPE '!'
            ORDER BY lr.priority DESC, lr.id
-           LIMIT 1
-       ), p.series_key) COLLATE utf8mb4_0900_bin`
+           LIMIT 1`
 
 // ListUpcomingProgramsBySeries は録画の実効シリーズに対応する今後の番組を返す。
 func (s *EPG) ListUpcomingProgramsBySeries(ctx context.Context, recordingID int64) ([]store.ProgramMatch, error) {

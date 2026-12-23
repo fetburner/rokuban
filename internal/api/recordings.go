@@ -93,6 +93,8 @@ type encodedAssetRow struct {
 	SizeBytes int64  `json:"sizeBytes"`
 	// KeepRanges は media_asset_cuts.keep_ranges（null = cut でない版）。
 	KeepRanges json.RawMessage `json:"keepRanges"`
+	// HasSubtitles は、この版と同じ世代の字幕の行に配信できるコピーがあるかを表す。
+	HasSubtitles bool `json:"hasSubtitles"`
 }
 
 // encodeAttemptRow は encode_attempts（jsonb_agg）1 要素の JSON 形。
@@ -288,7 +290,7 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 		availableEncodedAssets = nil
 	}
 	// 再生可能な encoded 派生物（observed）。空 `[]`/nil なら省略（omitempty）。
-	var encodedProfileNames []string
+	var encodedMedia []encodedMediaVersion
 	if len(availableEncodedAssets) > 0 {
 		var rows []encodedAssetRow
 		if err := json.Unmarshal(availableEncodedAssets, &rows); err != nil {
@@ -314,10 +316,10 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 				}
 			}
 			assets := make([]EncodedAsset, len(rows))
-			encodedProfileNames = make([]string, len(rows))
+			encodedMedia = make([]encodedMediaVersion, len(rows))
 			for i, row := range rows {
 				assets[i] = EncodedAsset{Profile: row.Profile, SizeBytes: &row.SizeBytes}
-				encodedProfileNames[i] = row.Profile
+				encodedMedia[i] = encodedMediaVersion{profile: row.Profile, hasSubtitles: row.HasSubtitles}
 				if len(row.KeepRanges) == 0 || string(row.KeepRanges) == "null" {
 					continue
 				}
@@ -338,7 +340,7 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 				assets[i].CutStale = &stale
 			}
 			rec.EncodedAssets = &assets
-			rec.Media = recordingMediaURLs(r, encodedProfileNames)
+			rec.Media = recordingMediaURLs(r, encodedMedia)
 		}
 	}
 	// 凍結された desired 一覧。空なら省略（omitempty）。UI が「追加済み」を
@@ -349,6 +351,10 @@ func recordingFromListFields(r store.RecordingQueryRow, includeDeletedAt bool, p
 	}
 	// 完了していないエンコードプロファイルの試行状態。空なら
 	// 省略（プロファイル未設定・全プロファイル完了済みのどちらでも省略）。
+	encodedProfileNames := make([]string, len(encodedMedia))
+	for i, v := range encodedMedia {
+		encodedProfileNames[i] = v.profile
+	}
 	statuses, err := encodeJobStatusesFromFields(r, encodedProfileNames, profiles)
 	if err != nil {
 		return Recording{}, err

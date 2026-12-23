@@ -883,7 +883,8 @@ func (s *Media) MarkMediaAssetCopyCorrupt(ctx context.Context, recordingID, medi
 		if err != nil {
 			return fmt.Errorf("locking media asset %d before corrupt copy retirement: %w", mediaAssetID, err)
 		}
-		if asset.kind == "original" {
+		if asset.kind == store.AssetKindOriginal || asset.kind == store.AssetKindSubtitle {
+			// 字幕は encode の公開でしか作れず、単独で退役させると作り直す契機が無い。
 			return nil
 		}
 		var lockedCopy int64

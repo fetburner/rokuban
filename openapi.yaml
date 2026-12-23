@@ -3153,7 +3153,7 @@ components:
 
     RecordingEncodedMedia:
       type: object
-      required: [profile, url, subtitlesUrl]
+      required: [profile, url]
       properties:
         profile:
           type: string
@@ -3161,7 +3161,7 @@ components:
           type: string
         subtitlesUrl:
           type: string
-          description: encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。
+          description: この版の WebVTT 字幕の URL。字幕の無い版では省略する。
 
     Recording:
       type: object

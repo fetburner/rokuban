@@ -63,6 +63,8 @@ type MediaServing interface {
 	// GetSeekTilesMediaAssetForServing は配信可能なシークタイルを返す。対象が無ければ ErrNotFound を返す。
 	// 検査: contracttest.RunMedia の「serving covers thumbnails and seek tiles」。
 	GetSeekTilesMediaAssetForServing(ctx context.Context, recordingID int64) (MediaAsset, error)
+	// GetSubtitleMediaAssetForServing は profile の encoded と同じ世代の、配信可能な字幕を返す。
+	GetSubtitleMediaAssetForServing(ctx context.Context, recordingID int64, profile string) (MediaAsset, error)
 	// GetSmallThumbnailMediaAssetForServing は本体と同じコマの配信可能な小さい版（kind は thumb_sm か thumb_xs）を返す。
 	// 判定は一つのクエリで、行が無い・古いコマ・読めるコピーが無いときは ErrNotFound を返す。呼び出し側は別の版へ戻す。
 	GetSmallThumbnailMediaAssetForServing(ctx context.Context, recordingID int64, kind string) (MediaAsset, error)

@@ -37,13 +37,24 @@ func thumbnailXSmallURL(recordingID int64) string {
 	return fmt.Sprintf("/api/media/recordings/%d/thumbnail?size=xsmall", recordingID)
 }
 
+// encodedMediaVersion は再生できる encoded の版である。
+type encodedMediaVersion struct {
+	profile      string
+	hasSubtitles bool
+}
+
 // recordingMediaURLs は録画のバイナリ配信の URL を組み立てる。URL の形はサーバーだけが持ち、
-// クライアントは組み立てない。encodedProfiles は再生できる encoded のプロファイル。
-func recordingMediaURLs(r store.RecordingQueryRow, encodedProfiles []string) RecordingMedia {
-	encoded := make([]RecordingEncodedMedia, 0, len(encodedProfiles))
-	for _, profile := range encodedProfiles {
-		base := fmt.Sprintf("/api/media/recordings/%d/file?profile=%s", r.ID, url.QueryEscape(profile))
-		encoded = append(encoded, RecordingEncodedMedia{Profile: profile, Url: base, SubtitlesUrl: base + "&track=subtitles"})
+// クライアントは組み立てない。versions は再生できる encoded の版。
+func recordingMediaURLs(r store.RecordingQueryRow, versions []encodedMediaVersion) RecordingMedia {
+	encoded := make([]RecordingEncodedMedia, 0, len(versions))
+	for _, v := range versions {
+		base := fmt.Sprintf("/api/media/recordings/%d/file?profile=%s", r.ID, url.QueryEscape(v.profile))
+		media := RecordingEncodedMedia{Profile: v.profile, Url: base}
+		if v.hasSubtitles {
+			subtitles := base + "&track=subtitles"
+			media.SubtitlesUrl = &subtitles
+		}
+		encoded = append(encoded, media)
 	}
 	return RecordingMedia{
 		OriginalUrl:        storeMediaURL(r.OriginalStore, r.ID, "file"),

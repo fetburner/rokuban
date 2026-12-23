@@ -107,7 +107,7 @@ func (f transferTestRemoteFixture) worker(t *testing.T) StorageTransferWorker {
 	t.Helper()
 	return StorageTransferWorker{
 		Storage: f.storageMedia, Config: f.cfg, Roots: f.roots,
-		ObjectStores: transferTestObjectStores(t, f.roots), ScratchDir: t.TempDir(),
+		ObjectStores: transferTestObjectStores(t, f.roots),
 	}
 }
 
@@ -482,7 +482,7 @@ func TestStorageTransferWorkerPrefersMountedCopyOverNewerRemoteCopy(t *testing.T
 	testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
 	worker := StorageTransferWorker{
 		Storage: pgstore.NewMediaInStore(pool, "archive", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots,
-		ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir(),
+		ObjectStores: transferTestObjectStores(t, roots),
 	}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}), "Work")
 	got, err := os.ReadFile(filepath.Join(roots["archive"], filepath.FromSlash(transferTestCopyRelPath(t, pool, assetID, "archive"))))

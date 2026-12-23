@@ -178,6 +178,11 @@ var recordingGroupColumns = map[store.RecordingGroups]func(d *recordingDialect) 
                         FROM media_asset_cuts c
                         CROSS JOIN LATERAL unnest(c.keep_ranges) AS k
                         WHERE c.media_asset_id = e.id
+                    ),
+                    'hasSubtitles', EXISTS (
+                        SELECT 1 FROM current_subtitle_assets st
+                        WHERE st.recording_id = e.recording_id AND st.profile = e.profile
+                          AND EXISTS (SELECT 1 FROM active_media_asset_copies(st.id, ` + d.store() + `::text))
                     )
                 )
                 ORDER BY e.profile

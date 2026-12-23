@@ -95,7 +95,7 @@ func newS3DerivedFixture(t *testing.T) s3DerivedFixture {
 		pool: pool, root: roots["test-store"], cloudRoot: cloudRoot, cfg: cfg,
 		worker: StorageTransferWorker{
 			Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: map[string]string{"test-store": roots["test-store"]},
-			ObjectStores: objects, ScratchDir: t.TempDir(),
+			ObjectStores: objects,
 		},
 		args:    jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "cloud", SourceStore: "test-store", PolicyFingerprint: fingerprint},
 		assetID: assetID, relPath: relPath, content: content,
