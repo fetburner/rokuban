@@ -51,6 +51,7 @@ const (
 	site          = "default"
 	mockNetworkID = 32736
 	mockServiceID = 1024
+	mockServices  = 2 // mirakcmock の既定
 	mockPrograms  = 300
 
 	pollInterval = 100 * time.Millisecond
@@ -303,11 +304,23 @@ type stack struct {
 	mirakc              *httpFault
 	db                  *tcpFault
 
+	// 2 サイトの一式だけが持つ、もう 1 つの site の mirakc モックと中継。
+	peerMock string
+	peer     *httpFault
+	sites    []string
+
 	proc   *exec.Cmd
 	exited chan struct{}
 }
 
 func newStack(t *testing.T, name string) *stack {
+	t.Helper()
+	return newSitedStack(t, name, 0, "")
+}
+
+// newSitedStack は、peerPrograms が正なら 2 つ目の site（peerSite）を持つ一式を起動する。
+// dbConfig は設定の db 節に足す行。
+func newSitedStack(t *testing.T, name string, peerPrograms int, dbConfig string) *stack {
 	t.Helper()
 	bin := buildBinaries(t)
 	dir := t.TempDir()
@@ -335,11 +348,7 @@ func newStack(t *testing.T, name string) *stack {
 
 	s := &stack{bin: bin, log: logFile, pool: pool, mock: freeAddr(t)}
 
-	mock := exec.Command(filepath.Join(bin, "mirakcmock"), "-listen", s.mock, "-programs", fmt.Sprint(mockPrograms))
-	if err := mock.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = mock.Process.Kill(); _ = mock.Wait() })
+	startMock(t, bin, s.mock, mockPrograms)
 
 	dbHost := u.Host
 	if u.Port() == "" {
@@ -347,6 +356,15 @@ func newStack(t *testing.T, name string) *stack {
 	}
 	s.db = newTCPFault(t, dbHost)
 	s.mirakc = newHTTPFault(t, s.mock)
+	peerEntry, wantPrograms := "", mockPrograms*mockServices
+	if peerPrograms > 0 {
+		s.peerMock = freeAddr(t)
+		startMock(t, bin, s.peerMock, peerPrograms)
+		s.peer = newHTTPFault(t, s.peerMock)
+		s.sites = []string{site, peerSite}
+		peerEntry = fmt.Sprintf("  - site: %s\n    url: http://%s\n", peerSite, s.peer.addr)
+		wantPrograms += peerPrograms * mockServices
+	}
 
 	password, _ := u.User.Password()
 	proxyHost, proxyPort, err := net.SplitHostPort(s.db.addr)
@@ -365,10 +383,10 @@ db:
   password: %q
   database: %q
   sslmode: disable
-mirakcs:
+%smirakcs:
   - site: %s
     url: http://%s
-storage:
+%sstorage:
   media_dir: %q
   stores:
     main: { kind: fs }
@@ -378,8 +396,8 @@ storage:
   scratch_dir: %q
 ingest:
   concurrency: 2
-`, s.api, proxyHost, proxyPort, u.User.Username(), password, strings.TrimPrefix(u.Path, "/"),
-		site, s.mirakc.addr, filepath.Join(dir, "media"), filepath.Join(dir, "scratch"))
+`, s.api, proxyHost, proxyPort, u.User.Username(), password, strings.TrimPrefix(u.Path, "/"), dbConfig,
+		site, s.mirakc.addr, peerEntry, filepath.Join(dir, "media"), filepath.Join(dir, "scratch"))
 	for _, d := range []string{"media", "scratch"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -393,7 +411,7 @@ ingest:
 	t.Cleanup(s.kill)
 	s.start(t)
 	s.waitFor(t, "EPG の射影", func() bool {
-		return s.query(t, `SELECT count(*) >= $1 FROM epg_programs`, mockPrograms)
+		return s.query(t, `SELECT count(*) >= $1 FROM epg_programs`, wantPrograms)
 	})
 	// 起動直後の定期パスが終わるのを待ってから測る。
 	time.Sleep(5 * time.Second)
@@ -411,7 +429,11 @@ func (s *stack) cli(t *testing.T, args ...string) {
 // start は `rokuban server --all` を起動する。API が応答するのは待たない。
 func (s *stack) start(t *testing.T) {
 	t.Helper()
-	s.proc = exec.Command(filepath.Join(s.bin, "rokuban"), "server", "--all", "--config", s.cfg)
+	args := []string{"server", "--all", "--config", s.cfg}
+	if len(s.sites) > 0 {
+		args = append(args, "--sites", strings.Join(s.sites, ","))
+	}
+	s.proc = exec.Command(filepath.Join(s.bin, "rokuban"), args...)
 	s.proc.Stdout, s.proc.Stderr = s.log, s.log
 	if err := s.proc.Start(); err != nil {
 		t.Fatal(err)
@@ -488,9 +510,14 @@ func programID(event int) int64 {
 // reserve は手動予約の意図を API で保存する。
 func (s *stack) reserve(t *testing.T, event int) {
 	t.Helper()
+	s.putIntent(t, site, event, "record")
+}
+
+func (s *stack) putIntent(t *testing.T, siteName string, event int, action string) {
+	t.Helper()
 	req, err := http.NewRequest(http.MethodPut,
-		fmt.Sprintf("http://%s/api/sites/%s/programs/%d/intent", s.api, site, programID(event)),
-		strings.NewReader(`{"action":"record"}`))
+		fmt.Sprintf("http://%s/api/sites/%s/programs/%d/intent", s.api, siteName, programID(event)),
+		strings.NewReader(fmt.Sprintf(`{"action":%q}`, action)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,10 +542,24 @@ func tsBody(seed int) []byte {
 	return body
 }
 
+func startMock(t *testing.T, bin, addr string, programs int) {
+	t.Helper()
+	mock := exec.Command(filepath.Join(bin, "mirakcmock"), "-listen", addr, "-programs", fmt.Sprint(programs))
+	if err := mock.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mock.Process.Kill(); _ = mock.Wait() })
+}
+
 // finishRecord は終了済みの録画を mirakc モックに直接置く（中継を通らない）。
 func (s *stack) finishRecord(t *testing.T, event int) {
 	t.Helper()
-	resp, err := http.Post(fmt.Sprintf("http://%s/mock/records?programId=%d", s.mock, programID(event)),
+	s.finishRecordOn(t, s.mock, event)
+}
+
+func (s *stack) finishRecordOn(t *testing.T, mock string, event int) {
+	t.Helper()
+	resp, err := http.Post(fmt.Sprintf("http://%s/mock/records?programId=%d", mock, programID(event)),
 		"video/mp2t", bytes.NewReader(tsBody(event)))
 	if err != nil {
 		t.Fatal(err)
@@ -565,10 +606,10 @@ func (s *stack) observe(t *testing.T, origin time.Time, limit time.Duration, sql
 }
 
 // observeMirakc は origin から mirakc モックに録画予約が届くまでを測る（中継を通らない）。
-func (s *stack) observeMirakc(t *testing.T, origin time.Time, limit time.Duration, event int) sample {
+func (s *stack) observeMirakc(t *testing.T, origin time.Time, event int) sample {
 	t.Helper()
 	u := fmt.Sprintf("http://%s/api/recording/schedules/%d", s.mock, programID(event))
-	return observeFunc(t, origin, limit, u, func() bool {
+	return observeFunc(t, origin, targetHardKill, u, func() bool {
 		resp, err := http.Get(u)
 		if err != nil {
 			t.Errorf("GET %s: %v", u, err)
@@ -651,7 +692,7 @@ func TestProbeSteady(t *testing.T) {
 		jitter()
 		origin := time.Now()
 		s.reserve(t, 20+i)
-		reflected.add(t, s.observeMirakc(t, origin, targetHardKill, 20+i))
+		reflected.add(t, s.observeMirakc(t, origin, 20+i))
 		reservation.add(t, s.observe(t, origin, targetHardKill, sqlReserved, programID(20+i)))
 		origin = time.Now()
 		s.finishRecord(t, 100+i)
@@ -872,7 +913,7 @@ func TestProbeLoad(t *testing.T) {
 		start := time.Now()
 		s.reserve(t, 20+i)
 		wg.Go(func() { reservation.add(t, s.observe(t, start, targetHardKill, sqlReserved, programID(20+i))) })
-		wg.Go(func() { reflected.add(t, s.observeMirakc(t, start, targetHardKill, 20+i)) })
+		wg.Go(func() { reflected.add(t, s.observeMirakc(t, start, 20+i)) })
 		time.Sleep(250 * time.Millisecond)
 	}
 	wg.Wait()
