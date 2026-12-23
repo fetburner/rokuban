@@ -135,8 +135,10 @@ test('content becoming ready after collection cannot pass as a real scored rende
 
 test('the diagnosis names the metric scores, the LCP element and the largest savings without failing on missing audits', () => {
   assert.deepEqual(diagnose({}), {
-    metricScores: {}, lcpElement: undefined, lcpPhases: [], opportunities: [], mainThread: [], bootup: [], longTasks: [], layoutShifts: [],
-    network: { observedLcpMs: undefined, totalKiB: 0, beforeLcp: { count: 0, KiB: 0 }, byType: [], largest: [], timeline: [] },
+    metricScores: {}, lcpElement: undefined, lcpPhases: [], lcpCandidates: [], opportunities: [], mainThread: [], bootup: [], longTasks: [],
+    layoutShifts: [],
+    network: { observedLcpMs: undefined, totalKiB: 0, beforeLcp: { count: 0, KiB: 0 }, byType: [], largest: [], timeline: [],
+      lastBeforeLcp: [], lowPriorityImages: { count: 0, KiB: 0 } },
   })
   const report = diagnose({ audits: {
     'first-contentful-paint': { id: 'first-contentful-paint', numericValue: 2400.4, score: 0.7 },
@@ -180,7 +182,35 @@ test('the diagnosis names the metric scores, the LCP element and the largest sav
       ['recordings', 'Fetch', 210, 351, 881, 1, 'High'],
       ['noto-1.woff2', 'Font', null, 400, null, 20, 'High'],
     ],
+    lastBeforeLcp: [],
+    lowPriorityImages: { count: 0, KiB: 0 },
   })
+})
+
+test('the diagnosis lists the late LCP candidates, the requests just before LCP and the low-priority images', () => {
+  const start = 5_000_000
+  const candidate = (ms, type, size, isOutermostMainFrame = true) => ({ name: 'largestContentfulPaint::Candidate', ts: start + ms * 1000,
+    args: { data: { type, size, isOutermostMainFrame } } })
+  const requests = Array.from({ length: 45 }, (_, index) => ({ url: `http://127.0.0.1/assets/c${index}.js`, resourceType: 'Script',
+    transferSize: 1024, networkRequestTime: index * 10, priority: 'High' }))
+  requests.push({ url: 'http://127.0.0.1/api/media/1/thumbnail', resourceType: 'Image', transferSize: 10240, networkRequestTime: 500,
+    priority: 'Low' }, { url: 'http://127.0.0.1/api/media/2/thumbnail', resourceType: 'Image', transferSize: 10240,
+    networkRequestTime: 700, priority: 'Low' })
+  const lhr = { audits: {
+    metrics: { details: { items: [{ observedLargestContentfulPaint: 600, observedNavigationStartTs: start }] } },
+    'network-requests': { details: { items: requests } },
+  } }
+  const report = diagnose(lhr, [candidate(380.4, 'text', 900), { name: 'other', ts: start }, candidate(400, 'image', 50, false),
+    candidate(590, 'text', 1500), { name: 'largestContentfulPaint::Invalidate', ts: start + 595_000, args: { data: {} } }])
+  // 子フレームの候補は実測の LCP にならないので出さない。取り消しは時刻と印で並べる。
+  assert.deepEqual(report.lcpCandidates, [[380, 'text', 900], [590, 'text', 1500], [595, 'invalidate']])
+  assert.equal(report.network.timeline.length, 40)
+  // 45 本の script と 1 枚の画像が LCP より前に始まり、時刻表から漏れた最後の 12 本を出す。
+  assert.deepEqual(report.network.lastBeforeLcp.map(([name]) => name),
+    ['c34.js', 'c35.js', 'c36.js', 'c37.js', 'c38.js', 'c39.js', 'c40.js', 'c41.js', 'c42.js', 'c43.js', 'c44.js', 'media/1/thumbnail'])
+  assert.deepEqual(report.network.lowPriorityImages, { count: 1, KiB: 10 })
+  assert.deepEqual(diagnose(lhr).lcpCandidates, [])
+  assert.deepEqual(diagnose(lhr, null).lcpCandidates, [])
 })
 
 test('a comparison pairs the two trees by round and never passes or fails on the target', () => {

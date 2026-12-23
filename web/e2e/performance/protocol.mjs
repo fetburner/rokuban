@@ -174,11 +174,17 @@ const requestName = (url) => {
 /** TIMELINE_LIMIT は時刻表に出す要求の最大の数である。ログの 1 行が長くなりすぎないようにする。 */
 export const TIMELINE_LIMIT = 40
 
+/** LAST_BEFORE_LCP_LIMIT は、時刻表が切れたときに LCP の直前から出す要求の数である。 */
+export const LAST_BEFORE_LCP_LIMIT = 12
+
+/** LCP_CANDIDATE_LIMIT は出す LCP の候補と取り消しの数である。最後の方を残す。 */
+export const LCP_CANDIDATE_LIMIT = 8
+
 /**
  * diagnose は点数の内訳と、点を落としている原因の手がかりを短く返す。合否には使わない。
  * Lighthouse の版で監査の形が変わっても計測を止めないよう、見つからない項目は省く。
  */
-export function diagnose(lhr) {
+export function diagnose(lhr, traceEvents) {
   const audits = lhr?.audits ?? {}
   const metricScores = Object.fromEntries(Object.entries(scoredMetrics).flatMap(([key, id]) => {
     const audit = audits[id]
@@ -206,6 +212,10 @@ export function diagnose(lhr) {
   const beforeLcp = Number.isFinite(observedLcp) ? requests.filter((item) => item.networkRequestTime < observedLcp) : []
   const kib = (bytes) => Math.round((bytes ?? 0) / 102.4) / 10
   const ms = (value) => (Number.isFinite(value) ? Math.round(value) : null)
+  const byStart = [...beforeLcp].sort((a, b) => (a.networkRequestTime ?? 0) - (b.networkRequestTime ?? 0))
+  const timelineItem = (item) => [requestName(item.url), item.resourceType, ms(item.rendererStartTime), ms(item.networkRequestTime),
+    ms(item.networkEndTime), kib(item.transferSize), item.priority]
+  const lowImages = beforeLcp.filter((item) => item.resourceType === 'Image' && /^(Low|VeryLow)$/.test(item.priority ?? ''))
   const network = {
     observedLcpMs: Number.isFinite(observedLcp) ? Math.round(observedLcp) : undefined,
     totalKiB: kib(requests.reduce((sum, item) => sum + (item.transferSize ?? 0), 0)),
@@ -217,14 +227,31 @@ export function diagnose(lhr) {
     // LCP より前に始まった要求を始まった順に並べた時刻表。ページが要求した時刻（rendererStartTime）と
     // 通信が始まった時刻（networkRequestTime）の差は、接続の空き待ちなどで要求が待たされた時間である。
     // 項目: [名前, 種類, 要求した時刻, 通信の開始, 通信の終了, KiB, 優先度]。時刻はページの読み込みの開始からの ms。
-    timeline: [...beforeLcp].sort((a, b) => (a.networkRequestTime ?? 0) - (b.networkRequestTime ?? 0)).slice(0, TIMELINE_LIMIT)
-      .map((item) => [requestName(item.url), item.resourceType, ms(item.rendererStartTime), ms(item.networkRequestTime),
-        ms(item.networkEndTime), kib(item.transferSize), item.priority]),
+    timeline: byStart.slice(0, TIMELINE_LIMIT).map(timelineItem),
+    // 時刻表が上限で切れたときの、LCP の直前に始まった要求。描画の直前に何が割り込んだかを見る。
+    lastBeforeLcp: byStart.length > TIMELINE_LIMIT ? byStart.slice(-LAST_BEFORE_LCP_LIMIT).map(timelineItem) : [],
+    // 優先度の低い画像の量。Lantern の悲観的な経路はこれを含める。楽観的な経路が除くかは LCP の種類で変わる
+    // （LCP が画像で要求を特定できれば FCP の経路と LCP の画像で組み、文字の LCP が FCP と同じフレームなら
+    // FCP の経路を使う）。推計の LCP は両者の平均である。
+    lowPriorityImages: { count: lowImages.length, KiB: kib(lowImages.reduce((sum, item) => sum + (item.transferSize ?? 0), 0)) },
   }
   // CLS を作ったシフトを大きい順に出す。原因（Web font loaded、Unsized image element など）が分かる。
   const layoutShifts = (audits['layout-shifts']?.details?.items ?? []).slice(0, 5)
     .map((item) => [snippetOf(item.node), Math.round((item.score ?? 0) * 10000) / 10000, (item.subItems?.items ?? []).map((sub) => sub.cause).filter(Boolean)])
-  return { metricScores, lcpElement: snippetOf(lcpAudit?.details), lcpPhases, opportunities, mainThread, bootup, longTasks, layoutShifts, network }
+  // LCP の候補が出た時刻と種類と面積。字の差し替えなどで候補が後から替わったかが分かる。候補を取り消す
+  // Invalidate も [時刻, 'invalidate'] として並べる。Lighthouse は取り消された候補を LCP にしないので、
+  // 最後の候補が実測の LCP とは限らない。
+  const navigationStartTs = audits.metrics?.details?.items?.[0]?.observedNavigationStartTs
+  const lcpEvent = (event) => event?.args?.data?.isOutermostMainFrame !== false &&
+    (event?.name === 'largestContentfulPaint::Candidate' || event?.name === 'largestContentfulPaint::Invalidate')
+  const lcpCandidates = Number.isFinite(navigationStartTs) ? (traceEvents ?? []).filter(lcpEvent)
+    .map((event) => {
+      const ms = Math.round((event.ts - navigationStartTs) / 1000)
+      return event.name === 'largestContentfulPaint::Invalidate' ? [ms, 'invalidate'] : [ms, event.args?.data?.type, event.args?.data?.size]
+    })
+    .slice(-LCP_CANDIDATE_LIMIT) : []
+  return { metricScores, lcpElement: snippetOf(lcpAudit?.details), lcpPhases, lcpCandidates, opportunities, mainThread, bootup, longTasks,
+    layoutShifts, network }
 }
 
 function statistics(values) {
