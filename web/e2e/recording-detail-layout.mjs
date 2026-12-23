@@ -843,11 +843,15 @@ if (shelfBrowser !== browser) await shelfBrowser.close()
     const measured = await page.evaluate(() => {
       const details = document.querySelector('[data-testid="drop-stats-details"]')
       const viewport = details.querySelector('.overflow-x-auto')
-      const lines = [...details.querySelectorAll('span.whitespace-nowrap')].map((element) => ({
-        text: element.textContent,
-        height: element.getBoundingClientRect().height,
-        lineHeight: parseFloat(getComputedStyle(element).lineHeight),
-      }))
+      // grid の項目は行の高さまで伸びるので、要素の高さではなく文字の行ボックスを数える。
+      const lines = [...details.querySelectorAll('span.whitespace-nowrap')].map((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        return {
+          text: element.textContent,
+          rows: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+        }
+      })
       return {
         viewportWidth: innerWidth,
         documentWidth: document.documentElement.scrollWidth,
@@ -862,7 +866,7 @@ if (shelfBrowser !== browser) await shelfBrowser.close()
       ng.push(`drop positions: ページ本体が横スクロールする（${measured.documentWidth}px > ${measured.viewportWidth}px）`)
     }
     // 見出し 1 つと位置 2 行。
-    if (measured.lines.length !== 3 || measured.lines.some((line) => !(line.height < line.lineHeight * 1.5))) {
+    if (measured.lines.length !== 3 || measured.lines.some((line) => line.rows !== 1)) {
       ng.push(`drop positions: 見出しか位置の行が折り返している ${JSON.stringify(measured.lines)}`)
     }
     if (EVIDENCE_DIR) {
