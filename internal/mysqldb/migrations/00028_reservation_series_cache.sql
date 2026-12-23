@@ -1,6 +1,6 @@
 -- +goose Up
 -- 予約一覧の実効シリーズの勝者を、予約ごとに前もって持つ（docs/data/mysql-reservation-series.md「勝者を予約ごとに持つ案」）。
--- 形は PostgreSQL の 00087_reservation_series_cache と同じである。持つ表は正本ではなく、読むときは
+-- 形は PostgreSQL の 00088_reservation_series_cache と同じである。持つ表は正本ではなく、読むときは
 -- 評価した番組名と分類ルールの世代が今と合う行だけを使い、合わない行と無い行はその場で評価する。
 
 -- 分類ルールの世代。label_rules を変える行ごとに 1 進む。行が無いのは、まだ一度も規則を変えていない世代 0 である。
