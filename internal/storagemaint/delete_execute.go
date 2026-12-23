@@ -9,7 +9,7 @@
 // orphan_files の書き手は 2 者いる。候補は storage_audit.go が書き、実行が unlink の後に
 // 行を消す。実行が消すのは、ctx が取り消された後も削除の事実を記録するためである。
 //
-// ファイル操作は次の表のとおり。派生物（encoded・サムネイル・シークタイル・字幕 sidecar）の
+// ファイル操作は次の表のとおり。派生物（encoded・字幕・サムネイル・シークタイル）の
 // key は、そのコピーの置き場の objstore.Store（StorageObjects）で確かめて消す。派生物の置き場を
 // S3 に切り替えた後も、FS の置き場に残る旧いコピーはその FS の置き場の Store を通る。
 // FS 固有の staging と永続化は fsstore に閉じる。ここの os.* は原本・ingest / transfer temp・
@@ -104,6 +104,9 @@ func (w *DeleteReconcileWorker) deleteCandidates(ctx context.Context, c deleteCa
 	for _, a := range c.removedEncoded {
 		w.deleteMediaAsset(ctx, a, "removed_encoded")
 	}
+	for _, a := range c.obsoleteSubtitle {
+		w.deleteMediaAsset(ctx, a, "obsolete_subtitle")
+	}
 	for _, a := range c.oldGeneration {
 		w.deleteMediaAsset(ctx, a, "old_generation")
 	}
@@ -152,10 +155,10 @@ func (w *DeleteReconcileWorker) reclaimPendingFilesystemDerivedCopy(ctx context.
 			return err
 		}
 		if ownedRelPaths != nil {
-			if err := deleteOwnedTransferObjects(ctx, objects, copy.RelPath, copy.Kind, ownedRelPaths, nil); err != nil {
+			if err := deleteOwnedTransferObjects(ctx, objects, ownedRelPaths, nil); err != nil {
 				return err
 			}
-		} else if err := deletePendingObjectKey(ctx, objects, copy.RelPath, copy.Kind); err != nil {
+		} else if err := deleteObjectKey(ctx, objects, copy.RelPath); err != nil {
 			return err
 		}
 		return w.Mount.RequireMarker("marking pending derived object deleted")
@@ -203,7 +206,7 @@ func (w *DeleteReconcileWorker) deletePlacementCopy(ctx context.Context, candida
 			log.Warn("delete_reconcile: withholding derived placement deletion because the store marker did not match", "err", err)
 			return
 		}
-		if err := deleteObjectKey(ctx, objects, candidate.RelPath, candidate.Kind); err != nil {
+		if err := deleteObjectKey(ctx, objects, candidate.RelPath); err != nil {
 			log.Error("delete_reconcile: deleting stale derived placement object", "err", err)
 			return
 		}
@@ -361,7 +364,7 @@ func (w *DeleteReconcileWorker) reclaimObsoletePendingDerivedTransferCopy(ctx co
 			if err := w.Mount.RequireMarker("unlinking obsolete pending derived transfer copy"); err != nil {
 				return err
 			}
-			if err := deleteOwnedTransferObjects(ctx, w.DerivedObjects, candidate.RelPath, candidate.Kind, ownedRelPaths, func() error {
+			if err := deleteOwnedTransferObjects(ctx, w.DerivedObjects, ownedRelPaths, func() error {
 				return w.Mount.RequireMarker("unlinking obsolete pending derived transfer object")
 			}); err != nil {
 				return err

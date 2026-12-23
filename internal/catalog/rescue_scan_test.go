@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/db/dbtest"
@@ -670,5 +672,58 @@ func TestRescueLatest_ConflictSkipsOnlyThatFileAndContinues(t *testing.T) {
 	res := run()
 	if res.SkippedConflictingFiles != 1 || res.MediaAssets != 1 {
 		t.Fatalf("result = conflicts %d, media assets %d; want 1 and 1", res.SkippedConflictingFiles, res.MediaAssets)
+	}
+}
+
+// encoded の隣の字幕は、encoded と同じ録画・profile の字幕の資産として登録し直す。
+func TestRescueLatest_NoCatalogRegistersSubtitleWithEncoded(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	mediaDir := newTestMediaDir(t)
+	for rel, body := range map[string]string{
+		"sites/default/archive/movie.mp4": "encoded bytes",
+		"sites/default/archive/movie.vtt": "WEBVTT\n\n",
+		"sites/default/archive/alone.vtt": "WEBVTT\n\n",
+	} {
+		path := filepath.Join(mediaDir, filepath.FromSlash(rel))
+		testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o755), "os.MkdirAll")
+		testutil.RequireNoError(t, os.WriteFile(path, []byte(body), 0o644), "os.WriteFile")
+	}
+
+	for range 2 {
+		_, err := RescueLatest(context.Background(), pgstoretest.Catalog(pool, []string{"default"}...), pgstoretest.Media(pool), mediaDir, "test-store", []string{"default"})
+		testutil.RequireNoError(t, err, "RescueLatest without catalog")
+	}
+
+	rows, err := pool.Query(context.Background(), `SELECT a.kind || ':' || a.profile || ':' || c.rel_path FROM media_assets a JOIN media_asset_copies c ON c.media_asset_id = a.id ORDER BY 1`)
+	testutil.RequireNoError(t, err, "querying rescued assets")
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	testutil.RequireNoError(t, err, "collecting rescued assets")
+	want := []string{
+		"encoded:rescue-mp4:sites/default/archive/movie.mp4",
+		"subtitle:rescue-mp4:sites/default/archive/movie.vtt",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("rescued assets = %v, want %v", got, want)
+	}
+}
+
+// 同じ basename の動画が 2 本あると 1 つの字幕を指す。2 本目は字幕を諦めて動画だけを登録する。
+func TestRescueLatest_RegistersTheVideoWhenItsSubtitleIsTaken(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	mediaDir := newTestMediaDir(t)
+	for rel, body := range map[string]string{
+		"sites/default/archive/movie.mkv": "mkv bytes",
+		"sites/default/archive/movie.mp4": "mp4 bytes",
+		"sites/default/archive/movie.vtt": "WEBVTT\n\n",
+	} {
+		path := filepath.Join(mediaDir, filepath.FromSlash(rel))
+		testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(path), 0o755), "os.MkdirAll")
+		testutil.RequireNoError(t, os.WriteFile(path, []byte(body), 0o644), "os.WriteFile")
+	}
+
+	result, err := RescueLatest(context.Background(), pgstoretest.Catalog(pool, []string{"default"}...), pgstoretest.Media(pool), mediaDir, "test-store", []string{"default"})
+	testutil.RequireNoError(t, err, "RescueLatest without catalog")
+	if result.Recordings != 2 || result.MediaAssets != 3 || result.SkippedConflictingFiles != 0 {
+		t.Fatalf("scan result = %+v, want 2 recordings, 3 assets and nothing skipped", result)
 	}
 }

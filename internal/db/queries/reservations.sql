@@ -68,13 +68,20 @@ SELECT sqlc.embed(r), sqlc.embed(s), i.action AS intent_action, o.overrides AS o
              AND rec.event_id = s.event_id
        ))::boolean AS never_recorded,
        -- 実効シリーズ（docs/data/series.md §予約一覧の実効シリーズ）。予約の (site, program_id) で
-       -- EPG の 1 行を主キーで引き、勝者の関数はその行に 1 回だけ呼ぶ。
+       -- EPG の 1 行を主キーで引く。勝者は reservation_series_cache の行が今の番組名・世代と合えばそれを使い、
+       -- 合わない行と無い行だけ勝者の関数をその行に 1 回呼ぶ（同「勝者を事前に計算して持つ案」）。
+       -- 行を使う条件（名前と世代が合う）の裏返しが、書き直しの文（reservation_series_cache.sql）の
+       -- 外れの条件である。片方だけ変えると、値は正しいまま遅くなるので、一緒に直す。
+       -- 関数を CASE の枝に置くのは、合う行で呼ばせないためである。LATERAL の条件で絞る形は、
+       -- プランナが条件を結合の後ろへ回して全行で関数を呼んだ。値は label_rules を副問い合わせで主キーで引く。
+       -- 結合で引くと、CASE がハッシュ結合のキーになり、一致した行で関数をもう 1 回呼ぶ（外れた行で 2 回）。
        -- OFFSET 0 は、副問い合わせを結合へ引き上げさせないために置く。外すと EPG の全行を
        -- Seq Scan するハッシュ結合になる（135,980 行で確かめた。
        -- TestReservationSeries_PlanAndHTTPBenchmark が読む行数で検査する）。
-       -- 値は label_rules を主キーで引いて読む。sqlc は関数が返す表の列を解決できず、
-       -- m.value_key と書くと生成が「column "value_key" does not exist」で落ちる。
-       COALESCE(CAST(lr.value_key AS text), p.series_key) AS series
+       COALESCE(
+           (SELECT CAST(lr.value_key AS text) FROM label_rules lr
+            WHERE lr.id = CASE WHEN c.site IS NOT NULL THEN c.label_rule_id ELSE public.label_rule_winner(p.name) END),
+           p.series_key) AS series
 FROM reservations r
 JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
 LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
@@ -85,8 +92,9 @@ LEFT JOIN LATERAL (
     WHERE e.site = r.site AND e.program_id = r.program_id
     OFFSET 0
 ) p ON true
-LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
-LEFT JOIN label_rules lr ON lr.id = m.id
+LEFT JOIN reservation_series_cache c
+    ON c.site = r.site AND c.program_id = r.program_id AND c.name = p.name
+   AND c.generation = COALESCE((SELECT g.generation FROM label_rule_generation g), 0)
 WHERE r.site = $1 AND r.program_id = $2;
 
 -- never_recorded は GetReservationFullBySiteAndProgramID と同じ導出（コメント参照）。
@@ -112,13 +120,20 @@ SELECT sqlc.embed(r), sqlc.embed(s), i.action AS intent_action, o.overrides AS o
              AND rec.event_id = s.event_id
        ))::boolean AS never_recorded,
        -- 実効シリーズ（docs/data/series.md §予約一覧の実効シリーズ）。予約の (site, program_id) で
-       -- EPG の 1 行を主キーで引き、勝者の関数はその行に 1 回だけ呼ぶ。
+       -- EPG の 1 行を主キーで引く。勝者は reservation_series_cache の行が今の番組名・世代と合えばそれを使い、
+       -- 合わない行と無い行だけ勝者の関数をその行に 1 回呼ぶ（同「勝者を事前に計算して持つ案」）。
+       -- 行を使う条件（名前と世代が合う）の裏返しが、書き直しの文（reservation_series_cache.sql）の
+       -- 外れの条件である。片方だけ変えると、値は正しいまま遅くなるので、一緒に直す。
+       -- 関数を CASE の枝に置くのは、合う行で呼ばせないためである。LATERAL の条件で絞る形は、
+       -- プランナが条件を結合の後ろへ回して全行で関数を呼んだ。値は label_rules を副問い合わせで主キーで引く。
+       -- 結合で引くと、CASE がハッシュ結合のキーになり、一致した行で関数をもう 1 回呼ぶ（外れた行で 2 回）。
        -- OFFSET 0 は、副問い合わせを結合へ引き上げさせないために置く。外すと EPG の全行を
        -- Seq Scan するハッシュ結合になる（135,980 行で確かめた。
        -- TestReservationSeries_PlanAndHTTPBenchmark が読む行数で検査する）。
-       -- 値は label_rules を主キーで引いて読む。sqlc は関数が返す表の列を解決できず、
-       -- m.value_key と書くと生成が「column "value_key" does not exist」で落ちる。
-       COALESCE(CAST(lr.value_key AS text), p.series_key) AS series
+       COALESCE(
+           (SELECT CAST(lr.value_key AS text) FROM label_rules lr
+            WHERE lr.id = CASE WHEN c.site IS NOT NULL THEN c.label_rule_id ELSE public.label_rule_winner(p.name) END),
+           p.series_key) AS series
 FROM reservations r
 JOIN program_snapshots s ON s.site = r.site AND s.program_id = r.program_id
 LEFT JOIN program_intents i ON i.site = r.site AND i.program_id = r.program_id
@@ -129,8 +144,9 @@ LEFT JOIN LATERAL (
     WHERE e.site = r.site AND e.program_id = r.program_id
     OFFSET 0
 ) p ON true
-LEFT JOIN LATERAL public.label_rule_match(p.name) m ON true
-LEFT JOIN label_rules lr ON lr.id = m.id
+LEFT JOIN reservation_series_cache c
+    ON c.site = r.site AND c.program_id = r.program_id AND c.name = p.name
+   AND c.generation = COALESCE((SELECT g.generation FROM label_rule_generation g), 0)
 ORDER BY r.site, s.start_at;
 
 -- ListReservationsFull と同じ射影・並びで、実効シリーズを評価しない。EPG の行も

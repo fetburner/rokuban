@@ -272,7 +272,7 @@ func TestStorageTransferWorkerCopiesAndAdopts(t *testing.T) {
 				saveTransferProgressForTest(t, media, transfer, roots["archive"], content[:len(content)/2])
 			}
 			adoptedTempPath := prepareAdoptedTransferTemp(t, media, cfg, assetID, targetPath, content, tc.tempOwner)
-			worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+			worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 			testutil.RequireNoError(t, settleTransferWork(t, func() error {
 				return worker.Work(context.Background(), jobs.StorageTransferArgs{
 					MediaAssetID: assetID,
@@ -304,111 +304,85 @@ func TestStorageTransferWorkerCopiesAndAdopts(t *testing.T) {
 	}
 }
 
-// encoded の字幕 key の転送は、内容の違う既存の key を所有記録の有無にかかわらず衝突として扱い、消さない。
-// source に字幕が無いときは、この転送が作った（所有記録のある）宛先の字幕だけを消す。
-func TestStorageTransferWorkerEncodedSubtitleKeys(t *testing.T) {
-	t.Parallel()
-	const sourceCaptions = "WEBVTT\n\nsource captions\n"
-	const otherCaptions = "WEBVTT\n\nother captions\n"
-	for _, tc := range []struct {
-		name           string
-		existingVideo  bool
-		sourceSubtitle bool
-		targetSubtitle string
-		targetOwned    bool
-		wantActive     bool
-		wantTargetVTT  string // 空ならファイルが無いこと
-	}{
-		{name: "new destination copies sidecar", sourceSubtitle: true, wantActive: true, wantTargetVTT: sourceCaptions},
-		{name: "pre-existing different sidecar is a collision and is kept", existingVideo: true, sourceSubtitle: true, targetSubtitle: otherCaptions, wantTargetVTT: otherCaptions},
-		{name: "owned different sidecar is a collision and is kept", sourceSubtitle: true, targetSubtitle: otherCaptions, targetOwned: true, wantTargetVTT: otherCaptions},
-		{name: "unowned sidecar stays when the source has none", existingVideo: true, targetSubtitle: otherCaptions, wantActive: true, wantTargetVTT: otherCaptions},
-		{name: "owned sidecar is removed when the source has none", targetSubtitle: otherCaptions, targetOwned: true, wantActive: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			pool := testutil.SetupDB(t)
-			roots := transferTestRoots(t, "test-store", "archive")
-			recordingID := dbtest.Recording(t, pool)
-			profile := "web"
-			relPath := "sites/default/transfer/captions.mp4"
-			video := []byte("encoded-video")
-			assetID := seedEncodedOrThumbnailAsset(t, pool, roots["test-store"], recordingID, store.AssetKindEncoded, &profile, relPath, video)
-			subtitleRelPath, err := mediapath.SubtitleSibling(relPath)
-			testutil.RequireNoError(t, err, "mediapath.SubtitleSibling")
-			if tc.sourceSubtitle {
-				testutil.RequireNoError(t, os.WriteFile(filepath.Join(roots["test-store"], filepath.FromSlash(subtitleRelPath)), []byte(sourceCaptions), 0o644), "os.WriteFile")
-			}
-			cfg := transferTestConfig("archive", "archive", "test-store")
-			fingerprint, err := cfg.PolicyFingerprint()
-			testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-			media := pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg))
-			transfer, ok, err := media.PrepareMediaAssetTransfer(context.Background(), assetID, "archive", cfg.FSStoreNames(), cfg.FSStoreNames(), cfg.FSStoreNames(), store.MediaAssetTransferAttemptLimit)
-			if err != nil || !ok {
-				t.Fatalf("preparing transfer = (%+v, %t, %v)", transfer, ok, err)
-			}
-			targetRelPath := transfer.RelPath
-			targetSubtitleRelPath, err := mediapath.SubtitleSibling(targetRelPath)
-			testutil.RequireNoError(t, err, "mediapath.SubtitleSibling")
-			targetVideo := filepath.Join(roots["archive"], filepath.FromSlash(targetRelPath))
-			targetSubtitle := filepath.Join(roots["archive"], filepath.FromSlash(targetSubtitleRelPath))
-			testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(targetVideo), 0o755), "os.MkdirAll")
-			if tc.existingVideo {
-				testutil.RequireNoError(t, os.WriteFile(targetVideo, video, 0o644), "os.WriteFile")
-			}
-			if tc.targetSubtitle != "" {
-				testutil.RequireNoError(t, os.WriteFile(targetSubtitle, []byte(tc.targetSubtitle), 0o644), "os.WriteFile")
-			}
-			if tc.targetOwned {
-				if ownership, err := media.MarkMediaAssetTransferObjectOwned(context.Background(), transfer.CopyID, "archive", targetSubtitleRelPath); err != nil || ownership != store.TransferObjectOwned {
-					t.Fatalf("recording subtitle ownership = (%d, %v)", ownership, err)
-				}
-			}
-			worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
-			testutil.RequireNoError(t, settleTransferWork(t, func() error {
-				return worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint})
-			}), "StorageTransferWorker.Work")
-
-			got, err := os.ReadFile(targetSubtitle)
-			if tc.wantTargetVTT != "" {
-				if err != nil || string(got) != tc.wantTargetVTT {
-					t.Fatalf("destination subtitle = %q, %v; want %q", got, err, tc.wantTargetVTT)
-				}
-			} else if !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("destination subtitle read error = %v, want removed", err)
-			}
-			state := transferTestCopyState(t, pool, assetID)
-			wantState := "pending"
-			if tc.wantActive {
-				wantState = "active"
-			}
-			if state != wantState {
-				t.Fatalf("destination copy state = %q, want %q", state, wantState)
-			}
-			var attempts int
-			testutil.RequireNoError(t, pool.QueryRow(context.Background(), `SELECT count(*) FROM media_asset_transfer_attempts a JOIN media_asset_copies c ON c.id = a.copy_id WHERE c.media_asset_id = $1`, assetID).Scan(&attempts), "counting transfer attempts for the asset")
-			if (attempts == 1) == tc.wantActive {
-				t.Errorf("transfer failure attempts = %d, want a recorded failure exactly when the copy is not activated (active=%t)", attempts, tc.wantActive)
-			}
-		})
-	}
-}
-
-func TestDeleteReconcilePlacementDeletionRemovesEncodedSubtitleSidecar(t *testing.T) {
+// 字幕は encoded とは別の派生 asset として、行が指す key を他の派生物と同じ経路で転送する。
+func TestStorageTransferWorkerCopiesSubtitleAsset(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SetupDB(t)
 	roots := transferTestRoots(t, "test-store", "archive")
 	recordingID := dbtest.Recording(t, pool)
 	profile := "web"
-	relPath := "sites/default/transfer/captions.mp4"
-	assetID := seedEncodedOrThumbnailAsset(t, pool, roots["test-store"], recordingID, store.AssetKindEncoded, &profile, relPath, []byte("encoded-video"))
-	subtitleRelPath, err := mediapath.SubtitleSibling(relPath)
-	testutil.RequireNoError(t, err, "mediapath.SubtitleSibling")
-	testutil.RequireNoError(t, os.WriteFile(filepath.Join(roots["test-store"], filepath.FromSlash(subtitleRelPath)), []byte("WEBVTT\n\nsource captions\n"), 0o644), "os.WriteFile")
-	testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(filepath.Join(roots["archive"], filepath.FromSlash(relPath))), 0o755), "os.MkdirAll")
-	testutil.RequireNoError(t, os.WriteFile(filepath.Join(roots["archive"], filepath.FromSlash(relPath)), []byte("encoded-video"), 0o644), "os.WriteFile")
-	testutil.RequireNoError(t, os.WriteFile(filepath.Join(roots["archive"], filepath.FromSlash(subtitleRelPath)), []byte("WEBVTT\n\nsource captions\n"), 0o644), "os.WriteFile")
-	transferTestAddCopy(t, pool, assetID, "archive", relPath)
-	testutil.MustExec(t, pool, "aging the archive copy past the overlap", `UPDATE media_asset_copies SET created_at = now() - interval '3 hours' WHERE media_asset_id = $1 AND store = 'archive'`, assetID)
+	captions := []byte("WEBVTT\n\nsource captions\n")
+	assetID := seedEncodedOrThumbnailAsset(t, pool, roots["test-store"], recordingID, store.AssetKindSubtitle, &profile, "sites/default/transfer/captions.vtt", captions)
+	cfg := transferTestConfig("archive", "archive", "test-store")
+	fingerprint, err := cfg.PolicyFingerprint()
+	testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
+	media := pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg))
+	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
+	testutil.RequireNoError(t, settleTransferWork(t, func() error {
+		return worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint})
+	}), "StorageTransferWorker.Work")
+
+	got, err := os.ReadFile(filepath.Join(roots["archive"], filepath.FromSlash(transferTestLatestCopyRelPath(t, pool, assetID, "archive"))))
+	if err != nil || !bytes.Equal(got, captions) {
+		t.Fatalf("destination subtitle = %q, %v; want %q", got, err, captions)
+	}
+	if state := transferTestCopyState(t, pool, assetID); state != "active" {
+		t.Fatalf("destination copy state = %q, want active", state)
+	}
+}
+
+// 照合で壊れていた字幕は、原本があっても退役させない（字幕だけを作り直す経路が無い）。失敗を記録して残す。
+func TestStorageTransferWorkerKeepsCorruptSubtitleSource(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SetupDB(t)
+	roots := transferTestRoots(t, "test-store", "archive")
+	recordingID := dbtest.Recording(t, pool)
+	seedOriginalAsset(t, pool, roots["test-store"], recordingID, "sites/default/transfer/original.ts", []byte("original source"))
+	profile := "web"
+	relPath := "sites/default/transfer/corrupt.vtt"
+	assetID := seedEncodedOrThumbnailAsset(t, pool, roots["test-store"], recordingID, store.AssetKindSubtitle, &profile, relPath, []byte("WEBVTT\n\ncaptions\n"))
+	wrongSHA := sha256.Sum256([]byte("different derived bytes"))
+	testutil.MustExec(t, pool, "setting mismatched logical checksum", "UPDATE media_assets SET sha256 = $1 WHERE id = $2", wrongSHA[:], assetID)
+	cfg := transferTestConfig("archive", "archive", "test-store")
+	fingerprint, err := cfg.PolicyFingerprint()
+	testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
+	worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
+	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{
+		MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint,
+	}), "Work with corrupt subtitle copy")
+
+	var sourceState string
+	testutil.RequireNoError(t, pool.QueryRow(context.Background(), "SELECT state FROM media_asset_copies WHERE media_asset_id = $1 AND store = 'test-store'", assetID).Scan(&sourceState), "reading source copy state")
+	if sourceState != "active" {
+		t.Errorf("source subtitle copy state = %q, want active", sourceState)
+	}
+	if !fileExists(filepath.Join(roots["test-store"], filepath.FromSlash(relPath))) {
+		t.Error("source subtitle file was removed, want kept")
+	}
+}
+
+// 配置から外れた store の字幕コピーは、encoded と同じく置き場の削除で消える。
+func TestDeleteReconcilePlacementDeletionRemovesSubtitleAsset(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SetupDB(t)
+	roots := transferTestRoots(t, "test-store", "archive")
+	recordingID := dbtest.Recording(t, pool)
+	profile := "web"
+	files := map[string][]byte{
+		"sites/default/transfer/captions.mp4": []byte("encoded-video"),
+		"sites/default/transfer/captions.vtt": []byte("WEBVTT\n\nsource captions\n"),
+	}
+	kinds := map[string]string{
+		"sites/default/transfer/captions.mp4": store.AssetKindEncoded,
+		"sites/default/transfer/captions.vtt": store.AssetKindSubtitle,
+	}
+	for relPath, content := range files {
+		assetID := seedEncodedOrThumbnailAsset(t, pool, roots["test-store"], recordingID, kinds[relPath], &profile, relPath, content)
+		testutil.RequireNoError(t, os.MkdirAll(filepath.Dir(filepath.Join(roots["archive"], filepath.FromSlash(relPath))), 0o755), "os.MkdirAll")
+		testutil.RequireNoError(t, os.WriteFile(filepath.Join(roots["archive"], filepath.FromSlash(relPath)), content, 0o644), "os.WriteFile")
+		transferTestAddCopy(t, pool, assetID, "archive", relPath)
+		testutil.MustExec(t, pool, "aging the archive copy past the overlap", `UPDATE media_asset_copies SET created_at = now() - interval '3 hours' WHERE media_asset_id = $1 AND store = 'archive'`, assetID)
+	}
 	cfg := transferTestConfig("archive", "archive", "test-store")
 	media := pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg))
 	objects := transferTestObjectStores(t, roots)
@@ -419,7 +393,8 @@ func TestDeleteReconcilePlacementDeletionRemovesEncodedSubtitleSidecar(t *testin
 		DerivedObjects: objects["archive"],
 	}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work")
-	for _, path := range []string{filepath.Join(roots["test-store"], filepath.FromSlash(relPath)), filepath.Join(roots["test-store"], filepath.FromSlash(subtitleRelPath))} {
+	for relPath := range files {
+		path := filepath.Join(roots["test-store"], filepath.FromSlash(relPath))
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("retired placement path %q stat error = %v, want not-exist", path, err)
 		}
@@ -462,7 +437,7 @@ func TestDeleteReconcileReclaimsObsoletePendingFSCopyAndAllowsPurge(t *testing.T
 	}
 	testutil.MustExec(t, pool, "retiring the test-store copy", `UPDATE media_asset_copies SET state = 'deleted', deleted_at = now() WHERE media_asset_id = $1 AND store = 'test-store'`, assetID)
 	testutil.MustExec(t, pool, "aging the recording past the purge window", `UPDATE recordings SET deleted_at = now() - interval '2 hours' WHERE id = $1`, recordingID)
-	derivedDeleteStores, storeErr := store.NewDerivedObjectDeleteStores(media, media, media)
+	derivedDeleteStores, storeErr := store.NewDerivedObjectDeleteStores(media, media, media, media)
 	testutil.RequireNoError(t, storeErr, "creating derived object delete stores")
 	worker := DeleteReconcileWorker{
 		DeleteReconcileStores: store.DeleteReconcileStores{MediaDelete: media, StorageTransfer: media, RecordingPurge: pgstore.NewRecordings(pool, "archive"), MediaPendingReclaim: media, DerivedObjectDeleteStores: derivedDeleteStores}, Storage: media,
@@ -529,7 +504,7 @@ func TestDeleteReconcilePreservesPreexistingDestinationAfterPendingTransferRecla
 	fingerprint, err := transferConfig.PolicyFingerprint()
 	testutil.RequireNoError(t, err, "transferConfig.PolicyFingerprint")
 	objects := transferTestObjectStores(t, roots)
-	transferWorker := StorageTransferWorker{Storage: media, Config: transferConfig, Roots: roots, ObjectStores: objects, ScratchDir: t.TempDir()}
+	transferWorker := StorageTransferWorker{Storage: media, Config: transferConfig, Roots: roots, ObjectStores: objects}
 	testutil.RequireNoError(t, settleTransferWork(t, func() error {
 		return transferWorker.Work(context.Background(), jobs.StorageTransferArgs{
 			MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint,
@@ -568,7 +543,7 @@ func TestDeleteReconcilePreservesPreexistingDestinationAfterPendingTransferRecla
 	}
 }
 
-func TestDeleteReconcileRetriesPendingReclaimWhenSubtitleRemovalFails(t *testing.T) {
+func TestDeleteReconcileRetriesPendingReclaimWhenRemovalFails(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SetupDB(t)
 	roots := transferTestRoots(t, "test-store", "archive")
@@ -593,15 +568,9 @@ func TestDeleteReconcileRetriesPendingReclaimWhenSubtitleRemovalFails(t *testing
 	if err != nil || ownership != store.TransferObjectOwned {
 		t.Fatalf("recording pending destination ownership = (%d, %v), want owned", ownership, err)
 	}
-	subtitleRelPath, err := mediapath.SubtitleSibling(targetRelPath)
-	testutil.RequireNoError(t, err, "mediapath.SubtitleSibling")
-	subtitlePath := filepath.Join(roots["archive"], filepath.FromSlash(subtitleRelPath))
-	testutil.RequireNoError(t, os.Mkdir(subtitlePath, 0o755), "os.Mkdir")
-	testutil.RequireNoError(t, os.WriteFile(filepath.Join(subtitlePath, "keep.txt"), []byte("x"), 0o644), "making subtitle removal fail")
-	ownership, err = media.MarkMediaAssetTransferObjectOwned(context.Background(), transfer.CopyID, "archive", subtitleRelPath)
-	if err != nil || ownership != store.TransferObjectOwned {
-		t.Fatalf("recording pending subtitle ownership = (%d, %v), want owned", ownership, err)
-	}
+	testutil.RequireNoError(t, os.Remove(targetPath), "os.Remove")
+	testutil.RequireNoError(t, os.Mkdir(targetPath, 0o755), "os.Mkdir")
+	testutil.RequireNoError(t, os.WriteFile(filepath.Join(targetPath, "keep.txt"), []byte("x"), 0o644), "making removal fail")
 	deleteConfig := transferTestConfig("test-store", "archive", "test-store")
 	deleteMedia := pgstore.NewMediaInStore(pool, "archive", mustStoragePolicy(t, deleteConfig))
 	worker := DeleteReconcileWorker{
@@ -610,21 +579,18 @@ func TestDeleteReconcileRetriesPendingReclaimWhenSubtitleRemovalFails(t *testing
 		Mount:    storemarker.MountedStore{Name: "archive", Root: roots["archive"]}, StorageObjects: testStorageObjects(t, "archive", roots["archive"]),
 		DerivedObjects: objects["archive"], DerivedObjectStoreName: "archive",
 	}
-	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work with unremovable subtitle")
-	if !fileExists(targetPath) {
-		t.Fatal("canonical object was removed before subtitle cleanup succeeded")
-	}
+	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.DeleteReconcileArgs{}), "DeleteReconcileWorker.Work with unremovable object")
 	var copyState string
 	testutil.RequireNoError(t, pool.QueryRow(context.Background(), `SELECT state FROM media_asset_copies WHERE id = $1`, transfer.CopyID).Scan(&copyState), "reading copy state after the first reclaim")
 	if copyState != "pending" {
 		t.Fatalf("pending copy state after interrupted reclaim = %q, want pending", copyState)
 	}
 
-	testutil.RequireNoError(t, os.RemoveAll(subtitlePath), "os.RemoveAll")
-	testutil.RequireNoError(t, os.WriteFile(subtitlePath, []byte("WEBVTT\n\ncaption\n"), 0o644), "os.WriteFile")
+	testutil.RequireNoError(t, os.RemoveAll(targetPath), "os.RemoveAll")
+	testutil.RequireNoError(t, os.WriteFile(targetPath, video, 0o644), "os.WriteFile")
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.DeleteReconcileArgs{}), "retrying DeleteReconcileWorker.Work")
-	if fileExists(targetPath) || fileExists(subtitlePath) {
-		t.Fatal("canonical or subtitle remains after pending reclaim retry")
+	if fileExists(targetPath) {
+		t.Fatal("object remains after pending reclaim retry")
 	}
 	testutil.RequireNoError(t, pool.QueryRow(context.Background(), `SELECT state FROM media_asset_copies WHERE id = $1`, transfer.CopyID).Scan(&copyState), "reading copy state after the retry")
 	if copyState != "deleted" {
@@ -657,7 +623,7 @@ func TestStorageTransferWorkerResumesSavedProgressWithoutReadingSourcePrefix(t *
 	testutil.RequireNoError(t, os.WriteFile(sourcePath, changedSource, 0o644), "os.WriteFile")
 	fingerprint, err := cfg.PolicyFingerprint()
 	testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}), "resuming known-SHA transfer")
 	got, err := os.ReadFile(filepath.Join(roots["archive"], filepath.FromSlash(transfer.RelPath)))
 	if err != nil || !bytes.Equal(got, content) {
@@ -694,7 +660,7 @@ func TestStorageTransferWorkerRestartsFromSourceWhenPreviousAttemptFailed(t *tes
 	testutil.RequireNoError(t, media.ReleaseMediaAssetTransferProgress(context.Background(), transfer.CopyID, leaseOwner), "media.ReleaseMediaAssetTransferProgress")
 	fingerprint, err := cfg.PolicyFingerprint()
 	testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}), "Work after an unsaved slice")
 	got, err := os.ReadFile(filepath.Join(roots["archive"], filepath.FromSlash(transfer.RelPath)))
 	if err != nil || !bytes.Equal(got, content) {
@@ -752,7 +718,7 @@ func TestStorageTransferWorkerRestartsWhenSavedTempLengthDiffers(t *testing.T) {
 			}
 			fingerprint, err := cfg.PolicyFingerprint()
 			testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-			worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+			worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 			args := jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}
 			testutil.RequireNoError(t, worker.Work(context.Background(), args), "first Work with an inconsistent saved transfer")
 			destination := filepath.Join(roots["archive"], filepath.FromSlash(transfer.RelPath))
@@ -799,7 +765,7 @@ func TestStorageTransferWorkerSnoozesWhenOwnLeaseExpiredDuringSlice(t *testing.T
 	storageTransferSlice = 300 * time.Millisecond
 	t.Cleanup(func() { storageTransferSlice = restore })
 	media := pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg))
-	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 	// slice の最中に lease を切る。取った直後（handed_off が偽で期限が先）の行だけを対象にする。
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -840,7 +806,7 @@ func TestStorageTransferWorkerSliceStopsAndResumesToCompletion(t *testing.T) {
 	storageTransferSlice = 150 * time.Millisecond
 	t.Cleanup(func() { storageTransferSlice = restore })
 	media := pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg))
-	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 	args := jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}
 	snoozes := 0
 	var copyID int64
@@ -887,7 +853,7 @@ func TestStorageTransferWorkerChecksMountsBeforePrepare(t *testing.T) {
 		cfg := transferTestConfig("archive", "archive", "test-store")
 		fingerprint, err := cfg.PolicyFingerprint()
 		testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-		worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+		worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 		if err := worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}); err == nil {
 			t.Fatal("Work with unmounted target succeeded")
 		}
@@ -912,7 +878,7 @@ func TestStorageTransferWorkerChecksMountsBeforePrepare(t *testing.T) {
 		cfg := transferTestConfig("archive", "archive", "test-store")
 		fingerprint, err := cfg.PolicyFingerprint()
 		testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-		worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+		worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 		if err := worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}); err == nil {
 			t.Fatal("Work with mismatched target marker succeeded")
 		}
@@ -934,7 +900,7 @@ func TestStorageTransferWorkerChecksMountsBeforePrepare(t *testing.T) {
 		cfg := transferTestConfig("archive", "archive", "test-store")
 		fingerprint, err := cfg.PolicyFingerprint()
 		testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-		worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: map[string]string{"archive": roots["archive"]}, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+		worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: map[string]string{"archive": roots["archive"]}, ObjectStores: transferTestObjectStores(t, roots)}
 		testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}), "Work with unmounted source")
 		var copies, attempts int
 		testutil.RequireNoError(t, pool.QueryRow(context.Background(), `SELECT count(*) FROM media_asset_copies WHERE media_asset_id = $1 AND store = 'archive'`, assetID).Scan(&copies), "reading archive copy count")
@@ -963,7 +929,7 @@ func TestStorageTransferWorkerSnoozesWhenSourceLockIsBusyWithoutAttempt(t *testi
 			t.Errorf("releasing source lock: %v", err)
 		}
 	})
-	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 	err = worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint})
 	if delay, ok := jobq.SnoozeDelay(err); !ok || delay != storageTransferLockSnooze {
 		t.Fatalf("Work snooze = (%s, %v) with error %v, want %s", delay, ok, err, storageTransferLockSnooze)
@@ -996,7 +962,7 @@ func TestStorageTransferWorkerSnoozesDerivedWhenSourceLockIsBusyWithoutAttempt(t
 		}
 	})
 	objects := transferTestObjectStores(t, roots)
-	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: objects, ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: objects}
 	err = worker.Work(context.Background(), jobs.StorageTransferArgs{
 		MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint,
 	})
@@ -1047,7 +1013,7 @@ func TestStorageTransferWorkerReportsOriginalMismatchWithoutDeletingSource(t *te
 	cfg := transferTestConfig("archive", "archive", "test-store")
 	fingerprint, err := cfg.PolicyFingerprint()
 	testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
-	worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{
 		MediaAssetID: assetID,
 		Store:        "archive", PolicyFingerprint: fingerprint,
@@ -1104,12 +1070,7 @@ func TestStorageTransferWorkerRetiresCorruptDerivedSourceOnlyWhenOriginalCanRebu
 			}
 			assetID := seedEncodedOrThumbnailAsset(t, pool, roots["test-store"], recordingID, kind, profile, relPath, content)
 			sourcePath := filepath.Join(roots["test-store"], filepath.FromSlash(relPath))
-			sidecarPath := ""
 			if tc.encoded {
-				sidecarRelPath, err := mediapath.SubtitleSibling(relPath)
-				testutil.RequireNoError(t, err, "mediapath.SubtitleSibling")
-				sidecarPath = filepath.Join(roots["test-store"], filepath.FromSlash(sidecarRelPath))
-				testutil.RequireNoError(t, os.WriteFile(sidecarPath, []byte("WEBVTT\n\ncaptions\n"), 0o644), "os.WriteFile")
 				markRecordingUntilEncoded(t, pool, recordingID, []string{"web"})
 			}
 			wrongSHA := sha256.Sum256([]byte("different derived bytes"))
@@ -1122,7 +1083,7 @@ func TestStorageTransferWorkerRetiresCorruptDerivedSourceOnlyWhenOriginalCanRebu
 			if bound == "" {
 				bound = "test-store"
 			}
-			worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, bound, mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+			worker := StorageTransferWorker{Storage: pgstore.NewMediaInStore(pool, bound, mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 			testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{
 				MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint,
 			}), "Work with corrupt sole derived copy")
@@ -1145,11 +1106,6 @@ func TestStorageTransferWorkerRetiresCorruptDerivedSourceOnlyWhenOriginalCanRebu
 			retired := tc.wantSource == "deleted"
 			if got := fileExists(sourcePath); got == retired {
 				t.Fatalf("source file exists = %t after retirement = %t, want the file removed exactly when the copy is retired", got, retired)
-			}
-			if sidecarPath != "" {
-				if got := fileExists(sidecarPath); got == retired {
-					t.Fatalf("subtitle sidecar exists = %t after retirement = %t, want the sidecar removed together with the encoded file", got, retired)
-				}
 			}
 			wantRetired := 0.0
 			if retired {
@@ -1184,7 +1140,7 @@ func TestStorageTransferWorkerUsesObjectStoreForDerivedCopies(t *testing.T) {
 	testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
 	worker := StorageTransferWorker{
 		Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots,
-		ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir(),
+		ObjectStores: transferTestObjectStores(t, roots),
 	}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}), "Work")
 	destination := filepath.Join(roots["archive"], filepath.FromSlash(transferTestCopyRelPath(t, pool, assetID, "archive")))
@@ -1218,7 +1174,7 @@ func TestStorageTransferWorkerRejectsOldFingerprintAndNewPolicyKeepsAValidCopy(t
 	newFingerprint, err := newConfig.PolicyFingerprint()
 	testutil.RequireNoError(t, err, "newConfig.PolicyFingerprint")
 	oldJob := jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: oldFingerprint}
-	worker := StorageTransferWorker{Storage: media, Config: newConfig, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: media, Config: newConfig, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 	if err := worker.Work(context.Background(), oldJob); !errors.Is(err, jobq.ErrDiscard) {
 		t.Fatalf("old policy job error = %v, want jobq.ErrDiscard", err)
 	}
@@ -1596,7 +1552,7 @@ func TestDeleteReconcileReclaimsPendingOriginalAfterUntilEncoded(t *testing.T) {
 
 	objects := transferTestObjectStores(t, roots)
 	derivedMedia := pgstore.NewMediaInStore(pool, "archive", mustStoragePolicy(t, cfg))
-	derivedDeleteStores, storeErr := store.NewDerivedObjectDeleteStores(derivedMedia, derivedMedia, derivedMedia)
+	derivedDeleteStores, storeErr := store.NewDerivedObjectDeleteStores(derivedMedia, derivedMedia, derivedMedia, derivedMedia)
 	testutil.RequireNoError(t, storeErr, "creating derived object delete stores")
 	newWorker := func(storeName string) *DeleteReconcileWorker {
 		media := pgstore.NewMediaInStore(pool, storeName, mustStoragePolicy(t, cfg))
@@ -1988,9 +1944,8 @@ func mustStoragePolicy(t *testing.T, cfg config.StorageConfig) store.StoragePoli
 	return policy
 }
 
-// 論理資産の SHA-256 が既知の派生物は、source の Get をそのまま Put に流し、scratch に複製しない。
-// ScratchDir を作れない場所にしても転送が成功することで確かめる。
-func TestStorageTransferWorkerStreamsKnownSHADerivedWithoutScratch(t *testing.T) {
+// 論理資産の SHA-256 が既知の派生物は、source を読みながら宛先に送る。
+func TestStorageTransferWorkerStreamsKnownSHADerived(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SetupDB(t)
 	roots := transferTestRoots(t, "test-store", "archive")
@@ -2001,14 +1956,12 @@ func TestStorageTransferWorkerStreamsKnownSHADerivedWithoutScratch(t *testing.T)
 	assetID := seedEncodedOrThumbnailAsset(t, pool, roots["test-store"], recordingID, store.AssetKindEncoded, &profile, relPath, content)
 	sum := sha256.Sum256(content)
 	testutil.MustExec(t, pool, "setting the expected logical sha256", "UPDATE media_assets SET sha256 = $1 WHERE id = $2", sum[:], assetID)
-	blocker := filepath.Join(t.TempDir(), "not-a-directory")
-	testutil.RequireNoError(t, os.WriteFile(blocker, nil, 0o644), "os.WriteFile")
 	cfg := transferTestConfig("archive", "archive", "test-store")
 	fingerprint, err := cfg.PolicyFingerprint()
 	testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
 	worker := StorageTransferWorker{
 		Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots,
-		ObjectStores: transferTestObjectStores(t, roots), ScratchDir: filepath.Join(blocker, "scratch"),
+		ObjectStores: transferTestObjectStores(t, roots),
 	}
 	testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}), "Work")
 	got, err := os.ReadFile(filepath.Join(roots["archive"], filepath.FromSlash(transferTestCopyRelPath(t, pool, assetID, "archive"))))
@@ -2055,7 +2008,7 @@ func TestStorageTransferWorkerStreamedDerivedSourceMismatchPublishesNothing(t *t
 			testutil.RequireNoError(t, err, "cfg.PolicyFingerprint")
 			worker := StorageTransferWorker{
 				Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots,
-				ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir(),
+				ObjectStores: transferTestObjectStores(t, roots),
 			}
 			testutil.RequireNoError(t, worker.Work(context.Background(), jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}), "Work")
 			targetRelPath := transferTestLatestCopyRelPath(t, pool, assetID, "archive")

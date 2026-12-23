@@ -183,6 +183,7 @@ func newMediaStoreContractFixture(t *testing.T) contracttest.MediaFixture {
 		Query:     NewRecordings(pool, "tokyo"),
 		Catalog:   NewCatalog(pool, []string{store.DefaultSite}, "tokyo"),
 		Publisher: testMedia(pool, "tokyo", ""),
+		Backfill:  testMedia(pool, "tokyo", ""),
 		Progress:  testMedia(pool, "tokyo", ""),
 		Chapters:  NewAnalysis(pool, dbtest.StoreName),
 		Site:      store.DefaultSite,

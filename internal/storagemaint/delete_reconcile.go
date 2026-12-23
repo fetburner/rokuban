@@ -62,7 +62,7 @@ const (
 )
 
 // DeleteReconcileWorker は物理 unlink に至る経路（ごみ箱 / until_encoded /
-// ユーザーが外したエンコード版 / 旧世代コピー / desired から外れた FS コピー / 孤児）を
+// ユーザーが外したエンコード版 / 元の encoded を失った字幕 / 旧世代コピー / desired から外れた FS コピー / 孤児）を
 // 1 本の reconcile ループに統一する queue worker（docs/storage.md §7）。
 //
 // 削除プロトコルは冪等: media_asset_copies.state を active → deleting → deleted と
@@ -121,8 +121,30 @@ func (w *DeleteReconcileWorker) markDeleteReconcile(ctx context.Context, name st
 // 派生コピーを反映できるようにするためである。置き場の失敗は FS の置き場の削除を止めず、末尾で返す。
 func (w *DeleteReconcileWorker) Work(ctx context.Context, _ jobs.DeleteReconcileArgs) error {
 	cfg := w.settings()
+	// 字幕の取り込みは削除より先に走らせる。行の無い .vtt を孤児として報告しないためである。
+	// 取り込みの失敗は削除を止めない（.vtt は canonical 名なので、孤児でも自動では消さない）。
+	backfillErr := errors.Join(w.backfillFilesystemSubtitles(ctx), w.backfillObjectStoreSubtitles(ctx))
 	objectErr := w.workObjectStore(ctx, cfg)
-	return errors.Join(w.workFilesystem(ctx, cfg), objectErr)
+	return errors.Join(w.workFilesystem(ctx, cfg), objectErr, backfillErr)
+}
+
+// backfillFilesystemSubtitles は FS の置き場の行の無い字幕を取り込む。置き場の objstore が無い構成は
+// 派生物を持たないので何もしない。
+func (w *DeleteReconcileWorker) backfillFilesystemSubtitles(ctx context.Context) error {
+	objects := w.StorageObjects[w.Mount.Name]
+	if objects == nil || w.SubtitleBackfill == nil {
+		return nil
+	}
+	return backfillSubtitles(ctx, w.SubtitleBackfill, objects, w.Mount.Name, w.Mount.RequireMarker, subtitleBackfillBudget)
+}
+
+// backfillObjectStoreSubtitles は独立した派生物の置き場の行の無い字幕を取り込む。
+func (w *DeleteReconcileWorker) backfillObjectStoreSubtitles(ctx context.Context) error {
+	if w.DerivedObjectDeleteStores == nil || w.DerivedObjects == nil {
+		return nil
+	}
+	return backfillSubtitles(ctx, w.DerivedObjectDeleteStores.SubtitleBackfill(), w.DerivedObjects, w.DerivedObjectStoreName,
+		func(string) error { return nil }, subtitleBackfillBudget)
 }
 
 // deleteSettings は、既定値を解決した 1 パス分の設定値である。FS と S3 の置き場が同じ値を使う。

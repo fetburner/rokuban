@@ -141,7 +141,7 @@ func newAdoptVerifyFixture(t *testing.T, source, destination []byte, expected [s
 	t.Cleanup(func() { storageTransferSlice = restore })
 	return adoptVerifyFixture{
 		pool: pool, roots: roots, media: media, cfg: cfg, assetID: assetID,
-		worker: StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()},
+		worker: StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)},
 		args:   jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint},
 	}
 }
@@ -262,7 +262,7 @@ func TestStorageTransferWorkerMeasuresUnknownSourceAcrossSlicesBeforeAdopting(t 
 	restore := storageTransferSlice
 	storageTransferSlice = 150 * time.Millisecond
 	t.Cleanup(func() { storageTransferSlice = restore })
-	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir()}
+	worker := StorageTransferWorker{Storage: media, Config: cfg, Roots: roots, ObjectStores: transferTestObjectStores(t, roots)}
 	args := jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}
 
 	measuredSlices := 0
@@ -433,9 +433,6 @@ func TestStorageTransferWorkerMeasuresUnknownDerivedSourceBeforeSending(t *testi
 			if upload := progressUploadStore(t, f.pool, f.copyID(t)); upload != nil {
 				t.Fatalf("upload store %q set while the source was still being measured", *upload)
 			}
-			if got := f.scratchEntries(t); len(got) != 0 {
-				t.Fatalf("scratch entries during measurement = %v, want none", got)
-			}
 			if fileExists(filepath.Join(f.roots["archive"], filepath.FromSlash(transferTestCopyRelPath(t, f.pool, f.assetID, "archive")))) {
 				t.Fatal("destination was published while the source was still being measured")
 			}
@@ -453,9 +450,6 @@ func TestStorageTransferWorkerMeasuresUnknownDerivedSourceBeforeSending(t *testi
 	sum := sha256.Sum256(f.content)
 	if got := recordedAssetSHA256(t, f.pool, f.assetID); !bytes.Equal(got, sum[:]) {
 		t.Fatalf("media_assets.sha256 = %x, want %x", got, sum)
-	}
-	if got := f.scratchEntries(t); len(got) != 0 {
-		t.Fatalf("scratch entries after the transfer = %v, want none", got)
 	}
 }
 
@@ -499,16 +493,4 @@ func progressUploadStore(t *testing.T, pool *pgxpool.Pool, copyID int64) *string
 		t.Fatalf("reading upload store for copy %d: %v", copyID, err)
 	}
 	return store
-}
-
-// scratchEntries は、派生物の転送が使う scratch の中身の名前を返す。
-func (f derivedResumeFixture) scratchEntries(t *testing.T) []string {
-	t.Helper()
-	entries, err := os.ReadDir(f.worker.ScratchDir)
-	testutil.RequireNoError(t, err, "listing scratch")
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	return names
 }

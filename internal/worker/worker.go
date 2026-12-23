@@ -291,7 +291,6 @@ func NewWorkers(deps *RegistrationConfig) *jobq.Registry {
 		Config:       deps.StorageTransferPolicy,
 		Roots:        roots,
 		ObjectStores: deps.StorageObjects,
-		ScratchDir:   deps.ScratchDir,
 	})
 	jobq.Register(workers, &inspection.ReconcileWorker{Catalog: deps.UnscopedTSScan.Media, Enqueuer: deps.Enqueuer, Locator: deps.OriginalLocator, Markers: deps.LoopMarkers})
 	return workers

@@ -148,3 +148,30 @@ func TestRecordingPlaybackURLFollowsFormatPlayback(t *testing.T) {
 		}
 	}
 }
+
+// 字幕の URL は、同じ世代の字幕の行がある版だけに付く。
+func TestRecordingSubtitlesURLOnlyWithSubtitleAsset(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SetupDB(t)
+	srv := NewTestServer(t, pool)
+	id := dbtest.Recording(t, pool)
+	seedIngested(t, pool, id, 123, nil)
+	for _, asset := range []struct{ kind, profile string }{
+		{store.AssetKindEncoded, "captioned"},
+		{store.AssetKindSubtitle, "captioned"},
+		{store.AssetKindEncoded, "plain"},
+	} {
+		dbtest.MediaAsset(t, pool, id, func(p *dbtest.MediaAssetParams) {
+			p.Kind, p.Profile = asset.kind, &asset.profile
+		})
+	}
+
+	detail := GetJSON[Recording](t, fmt.Sprintf("%s/api/recordings/%d", srv.URL, id))
+	got := map[string]bool{}
+	for _, version := range detail.Media.Encoded {
+		got[version.Profile] = version.SubtitlesUrl != nil
+	}
+	if want := map[string]bool{"captioned": true, "plain": false}; !reflect.DeepEqual(got, want) {
+		t.Errorf("profiles with subtitlesUrl = %v, want %v", got, want)
+	}
+}

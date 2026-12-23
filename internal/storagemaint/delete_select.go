@@ -1,6 +1,6 @@
 // delete_select.go は保持ポリシーによる削除候補の選定を担当する。
 // 読む表は media_assets と、trash_deletable_recordings、
-// until_encoded_deletable_originals、removed_encoded_assets が参照する表。
+// until_encoded_deletable_originals、removed_encoded_assets、obsolete_subtitle_assets が参照する表。
 // 表への書き込みとファイルシステム操作は行わない。
 //
 // 選定は mediaDir を受け取らない自由関数なので、ファイルシステムに触れないことが
@@ -25,6 +25,7 @@ type deleteCandidateSet struct {
 	trash                   []store.MediaDeleteAsset
 	untilEncoded            []store.MediaDeleteAsset
 	removedEncoded          []store.MediaDeleteAsset
+	obsoleteSubtitle        []store.MediaDeleteAsset
 	oldGeneration           []store.MediaDeleteAsset
 	placement               []store.MediaAssetCopyDeleteCandidate
 	placementArm            placementArm
@@ -34,29 +35,36 @@ type deleteCandidateSet struct {
 	agedOrphans             []string
 }
 
+// countsTowardBreaker は、ブレーカーの件数に数える種類かを返す。字幕は encoded の版と一緒に消えるので、
+// 版の件数を超えて数えない。元の encoded を失った字幕の腕だけは、ほかに数える行が無いので数える。
+func countsTowardBreaker(kind string) bool { return kind != store.AssetKindSubtitle }
+
 func (c deleteCandidateSet) total() int {
 	seen := make(map[int64]struct{})
+	for _, row := range c.obsoleteSubtitle {
+		seen[row.ID] = struct{}{}
+	}
 	for _, rows := range [][]store.MediaDeleteAsset{c.trash, c.untilEncoded, c.removedEncoded, c.oldGeneration, c.agedPendingDerived} {
 		for _, row := range rows {
-			if row.ID > 0 {
+			if row.ID > 0 && countsTowardBreaker(row.Kind) {
 				seen[row.ID] = struct{}{}
 			}
 		}
 	}
 	for _, row := range c.placement {
-		if row.CopyID > 0 {
+		if row.CopyID > 0 && countsTowardBreaker(row.Kind) {
 			seen[row.CopyID] = struct{}{}
 		}
 	}
 	for _, row := range c.obsoletePendingTransfer {
-		if row.CopyID > 0 {
+		if row.CopyID > 0 && countsTowardBreaker(row.Kind) {
 			seen[row.CopyID] = struct{}{}
 		}
 	}
 	return len(seen) + len(c.agedOrphans)
 }
 
-// collectDeleteCandidates は新規削除対象を 3 つの DB 述語から取得する。
+// collectDeleteCandidates は新規削除対象を DB の名前付き述語から取得する。
 //
 // 置き場の root（Mount.Root）を受け取らないため、削除元の選定はファイルシステムに触れない。
 //
@@ -81,6 +89,10 @@ func collectDeleteCandidates(ctx context.Context, media store.MediaDelete, trash
 	c.removedEncoded, err = media.ListRemovedEncodedAssetsToDelete(ctx, deleteReconcileRowLimit)
 	if err != nil {
 		return c, fmt.Errorf("listing removed encoded assets: %w", err)
+	}
+	c.obsoleteSubtitle, err = media.ListObsoleteSubtitleAssetsToDelete(ctx, deleteReconcileRowLimit)
+	if err != nil {
+		return c, fmt.Errorf("listing obsolete subtitle assets: %w", err)
 	}
 	c.oldGeneration, err = media.ListOldGenerationMediaAssetCopiesToDelete(ctx, overlapCutoff, deleteReconcileRowLimit)
 	if err != nil {

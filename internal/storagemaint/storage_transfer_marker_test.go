@@ -56,7 +56,7 @@ func seedTransferWork(t *testing.T, pool *pgxpool.Pool, kind string) (StorageTra
 	}
 	worker := StorageTransferWorker{
 		Storage: pgstore.NewMediaInStore(pool, "test-store", mustStoragePolicy(t, cfg)), Config: cfg, Roots: roots,
-		ObjectStores: transferTestObjectStores(t, roots), ScratchDir: t.TempDir(),
+		ObjectStores: transferTestObjectStores(t, roots),
 	}
 	return worker, jobs.StorageTransferArgs{MediaAssetID: assetID, Store: "archive", PolicyFingerprint: fingerprint}
 }

@@ -1280,7 +1280,7 @@ export const ListRecordingsResponseItem = zod.object({
   "encoded": zod.array(zod.object({
   "profile": zod.string(),
   "url": zod.string(),
-  "subtitlesUrl": zod.string().describe('encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。')
+  "subtitlesUrl": zod.string().optional().describe('この版の WebVTT 字幕の URL。字幕の無い版では省略する。')
 })).describe('再生できる encoded のプロファイルごとの URL（`encodedAssets` と同じ順）。')
 }).describe('録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。\n`originalUrl` と `frameUrl` の置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。\n`playbackUrl` は DB 行から原本または ingest temp の置き場と世代を選ぶ。\n原本・原本の TS・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、\n派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL\n（`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。\n'),
   "id": zod.int(),
@@ -1461,7 +1461,7 @@ export const ListContinueWatchingResponseItem = zod.object({
   "encoded": zod.array(zod.object({
   "profile": zod.string(),
   "url": zod.string(),
-  "subtitlesUrl": zod.string().describe('encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。')
+  "subtitlesUrl": zod.string().optional().describe('この版の WebVTT 字幕の URL。字幕の無い版では省略する。')
 })).describe('再生できる encoded のプロファイルごとの URL（`encodedAssets` と同じ順）。')
 }).describe('録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。\n`originalUrl` と `frameUrl` の置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。\n`playbackUrl` は DB 行から原本または ingest temp の置き場と世代を選ぶ。\n原本・原本の TS・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、\n派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL\n（`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。\n'),
   "id": zod.int(),
@@ -1613,7 +1613,7 @@ export const GetRecordingResponse = zod.object({
   "encoded": zod.array(zod.object({
   "profile": zod.string(),
   "url": zod.string(),
-  "subtitlesUrl": zod.string().describe('encoded に隣接する WebVTT サイドカーの URL。字幕が無い番組では 404 になる。')
+  "subtitlesUrl": zod.string().optional().describe('この版の WebVTT 字幕の URL。字幕の無い版では省略する。')
 })).describe('再生できる encoded のプロファイルごとの URL（`encodedAssets` と同じ順）。')
 }).describe('録画のバイナリ配信の URL（ルート相対）。クライアントは URL を自分で組み立てず、この値をそのまま使う。\n`originalUrl` と `frameUrl` の置き場は、active な原本のコピーがある置き場（複数あれば置き場名順で先頭）。\n`playbackUrl` は DB 行から原本または ingest temp の置き場と世代を選ぶ。\n原本・原本の TS・コマは置き場ごとの URL（`/api/media/stores/{store}/recordings/{id}/...`）で、\n派生物（サムネイル・シークタイル・encoded）は置き場を含まない URL\n（`/api/media/recordings/{id}/...`）。ファイルの存在は検査しない。\n'),
   "id": zod.int(),

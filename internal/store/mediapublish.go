@@ -182,12 +182,30 @@ type EncodedPublishInput struct {
 	// サイズと SHA-256 を論理行へ書く。公開前の計画（PlanEncodedPublish を compareObserved なしで呼ぶ）では
 	// ゼロ値のまま使う。
 	Object PublishedObject
+	// Subtitle は同じ公開で active にする字幕で、nil は字幕が無いことを表す。世代は Object と同じでなければならない。
+	// 字幕を持たない公開では、以前の世代の字幕の行は現行でなくなる（obsolete_subtitle_assets）。
+	Subtitle *PublishedObject
 	// ObservedGeneration は worker が観測した論理行の derived_generation で、nil は観測時に行が無かったことを表す。
 	ObservedGeneration *int64
 	Cut                bool
 	KeepRanges         []chapters.Range
 	HasRebuildRequest  bool
 	RequestedKeep      []chapters.Range
+}
+
+// ValidateSubtitle は Subtitle があるとき、予約と成果物から作られ、世代が Object と同じことを確かめる。
+func (in EncodedPublishInput) ValidateSubtitle() error {
+	if in.Subtitle == nil {
+		return nil
+	}
+	if err := in.Subtitle.Validate(); err != nil {
+		return err
+	}
+	if in.Subtitle.DerivedGeneration() != in.Object.DerivedGeneration() {
+		return fmt.Errorf("subtitle generation %d differs from encoded generation %d: %w",
+			in.Subtitle.DerivedGeneration(), in.Object.DerivedGeneration(), ErrInvalidPublishedObject)
+	}
+	return nil
 }
 
 // ThumbnailObservation は再選択前に読んだサムネイルを表す。
@@ -243,19 +261,20 @@ type PendingMediaAssetCopy struct {
 	ReserveNewGeneration bool
 }
 
-// Validate は Kind が encoded、thumbnail、seek_tiles、thumb_sm、thumb_xs のいずれかであることを検証する。
+// Validate は Kind が encoded、subtitle、thumbnail、seek_tiles、thumb_sm、thumb_xs のいずれかであることを検証する。
 // RecordingID > 0、SizeBytes >= 0、DerivedGeneration >= 0 であることも検証する。
-// encoded では空でない Profile を求め、他の kind では Profile が nil または空文字であることを求める。
+// encoded と subtitle では空でない Profile を求め、他の kind では Profile が nil または空文字であることを求める。
 // 複数が不正な場合は、Kind、RecordingID・SizeBytes・DerivedGeneration、Profile の順で最初の検査エラーを返す。
 func (in PendingMediaAssetCopy) Validate() error {
-	if in.Kind != AssetKindEncoded && in.Kind != AssetKindThumbnail && in.Kind != AssetKindSeekTiles && !IsSmallThumbnailKind(in.Kind) {
+	hasProfile := in.Kind == AssetKindEncoded || in.Kind == AssetKindSubtitle
+	if !hasProfile && in.Kind != AssetKindThumbnail && in.Kind != AssetKindSeekTiles && !IsSmallThumbnailKind(in.Kind) {
 		return fmt.Errorf("pending copy kind %q is not a derived media asset", in.Kind)
 	}
 	if in.RecordingID <= 0 || in.SizeBytes < 0 || in.DerivedGeneration < 0 {
 		return errors.New("pending copy requires a positive recording ID and non-negative size and generation")
 	}
-	if (in.Kind == AssetKindEncoded) != (in.Profile != nil && *in.Profile != "") {
-		return errors.New("encoded pending copy requires a profile; other derived kinds must not have one")
+	if hasProfile != (in.Profile != nil && *in.Profile != "") {
+		return errors.New("an encoded or subtitle pending copy requires a profile; other derived kinds must not have one")
 	}
 	return nil
 }
@@ -271,7 +290,7 @@ func CheckPendingMediaAssetCopyGeneration(derivedGeneration, maxGeneration int64
 	return nil
 }
 
-// DerivedMediaPublisher は encoded・サムネイル・シークタイルを派生物置き場へ公開する契約である。
+// DerivedMediaPublisher は encoded・字幕・サムネイル・シークタイルを派生物置き場へ公開する契約である。
 type DerivedMediaPublisher interface {
 	// PreparePendingMediaAssetCopy は Store.Put の前に pending のコピー行を commit する。
 	// 入力検証の詳細は [PendingMediaAssetCopy.Validate]、世代の拒否条件は [CheckPendingMediaAssetCopyGeneration] にある。
@@ -314,7 +333,7 @@ type InPlaceRecording struct {
 }
 
 // InPlaceAsset は登録する既存ファイルを表す。RelPath は media_dir からの相対パスである。
-// Profile は Kind が encoded のときに限り必須で、original・thumbnail・seek_tiles は持たない。
+// Profile は Kind が encoded か subtitle のときに限り必須で、original・thumbnail・seek_tiles は持たない。
 type InPlaceAsset struct {
 	Kind    string
 	Profile *string

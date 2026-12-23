@@ -188,16 +188,18 @@ X-Accel-Redirect の経路では、upstream の `Content-Disposition` を nginx 
 
 ##### 字幕サイドカー
 
-字幕を出すプロファイルでは、字幕を MP4 / MKV に内蔵せず、WebVTT のサイドカーとして別に配る。字幕が無い番組ではサイドカーは作られず、映像エンコードは成功する。一覧 API は字幕の有無を返さず、再生側が無条件に要求して、欠損なら 404 になる。
+字幕を出すプロファイルでは、字幕を MP4 / MKV に内蔵せず、WebVTT のサイドカーとして別に配る。字幕が無い番組ではサイドカーは作られず、映像エンコードは成功する。
 
-エンコードプロファイルに `subtitles: webvtt` を指定した場合、字幕は encoded ファイルと同じ basename の `.vtt` として保存する。配信 URL は `/file?profile=<name>&track=subtitles` である。サイドカーは独立した行を持たないため、encoded 行が active であることと隣接ファイルの存在を、配信時に確認する。
+エンコードプロファイルに `subtitles: webvtt` を指定した場合、字幕は encoded ファイルと同じ basename の `.vtt` として保存し、`kind = 'subtitle'` の行を持つ。配信 URL は `/file?profile=<name>&track=subtitles` である。encoded と同じ世代の字幕の行と読めるコピーが無ければ 404 を返す。行があるのに実体が無いときは、他の派生物と同じく WARN を出す。
 
-一覧 API は、プロファイルが字幕サイドカーを持つかを返さない。`<track>` は再生側が無条件に描画し、サイドカーが無ければ 404 を返すだけにする。字幕を隠したい要求が出るまで、字幕の有無を表す能力フィールドは作らない。この非対称の結果として、字幕を使っていない全 encoded 再生でも、サイドカー欠損の 404 が定常的に発生する。ただしこれはコミットと実ファイルの不整合を示す WARN では扱わない。配信側はサイドカーかどうかを知っているので、その経路だけログを出さない。
+一覧 API は、字幕の行がある版にだけ `media.encoded[].subtitlesUrl` を付ける。再生側は、その値がある版にだけ `<track>` と字幕の切り替えを出す。
 
 <details><summary>根拠</summary>
 
-- サイドカーが独立行を持たない表: `media_assets`
-- 返さない能力フィールド: `hasSubtitles`
+- 行が指すキーを配る: `TestRecordingFile_Subtitles_Served`
+- 古い世代の字幕は 404: `TestRecordingFile_Subtitles_OlderGeneration_NotFound`
+- 実体の無い行の WARN: `TestRecordingFile_Subtitles_MissingFile_Warns`
+- `subtitlesUrl` は字幕の行がある版だけ: `TestRecordingSubtitlesURLOnlyWithSubtitleAsset`
 
 </details>
 

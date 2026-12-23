@@ -9,7 +9,7 @@
 -- desired の置き場から外れた配置）は、いずれもスキーマ側の名前付き述語を参照する。
 -- until_encoded 腕は set-returning 関数 `until_encoded_deletable_originals(desired_store)`、
 -- ごみ箱腕は set-returning 関数 `trash_deletable_recordings(grace_cutoff)`、
--- 外した版の腕は view `removed_encoded_assets`、旧世代の腕は view
+-- 外した版の腕は view `removed_encoded_assets`、字幕の腕は view `obsolete_subtitle_assets`、旧世代の腕は view
 -- `old_generation_media_asset_copies`、配置の腕は関数 `media_asset_copy_prunable`。
 -- これが唯一の定義であり、以下の拾い直し・否定形のクエリはすべてこれらへの参照であって複製ではない。
 -- 配置の腕の入口（active → deleting の候補）は storage_transfer.sql にある。
@@ -54,6 +54,9 @@ WHERE (
     )
     OR EXISTS (
       SELECT 1 FROM removed_encoded_assets x WHERE x.asset_id = a.id
+    )
+    OR EXISTS (
+      SELECT 1 FROM obsolete_subtitle_assets s WHERE s.asset_id = a.id
     )
     OR EXISTS (
       SELECT 1
@@ -101,6 +104,9 @@ WHERE NOT EXISTS (
   )
   AND NOT EXISTS (
     SELECT 1 FROM removed_encoded_assets x WHERE x.asset_id = a.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM obsolete_subtitle_assets s WHERE s.asset_id = a.id
   )
   AND NOT EXISTS (
     SELECT 1
@@ -153,6 +159,9 @@ WHERE copy.id = sqlc.arg('copy_id')
     SELECT 1 FROM removed_encoded_assets x WHERE x.asset_id = a.id
   )
   AND NOT EXISTS (
+    SELECT 1 FROM obsolete_subtitle_assets s WHERE s.asset_id = a.id
+  )
+  AND NOT EXISTS (
       SELECT 1
       FROM old_generation_media_asset_copies AS old_copy
       WHERE old_copy.id = copy.id
@@ -201,6 +210,20 @@ LIMIT sqlc.arg('row_limit');
 SELECT physical_copy.id AS copy_id, a.id AS media_asset_id, x.recording_id,
        physical_copy.rel_path, a.size_bytes, 'encoded'::text AS kind, physical_copy.generation
 FROM removed_encoded_assets x
+JOIN media_assets a ON a.id = x.asset_id
+JOIN media_asset_copies physical_copy
+  ON physical_copy.media_asset_id = a.id
+ AND physical_copy.store = sqlc.arg('store_name')
+ AND physical_copy.state = 'active'
+ORDER BY a.id
+LIMIT sqlc.arg('row_limit');
+
+-- 元の encoded が無くなった字幕（名前付き述語 obsolete_subtitle_assets への参照）。
+-- ごみ箱は経由しない。字幕は encoded が無ければ配らないので、猶予で守るものが無い。
+-- name: ListObsoleteSubtitleAssetsToDelete :many
+SELECT physical_copy.id AS copy_id, a.id AS media_asset_id, x.recording_id,
+       physical_copy.rel_path, a.size_bytes, a.kind, physical_copy.generation
+FROM obsolete_subtitle_assets x
 JOIN media_assets a ON a.id = x.asset_id
 JOIN media_asset_copies physical_copy
   ON physical_copy.media_asset_id = a.id

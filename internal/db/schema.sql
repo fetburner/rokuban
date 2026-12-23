@@ -242,6 +242,20 @@ CREATE FUNCTION public.genre_lv1_of(g jsonb) RETURNS smallint[]
 $_$;
 
 --
+-- Name: label_rule_generation_bump(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.label_rule_generation_bump() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO label_rule_generation (generation) VALUES (1)
+    ON CONFLICT (singleton) DO UPDATE SET generation = label_rule_generation.generation + 1;
+    RETURN NULL;
+END;
+$$;
+
+--
 -- Name: label_rule_match(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -812,11 +826,11 @@ CREATE TABLE public.media_assets (
     derived_generation bigint DEFAULT 0 NOT NULL,
     sha256 bytea,
     content_revision bigint DEFAULT 0 NOT NULL,
-    CONSTRAINT media_assets_check CHECK (((kind = 'encoded'::text) = (profile IS NOT NULL))),
+    CONSTRAINT media_assets_check CHECK (((kind = ANY (ARRAY['encoded'::text, 'subtitle'::text])) = (profile IS NOT NULL))),
     CONSTRAINT media_assets_derived_generation_check CHECK ((((kind <> 'original'::text) OR (derived_generation = 0)) AND (derived_generation >= 0))),
     CONSTRAINT media_assets_ingest_generation_kind_check CHECK (((kind = 'original'::text) OR (ingest_generation IS NULL))),
     CONSTRAINT media_assets_ingest_generation_positive_check CHECK (((ingest_generation IS NULL) OR (ingest_generation > 0))),
-    CONSTRAINT media_assets_kind_check CHECK ((kind = ANY (ARRAY['original'::text, 'encoded'::text, 'thumbnail'::text, 'seek_tiles'::text, 'thumb_sm'::text, 'thumb_xs'::text]))),
+    CONSTRAINT media_assets_kind_check CHECK ((kind = ANY (ARRAY['original'::text, 'encoded'::text, 'thumbnail'::text, 'seek_tiles'::text, 'thumb_sm'::text, 'thumb_xs'::text, 'subtitle'::text]))),
     CONSTRAINT media_assets_sha256_length_check CHECK (((sha256 IS NULL) OR (octet_length(sha256) = 32)))
 );
 
@@ -1017,6 +1031,24 @@ CREATE VIEW public.current_inspected_originals AS
 COMMENT ON VIEW public.current_inspected_originals IS '現在の内容のリビジョンとサイズに一致する検査の完了を持つ原本を表す。inspector を問わない。';
 
 --
+-- Name: current_subtitle_assets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.current_subtitle_assets AS
+ SELECT s.id,
+    s.recording_id,
+    s.profile
+   FROM (public.media_assets s
+     JOIN public.media_assets e ON (((e.recording_id = s.recording_id) AND (e.kind = 'encoded'::text) AND (e.profile = s.profile) AND (e.derived_generation = s.derived_generation))))
+  WHERE (s.kind = 'subtitle'::text);
+
+--
+-- Name: VIEW current_subtitle_assets; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON VIEW public.current_subtitle_assets IS 'current_subtitle_assets は、同じ録画・profile の encoded と世代が一致する現行の字幕を表す。';
+
+--
 -- Name: current_ts_scanned_originals; Type: VIEW; Schema: public; Owner: -
 --
 
@@ -1195,6 +1227,17 @@ CREATE SEQUENCE public.ingest_temp_generation_seq
     NO MINVALUE
     NO MAXVALUE
     CACHE 1;
+
+--
+-- Name: label_rule_generation; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.label_rule_generation (
+    singleton boolean DEFAULT true NOT NULL,
+    generation bigint NOT NULL,
+    CONSTRAINT label_rule_generation_generation_check CHECK ((generation > 0)),
+    CONSTRAINT label_rule_generation_singleton_check CHECK (singleton)
+);
 
 --
 -- Name: label_rule_hits; Type: TABLE; Schema: public; Owner: -
@@ -1401,6 +1444,25 @@ CREATE TABLE public.never_scheduled_events (
     observed_at timestamp with time zone DEFAULT now() NOT NULL,
     program_start_at timestamp with time zone NOT NULL
 );
+
+--
+-- Name: obsolete_subtitle_assets; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.obsolete_subtitle_assets AS
+ SELECT s.id AS asset_id,
+    s.recording_id
+   FROM (public.media_assets s
+     JOIN public.media_assets e ON (((e.recording_id = s.recording_id) AND (e.kind = 'encoded'::text) AND (e.profile = s.profile))))
+  WHERE ((s.kind = 'subtitle'::text) AND ((e.derived_generation > s.derived_generation) OR (NOT (EXISTS ( SELECT 1
+           FROM public.media_asset_copies c
+          WHERE ((c.media_asset_id = e.id) AND (c.state <> 'deleted'::text)))))));
+
+--
+-- Name: VIEW obsolete_subtitle_assets; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON VIEW public.obsolete_subtitle_assets IS 'obsolete_subtitle_assets は、元の encoded が無くなった字幕を表す。encoded がより新しい世代で公開されたか、encoded の未削除のコピーが 1 つも無い。';
 
 --
 -- Name: old_generation_media_asset_copies; Type: VIEW; Schema: public; Owner: -
@@ -1719,6 +1781,18 @@ CREATE VIEW public.removed_encoded_assets AS
 COMMENT ON VIEW public.removed_encoded_assets IS 'removed_encoded_assets は、ユーザーが外した encoded 版のうち、他の版に active・実体ありのコピーが残るものを表す。他の版は active_present_media_asset_copies で判定し、実体無しの観測を最後の版を消さない根拠にする。外す encoded 自身は実体無しでも除かない。削除側は unlink の ErrNotExist から削除済みの確定まで進むので、除くと実体無しの行が残り続ける。';
 
 --
+-- Name: reservation_series_cache; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.reservation_series_cache (
+    site text NOT NULL,
+    program_id bigint NOT NULL,
+    name text NOT NULL,
+    generation bigint NOT NULL,
+    label_rule_id bigint
+);
+
+--
 -- Name: reservations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1922,6 +1996,14 @@ CREATE TABLE public.storage_sync (
 COMMENT ON COLUMN public.storage_sync.store IS 'Store whose filesystem root was observed';
 
 --
+-- Name: subtitle_sidecar_backfill; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.subtitle_sidecar_backfill (
+    media_asset_copy_id bigint NOT NULL
+);
+
+--
 -- Name: transfer_backlog_snapshots; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2065,6 +2147,13 @@ ALTER TABLE ONLY public.epg_programs
 
 ALTER TABLE ONLY public.epg_services
     ADD CONSTRAINT epg_services_pkey PRIMARY KEY (site, network_id, service_id);
+
+--
+-- Name: label_rule_generation label_rule_generation_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.label_rule_generation
+    ADD CONSTRAINT label_rule_generation_pkey PRIMARY KEY (singleton);
 
 --
 -- Name: label_rule_hits label_rule_hits_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2312,6 +2401,13 @@ ALTER TABLE ONLY public.recordings
     ADD CONSTRAINT recordings_pkey PRIMARY KEY (id);
 
 --
+-- Name: reservation_series_cache reservation_series_cache_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.reservation_series_cache
+    ADD CONSTRAINT reservation_series_cache_pkey PRIMARY KEY (site, program_id);
+
+--
 -- Name: reservations reservations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2408,6 +2504,13 @@ ALTER TABLE ONLY public.schedule_sync_snapshots
 
 ALTER TABLE ONLY public.storage_sync
     ADD CONSTRAINT storage_sync_pkey PRIMARY KEY (store, root);
+
+--
+-- Name: subtitle_sidecar_backfill subtitle_sidecar_backfill_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.subtitle_sidecar_backfill
+    ADD CONSTRAINT subtitle_sidecar_backfill_pkey PRIMARY KEY (media_asset_copy_id);
 
 --
 -- Name: transfer_backlog_snapshots transfer_backlog_snapshots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2614,6 +2717,12 @@ CREATE TRIGGER circuit_breakers_notify AFTER INSERT OR DELETE OR UPDATE ON publi
 --
 
 CREATE TRIGGER label_rule_hits_shelves_dirty AFTER INSERT OR DELETE OR UPDATE ON public.label_rule_hits FOR EACH STATEMENT EXECUTE FUNCTION public.recording_shelves_dirty();
+
+--
+-- Name: label_rules label_rules_generation_bump; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER label_rules_generation_bump BEFORE INSERT OR DELETE OR UPDATE OR TRUNCATE ON public.label_rules FOR EACH STATEMENT EXECUTE FUNCTION public.label_rule_generation_bump();
 
 --
 -- Name: label_rules label_rules_notify; Type: TRIGGER; Schema: public; Owner: -
@@ -3017,6 +3126,13 @@ ALTER TABLE ONLY public.rule_text_matches
 
 ALTER TABLE ONLY public.rule_times
     ADD CONSTRAINT rule_times_rule_id_fkey FOREIGN KEY (rule_id) REFERENCES public.rules(id) ON DELETE CASCADE;
+
+--
+-- Name: subtitle_sidecar_backfill subtitle_sidecar_backfill_media_asset_copy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.subtitle_sidecar_backfill
+    ADD CONSTRAINT subtitle_sidecar_backfill_media_asset_copy_id_fkey FOREIGN KEY (media_asset_copy_id) REFERENCES public.media_asset_copies(id) ON DELETE CASCADE;
 
 --
 -- PostgreSQL database dump complete

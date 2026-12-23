@@ -104,6 +104,19 @@ func (s *Media) ListRemovedEncodedAssetsToDelete(ctx context.Context, limit int3
 	}), nil
 }
 
+// ListObsoleteSubtitleAssetsToDelete は元の encoded が無くなった字幕のコピーを返す。
+func (s *Media) ListObsoleteSubtitleAssetsToDelete(ctx context.Context, limit int32) ([]store.MediaDeleteAsset, error) {
+	rows, err := sqlcgen.New(s.pool).ListObsoleteSubtitleAssetsToDelete(ctx, sqlcgen.ListObsoleteSubtitleAssetsToDeleteParams{
+		StoreName: s.storeName, RowLimit: limit,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("listing obsolete subtitle asset copies to delete: %w", err)
+	}
+	return mediaDeleteAssets(rows, func(row sqlcgen.ListObsoleteSubtitleAssetsToDeleteRow) store.MediaDeleteAsset {
+		return mediaDeleteAsset(row.CopyID, row.MediaAssetID, row.RecordingID, row.RelPath, row.SizeBytes, row.Kind, row.Generation)
+	}), nil
+}
+
 func mediaDeleteAsset(copyID, mediaAssetID, recordingID int64, relPath string, sizeBytes int64, kind string, generation int64) store.MediaDeleteAsset {
 	return store.MediaDeleteAsset{
 		ID: copyID, MediaAssetID: mediaAssetID, RecordingID: recordingID,

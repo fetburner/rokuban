@@ -148,7 +148,6 @@ type StorageTransferWorker struct {
 	Config       config.StorageConfig
 	Roots        map[string]string
 	ObjectStores map[string]objstore.Store
-	ScratchDir   string
 }
 
 // Work verifies the policy token and mounted destination before reserving one copy operation.
@@ -771,8 +770,8 @@ func (w *StorageTransferWorker) saveOriginalSlice(transfer store.MediaAssetTrans
 	return nil
 }
 
-// copyDerivedAsset transfers derived media through the object-store API. Temporary bytes live only in scratch;
-// canonical keys are published once with Store.Put and become visible when CompleteMediaAssetTransfer commits.
+// copyDerivedAsset transfers derived media through the object-store API;
+// canonical keys are published once and become visible when CompleteMediaAssetTransfer commits.
 func (w *StorageTransferWorker) copyDerivedAsset(ctx context.Context, transfer store.MediaAssetTransfer, args jobs.StorageTransferArgs, targetRoot string, log *slog.Logger) error {
 	sourceStore := w.ObjectStores[transfer.SourceStore]
 	targetStore := w.ObjectStores[args.Store]
@@ -786,24 +785,6 @@ func (w *StorageTransferWorker) copyDerivedAsset(ctx context.Context, transfer s
 	}
 	if err := w.requireDestinationMarker(targetRoot, args.Store, "writing derived storage transfer destination"); err != nil {
 		return err
-	}
-	// scratch は、内容を複製して照合する必要があるときだけ作る（本体は scratch を使わず、字幕だけが使う）。
-	var scratchPath string
-	defer func() {
-		if scratchPath != "" {
-			_ = os.RemoveAll(scratchPath)
-		}
-	}()
-	scratchDir := func() (string, error) {
-		if scratchPath != "" {
-			return scratchPath, nil
-		}
-		path, err := fsink.NewScratchDir(w.ScratchDir, "storage-transfer", fmt.Sprintf("derived-%d-%d-", transfer.MediaAssetID, transfer.CopyID))
-		if err != nil {
-			return "", fmt.Errorf("creating derived transfer scratch: %w", err)
-		}
-		scratchPath = path
-		return path, nil
 	}
 	ownedRelPaths, err := w.Storage.ListMediaAssetTransferObjectsOwned(ctx, transfer.CopyID, args.Store)
 	if err != nil {
@@ -819,14 +800,6 @@ func (w *StorageTransferWorker) copyDerivedAsset(ctx context.Context, transfer s
 		return err
 	}
 
-	continueTransfer, err := w.syncDerivedTransferSubtitle(ctx, transfer, args, sourceStore, targetStore, scratchDir, owned, log)
-	if err != nil {
-		return err
-	}
-	if !continueTransfer {
-		return nil
-	}
-
 	if err := w.requireDestinationMarker(targetRoot, args.Store, "committing derived storage transfer"); err != nil {
 		return err
 	}
@@ -835,7 +808,7 @@ func (w *StorageTransferWorker) copyDerivedAsset(ctx context.Context, transfer s
 		return fmt.Errorf("committing derived storage transfer: %w", err)
 	}
 	if !active {
-		if err := deleteOwnedTransferObjects(ctx, targetStore, transfer.RelPath, transfer.Kind, ownedRelPathsFromSet(owned), nil); err != nil {
+		if err := deleteOwnedTransferObjects(ctx, targetStore, ownedRelPathsFromSet(owned), nil); err != nil {
 			return fmt.Errorf("removing uncommitted derived transfer objects: %w", err)
 		}
 		if err := w.Storage.DiscardPendingMediaAssetCopy(ctx, transfer.CopyID); err != nil {
@@ -1090,152 +1063,6 @@ func (w *StorageTransferWorker) keepDerivedProgress(transfer store.MediaAssetTra
 	return true
 }
 
-func (w *StorageTransferWorker) syncDerivedTransferSubtitle(
-	ctx context.Context,
-	transfer store.MediaAssetTransfer,
-	args jobs.StorageTransferArgs,
-	sourceStore, targetStore objstore.Store,
-	scratchDir func() (string, error),
-	owned map[string]struct{},
-	log *slog.Logger,
-) (bool, error) {
-	if transfer.Kind != store.AssetKindEncoded || !canHaveSubtitleSidecar(transfer.RelPath) {
-		return true, nil
-	}
-	sourceSubtitleKey, err := mediapath.SubtitleSibling(transfer.SourceRelPath)
-	if err != nil {
-		return false, w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("building source subtitle object key: %w", err))
-	}
-	subtitleKey, err := mediapath.SubtitleSibling(transfer.RelPath)
-	if err != nil {
-		return false, w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("building destination subtitle object key: %w", err))
-	}
-	subtitlePath, subtitleDigest, subtitleSize, subtitleErr := w.stageObjectForTransfer(ctx, sourceStore, transfer.SourceStore, sourceSubtitleKey, scratchDir)
-	if errors.Is(subtitleErr, objstore.ErrNotFound) {
-		// source に字幕が無いとき、宛先の字幕 key は所有記録のある（この転送が作った）ものだけ消す。
-		// 所有記録の無い key は、この転送が作ったものではないので残す。
-		if _, subtitleOwned := owned[subtitleKey]; subtitleOwned {
-			if err := targetStore.Delete(ctx, subtitleKey); err != nil {
-				return false, w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("removing absent transferred subtitle: %w", err))
-			}
-			if err := w.Storage.DeleteMediaAssetTransferObjectOwned(ctx, transfer.CopyID, args.Store, subtitleKey); err != nil {
-				return false, w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("clearing absent transferred subtitle ownership: %w", err))
-			}
-			delete(owned, subtitleKey)
-		}
-		return true, nil
-	}
-	if subtitleErr != nil {
-		return false, w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("reading transferred subtitle: %w", subtitleErr))
-	}
-	_, subtitleOwned := owned[subtitleKey]
-	subtitleCreated, err := putTransferredObject(ctx, targetStore, subtitleKey, func() (io.ReadCloser, error) { return os.Open(subtitlePath) }, subtitleSize, subtitleDigest, "text/vtt; charset=utf-8", subtitleOwned)
-	if err != nil {
-		objstore.RecordError("put", err)
-		return false, w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("publishing transferred subtitle: %w", err))
-	}
-	if !subtitleCreated {
-		return true, nil
-	}
-	ownership, err := w.Storage.MarkMediaAssetTransferObjectOwned(ctx, transfer.CopyID, args.Store, subtitleKey)
-	if err != nil {
-		// 所有記録を書けなかった字幕は消さない。未記録のまま残り、同じコピーの次の試行が内容一致で採用する。
-		return false, w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("recording ownership of transferred subtitle: %w", err))
-	}
-	switch ownership {
-	case store.TransferObjectOwned:
-		owned[subtitleKey] = struct{}{}
-		return true, nil
-	case store.TransferObjectCopyRetired:
-		if err := targetStore.Delete(ctx, subtitleKey); err != nil {
-			return false, fmt.Errorf("removing subtitle created after transfer was retired: %w", err)
-		}
-		return false, nil
-	case store.TransferObjectCopyAdvanced:
-		// 別の試行が完了済みで、この字幕はそのコピーの実体なので消さない。
-		return false, nil
-	default:
-		return false, fmt.Errorf("unknown ownership result %d for transferred subtitle %q", ownership, subtitleKey)
-	}
-}
-
-func (w *StorageTransferWorker) stageObjectForTransfer(ctx context.Context, objects objstore.Store, sourceStoreName, key string, scratchDir func() (string, error)) (string, []byte, int64, error) {
-	reader, ok := objects.(objstore.Reader)
-	if !ok {
-		return "", nil, 0, fmt.Errorf("object store %q does not support reads", sourceStoreName)
-	}
-	source, err := reader.Get(ctx, key)
-	if err != nil {
-		return "", nil, 0, err
-	}
-	dir, err := scratchDir()
-	if err != nil {
-		_ = source.Close()
-		return "", nil, 0, err
-	}
-	path, err := os.CreateTemp(dir, "object-*")
-	if err != nil {
-		_ = source.Close()
-		return "", nil, 0, fmt.Errorf("creating scratch object: %w", err)
-	}
-	name := path.Name()
-	hasher := sha256.New()
-	limited, err := w.transferSourceReader(ctx, sourceStoreName, source)
-	if err != nil {
-		_ = source.Close()
-		_ = path.Close()
-		_ = os.Remove(name)
-		return "", nil, 0, err
-	}
-	count, copyErr := io.CopyBuffer(io.MultiWriter(path, hasher), limited, make([]byte, 64*1024))
-	closeSourceErr := source.Close()
-	closeFileErr := path.Close()
-	if copyErr != nil {
-		_ = os.Remove(name)
-		return "", nil, count, fmt.Errorf("copying object to scratch: %w", copyErr)
-	}
-	if closeSourceErr != nil {
-		_ = os.Remove(name)
-		return "", nil, count, fmt.Errorf("closing source object: %w", closeSourceErr)
-	}
-	if closeFileErr != nil {
-		_ = os.Remove(name)
-		return "", nil, count, fmt.Errorf("closing scratch object: %w", closeFileErr)
-	}
-	digest := hasher.Sum(nil)
-	return name, digest, count, nil
-}
-
-// putTransferredObject は key が無ければ open が返す内容を Put する。既に内容の同じ key があれば何もせず、
-// 内容の違う既存の key は所有記録の有無にかかわらず衝突として扱い、消さない。
-func putTransferredObject(ctx context.Context, objects objstore.Store, key string, open func() (io.ReadCloser, error), size int64, digest []byte, contentType string, alreadyOwned bool) (created bool, err error) {
-	var checksum [sha256.Size]byte
-	if len(digest) != len(checksum) {
-		return false, fmt.Errorf("invalid SHA-256 length %d", len(digest))
-	}
-	copy(checksum[:], digest)
-	exists, err := existingTransferredObjectMatches(ctx, objects, key, digest, size, alreadyOwned)
-	if err != nil {
-		return false, err
-	}
-	if exists {
-		return false, nil
-	}
-	src, err := open()
-	if err != nil {
-		return false, err
-	}
-	putErr := objects.Put(ctx, key, src, size, checksum, contentType)
-	closeErr := src.Close()
-	if putErr != nil {
-		return false, fmt.Errorf("putting transferred object %q: %w", key, putErr)
-	}
-	if closeErr != nil {
-		return true, fmt.Errorf("closing transfer source for %q: %w", key, closeErr)
-	}
-	return true, nil
-}
-
 // existingTransferredObjectMatches は key に既存のオブジェクトがあるかを返す。内容が同じなら exists=true、
 // 無ければ false、内容が違えば所有記録に応じた衝突の error を返す。どの場合も key には触らない。
 func existingTransferredObjectMatches(ctx context.Context, objects objstore.Store, key string, digest []byte, size int64, alreadyOwned bool) (bool, error) {
@@ -1274,34 +1101,9 @@ func ownedRelPathsFromSet(owned map[string]struct{}) []string {
 	return paths
 }
 
-func deleteOwnedTransferObjects(ctx context.Context, objects objstore.Store, relPath, kind string, ownedRelPaths []string, beforeDelete func() error) error {
-	allowed := map[string]struct{}{relPath: {}}
-	sidecar := ""
-	if kind == store.AssetKindEncoded && canHaveSubtitleSidecar(relPath) {
-		var err error
-		sidecar, err = mediapath.SubtitleSibling(relPath)
-		if err != nil {
-			return fmt.Errorf("building owned subtitle key: %w", err)
-		}
-		allowed[sidecar] = struct{}{}
-	}
-	owned := make(map[string]struct{}, len(ownedRelPaths))
+// deleteOwnedTransferObjects は、転送が新しく作ったと記録したキーを消す。
+func deleteOwnedTransferObjects(ctx context.Context, objects objstore.Store, ownedRelPaths []string, beforeDelete func() error) error {
 	for _, key := range ownedRelPaths {
-		if _, ok := allowed[key]; !ok {
-			return fmt.Errorf("unexpected owned transfer key %q", key)
-		}
-		owned[key] = struct{}{}
-	}
-	keys := make([]string, 0, 2)
-	if sidecar != "" {
-		if _, ok := owned[sidecar]; ok {
-			keys = append(keys, sidecar)
-		}
-	}
-	if _, ok := owned[relPath]; ok {
-		keys = append(keys, relPath)
-	}
-	for _, key := range keys {
 		if beforeDelete != nil {
 			if err := beforeDelete(); err != nil {
 				return err
@@ -1498,6 +1300,11 @@ func (w *StorageTransferWorker) handleTransferMismatch(ctx context.Context, tran
 		log.Error("storage transfer: retired corrupt derived source for recreation", "reason", reason, "sha256", fmt.Sprintf("%x", sourceSHA))
 		return nil
 	}
+	if transfer.Kind == store.AssetKindSubtitle {
+		log.Error("storage transfer: subtitle source is inconsistent; subtitles are not rebuilt on their own, so it is kept",
+			"reason", reason, "sha256", fmt.Sprintf("%x", sourceSHA))
+		return w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("subtitle source mismatch: %s", reason))
+	}
 	log.Error("storage transfer: derived source is inconsistent but no present original copy can rebuild it",
 		"reason", reason, "sha256", fmt.Sprintf("%x", sourceSHA))
 	return w.recordTransferFailure(ctx, transfer, log, fmt.Errorf("derived source mismatch without a present original: %s", reason))
@@ -1517,15 +1324,6 @@ func (w *StorageTransferWorker) unlinkRetiredDerivedSource(ctx context.Context, 
 	}
 	if err := objects.Delete(ctx, transfer.SourceRelPath); err != nil {
 		return fmt.Errorf("deleting corrupt derived source object: %w", err)
-	}
-	if transfer.Kind == store.AssetKindEncoded && canHaveSubtitleSidecar(transfer.SourceRelPath) {
-		sidecar, err := mediapath.SubtitleSibling(transfer.SourceRelPath)
-		if err != nil {
-			return fmt.Errorf("building corrupt derived source subtitle key: %w", err)
-		}
-		if err := objects.Delete(ctx, sidecar); err != nil {
-			return fmt.Errorf("deleting corrupt derived source subtitle object: %w", err)
-		}
 	}
 	if sourceRoot != "" {
 		if err := storemarker.RequireMediaStoreMarker(sourceRoot, transfer.SourceStore, "marking corrupt derived source deleted"); err != nil {

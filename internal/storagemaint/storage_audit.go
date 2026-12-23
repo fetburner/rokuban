@@ -25,7 +25,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/fetburner/rokuban/internal/catalog"
@@ -93,16 +92,6 @@ func (w *DeleteReconcileWorker) reconcileOrphanCandidates(ctx context.Context, m
 	knownSet := make(map[string]struct{}, len(known))
 	for _, k := range known {
 		knownSet[k] = struct{}{}
-		// VOD 字幕は media_assets の独立行を持たないため、encoded の隣接
-		// サイドカーも既知パスとして孤児判定から除外する。media_assets の
-		// tombstone は物理削除完了まで残るので、削除途中の .vtt を誤って
-		// 候補にすることもない。
-		switch strings.ToLower(filepath.Ext(k)) {
-		case ".mp4", ".mkv":
-			if sidecar, pathErr := mediapath.SubtitleSibling(k); pathErr == nil {
-				knownSet[sidecar] = struct{}{}
-			}
-		}
 	}
 
 	mtimeCutoff := time.Now().Add(-mtimeGrace)

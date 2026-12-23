@@ -214,6 +214,21 @@ func (s *Media) GetEncodedMediaAssetForServing(ctx context.Context, recordingID 
 	return store.MediaAsset{ID: row.ID, Store: row.Store, RelPath: row.RelPath, SizeBytes: row.SizeBytes}, nil
 }
 
+// GetSubtitleMediaAssetForServing は profile の encoded と同じ世代の、配信可能な字幕を返す。
+func (s *Media) GetSubtitleMediaAssetForServing(ctx context.Context, recordingID int64, profile string) (store.MediaAsset, error) {
+	preferred, readable := s.servingSelection()
+	row, err := sqlcgen.New(s.pool).GetSubtitleMediaAssetForServing(ctx, sqlcgen.GetSubtitleMediaAssetForServingParams{
+		RecordingID:    recordingID,
+		Profile:        profile,
+		PreferredStore: preferred,
+		ReadableStores: readable,
+	})
+	if err != nil {
+		return store.MediaAsset{}, mediaQueryError(err, fmt.Sprintf("loading subtitle media asset for recording %d profile %q", recordingID, profile))
+	}
+	return store.MediaAsset{ID: row.ID, Store: row.Store, RelPath: row.RelPath, SizeBytes: row.SizeBytes}, nil
+}
+
 // GetThumbnailMediaAssetForServing は配信可能なサムネイルを返す。
 func (s *Media) GetThumbnailMediaAssetForServing(ctx context.Context, recordingID int64) (store.MediaAsset, error) {
 	preferred, readable := s.servingSelection()
