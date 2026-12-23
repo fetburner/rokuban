@@ -421,6 +421,10 @@ stateDiagram-v2
 
 両方を個別に sticky にすると、同じ位置のきょうだいとして重なる。sticky は兄弟の高さを自動で避けないためである。全ページ共通のページヘッダーは、合計高さの CSS 変数 1 つだけを見る。
 
+高さは ResizeObserver の通知の値で読み、offsetHeight は読まない。layout effect で読むと、その場でページ全体のレイアウトを強制する。ページヘッダーが自身の高さを書き出すときも同じである。
+
+前と同じ値は書かない。CSS 変数を書くと、値が同じでも子孫のスタイルを計算し直すためである。帯が出ていないときの 0 は読む側の既定値と同じなので、ルートの変数を書かない。
+
 <details><summary>根拠</summary>
 
 - 接続状態の保持と読み出し: `lib/events.ts` の `useServerEvents`、`useConnectionState`
@@ -432,6 +436,7 @@ stateDiagram-v2
 - 使わない判定: `navigator.onLine`（`false` のときだけ確実で、`true` は保証にならない）
 - 帯をまとめる側: `app-shell.tsx` の `StickyBanners`、`CircuitBreakerBanner`、`sticky top-0`
 - 合計高さの変数: `--sticky-banners-height`、`PageHeader`
+- 高さの読み方: `lib/published-height.ts` の `observeHeight`、`lib/published-height.test.ts`
 
 </details>
 
