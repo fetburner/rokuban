@@ -155,7 +155,7 @@ const cutOnlyRecording = {
   sizeBytes: undefined,
   encodedAssets: [{ profile: 'h264-cut', cut: true, sizeBytes: 450_000_000, keepRanges: [{ startMs: 60_000, endMs: 1_500_000 }] }],
   encodeProfiles: ['h264-cut'],
-  dropSummary: { packets: 1_500_000, drops: 2, errors: 0, scrambled: 0 },
+  dropSummary: { packets: 1_700_000, drops: 714, errors: 0, scrambled: 0 },
 }
 
 const cutOnlyDropStats = [
@@ -163,14 +163,18 @@ const cutOnlyDropStats = [
     pid: 256,
     pidType: 'video',
     packets: 1_500_000,
-    drops: 2,
+    drops: 500,
     errors: 0,
     scrambled: 0,
+    // 時刻のある行、時刻不明の行、「N 件中 M 件を表示」の行。
     positions: [
       { byteOffset: 123_456, elapsedMs: 30_000 },
       { byteOffset: 9_123_456, elapsedMs: 90_000 },
+      { byteOffset: 9_200_000 },
     ],
   },
+  // 「位置は未採取」の行。
+  { pid: 272, pidType: 'audio', packets: 200_000, drops: 214, errors: 0, scrambled: 0, positions: [] },
 ]
 
 const chapters = {
@@ -357,6 +361,7 @@ await validateFixturesOrExit([
   ['noSeriesRecording', ListRecordingsResponseItem, noSeriesRecording],
   ['cutOnlyRecording', ListRecordingsResponseItem, cutOnlyRecording],
   ['cutOnlyDropStats[0]', ListRecordingDropStatsResponseItem, cutOnlyDropStats[0]],
+  ['cutOnlyDropStats[1]', ListRecordingDropStatsResponseItem, cutOnlyDropStats[1]],
   ['longRecordings[0]', ListRecordingsResponseItem, longRecordings[0]],
   ['midRecordings[0]', ListRecordingsResponseItem, midRecordings[0]],
 ], ng)
@@ -826,11 +831,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720
 
 if (shelfBrowser !== browser) await shelfBrowser.close()
 
-// カット版の再生中のドロップ位置（issue #2727）。狭い画面でページ本体が横スクロールせず、
-// 位置の行が 1 文字ずつ折り返さない。`isMobile: true` は layout viewport が内容幅へ広がって
-// 横はみ出し判定が空虚に通るので使わない。
-{
-  const context = await browser.newContext({ viewport: { width: 360, height: 800 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
+// カット版の再生中のドロップ位置（issue #2727）。位置の列のどの行も折り返さず、ページ本体は
+// 横スクロールしない。広い画面では表も横スクロールしない。`isMobile: true` は layout viewport が
+// 内容幅へ広がって横はみ出し判定が空虚に通るので使わない。
+for (const width of [360, 1280]) {
+  const context = await browser.newContext({ viewport: { width, height: 800 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
   await context.clock.setFixedTime(new Date('2026-09-30T11:00:00.000Z'))
   const page = await context.newPage()
   await installApiStubs(page, apiHandler)
@@ -843,13 +848,19 @@ if (shelfBrowser !== browser) await shelfBrowser.close()
     const measured = await page.evaluate(() => {
       const details = document.querySelector('[data-testid="drop-stats-details"]')
       const viewport = details.querySelector('.overflow-x-auto')
+      // 位置の列は、見出しの行の 7 番目と、PID ごとの行の 7 番目。
+      const grid = viewport.firstElementChild
+      const cells = [grid.children[6], ...[...grid.children].slice(7).map((row) => row.children[6])]
       // grid の項目は行の高さまで伸びるので、要素の高さではなく文字の行ボックスを数える。
-      const lines = [...details.querySelectorAll('span.whitespace-nowrap')].map((element) => {
+      // `lines` は置いた行の数、`rows` は実際に描かれた行の数。
+      const positions = cells.map((cell) => {
         const range = document.createRange()
-        range.selectNodeContents(element)
+        range.selectNodeContents(cell)
+        const column = cell.querySelector('.flex-col')
         return {
-          text: element.textContent,
-          rows: new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size,
+          text: cell.textContent,
+          lines: column === null ? 1 : column.childNodes.length,
+          rows: new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => Math.round(rect.top))).size,
         }
       })
       return {
@@ -857,23 +868,26 @@ if (shelfBrowser !== browser) await shelfBrowser.close()
         documentWidth: document.documentElement.scrollWidth,
         tableClientWidth: viewport.clientWidth,
         tableScrollWidth: viewport.scrollWidth,
-        tableHeight: viewport.getBoundingClientRect().height,
-        lines,
+        positions,
       }
     })
-    log(`\n=== カット版のドロップ位置 360px: ${JSON.stringify(measured)} ===`)
+    log(`\n=== カット版のドロップ位置 ${width}px: ${JSON.stringify(measured)} ===`)
     if (measured.documentWidth > measured.viewportWidth) {
-      ng.push(`drop positions: ページ本体が横スクロールする（${measured.documentWidth}px > ${measured.viewportWidth}px）`)
+      ng.push(`drop positions ${width}px: ページ本体が横スクロールする（${measured.documentWidth}px > ${measured.viewportWidth}px）`)
     }
-    // 見出し 1 つと位置 2 行。
-    if (measured.lines.length !== 3 || measured.lines.some((line) => line.rows !== 1)) {
-      ng.push(`drop positions: 見出しか位置の行が折り返している ${JSON.stringify(measured.lines)}`)
+    // 見出し 1 行、映像の PID は位置 3 行と「N 件中 M 件を表示」、音声の PID は「位置は未採取」。
+    const lines = measured.positions.map((cell) => cell.lines)
+    if (lines.join() !== '1,4,1' || measured.positions.some((cell) => cell.rows !== cell.lines)) {
+      ng.push(`drop positions ${width}px: 位置の列が折り返している ${JSON.stringify(measured.positions)}`)
+    }
+    if (width === 1280 && measured.tableScrollWidth > measured.tableClientWidth) {
+      ng.push(`drop positions ${width}px: 表が横スクロールする（${measured.tableScrollWidth}px > ${measured.tableClientWidth}px）`)
     }
     if (EVIDENCE_DIR) {
-      await page.getByTestId('drop-stats-details').screenshot({ path: path.join(EVIDENCE_DIR, 'drop-positions-cut-360.png'), animations: 'disabled' })
+      await page.getByTestId('drop-stats-details').screenshot({ path: path.join(EVIDENCE_DIR, `drop-positions-cut-${width}.png`), animations: 'disabled' })
     }
   } catch (error) {
-    ng.push(`drop positions: カット版の時刻が出ない（${error.message.split('\n')[0]}）`)
+    ng.push(`drop positions ${width}px: カット版の時刻が出ない（${error.message.split('\n')[0]}）`)
   }
   await context.close()
 }

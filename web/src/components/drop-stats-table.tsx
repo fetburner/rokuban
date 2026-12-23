@@ -47,7 +47,7 @@ function DropPositionText({
   return (
     // 狭い画面では列幅がほぼ無くなり 1 文字ずつ折り返すので、表の横スクロールに任せる。
     <span className="whitespace-nowrap">
-      {/* 経過時間の起点（最初の PCR）と keep 区間の起点（最初の映像フレーム）がずれるので「約」。 */}
+      {/* 経過時間の起点（最初の PCR）と、切り出しが keep 区間を当てる起点（入力の最早 start_time）がずれるので「約」。 */}
       {cutMs === null ? 'カット済み区間' : `約 ${formatPlaybackTime(cutMs / 1000)}`}{' '}
       <span className="text-muted-foreground">
         （原本 {original}、{byte}）
