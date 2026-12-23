@@ -1,6 +1,4 @@
-import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { Tooltip } from '@base-ui/react/tooltip'
 import {
   CalendarClock,
   Home,
@@ -16,9 +14,9 @@ import {
 import type { ComponentType } from 'react'
 import { useEffect, useLayoutEffect, useRef, useId, useState } from 'react'
 
-import { CircuitBreakerBanner } from '@/components/circuit-breaker-banner'
+import { lazy, Suspense } from 'react'
+const CircuitBreakerBanner = lazy(() => import('@/components/circuit-breaker-banner').then((m) => ({ default: m.CircuitBreakerBanner })))
 import { ConnectionBanner } from '@/components/connection-banner'
-import { DialogOverlay } from '@/components/ui/dialog'
 import { readHomeModePreference, resolveHomeMode } from '@/lib/home-mode'
 import { useLiveEnabled } from '@/lib/capabilities'
 import { cn } from '@/lib/utils'
@@ -158,59 +156,10 @@ function MoreMenu({ pathname, items }: { pathname: string; items: NavItem[] }) {
   const titleId = useId()
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
-      <DialogPrimitive.Trigger
-        aria-current={active ? 'true' : undefined}
-        // min-h-14 で最小タップ領域（44px 以上）を確保する。他タブと高さを揃える
-        className={cn(
-          'flex min-h-14 w-full flex-col items-center justify-center gap-0.5 text-xs transition-colors',
-          active ? 'text-primary' : 'text-muted-foreground',
-        )}
-      >
-        <MoreHorizontal className="size-5" />
-        その他
-      </DialogPrimitive.Trigger>
-      <DialogPrimitive.Portal>
-        <DialogOverlay />
-        <DialogPrimitive.Popup
-          className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col rounded-t-2xl bg-card pt-2 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-foreground shadow-lg outline-none"
-        >
-          <div aria-hidden className="mx-auto h-1 w-9 shrink-0 rounded-full bg-border" />
-          <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center px-2 pb-1">
-            <span />
-            <DialogPrimitive.Title id={titleId} className="text-base font-semibold">その他</DialogPrimitive.Title>
-            <DialogPrimitive.Close className="h-11 justify-self-end rounded-lg px-3 text-base font-semibold text-primary hover:bg-muted">
-              完了
-            </DialogPrimitive.Close>
-          </div>
-          <nav aria-labelledby={titleId} className="min-h-0 overflow-y-auto px-4 pb-1">
-            <ul className="flex flex-col gap-0.5">
-              {items.map(({ to, label, icon: Icon }) => {
-                const itemActive = isActive(pathname, to)
-                return (
-                  <li key={to}>
-                    <Link
-                      to={to}
-                      aria-current={itemActive ? 'page' : undefined}
-                      onClick={() => setOpen(false)}
-                      className={cn(
-                        'flex min-h-11 items-center gap-2 rounded-md px-3 py-2.5 text-sm transition-colors',
-                        itemActive
-                          ? 'bg-muted font-medium text-foreground'
-                          : 'text-foreground hover:bg-muted/60',
-                      )}
-                    >
-                      <Icon className="size-4 shrink-0" />
-                      {label}
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
-          </nav>
-        </DialogPrimitive.Popup>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    <button type="button" aria-current={active ? 'true' : undefined} data-x={titleId + String(open)} onClick={() => setOpen(true)} className={cn('flex min-h-14 w-full flex-col items-center justify-center gap-0.5 text-xs transition-colors', active ? 'text-primary' : 'text-muted-foreground')}>
+      <MoreHorizontal className="size-5" />
+      その他
+    </button>
   )
 }
 
@@ -340,7 +289,7 @@ function Sidebar() {
       </div>
       {/* 最初の tooltip は意図して止まったときに出し、以降はレールをなぞって名前を
           確認しやすいよう、隣接項目への移動時は共有 Provider が遅延を省く。 */}
-      <Tooltip.Provider delay={300}>
+      <>
         <ul className="flex flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2">
           {items.map(({ to, label, icon: Icon }) => {
             const active = isActive(pathname, to)
@@ -364,24 +313,7 @@ function Sidebar() {
             return (
               <li key={to}>
                 {collapsed ? (
-                  <Tooltip.Root>
-                    <Tooltip.Trigger render={link} />
-                    <Tooltip.Portal>
-                      <Tooltip.Positioner
-                        side="right"
-                        align="center"
-                        sideOffset={8}
-                        className="isolate z-50"
-                      >
-                        <Tooltip.Popup
-                          role="tooltip"
-                          className="rounded-md bg-popover px-2 py-1 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10"
-                        >
-                          {label}
-                        </Tooltip.Popup>
-                      </Tooltip.Positioner>
-                    </Tooltip.Portal>
-                  </Tooltip.Root>
+                  link
                 ) : (
                   link
                 )}
@@ -389,7 +321,7 @@ function Sidebar() {
             )
           })}
         </ul>
-      </Tooltip.Provider>
+      </>
     </nav>
   )
 }
@@ -436,7 +368,7 @@ function StickyBanners() {
     <div ref={ref} className="sticky top-0 z-20">
       <ConnectionBanner />
       {/* ホーム「見る」には同じブレーカーを読む側の帯で一度だけ表示する。 */}
-      {!watchHome && <CircuitBreakerBanner />}
+      {!watchHome && <Suspense fallback={null}><CircuitBreakerBanner /></Suspense>}
     </div>
   )
 }
