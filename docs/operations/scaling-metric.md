@@ -56,7 +56,9 @@ Pod の起動と消化を 1 秒刻みで模擬し、30 件が終わるまでを�
 
 ## 背圧も件数のままにする
 
-[転送の背圧](../configuration/keys.md#転送)は、encode の投入を止めるが原本の取り込みは止めない。件数でも大きさでも置き場の使用量の上限にはならないので、件数のままにする。大きさは監視の `rokuban_storage_transfer_waiting_bytes` で見る。
+[転送の背圧](../configuration/keys.md#転送)は、encode の投入を止めるが原本の取り込みは止めない。件数でも大きさでも置き場の使用量の上限にはならないので、件数のままにする。
+
+大きさは監視の `rokuban_storage_transfer_waiting_bytes` で見る。
 
 ## 見直す条件
 
