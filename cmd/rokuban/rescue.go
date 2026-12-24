@@ -14,7 +14,8 @@ import (
 // newRescueCmd は `rokuban rescue` サブコマンドを作る（M3-9 / issue #71）。
 //
 // --store で選んだ FS 置き場の catalog/ の最新 catalog JSON を読み、コアメタデータ
-// （rules / recordings / media_assets / drop_stats / drop_positions / media_asset_ts_scans / program_intents /
+// （rules / recordings / media_assets / drop_stats / drop_positions / media_asset_ts_scans / media_asset_clock_anchors /
+// media_asset_video_starts / program_intents /
 // program_overrides）を DB に冪等 upsert する。catalog が無ければ storage を走査し、
 // `sites/{site}/` 前置を持つ認識可能な動画ファイルを素の asset として in-place 登録する。
 func newRescueCmd() *cobra.Command {
@@ -91,6 +92,8 @@ func runRescue(ctx context.Context, catalogStore store.Catalog, mediaPublish sto
 	_, _ = fmt.Fprintf(out, "  drop_stats:           %d\n", result.DropStats)
 	_, _ = fmt.Fprintf(out, "  drop_positions:       %d\n", result.DropPositions)
 	_, _ = fmt.Fprintf(out, "  media_asset_ts_scans: %d\n", result.MediaAssetTSScans)
+	_, _ = fmt.Fprintf(out, "  media_asset_clock_anchors: %d\n", result.MediaAssetClockAnchors)
+	_, _ = fmt.Fprintf(out, "  media_asset_video_starts:  %d\n", result.MediaAssetVideoStarts)
 	_, _ = fmt.Fprintf(out, "  program_snapshots:    %d\n", result.ProgramSnapshots)
 	_, _ = fmt.Fprintf(out, "  program_intents:      %d\n", result.ProgramIntents)
 	_, _ = fmt.Fprintf(out, "  program_overrides:    %d\n", result.ProgramOverrides)

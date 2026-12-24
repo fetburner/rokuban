@@ -195,17 +195,17 @@ INSERT INTO media_assets (recording_id, kind, size_bytes, content_revision) VALU
 		return
 	case historyStaleInspect:
 		testutil.MustExec(t, s.pool, "seeding stale inspection", `
-INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector) VALUES ($1, $2, 0, 'ts')`, assetID, size)
+INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector, inspector_version) VALUES ($1, $2, 0, 'ts', 2)`, assetID, size)
 		testutil.MustExec(t, s.pool, "seeding stale drops", `
 INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled) VALUES ($1, 256, 1000, 0, 0, 0)`, assetID)
 		return
 	case historyNonTS:
 		testutil.MustExec(t, s.pool, "seeding non-TS inspection", `
-INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector) VALUES ($1, $2, 1, 'mmt')`, assetID, size)
+INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector, inspector_version) VALUES ($1, $2, 1, 'mmt', 2)`, assetID, size)
 		return
 	}
 	testutil.MustExec(t, s.pool, "seeding inspection", `
-INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector) VALUES ($1, $2, 1, 'ts')`, assetID, size)
+INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector, inspector_version) VALUES ($1, $2, 1, 'ts', 2)`, assetID, size)
 	drops, scrambled := 0, 0
 	switch state {
 	case historyDrops:
@@ -461,8 +461,8 @@ FROM generate_series(1, $3::int) AS g, (SELECT $4::bigint[] AS ids) r`, s.site, 
 INSERT INTO media_assets (recording_id, kind, size_bytes, content_revision)
 SELECT id, 'original', `+shape.sizeSQL+`, 1 FROM recordings WHERE site = $1 AND status = 'finished'`, s.site)
 	testutil.MustExec(t, pool, "seeding inspections", `
-INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
-SELECT id, size_bytes, content_revision, 'ts' FROM media_assets WHERE kind = 'original'`)
+INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector, inspector_version)
+SELECT id, size_bytes, content_revision, 'ts', 2 FROM media_assets WHERE kind = 'original'`)
 	testutil.MustExec(t, pool, "seeding drop stats", `
 INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled)
 SELECT a.id, pid, 100000, CASE WHEN a.id % $1 = 0 AND pid = 256 THEN 3 ELSE 0 END, 0, 0

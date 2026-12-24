@@ -35,6 +35,8 @@ type MediaDeleteFixture struct {
 	SetAssetState      func(t *testing.T, assetID int64, state string)
 	// NewUntilEncodedOriginal は until_encoded の削除条件を満たす録画を作る（派生物は BoundStore にある）。
 	NewUntilEncodedOriginal func(t *testing.T) (recordingID, assetID int64)
+	// SetInspectionVersion は検査の完了の版を書き換える。
+	SetInspectionVersion func(t *testing.T, assetID int64, version int)
 	// AssetOfKind は録画の kind の asset ID を返す（encoded が複数あるときは使わない）。
 	AssetOfKind func(t *testing.T, recordingID int64, kind string) int64
 	// BeginUntilEncodedInvalidation は録画の行をロックし、作り直し要求を書いた tx を開いたままにする（commit を返す）。
@@ -79,6 +81,9 @@ type NewMediaDeleteStore func(t *testing.T) MediaDeleteFixture
 // RunMediaDelete はメディア削除の契約を実行する。
 func RunMediaDelete(t *testing.T, newStore NewMediaDeleteStore) {
 	t.Helper()
+	t.Run("until-encoded deletion waits for the current inspection version", func(t *testing.T) {
+		runUntilEncodedInspectionVersion(t, newStore)
+	})
 	t.Run("until-encoded deletion requires present derived copies", func(t *testing.T) { runUntilEncodedPresence(t, newStore) })
 	t.Run("until-encoded deletion requires derived copies in the desired store", func(t *testing.T) {
 		runUntilEncodedDesiredStore(t, newStore)
@@ -334,4 +339,23 @@ func mediaDeleteCandidateIDs(assets []store.MediaDeleteRevertCandidate) []int64 
 		ids = append(ids, asset.ID)
 	}
 	return ids
+}
+
+// runUntilEncodedInspectionVersion は、版の古い検査の完了しか無い原本を消さないことを
+// 確かめる。古い版はアンカーと先頭 PTS を採っていないので、読み直す前に消すと失われる。
+func runUntilEncodedInspectionVersion(t *testing.T, newStore NewMediaDeleteStore) {
+	f := newStore(t)
+	recordingID, originalID := f.NewUntilEncodedOriginal(t)
+	copyID := f.CopyID(t, originalID)
+	assertUntilEncodedListed(t, f, copyID, true)
+
+	f.SetInspectionVersion(t, originalID, store.TSInspectionVersion-1)
+	assertUntilEncodedListed(t, f, copyID, false)
+	marked, err := f.Store.MarkUntilEncodedDeleting(t.Context(), recordingID, originalID, copyID)
+	if err != nil || marked {
+		t.Fatalf("MarkUntilEncodedDeleting with an older inspection = %v, %v, want false", marked, err)
+	}
+
+	f.SetInspectionVersion(t, originalID, store.TSInspectionVersion)
+	assertUntilEncodedListed(t, f, copyID, true)
 }

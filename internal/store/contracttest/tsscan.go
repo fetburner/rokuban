@@ -48,6 +48,10 @@ type TSScanFixture struct {
 	SetAssetSHA256          func(t *testing.T, assetID int64)
 	// SetScanMarker は、内容のリビジョンを指定して計測の印を書く（古いリビジョンの印を再現する）。
 	SetScanMarker func(t *testing.T, assetID, scannedSizeBytes, contentRevision int64)
+	// Reader はドロップ統計と位置を API と同じ経路で読む。
+	Reader store.MediaReader
+	// SetInspectionVersion は検査の完了の版を書き換える。
+	SetInspectionVersion func(t *testing.T, assetID int64, version int)
 }
 
 // NewTSScanStore は TS scan 契約の実装とフィクスチャを作る。
@@ -88,6 +92,12 @@ func RunTSScan(t *testing.T, newStore NewTSScanStore) {
 	})
 	t.Run("records the inspector key on the completion", func(t *testing.T) {
 		runTSScanInspectorKey(t, newStore)
+	})
+	t.Run("commits the clock anchor and video start and dates drop positions", func(t *testing.T) {
+		runTSScanClock(t, newStore)
+	})
+	t.Run("a completion of an older inspection version is not current", func(t *testing.T) {
+		runTSScanOlderVersion(t, newStore)
 	})
 }
 
@@ -187,10 +197,7 @@ func runTSScanReplacementRejectsEncodedAsset(t *testing.T, newStore NewTSScanSto
 	_, assetID := f.NewEncodedOnlyRecording(t)
 	source := store.InspectionSource{MediaAsset: store.MediaAsset{ID: assetID}}
 
-	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 1,
-		[]store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1}},
-		[]store.RecordingDropPosition{{Pid: 256, ByteOffset: 188}},
-	)
+	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 1, store.TSDetails{Stats: []store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1}}, Positions: []store.RecordingDropPosition{{Pid: 256, ByteOffset: 188}}})
 	if err != nil {
 		t.Fatalf("CommitTSInspection for encoded asset: %v", err)
 	}
@@ -224,7 +231,7 @@ func runTSScanReplacement(t *testing.T, newStore NewTSScanStore) {
 	elapsed := int64(1234)
 	wantStats := []store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1, PidType: &pidType}}
 	wantPositions := []store.RecordingDropPosition{{Pid: 256, ByteOffset: 188, ElapsedMs: &elapsed}}
-	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, wantStats, wantPositions)
+	applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, store.TSDetails{Stats: wantStats, Positions: wantPositions})
 	if err != nil {
 		t.Fatalf("CommitTSInspection: %v", err)
 	}
@@ -235,7 +242,7 @@ func runTSScanReplacement(t *testing.T, newStore NewTSScanStore) {
 	assertCurrentTSScanMarker(t, f, recordingID, 6)
 
 	f.SetAssetSize(t, assetID, 7)
-	updated, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, wantStats, wantPositions)
+	updated, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, store.TSDetails{Stats: wantStats, Positions: wantPositions})
 	if err != nil {
 		t.Fatalf("CommitTSInspection after original size changed: %v", err)
 	}
@@ -272,10 +279,7 @@ func runTSScanReplacementAfterStateChange(t *testing.T, newStore NewTSScanStore)
 	}
 	resultCh := make(chan replaceResult, 1)
 	go func() {
-		applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6,
-			[]store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1}},
-			[]store.RecordingDropPosition{{Pid: 256, ByteOffset: 188}},
-		)
+		applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, store.TSDetails{Stats: []store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1}}, Positions: []store.RecordingDropPosition{{Pid: 256, ByteOffset: 188}}})
 		resultCh <- replaceResult{applied: applied, err: err}
 	}()
 	f.WaitForLockWaiter(t, "CommitTSInspection after asset state changed")
@@ -315,13 +319,10 @@ func runTSScanReplacementRollback(t *testing.T, newStore NewTSScanStore) {
 
 	pidType := "video"
 	elapsed := int64(1234)
-	_, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6,
-		[]store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1, PidType: &pidType}},
-		[]store.RecordingDropPosition{
-			{Pid: 256, ByteOffset: 188, ElapsedMs: &elapsed},
-			{Pid: 256, ByteOffset: 188, ElapsedMs: &elapsed},
-		},
-	)
+	_, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 6, store.TSDetails{Stats: []store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1, PidType: &pidType}}, Positions: []store.RecordingDropPosition{
+		{Pid: 256, ByteOffset: 188, ElapsedMs: &elapsed},
+		{Pid: 256, ByteOffset: 188, ElapsedMs: &elapsed},
+	}})
 	if err == nil {
 		t.Fatal("CommitTSInspection() succeeded with a failing drop_positions insert, want error")
 	}
@@ -415,7 +416,7 @@ func runTSScanReplacementRequiresPresentOriginal(t *testing.T, newStore NewTSSca
 		if missing {
 			f.MarkOriginalMissing(t, assetID)
 		}
-		applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 8, nil, nil)
+		applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 8, store.TSDetails{})
 		if err != nil || applied == missing {
 			t.Errorf("CommitTSInspection after missing=%v: %v, %v; want applied=%v, nil", missing, applied, err, !missing)
 		}
@@ -432,7 +433,7 @@ func runTSScanInspectorKey(t *testing.T, newStore NewTSScanStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applied, err := f.Store.CommitTSInspection(ctx, source, "test-second-format", 6, nil, nil)
+	applied, err := f.Store.CommitTSInspection(ctx, source, "test-second-format", 6, store.TSDetails{})
 	if err != nil || !applied {
 		t.Fatalf("CommitTSInspection with another inspector = %v, %v, want applied", applied, err)
 	}
@@ -445,5 +446,131 @@ func runTSScanInspectorKey(t *testing.T, newStore NewTSScanStore) {
 	}
 	if got := readTSScanSnapshotForAsset(document, assetID).ScannedSizeBytes; got != -1 {
 		t.Fatalf("Catalog.Export.MediaAssetTSScans for another inspector = %d, want no TS marker", got)
+	}
+}
+
+func clockRows(t *testing.T, f TSScanFixture, assetID int64) ([]catalogdoc.MediaAssetClockAnchor, []catalogdoc.MediaAssetVideoStart) {
+	t.Helper()
+	document, err := f.Catalog.Export(context.Background())
+	if err != nil {
+		t.Fatalf("Catalog.Export: %v", err)
+	}
+	var anchors []catalogdoc.MediaAssetClockAnchor
+	for _, a := range document.MediaAssetClockAnchors {
+		if a.MediaAssetID == assetID {
+			anchors = append(anchors, a)
+		}
+	}
+	var starts []catalogdoc.MediaAssetVideoStart
+	for _, v := range document.MediaAssetVideoStarts {
+		if v.MediaAssetID == assetID {
+			starts = append(starts, v)
+		}
+	}
+	return anchors, starts
+}
+
+func runTSScanClock(t *testing.T, newStore NewTSScanStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	recordingID, assetID := f.NewOriginal(t, 188, false)
+	commit := func(details store.TSDetails) {
+		t.Helper()
+		source, err := f.Store.GetActiveOriginalForInspection(ctx, recordingID)
+		if err != nil {
+			t.Fatalf("GetActiveOriginalForInspection: %v", err)
+		}
+		if applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 188, details); err != nil || !applied {
+			t.Fatalf("CommitTSInspection = %v, %v, want applied", applied, err)
+		}
+	}
+	jstTime := time.Date(2026, time.December, 23, 12, 3, 15, 0, time.UTC)
+	invalidAt, elapsed, pts := int64(188), int64(12_500), int64(1<<33-1)
+	details := store.TSDetails{
+		Stats: []store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 2}},
+		Positions: []store.RecordingDropPosition{
+			{Pid: 256, ByteOffset: 0, ElapsedMs: &elapsed},
+			{Pid: 256, ByteOffset: 188},
+		},
+		ClockAnchor: &store.ClockAnchor{
+			JSTTime: jstTime, PCRBase: 1<<33 - 2, ElapsedMs: 2_000, PCRInvalidAtByte: &invalidAt,
+		},
+		VideoStartPTS: &pts,
+	}
+	commit(details)
+
+	anchors, starts := clockRows(t, f, assetID)
+	wantAnchor := catalogdoc.MediaAssetClockAnchor{
+		MediaAssetID: assetID, JSTTime: jstTime, PCRBase: 1<<33 - 2, ElapsedMs: 2_000, PCRInvalidAtByte: &invalidAt,
+	}
+	if len(anchors) != 1 || !reflect.DeepEqual(anchors[0], wantAnchor) {
+		t.Fatalf("clock anchors = %+v, want %+v", anchors, wantAnchor)
+	}
+	if len(starts) != 1 || starts[0].StartPTS != pts {
+		t.Fatalf("video starts = %+v, want PTS %d", starts, pts)
+	}
+	positions, err := f.Reader.ListRecordingDropPositions(ctx, recordingID)
+	if err != nil {
+		t.Fatalf("ListRecordingDropPositions: %v", err)
+	}
+	wantAt := jstTime.Add(10_500 * time.Millisecond)
+	if len(positions) != 2 || positions[0].BroadcastAt == nil || !positions[0].BroadcastAt.Equal(wantAt) || positions[1].BroadcastAt != nil {
+		t.Fatalf("positions = %+v, want broadcast time %s on the first only", positions, wantAt)
+	}
+
+	// 内容が入れ替わった後は、古いアンカーで放送時刻を出さない。
+	f.SetScanMarker(t, assetID, 188, 7)
+	positions, err = f.Reader.ListRecordingDropPositions(ctx, recordingID)
+	if err != nil {
+		t.Fatalf("ListRecordingDropPositions after content change: %v", err)
+	}
+	for _, p := range positions {
+		if p.BroadcastAt != nil {
+			t.Fatalf("position %+v has a broadcast time from a stale anchor", p)
+		}
+	}
+
+	// 読み直しで観測できなかった値の行は残さない。
+	f.SetScanMarker(t, assetID, 188, 0)
+	f.SetInspectionVersion(t, assetID, store.TSInspectionVersion-1)
+	commit(store.TSDetails{Stats: details.Stats, Positions: details.Positions})
+	if anchors, starts := clockRows(t, f, assetID); len(anchors) != 0 || len(starts) != 0 {
+		t.Fatalf("after a replacement without them: anchors = %+v, starts = %+v, want none", anchors, starts)
+	}
+}
+
+// 版の古い完了は読み直しの対象になる。一方、ドロップ統計の表示には残る（原本を
+// 消した録画は読み直せない）。
+func runTSScanOlderVersion(t *testing.T, newStore NewTSScanStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	recordingID, assetID := f.NewOriginal(t, 188, false)
+	source, err := f.Store.GetActiveOriginalForInspection(ctx, recordingID)
+	if err != nil {
+		t.Fatalf("GetActiveOriginalForInspection: %v", err)
+	}
+	stats := []store.RecordingDropStat{{Pid: 256, Packets: 3, Drops: 1}}
+	if applied, err := f.Store.CommitTSInspection(ctx, source, tsInspector, 188, store.TSDetails{Stats: stats}); err != nil || !applied {
+		t.Fatalf("CommitTSInspection = %v, %v, want applied", applied, err)
+	}
+	if _, err := f.Store.GetActiveOriginalForInspection(ctx, recordingID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("after commit: err = %v, want ErrNotFound (the commit writes the current version)", err)
+	}
+
+	f.SetInspectionVersion(t, assetID, store.TSInspectionVersion-1)
+	candidates, err := f.Store.ListMissingInspectionRecordings(ctx, 0, 10)
+	if err != nil {
+		t.Fatalf("ListMissingInspectionRecordings: %v", err)
+	}
+	if !slices.Contains(candidates, recordingID) {
+		t.Fatalf("candidates = %v, want recording %d with an older inspection", candidates, recordingID)
+	}
+	f.SetAssetState(t, assetID, "deleted")
+	got, err := f.Reader.ListRecordingDropStats(ctx, recordingID)
+	if err != nil {
+		t.Fatalf("ListRecordingDropStats: %v", err)
+	}
+	if !reflect.DeepEqual(got, stats) {
+		t.Fatalf("drop stats of a deleted original with an older inspection = %+v, want %+v", got, stats)
 	}
 }

@@ -826,7 +826,10 @@ func (s *Media) ListRecordingDropPositions(ctx context.Context, recordingID int6
 	}
 	out := make([]store.RecordingDropPosition, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, store.RecordingDropPosition{Pid: row.Pid, ByteOffset: row.ByteOffset, ElapsedMs: row.ElapsedMs})
+		out = append(out, store.RecordingDropPosition{
+			Pid: row.Pid, ByteOffset: row.ByteOffset, ElapsedMs: row.ElapsedMs,
+			BroadcastAt: store.BroadcastTime(row.AnchorJstTime, row.AnchorElapsedMs, row.ElapsedMs),
+		})
 	}
 	return out, nil
 }

@@ -132,6 +132,7 @@ func truncateCatalogTables(t *testing.T, db *sql.DB) {
 	for _, table := range []string{
 		"label_rule_hits", "recording_chapter_spans", "recording_chapter_ownership", "recording_watched",
 		"recording_purge_requests", "recording_processing_policy", "drop_positions", "drop_stats",
+		"media_asset_clock_anchors", "media_asset_video_starts",
 		"media_asset_inspections", "media_asset_copies", "media_assets", "recordings",
 		"program_overrides", "program_intents", "program_snapshots", "label_rules", "rule_import_keys",
 		"rule_text_matches", "rule_services", "rule_channel_types", "rule_genres", "rule_times", "rule_sites", "rules",

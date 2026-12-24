@@ -59,8 +59,9 @@ type pidTracker struct {
 // 再構成に時計の有無を依存させると、壊れた PSI の録画で位置まで失う。実際に
 // PCR を載せているパケットを素直に採用し、最初の PCR を原点にする。複数 PID が
 // PCR を持つ場合も、観測順で最後の値を採る。PCR base は 33 ビットで約 26.5 時間
-// で一周し、discontinuity でも戻りうるため、逆行を検出した時点で以後の経過時刻を
-// 無効にする（嘘の位置を出さないことを優先する）。ISO/IEC 13818-1 (H.222.0) では
+// で一周する。一周（pcrWrapped が真の逆行）では経過時間を続け、それ以外の逆行と
+// discontinuity では以後の経過時刻を無効にする（嘘の位置を出さないことを優先する）。
+// ISO/IEC 13818-1 (H.222.0) では
 // system time-base discontinuity は PCR を運ぶパケット自身の discontinuity_indicator
 // で通知される（他 PID の discontinuity_indicator はその PID の continuity_counter
 // の不連続を示すだけで、時間基準には触れない）。そのため discontinuous は
@@ -69,8 +70,25 @@ type pidTracker struct {
 type pcrTracker struct {
 	firstBase uint64
 	lastBase  uint64
-	hasValue  bool
-	invalid   bool
+	// wrapped は一周した分の積算（2^33 の倍数）。
+	wrapped  uint64
+	hasValue bool
+	invalid  bool
+}
+
+const (
+	// pcrModulus は PCR base（33 ビット）が一周する値。
+	pcrModulus = uint64(1) << 33
+	// pcrWrapWindow は逆行を一周とみなす端の幅（10 分、90kHz）。直前の値が終端の
+	// この幅の中にあり、新しい値が先頭のこの幅の中にあるときだけ一周とする。
+	// 戻り幅の大きさだけで判定すると、discontinuity_indicator の立たない本物の時刻
+	// リセットの約半分を一周と誤認して嘘の時刻を出すので、両端を条件にする。
+	pcrWrapWindow = uint64(10 * 60 * 90000)
+)
+
+// pcrWrapped は from から to への変化が 33 ビットの一周をまたぐ前進かを返す。
+func pcrWrapped(from, to uint64) bool {
+	return from >= pcrModulus-pcrWrapWindow && to < pcrWrapWindow
 }
 
 func (t *pcrTracker) observe(base uint64, discontinuous bool) {
@@ -80,7 +98,17 @@ func (t *pcrTracker) observe(base uint64, discontinuous bool) {
 		t.hasValue = true
 		return
 	}
-	if discontinuous || base < t.lastBase {
+	switch {
+	case discontinuous:
+		t.invalid = true
+	case base < t.lastBase:
+		if pcrWrapped(t.lastBase, base) {
+			t.wrapped += pcrModulus
+		} else {
+			t.invalid = true
+		}
+	case pcrWrapped(base, t.lastBase):
+		// 値は増えているが、一周をまたいで戻る小さな逆行。
 		t.invalid = true
 	}
 	t.lastBase = base
@@ -90,7 +118,7 @@ func (t *pcrTracker) elapsedMS() *int64 {
 	if !t.hasValue || t.invalid {
 		return nil
 	}
-	elapsed := int64((t.lastBase - t.firstBase) * 1000 / 90000)
+	elapsed := int64((t.wrapped + t.lastBase - t.firstBase) * 1000 / 90000)
 	return &elapsed
 }
 
@@ -109,12 +137,15 @@ type Counter struct {
 	seen          [maxPID]bool
 	psi           classifier
 	pcr           pcrTracker
+	clock         clockObserver
+	videoStart    videoStartObserver
 }
 
 // NewCounter は下流 w へ透過しつつ TS 統計を収集する Counter を返す。
 func NewCounter(w io.Writer) *Counter {
 	c := &Counter{w: w}
 	c.psi.init()
+	c.clock.init()
 	return c
 }
 
@@ -216,6 +247,7 @@ func (c *Counter) processPacket(pkt *packet.Packet, byteOffset int64) {
 	if hasAdaptation && adaptationfield.Length(pkt) >= 7 && adaptationfield.HasPCR(pkt) {
 		if raw, err := adaptationfield.PCR(pkt); err == nil {
 			c.pcr.observe(pcrBase(raw), discontinuous)
+			c.clock.afterPCR(&c.pcr, byteOffset)
 		}
 	}
 
@@ -244,7 +276,15 @@ func (c *Counter) processPacket(pkt *packet.Packet, byteOffset int64) {
 		// PSI の観測は伝送エラーのないパケットに限る（上で TEI は return 済み）。
 		// 監視対象は PAT の PID と PAT が指した PMT の PID だけなので、
 		// 大多数のパケットでは配列 1 回引いて終わる。
-		c.psi.observe(pid, payload, packet.PayloadUnitStartIndicator(pkt))
+		pusi := packet.PayloadUnitStartIndicator(pkt)
+		c.psi.observe(pid, payload, pusi)
+		if pid == totPID {
+			c.clock.observe(payload, pusi, &c.pcr)
+		}
+		// スクランブルされた payload は PES ヘッダとして読めない。
+		if pkt.TransportScramblingControl() == 0 {
+			c.videoStart.observe(pid, payload, pusi)
+		}
 	}
 
 	if tr.hasSeen {

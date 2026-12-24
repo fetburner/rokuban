@@ -134,7 +134,7 @@ PMT の更新（バージョン更新・番組の境目での PID 再割り当�
 
 ### drop_positions — ドロップ位置（原本解析の観測結果）
 
-ドロップ位置は、原本の解析がドロップを検知した位置を持つ観測結果で、録画開始からの経過時間で持つ。放送時刻では持たない。録画の開始時刻はチューナーを開いた時刻で、予定より早いので、放送時刻として扱うとずれが乗る。
+ドロップ位置は、原本の解析がドロップを検知した位置を持つ観測結果で、録画開始からの経過時間で持つ。放送時刻では持たず、読むときにアンカーから導出する（次の節）。録画の開始時刻はチューナーを開いた時刻で、予定より早いので、放送時刻として扱うとずれが乗る。
 
 合計だけでは、全域が壊れているのか、1 か所で数秒詰まっただけかが分からないために持つ。解析は、ドロップ統計と同じトランザクションで位置を置き換える。
 
@@ -183,11 +183,46 @@ CREATE TABLE drop_positions (
 
 #### 経過時間での持ち方
 
-ドロップ位置は絶対放送時刻では持たず、録画開始からの経過で持つ。録画履歴の開始時刻は mirakc がチューナーを開いた時刻で、予定時刻より約 15 秒早い。これは構造的なずれで、実測もある。開始時刻に経過時間を足して放送時刻として扱うと、この誤差が乗る。そのため、API も UI も経過時間のまま扱う。
+ドロップ位置は絶対放送時刻では持たず、録画開始からの経過で持つ。録画履歴の開始時刻は mirakc がチューナーを開いた時刻で、予定時刻より約 15 秒早い。これは構造的なずれで、実測もある。開始時刻に経過時間を足して放送時刻として扱うと、この誤差が乗る。放送時刻は、原本の TOT から採ったアンカーがある位置にだけ出す。
+
+PCR base（33 ビット）は約 26.5 時間で一周する。直前の値が終端の 10 分以内で、次の値が先頭の 10 分以内なら一周とみなし、経過時間を続ける。それ以外の逆行では、以後の経過時間を NULL にする。
 
 <details><summary>根拠</summary>
 
 - 録画の開始時刻: `recordings.started_at`
 - 誤差が乗る計算: `started_at + elapsed_ms`
+- 一周の判定: `TestCounter_PCRWrapKeepsElapsedPositions` / `TestCounter_PCRBackwardDisablesElapsedPositions`
+
+</details>
+
+### media_asset_clock_anchors / media_asset_video_starts — 時間軸の観測
+
+録画の時間軸を放送時刻へ結び付ける生の観測値である。原本の検査が、ドロップ統計と同じトランザクションで置き換える。原本を消すと採り直せないので、tombstone 化した後も残し、catalog にも含める。
+
+```sql
+CREATE TABLE media_asset_clock_anchors (
+    media_asset_id      bigint PRIMARY KEY REFERENCES media_assets (id),
+    jst_time            timestamptz NOT NULL, -- TOT の JST_time（秒未満は無い）
+    pcr_base            bigint NOT NULL,      -- 組にした PCR base の生の 33 ビット
+    elapsed_ms          bigint NOT NULL,      -- 同じ時点の、最初の PCR からの経過
+    pcr_invalid_at_byte bigint                -- 以後に時計が無効になった位置。NULL なら最後まで有効
+);
+
+CREATE TABLE media_asset_video_starts (
+    media_asset_id bigint PRIMARY KEY REFERENCES media_assets (id),
+    start_pts      bigint NOT NULL            -- 最初の映像 PES の PTS（33 ビット、90kHz）
+);
+```
+
+放送時刻は `jst_time + (位置の elapsed_ms - elapsed_ms)` で、読むときに導出して保存しない。行の存在は「観測した」だけを意味する。TOT が無い原本や映像の無い原本には行を作らない。アンカーは 1 原本に 1 点で、区分的なアンカーは持たない。
+
+放送時刻の誤差は、TOT の秒未満の切り捨てと PCR の間隔から数秒以内と見込んでいる。実録画の画面の時計との差は未検証である。
+
+<details><summary>根拠</summary>
+
+- アンカーを採る条件: CRC と BCD を通る TOT のうち、PCR の時計が有効な間に最初に完成したもの（`internal/tsstat`）
+- 版の違う内容のアンカーを出さない条件: view `current_ts_scanned_originals`
+- 採れなかった件数: `rokuban_ts_scan_missing_clock_anchors_total`
+- 件数の `reason` の値: `tot_not_seen` / `pcr_invalid_before_tot` / `tot_before_pcr_only`
 
 </details>

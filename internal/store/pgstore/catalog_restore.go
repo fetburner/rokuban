@@ -190,6 +190,12 @@ func applyDocument(ctx context.Context, tx pgx.Tx, doc *catalogdoc.Document, opt
 	if err := applyMediaAssetTSScans(ctx, q, doc.MediaAssetTSScans, res); err != nil {
 		return nil, err
 	}
+	if err := applyClockAnchors(ctx, q, doc.MediaAssetClockAnchors, res); err != nil {
+		return nil, err
+	}
+	if err := applyVideoStarts(ctx, q, doc.MediaAssetVideoStarts, res); err != nil {
+		return nil, err
+	}
 
 	// label_rule_hits は catalog に入れない導出値なので、ここで全件を再評価して
 	// 閉じる。トリガーは title が変わった行と新規行しか見ないので、DB に残っていた
@@ -726,17 +732,58 @@ func applyDropPositions(ctx context.Context, q *sqlcgen.Queries, positions []cat
 }
 
 // applyMediaAssetTSScans は TS の検査の完了を復元し、件数を res.MediaAssetTSScans に書く。
+// アンカーを採る版の完了を復元する資産は、DB に残るアンカーと先頭 PTS の行を先に消す。
+// 残すと、文書が観測していない別の内容の値が、復元した完了によって現在のものとして読まれる。
+// 文書にある行は applyClockAnchors と applyVideoStarts が後で書く。
+// 古い版の完了では消さない。原本が既に無ければ、消した行は採り直せない。
 func applyMediaAssetTSScans(ctx context.Context, q *sqlcgen.Queries, scans []catalogdoc.MediaAssetTSScan, res *store.RestoreResult) error {
 	for _, s := range scans {
 		if err := q.UpsertMediaAssetInspection(ctx, sqlcgen.UpsertMediaAssetInspectionParams{
 			MediaAssetID:     s.MediaAssetID,
 			Inspector:        "ts",
+			InspectorVersion: max(s.InspectorVersion, 1),
 			ScannedSizeBytes: s.ScannedSizeBytes,
 		}); err != nil {
 			return fmt.Errorf("upserting media_asset_ts_scan asset=%d: %w", s.MediaAssetID, err)
 		}
+		if s.InspectorVersion < store.TSClockAnchorInspectionVersion {
+			continue
+		}
+		if err := q.DeleteClockAnchorForTSScan(ctx, s.MediaAssetID); err != nil {
+			return fmt.Errorf("deleting clock anchor asset=%d: %w", s.MediaAssetID, err)
+		}
+		if err := q.DeleteVideoStartForTSScan(ctx, s.MediaAssetID); err != nil {
+			return fmt.Errorf("deleting video start asset=%d: %w", s.MediaAssetID, err)
+		}
 	}
 	res.MediaAssetTSScans = len(scans)
+	return nil
+}
+
+// applyClockAnchors は放送時刻のアンカーを復元し、件数を res.MediaAssetClockAnchors に書く。
+func applyClockAnchors(ctx context.Context, q *sqlcgen.Queries, anchors []catalogdoc.MediaAssetClockAnchor, res *store.RestoreResult) error {
+	for _, a := range anchors {
+		if err := q.CatalogUpsertClockAnchor(ctx, sqlcgen.CatalogUpsertClockAnchorParams{
+			MediaAssetID: a.MediaAssetID, JstTime: a.JSTTime, PcrBase: a.PCRBase,
+			ElapsedMs: a.ElapsedMs, PcrInvalidAtByte: a.PCRInvalidAtByte,
+		}); err != nil {
+			return fmt.Errorf("upserting media_asset_clock_anchor asset=%d: %w", a.MediaAssetID, err)
+		}
+	}
+	res.MediaAssetClockAnchors = len(anchors)
+	return nil
+}
+
+// applyVideoStarts は先頭の映像 PTS を復元し、件数を res.MediaAssetVideoStarts に書く。
+func applyVideoStarts(ctx context.Context, q *sqlcgen.Queries, starts []catalogdoc.MediaAssetVideoStart, res *store.RestoreResult) error {
+	for _, v := range starts {
+		if err := q.CatalogUpsertVideoStart(ctx, sqlcgen.CatalogUpsertVideoStartParams{
+			MediaAssetID: v.MediaAssetID, StartPts: v.StartPTS,
+		}); err != nil {
+			return fmt.Errorf("upserting media_asset_video_start asset=%d: %w", v.MediaAssetID, err)
+		}
+	}
+	res.MediaAssetVideoStarts = len(starts)
 	return nil
 }
 

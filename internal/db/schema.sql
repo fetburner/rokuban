@@ -1009,7 +1009,9 @@ CREATE TABLE public.media_asset_inspections (
     scanned_size_bytes bigint NOT NULL,
     content_revision bigint DEFAULT 0 NOT NULL,
     inspector text NOT NULL,
+    inspector_version integer NOT NULL,
     CONSTRAINT media_asset_inspections_inspector_check CHECK ((inspector <> ''::text)),
+    CONSTRAINT media_asset_inspections_inspector_version_check CHECK ((inspector_version > 0)),
     CONSTRAINT media_asset_inspections_scanned_size_bytes_check CHECK ((scanned_size_bytes >= 0))
 );
 
@@ -1022,13 +1024,17 @@ CREATE VIEW public.current_inspected_originals AS
    FROM public.media_assets a
   WHERE ((kind = 'original'::text) AND (size_bytes = ( SELECT s.scanned_size_bytes
            FROM public.media_asset_inspections s
-          WHERE ((s.media_asset_id = a.id) AND (s.content_revision = a.content_revision)))));
+          WHERE ((s.media_asset_id = a.id) AND (s.content_revision = a.content_revision) AND (s.inspector_version >=
+                CASE s.inspector
+                    WHEN 'ts'::text THEN 2
+                    ELSE 1
+                END)))));
 
 --
 -- Name: VIEW current_inspected_originals; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON VIEW public.current_inspected_originals IS '現在の内容のリビジョンとサイズに一致する検査の完了を持つ原本を表す。inspector を問わない。';
+COMMENT ON VIEW public.current_inspected_originals IS '現在の内容のリビジョンとサイズに一致し、必要な版の検査の完了を持つ原本を表す。';
 
 --
 -- Name: current_subtitle_assets; Type: VIEW; Schema: public; Owner: -
@@ -1273,6 +1279,51 @@ CREATE TABLE public.loop_success_markers (
 );
 
 --
+-- Name: media_asset_clock_anchors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.media_asset_clock_anchors (
+    media_asset_id bigint NOT NULL,
+    jst_time timestamp with time zone NOT NULL,
+    pcr_base bigint NOT NULL,
+    elapsed_ms bigint NOT NULL,
+    pcr_invalid_at_byte bigint,
+    CONSTRAINT media_asset_clock_anchors_elapsed_ms_check CHECK ((elapsed_ms >= 0)),
+    CONSTRAINT media_asset_clock_anchors_pcr_base_check CHECK (((pcr_base >= 0) AND (pcr_base < '8589934592'::bigint))),
+    CONSTRAINT media_asset_clock_anchors_pcr_invalid_at_byte_check CHECK ((pcr_invalid_at_byte >= 0))
+);
+
+--
+-- Name: TABLE media_asset_clock_anchors; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.media_asset_clock_anchors IS 'MediaAssetClockAnchor は原本の TOT の JST_time と PCR を組にした 1 点の観測値。放送時刻は読むときに jst_time + (位置の elapsed_ms - elapsed_ms) で導出する。';
+
+--
+-- Name: COLUMN media_asset_clock_anchors.jst_time; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.media_asset_clock_anchors.jst_time IS 'TOT の JST_time を日本標準時（+09:00）として解釈した絶対時刻';
+
+--
+-- Name: COLUMN media_asset_clock_anchors.pcr_base; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.media_asset_clock_anchors.pcr_base IS 'jst_time と組にした PCR base の生の 33 ビット';
+
+--
+-- Name: COLUMN media_asset_clock_anchors.elapsed_ms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.media_asset_clock_anchors.elapsed_ms IS '同じ時点の、最初の PCR からの経過時間';
+
+--
+-- Name: COLUMN media_asset_clock_anchors.pcr_invalid_at_byte; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.media_asset_clock_anchors.pcr_invalid_at_byte IS 'アンカーの後に PCR の時計が無効になった位置。NULL なら最後まで有効';
+
+--
 -- Name: media_asset_copies_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
@@ -1403,6 +1454,22 @@ CREATE TABLE public.media_asset_transfer_objects (
 --
 
 COMMENT ON TABLE public.media_asset_transfer_objects IS 'Ownership evidence for destination object keys created by an in-flight media asset transfer.';
+
+--
+-- Name: media_asset_video_starts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.media_asset_video_starts (
+    media_asset_id bigint NOT NULL,
+    start_pts bigint NOT NULL,
+    CONSTRAINT media_asset_video_starts_start_pts_check CHECK (((start_pts >= 0) AND (start_pts < '8589934592'::bigint)))
+);
+
+--
+-- Name: TABLE media_asset_video_starts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.media_asset_video_starts IS 'MediaAssetVideoStart は原本で最初に現れた映像 PES の PTS（生の 33 ビット、90kHz）。';
 
 --
 -- Name: media_assets_id_seq; Type: SEQUENCE; Schema: public; Owner: -
@@ -2177,6 +2244,13 @@ ALTER TABLE ONLY public.loop_success_markers
     ADD CONSTRAINT loop_success_markers_pkey PRIMARY KEY (loop, scope);
 
 --
+-- Name: media_asset_clock_anchors media_asset_clock_anchors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.media_asset_clock_anchors
+    ADD CONSTRAINT media_asset_clock_anchors_pkey PRIMARY KEY (media_asset_id);
+
+--
 -- Name: media_asset_copies media_asset_copies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2238,6 +2312,13 @@ ALTER TABLE ONLY public.media_asset_transfer_attempts
 
 ALTER TABLE ONLY public.media_asset_transfer_objects
     ADD CONSTRAINT media_asset_transfer_objects_pkey PRIMARY KEY (copy_id, rel_path);
+
+--
+-- Name: media_asset_video_starts media_asset_video_starts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.media_asset_video_starts
+    ADD CONSTRAINT media_asset_video_starts_pkey PRIMARY KEY (media_asset_id);
 
 --
 -- Name: media_assets media_assets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
@@ -2890,6 +2971,13 @@ ALTER TABLE ONLY public.label_rule_hits
     ADD CONSTRAINT label_rule_hits_recording_id_fkey FOREIGN KEY (recording_id) REFERENCES public.recordings(id);
 
 --
+-- Name: media_asset_clock_anchors media_asset_clock_anchors_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.media_asset_clock_anchors
+    ADD CONSTRAINT media_asset_clock_anchors_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id);
+
+--
 -- Name: media_asset_copies media_asset_copies_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2944,6 +3032,13 @@ ALTER TABLE ONLY public.media_asset_transfer_attempts
 
 ALTER TABLE ONLY public.media_asset_transfer_objects
     ADD CONSTRAINT media_asset_transfer_objects_copy_id_fkey FOREIGN KEY (copy_id) REFERENCES public.media_asset_copies(id) ON DELETE CASCADE;
+
+--
+-- Name: media_asset_video_starts media_asset_video_starts_media_asset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.media_asset_video_starts
+    ADD CONSTRAINT media_asset_video_starts_media_asset_id_fkey FOREIGN KEY (media_asset_id) REFERENCES public.media_assets(id);
 
 --
 -- Name: media_assets media_assets_recording_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -

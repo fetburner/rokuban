@@ -84,6 +84,10 @@ UPDATE media_asset_copies
 SET state = ?, deleted_at = CASE WHEN ? = 'deleted' THEN COALESCE(deleted_at, CURRENT_TIMESTAMP(6)) ELSE NULL END
 WHERE media_asset_id = ?`, state, state, assetID)
 		},
+		SetInspectionVersion: func(t *testing.T, assetID int64, version int) {
+			t.Helper()
+			execFixture(t, db, `UPDATE media_asset_inspections SET inspector_version = ? WHERE media_asset_id = ?`, version, assetID)
+		},
 		NewUntilEncodedOriginal: func(t *testing.T) (int64, int64) {
 			t.Helper()
 			recordingID := tsScanContractRecording(t, db, "media delete contract until-encoded")
@@ -93,8 +97,8 @@ WHERE media_asset_id = ?`, state, state, assetID)
 			mediaDeleteAsset(t, db, recordingID, store.AssetKindThumbnail, nil, bound)
 			mediaDeleteAsset(t, db, recordingID, store.AssetKindSeekTiles, nil, bound)
 			execFixture(t, db, `
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
-SELECT id, 'ts', size_bytes FROM media_assets WHERE id = ?`, originalID)
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version)
+SELECT id, 'ts', size_bytes, 2 FROM media_assets WHERE id = ?`, originalID)
 			execFixture(t, db, `
 INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles, cm_detect)
 VALUES (?, 'until_encoded', JSON_ARRAY('h264'), FALSE)`, recordingID)

@@ -57,6 +57,8 @@ func (w *CatalogExportWorker) Work(ctx context.Context, args jobs.CatalogExportA
 		"drop_stats", len(doc.DropStats),
 		"drop_positions", len(doc.DropPositions),
 		"media_asset_ts_scans", len(doc.MediaAssetTSScans),
+		"media_asset_clock_anchors", len(doc.MediaAssetClockAnchors),
+		"media_asset_video_starts", len(doc.MediaAssetVideoStarts),
 		"program_intents", len(doc.ProgramIntents),
 		"program_overrides", len(doc.ProgramOverrides),
 	)

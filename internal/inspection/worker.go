@@ -18,6 +18,11 @@ import (
 
 const (
 	reconcileRowLimit = 1000
+	// reconcileScanPriority は定期パスが積む検査の優先度で、ingest のヒント
+	// （ScanArgs.Spec の 1）より低い。検査の版を上げると原本が残る全録画がこのパスの
+	// 候補になる。同じ優先度だと、同時 1 件の ts_scan で全原本の読み直しが先に並び、
+	// 新しい録画の検査（ドロップ統計と、until_encoded の原本の削除の前提）が待たされる。
+	reconcileScanPriority = 2
 )
 
 // ScanWorker reads an active original and replaces the inspector's details and
@@ -99,7 +104,7 @@ func (w *ReconcileWorker) Work(ctx context.Context, args ReconcileArgs) error {
 			slog.Error("ts_scan_reconcile: no active original copy to choose a store from", "recording_id", recordingID)
 			continue
 		}
-		if err := EnqueueScan(ctx, w.Enqueuer, recordingID, storeName); err != nil {
+		if err := EnqueueScan(ctx, w.Enqueuer, recordingID, storeName, jobq.Priority(reconcileScanPriority)); err != nil {
 			slog.Error("ts_scan_reconcile: failed to enqueue inspection", "recording_id", recordingID, "err", err)
 		}
 	}

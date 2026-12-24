@@ -36,8 +36,8 @@ func seedUntilEncodedComplete(t *testing.T, pool *pgxpool.Pool) untilEncodedFixt
 	f.thumbID = dbtest.MediaAsset(t, pool, f.recordingID, func(p *dbtest.MediaAssetParams) { p.Kind = "thumbnail" })
 	f.tilesID = dbtest.MediaAsset(t, pool, f.recordingID, func(p *dbtest.MediaAssetParams) { p.Kind = "seek_tiles" })
 	testutil.MustExec(t, pool, "marking original as scanned", `
-		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
-		SELECT id, 'ts', size_bytes FROM media_assets WHERE id = $1`, f.originalID)
+		INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, inspector_version)
+		SELECT id, 'ts', size_bytes, 2 FROM media_assets WHERE id = $1`, f.originalID)
 	testutil.MustExec(t, pool, "setting processing policy", `
 		INSERT INTO recording_processing_policy (recording_id, keep_original, encode_profiles, cm_detect)
 		VALUES ($1, 'until_encoded', $2, false)`, f.recordingID, []string{profile})

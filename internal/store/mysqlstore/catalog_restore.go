@@ -164,6 +164,12 @@ func applyDocument(ctx context.Context, tx *sql.Tx, doc *catalogdoc.Document, op
 	if err := applyMediaAssetTSScans(ctx, tx, doc.MediaAssetTSScans, res); err != nil {
 		return nil, err
 	}
+	if err := applyClockAnchors(ctx, tx, doc.MediaAssetClockAnchors, res); err != nil {
+		return nil, err
+	}
+	if err := applyVideoStarts(ctx, tx, doc.MediaAssetVideoStarts, res); err != nil {
+		return nil, err
+	}
 
 	// 当たりは導出値なので、復元したルール集合に対して全件を再評価して閉じる。
 	if _, err := reevaluateLabelRules(ctx, tx); err != nil {
@@ -602,6 +608,8 @@ func applyDropPositions(ctx context.Context, tx *sql.Tx, positions []catalogdoc.
 // applyMediaAssetTSScans は TS の検査の完了を復元し、件数を res.MediaAssetTSScans に書く。
 // 計測の内容のリビジョンは、復元後の media_assets の値を写す（Postgres 版の INSERT ... SELECT と同じ）。
 // media_assets の行が無い計測は書かない。
+// アンカーを採る版の完了を復元する資産は、DB に残るアンカーと先頭 PTS の行を先に消す
+// （理由は Postgres 版の applyMediaAssetTSScans と同じ）。
 func applyMediaAssetTSScans(ctx context.Context, tx *sql.Tx, scans []catalogdoc.MediaAssetTSScan, res *store.RestoreResult) error {
 	for _, s := range scans {
 		var revision int64
@@ -613,13 +621,50 @@ func applyMediaAssetTSScans(ctx context.Context, tx *sql.Tx, scans []catalogdoc.
 			return fmt.Errorf("reading content revision of asset %d: %w", s.MediaAssetID, err)
 		}
 		if _, err := tx.ExecContext(ctx, `
- INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision) VALUES (?, 'ts', ?, ?) AS new
- ON DUPLICATE KEY UPDATE inspector = new.inspector, scanned_size_bytes = new.scanned_size_bytes, content_revision = new.content_revision`,
-			s.MediaAssetID, s.ScannedSizeBytes, revision); err != nil {
+ INSERT INTO media_asset_inspections (media_asset_id, inspector, inspector_version, scanned_size_bytes, content_revision) VALUES (?, 'ts', ?, ?, ?) AS new
+ ON DUPLICATE KEY UPDATE inspector = new.inspector, inspector_version = new.inspector_version, scanned_size_bytes = new.scanned_size_bytes, content_revision = new.content_revision`,
+			s.MediaAssetID, max(s.InspectorVersion, 1), s.ScannedSizeBytes, revision); err != nil {
 			return fmt.Errorf("upserting media_asset_ts_scan asset=%d: %w", s.MediaAssetID, err)
+		}
+		if s.InspectorVersion < store.TSClockAnchorInspectionVersion {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_clock_anchors WHERE media_asset_id = ?`, s.MediaAssetID); err != nil {
+			return fmt.Errorf("deleting clock anchor asset=%d: %w", s.MediaAssetID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM media_asset_video_starts WHERE media_asset_id = ?`, s.MediaAssetID); err != nil {
+			return fmt.Errorf("deleting video start asset=%d: %w", s.MediaAssetID, err)
 		}
 	}
 	res.MediaAssetTSScans = len(scans)
+	return nil
+}
+
+// applyClockAnchors は放送時刻のアンカーを復元し、件数を res.MediaAssetClockAnchors に書く。
+func applyClockAnchors(ctx context.Context, tx *sql.Tx, anchors []catalogdoc.MediaAssetClockAnchor, res *store.RestoreResult) error {
+	for _, a := range anchors {
+		if _, err := tx.ExecContext(ctx, `
+ INSERT INTO media_asset_clock_anchors (media_asset_id, jst_time, pcr_base, elapsed_ms, pcr_invalid_at_byte) VALUES (?, ?, ?, ?, ?) AS new
+ ON DUPLICATE KEY UPDATE jst_time = new.jst_time, pcr_base = new.pcr_base, elapsed_ms = new.elapsed_ms,
+     pcr_invalid_at_byte = new.pcr_invalid_at_byte`,
+			a.MediaAssetID, a.JSTTime.UTC(), a.PCRBase, a.ElapsedMs, optionalValue(a.PCRInvalidAtByte)); err != nil {
+			return fmt.Errorf("upserting media_asset_clock_anchor asset=%d: %w", a.MediaAssetID, err)
+		}
+	}
+	res.MediaAssetClockAnchors = len(anchors)
+	return nil
+}
+
+// applyVideoStarts は先頭の映像 PTS を復元し、件数を res.MediaAssetVideoStarts に書く。
+func applyVideoStarts(ctx context.Context, tx *sql.Tx, starts []catalogdoc.MediaAssetVideoStart, res *store.RestoreResult) error {
+	for _, v := range starts {
+		if _, err := tx.ExecContext(ctx, `
+ INSERT INTO media_asset_video_starts (media_asset_id, start_pts) VALUES (?, ?) AS new
+ ON DUPLICATE KEY UPDATE start_pts = new.start_pts`, v.MediaAssetID, v.StartPTS); err != nil {
+			return fmt.Errorf("upserting media_asset_video_start asset=%d: %w", v.MediaAssetID, err)
+		}
+	}
+	res.MediaAssetVideoStarts = len(starts)
 	return nil
 }
 

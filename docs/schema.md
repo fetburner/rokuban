@@ -12,7 +12,7 @@ PostgreSQL のテーブル構成と、スキーマ設計の判断をまとめる
 | §5 | 永続資産（衛星表）: `recording_cm_detections` / `recording_cm_attempts` / `cm_logos` / `cm_logo_areas` | [schema/recordings/satellites.md](schema/recordings/satellites.md) |
 | §5 | 永続資産（衛星表）: `recording_chapter_ownership` / `recording_chapter_spans` / `recording_playback_positions` / `recording_watched` | [schema/recordings/satellites.md](schema/recordings/satellites.md) |
 | §6 | 永続資産: `media_assets` / `media_asset_cuts` / `media_asset_thumbnail_seeks` / `media_asset_thumb_sm_sources` | [schema/recordings/media-assets.md](schema/recordings/media-assets.md) |
-| §7 | observed: `record_sync` / `drop_stats` / `drop_positions` | [schema/record-sync.md](schema/record-sync.md) |
+| §7 | observed: `record_sync` / `drop_stats` / `drop_positions` / `media_asset_clock_anchors` / `media_asset_video_starts` | [schema/record-sync.md](schema/record-sync.md) |
 | §8 | jsonb ドキュメント形式（base / overrides / quality_events の形） | [schema/jsonb.md](schema/jsonb.md) |
 | §9 §9.5 §9.6 §9.7 | 使い捨てキャッシュ: `epg_services` / `epg_programs` / `tuner_sync` / `transfer_backlog_snapshots` / `recording_shelf_snapshots` | [schema/projections.md](schema/projections.md) |
 | — | 永続資産: `rules` と条件の子テーブル・取り込みキー | [schema/rules.md](schema/rules.md) |
@@ -78,6 +78,8 @@ erDiagram
     recordings ||--o| recording_watched : "recording_id (世帯共有の視聴済み印。衛星表)"
     media_assets ||--o{ drop_stats : "media_asset_id"
     media_assets ||--o{ drop_positions : "media_asset_id"
+    media_assets ||--o| media_asset_clock_anchors : "media_asset_id (放送時刻のアンカー。衛星表)"
+    media_assets ||--o| media_asset_video_starts : "media_asset_id (先頭の映像 PTS。衛星表)"
     media_asset_copies ||--o| missing_media_assets : "media_asset_copy_id (実体無しの観測。衛星表)"
 ```
 

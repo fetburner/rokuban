@@ -617,7 +617,8 @@ produce_real_encode_job() {
   #   - producer（produce_real_encode_job）: recordings・media_assets（original）・media_asset_copies
   #   - encode-profiles API（AppendRecordingEncodeProfiles）: recording_processing_policy
   #   - encode worker: recording_encode_attempts、派生の media_assets・media_asset_copies
-  #   - ts_scan worker（同じ original を読む）: media_asset_ts_scans・drop_stats・drop_positions
+  #   - ts_scan worker（同じ original を読む）: media_asset_inspections・drop_stats・drop_positions・
+  #     media_asset_clock_anchors・media_asset_video_starts
   #   - thumbnail worker: media_asset_thumbnail_seeks
   # recording_cm_* は cm_detect の policy を立てたときだけ書くので、この経路では含めない。
   # この経路が書く表を増やしたら、ここにも足す。asynq の待ちは river_job に無いので、
@@ -630,7 +631,9 @@ produce_real_encode_job() {
   fi
   psql_q "DELETE FROM drop_positions WHERE media_asset_id IN (${asset})" >/dev/null || return 1
   psql_q "DELETE FROM drop_stats WHERE media_asset_id IN (${asset})" >/dev/null || return 1
-  psql_q "DELETE FROM media_asset_ts_scans WHERE media_asset_id IN (${asset})" >/dev/null || return 1
+  psql_q "DELETE FROM media_asset_clock_anchors WHERE media_asset_id IN (${asset})" >/dev/null || return 1
+  psql_q "DELETE FROM media_asset_video_starts WHERE media_asset_id IN (${asset})" >/dev/null || return 1
+  psql_q "DELETE FROM media_asset_inspections WHERE media_asset_id IN (${asset})" >/dev/null || return 1
   psql_q "DELETE FROM media_asset_thumbnail_seeks WHERE media_asset_id IN (${asset})" >/dev/null || return 1
   psql_q "DELETE FROM media_asset_copies WHERE media_asset_id IN (${asset})" >/dev/null || return 1
   psql_q "DELETE FROM media_assets WHERE recording_id IN (${rec})" >/dev/null || return 1

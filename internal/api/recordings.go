@@ -807,8 +807,9 @@ func (h *Server) ListRecordingDropStats(ctx context.Context, req ListRecordingDr
 	positionsByPID := make(map[int32][]DropPosition, len(positionRows))
 	for _, p := range positionRows {
 		positionsByPID[p.Pid] = append(positionsByPID[p.Pid], DropPosition{
-			ByteOffset: p.ByteOffset,
-			ElapsedMs:  p.ElapsedMs,
+			ByteOffset:  p.ByteOffset,
+			ElapsedMs:   p.ElapsedMs,
+			BroadcastAt: p.BroadcastAt,
 		})
 	}
 

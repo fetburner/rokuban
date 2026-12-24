@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 
 	"github.com/fetburner/rokuban/internal/inspection"
@@ -15,8 +16,9 @@ import (
 // Details is the TS-specific result of inspecting an original. It is written by
 // Committer together with the shared completion record, never as generic JSON.
 type Details struct {
-	Stats     []store.RecordingDropStat
-	Positions []store.RecordingDropPosition
+	store.TSDetails
+	// ClockAnchorMissing はアンカーが無い理由（tsstat.ClockAnchorMissing）。あれば空。
+	ClockAnchorMissing string
 }
 
 // Inspector parses a transport stream and returns per-PID statistics.
@@ -49,7 +51,21 @@ func (Inspector) Inspect(_ context.Context, r io.Reader) (Details, error) {
 	metrics.TSScanScrambledPackets.Add(float64(counter.TotalScrambled()))
 
 	stats, positions := scanResults(counter)
-	return Details{Stats: stats, Positions: positions}, nil
+	details := Details{
+		TSDetails:          store.TSDetails{Stats: stats, Positions: positions},
+		ClockAnchorMissing: counter.ClockAnchorMissing(),
+	}
+	if anchor, ok := counter.ClockAnchor(); ok {
+		details.ClockAnchor = &store.ClockAnchor{
+			JSTTime: anchor.JSTTime, PCRBase: int64(anchor.PCRBase),
+			ElapsedMs: anchor.ElapsedMs, PCRInvalidAtByte: anchor.PCRInvalidAtByte,
+		}
+	}
+	if pts, ok := counter.FirstVideoPTS(); ok {
+		v := int64(pts)
+		details.VideoStartPTS = &v
+	}
+	return details, nil
 }
 
 // Committer writes TS details and the shared completion record atomically.
@@ -61,7 +77,13 @@ var _ inspection.Committer[Details] = Committer{}
 
 // CommitInspection records the TS inspector key with the details.
 func (c Committer) CommitInspection(ctx context.Context, source store.InspectionSource, readSizeBytes int64, details Details) (bool, error) {
-	return c.Media.CommitTSInspection(ctx, source, InspectorName, readSizeBytes, details.Stats, details.Positions)
+	applied, err := c.Media.CommitTSInspection(ctx, source, InspectorName, readSizeBytes, details.TSDetails)
+	if err == nil && applied && details.ClockAnchorMissing != "" {
+		metrics.TSScanMissingClockAnchors.WithLabelValues(details.ClockAnchorMissing).Inc()
+		// --once の検査 Pod は scrape されないので、どの原本がなぜ採れなかったかはログに残す。
+		slog.Info("ts_scan: no clock anchor", "media_asset_id", source.ID, "reason", details.ClockAnchorMissing)
+	}
+	return applied, err
 }
 
 func scanResults(counter *tsstat.Counter) ([]store.RecordingDropStat, []store.RecordingDropPosition) {

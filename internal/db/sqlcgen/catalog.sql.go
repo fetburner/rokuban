@@ -203,6 +203,42 @@ func (q *Queries) CatalogInsertRuleTime(ctx context.Context, arg CatalogInsertRu
 	return err
 }
 
+const catalogListClockAnchors = `-- name: CatalogListClockAnchors :many
+SELECT c.media_asset_id, c.jst_time, c.pcr_base, c.elapsed_ms, c.pcr_invalid_at_byte FROM media_asset_clock_anchors c
+JOIN media_assets a ON a.id = c.media_asset_id
+JOIN media_asset_inspections s
+  ON s.media_asset_id = a.id AND s.content_revision = a.content_revision AND s.inspector = 'ts'
+ORDER BY c.media_asset_id
+`
+
+// アンカーと先頭 PTS は原本を消すと採り直せないので catalog に含める。TS の完了と
+// 同じく、現在の内容のリビジョンの検査がある資産の行だけを出す。
+func (q *Queries) CatalogListClockAnchors(ctx context.Context) ([]MediaAssetClockAnchor, error) {
+	rows, err := q.db.Query(ctx, catalogListClockAnchors)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MediaAssetClockAnchor
+	for rows.Next() {
+		var i MediaAssetClockAnchor
+		if err := rows.Scan(
+			&i.MediaAssetID,
+			&i.JstTime,
+			&i.PcrBase,
+			&i.ElapsedMs,
+			&i.PcrInvalidAtByte,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const catalogListDropPositions = `-- name: CatalogListDropPositions :many
 SELECT media_asset_id, byte_offset, pid, elapsed_ms FROM drop_positions ORDER BY media_asset_id, byte_offset
 `
@@ -311,7 +347,7 @@ func (q *Queries) CatalogListLabelRules(ctx context.Context) ([]CatalogListLabel
 }
 
 const catalogListMediaAssetTSScans = `-- name: CatalogListMediaAssetTSScans :many
-SELECT s.media_asset_id, s.scanned_size_bytes, s.content_revision FROM media_asset_inspections s
+SELECT s.media_asset_id, s.scanned_size_bytes, s.content_revision, s.inspector_version FROM media_asset_inspections s
 JOIN media_assets a ON a.id = s.media_asset_id AND a.content_revision = s.content_revision
 WHERE s.inspector = 'ts'
 ORDER BY s.media_asset_id
@@ -321,6 +357,7 @@ type CatalogListMediaAssetTSScansRow struct {
 	MediaAssetID     int64
 	ScannedSizeBytes int64
 	ContentRevision  int64
+	InspectorVersion int32
 }
 
 func (q *Queries) CatalogListMediaAssetTSScans(ctx context.Context) ([]CatalogListMediaAssetTSScansRow, error) {
@@ -332,7 +369,12 @@ func (q *Queries) CatalogListMediaAssetTSScans(ctx context.Context) ([]CatalogLi
 	var items []CatalogListMediaAssetTSScansRow
 	for rows.Next() {
 		var i CatalogListMediaAssetTSScansRow
-		if err := rows.Scan(&i.MediaAssetID, &i.ScannedSizeBytes, &i.ContentRevision); err != nil {
+		if err := rows.Scan(
+			&i.MediaAssetID,
+			&i.ScannedSizeBytes,
+			&i.ContentRevision,
+			&i.InspectorVersion,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -906,6 +948,34 @@ func (q *Queries) CatalogListRules(ctx context.Context) ([]Rule, error) {
 	return items, nil
 }
 
+const catalogListVideoStarts = `-- name: CatalogListVideoStarts :many
+SELECT v.media_asset_id, v.start_pts FROM media_asset_video_starts v
+JOIN media_assets a ON a.id = v.media_asset_id
+JOIN media_asset_inspections s
+  ON s.media_asset_id = a.id AND s.content_revision = a.content_revision AND s.inspector = 'ts'
+ORDER BY v.media_asset_id
+`
+
+func (q *Queries) CatalogListVideoStarts(ctx context.Context) ([]MediaAssetVideoStart, error) {
+	rows, err := q.db.Query(ctx, catalogListVideoStarts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MediaAssetVideoStart
+	for rows.Next() {
+		var i MediaAssetVideoStart
+		if err := rows.Scan(&i.MediaAssetID, &i.StartPts); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const catalogResetLabelRulesIDSeq = `-- name: CatalogResetLabelRulesIDSeq :exec
 SELECT setval(
     pg_get_serial_sequence('label_rules', 'id'),
@@ -952,6 +1022,36 @@ SELECT setval(
 // IDENTITY 列のシーケンスを max(id) に揃える（再 insert で衝突しないように）。
 func (q *Queries) CatalogResetRulesIDSeq(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, catalogResetRulesIDSeq)
+	return err
+}
+
+const catalogUpsertClockAnchor = `-- name: CatalogUpsertClockAnchor :exec
+INSERT INTO media_asset_clock_anchors (
+    media_asset_id, jst_time, pcr_base, elapsed_ms, pcr_invalid_at_byte
+) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (media_asset_id) DO UPDATE SET
+    jst_time            = EXCLUDED.jst_time,
+    pcr_base            = EXCLUDED.pcr_base,
+    elapsed_ms          = EXCLUDED.elapsed_ms,
+    pcr_invalid_at_byte = EXCLUDED.pcr_invalid_at_byte
+`
+
+type CatalogUpsertClockAnchorParams struct {
+	MediaAssetID     int64
+	JstTime          time.Time
+	PcrBase          int64
+	ElapsedMs        int64
+	PcrInvalidAtByte *int64
+}
+
+func (q *Queries) CatalogUpsertClockAnchor(ctx context.Context, arg CatalogUpsertClockAnchorParams) error {
+	_, err := q.db.Exec(ctx, catalogUpsertClockAnchor,
+		arg.MediaAssetID,
+		arg.JstTime,
+		arg.PcrBase,
+		arg.ElapsedMs,
+		arg.PcrInvalidAtByte,
+	)
 	return err
 }
 
@@ -1516,5 +1616,20 @@ func (q *Queries) CatalogUpsertRule(ctx context.Context, arg CatalogUpsertRulePa
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const catalogUpsertVideoStart = `-- name: CatalogUpsertVideoStart :exec
+INSERT INTO media_asset_video_starts (media_asset_id, start_pts) VALUES ($1, $2)
+ON CONFLICT (media_asset_id) DO UPDATE SET start_pts = EXCLUDED.start_pts
+`
+
+type CatalogUpsertVideoStartParams struct {
+	MediaAssetID int64
+	StartPts     int64
+}
+
+func (q *Queries) CatalogUpsertVideoStart(ctx context.Context, arg CatalogUpsertVideoStartParams) error {
+	_, err := q.db.Exec(ctx, catalogUpsertVideoStart, arg.MediaAssetID, arg.StartPts)
 	return err
 }

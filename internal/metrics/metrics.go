@@ -70,6 +70,13 @@ var (
 		Name: "rokuban_ts_scan_scrambled_packets_total",
 		Help: "Total TS packets still scrambled during original scans.",
 	})
+	// TSScanMissingClockAnchors は放送時刻のアンカーを採れずに完了した検査の件数。
+	// reason は tot_not_seen / pcr_invalid_before_tot / tot_before_pcr_only の 3 値。
+	TSScanMissingClockAnchors = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "rokuban_ts_scan_missing_clock_anchors_total",
+		Help: "Committed TS inspections that found no broadcast clock anchor, by reason.",
+	}, []string{"reason"})
+
 	// TSScanDuration は 1 回の scan job（失敗を含む）の所要。読み出しから統計の置き換えまで。
 	TSScanDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "rokuban_ts_scan_duration_seconds",
@@ -658,6 +665,7 @@ func NewRegistry(dbCollectors ...prometheus.Collector) *prometheus.Registry {
 		TSScanDroppedPackets,
 		TSScanErrorPackets,
 		TSScanScrambledPackets,
+		TSScanMissingClockAnchors,
 		TSScanDuration,
 		TSScanJobs,
 

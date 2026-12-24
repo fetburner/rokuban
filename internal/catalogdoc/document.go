@@ -70,9 +70,13 @@ type Document struct {
 	// nil（キーが無い / null）は空配列として扱い、計測記録を復元しない。
 	// 記録が無い原本は、復旧後の TS 計測ジョブが読み直す。export は空でも `[]` を書く。
 	MediaAssetTSScans []MediaAssetTSScan `json:"mediaAssetTsScans"`
-	ProgramSnapshots  []ProgramSnapshot  `json:"programSnapshots"`
-	ProgramIntents    []ProgramIntent    `json:"programIntents"`
-	ProgramOverrides  []ProgramOverride  `json:"programOverrides"`
+	// MediaAssetClockAnchors と MediaAssetVideoStarts は原本を消すと採り直せない
+	// 観測値。配列の追加では Version を上げない。
+	MediaAssetClockAnchors []MediaAssetClockAnchor `json:"mediaAssetClockAnchors"`
+	MediaAssetVideoStarts  []MediaAssetVideoStart  `json:"mediaAssetVideoStarts"`
+	ProgramSnapshots       []ProgramSnapshot       `json:"programSnapshots"`
+	ProgramIntents         []ProgramIntent         `json:"programIntents"`
+	ProgramOverrides       []ProgramOverride       `json:"programOverrides"`
 	// チャプターの所有 2 表は mediaAssets の後に載る（区間は所有の行を FK で
 	// 指すので、rescue はこの順に書く）。
 	RecordingChapterOwnerships []RecordingChapterOwnership `json:"recordingChapterOwnerships"`
@@ -308,6 +312,23 @@ type DropPosition struct {
 type MediaAssetTSScan struct {
 	MediaAssetID     int64 `json:"mediaAssetId"`
 	ScannedSizeBytes int64 `json:"scannedSizeBytes"`
+	// InspectorVersion は検査の版。キーが無い（0）文書は版 1 として復元する。
+	InspectorVersion int32 `json:"inspectorVersion,omitempty"`
+}
+
+// MediaAssetClockAnchor は media_asset_clock_anchors の 1 行。
+type MediaAssetClockAnchor struct {
+	MediaAssetID     int64     `json:"mediaAssetId"`
+	JSTTime          time.Time `json:"jstTime"`
+	PCRBase          int64     `json:"pcrBase"`
+	ElapsedMs        int64     `json:"elapsedMs"`
+	PCRInvalidAtByte *int64    `json:"pcrInvalidAtByte,omitempty"`
+}
+
+// MediaAssetVideoStart は media_asset_video_starts の 1 行。
+type MediaAssetVideoStart struct {
+	MediaAssetID int64 `json:"mediaAssetId"`
+	StartPTS     int64 `json:"startPts"`
 }
 
 // ProgramSnapshot は program_snapshots の 1 行（意図・上書きの FK 先）。

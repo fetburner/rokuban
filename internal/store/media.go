@@ -404,6 +404,19 @@ type RecordingDropPosition struct {
 	Pid        int32
 	ByteOffset int64
 	ElapsedMs  *int64
+	// BroadcastAt は読むときに導出した放送時刻（BroadcastTime）。原本の放送時刻の
+	// アンカーが無いか、ElapsedMs が無ければ nil。
+	BroadcastAt *time.Time
+}
+
+// BroadcastTime はアンカー（anchorJST の時点の経過が anchorElapsedMs）から、経過
+// elapsedMs の位置の放送時刻を返す。どれかが欠けていれば nil。
+func BroadcastTime(anchorJST *time.Time, anchorElapsedMs, elapsedMs *int64) *time.Time {
+	if anchorJST == nil || anchorElapsedMs == nil || elapsedMs == nil {
+		return nil
+	}
+	at := anchorJST.Add(time.Duration(*elapsedMs-*anchorElapsedMs) * time.Millisecond)
+	return &at
 }
 
 // MediaReader は API がメディア関連の読み取りに使う契約である。

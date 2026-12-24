@@ -105,6 +105,9 @@ func RunCatalog(t *testing.T, newStore NewCatalogStore) {
 	t.Run("restore keeps the content scan of the current revision", func(t *testing.T) {
 		runCatalogRestoreKeepsContentScan(t, newStore)
 	})
+	t.Run("restore replaces clock observations only for a completion that collects them", func(t *testing.T) {
+		runCatalogRestoreClockObservations(t, newStore)
+	})
 	t.Run("restore round trips rule import keys", func(t *testing.T) {
 		runCatalogRuleImportKeys(t, newStore)
 	})
@@ -452,6 +455,8 @@ func assertCatalogExportReadbacks(t *testing.T, got, want *catalogdoc.Document) 
 		{"DropStats", got.DropStats, want.DropStats},
 		{"DropPositions", got.DropPositions, want.DropPositions},
 		{"MediaAssetTSScans", got.MediaAssetTSScans, want.MediaAssetTSScans},
+		{"MediaAssetClockAnchors", got.MediaAssetClockAnchors, want.MediaAssetClockAnchors},
+		{"MediaAssetVideoStarts", got.MediaAssetVideoStarts, want.MediaAssetVideoStarts},
 	} {
 		reportCatalogDiff(t, "Catalog.Export."+field.name, reflect.ValueOf(field.got), reflect.ValueOf(field.want))
 	}
@@ -608,6 +613,7 @@ func roundTripCatalogDocument() *catalogdoc.Document {
 	profile, deletedProfile, pidType, elapsed := "h264", "h265", "video", int64(1500)
 	zeroGeneration := int64(0)
 	failureReported := false
+	invalidAt := int64(376)
 	return &catalogdoc.Document{
 		Version: catalogdoc.Version, ExportedAt: at,
 		Rules: []catalogdoc.Rule{{
@@ -655,9 +661,13 @@ func roundTripCatalogDocument() *catalogdoc.Document {
 			ID: 43, RecordingID: 30, Kind: "thumb_sm", RelPath: "thumbnails/30_small.jpg",
 			SizeBytes: 50, State: "active", CreatedAt: at, UpdatedAt: at, DerivedGeneration: &zeroGeneration, Generation: &zeroGeneration, Store: "test-store",
 		}},
-		DropStats:                  []catalogdoc.DropStat{{MediaAssetID: 40, Pid: 256, Packets: 100, Drops: 2, Errors: 1, Scrambled: 0, PidType: &pidType}},
-		DropPositions:              []catalogdoc.DropPosition{{MediaAssetID: 40, ByteOffset: 188, Pid: 256, ElapsedMs: &elapsed}},
-		MediaAssetTSScans:          []catalogdoc.MediaAssetTSScan{{MediaAssetID: 40, ScannedSizeBytes: 100}},
+		DropStats:         []catalogdoc.DropStat{{MediaAssetID: 40, Pid: 256, Packets: 100, Drops: 2, Errors: 1, Scrambled: 0, PidType: &pidType}},
+		DropPositions:     []catalogdoc.DropPosition{{MediaAssetID: 40, ByteOffset: 188, Pid: 256, ElapsedMs: &elapsed}},
+		MediaAssetTSScans: []catalogdoc.MediaAssetTSScan{{MediaAssetID: 40, ScannedSizeBytes: 100, InspectorVersion: store.TSInspectionVersion}},
+		MediaAssetClockAnchors: []catalogdoc.MediaAssetClockAnchor{{
+			MediaAssetID: 40, JSTTime: at, PCRBase: 1<<33 - 1, ElapsedMs: 250, PCRInvalidAtByte: &invalidAt,
+		}},
+		MediaAssetVideoStarts:      []catalogdoc.MediaAssetVideoStart{{MediaAssetID: 40, StartPTS: 1<<33 - 2}},
 		RecordingChapterOwnerships: []catalogdoc.RecordingChapterOwnership{{RecordingID: 30, AdoptedAt: at}},
 		RecordingChapterSpans:      []catalogdoc.RecordingChapterSpan{{RecordingID: 30, StartMs: 100, EndMs: 200, Label: &spanLabel, Cut: true}},
 	}

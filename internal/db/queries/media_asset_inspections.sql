@@ -2,11 +2,11 @@
 -- 検査済みの定義は view current_inspected_originals にある。詳細行（drop_stats など）は
 -- inspector の adapter が同じ tx で書く。
 -- name: UpsertMediaAssetInspection :exec
-INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision)
-SELECT a.id, sqlc.arg('inspector')::text, sqlc.arg('scanned_size_bytes')::bigint, a.content_revision
+INSERT INTO media_asset_inspections (media_asset_id, inspector, inspector_version, scanned_size_bytes, content_revision)
+SELECT a.id, sqlc.arg('inspector')::text, sqlc.arg('inspector_version')::integer, sqlc.arg('scanned_size_bytes')::bigint, a.content_revision
 FROM media_assets a WHERE a.id = sqlc.arg('media_asset_id')
 ON CONFLICT (media_asset_id) DO UPDATE
-SET inspector = EXCLUDED.inspector, scanned_size_bytes = EXCLUDED.scanned_size_bytes, content_revision = EXCLUDED.content_revision;
+SET inspector = EXCLUDED.inspector, inspector_version = EXCLUDED.inspector_version, scanned_size_bytes = EXCLUDED.scanned_size_bytes, content_revision = EXCLUDED.content_revision;
 
 -- 読み出し前にこの置き場の active な原本コピーのパスと期待サイズを取る。
 -- name: GetActiveOriginalForInspection :one
@@ -74,3 +74,16 @@ DELETE FROM drop_stats WHERE media_asset_id = sqlc.arg('media_asset_id');
 
 -- name: DeleteDropPositionsForTSScan :exec
 DELETE FROM drop_positions WHERE media_asset_id = sqlc.arg('media_asset_id');
+
+-- name: DeleteClockAnchorForTSScan :exec
+DELETE FROM media_asset_clock_anchors WHERE media_asset_id = sqlc.arg('media_asset_id');
+
+-- name: InsertClockAnchor :exec
+INSERT INTO media_asset_clock_anchors (media_asset_id, jst_time, pcr_base, elapsed_ms, pcr_invalid_at_byte)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: DeleteVideoStartForTSScan :exec
+DELETE FROM media_asset_video_starts WHERE media_asset_id = sqlc.arg('media_asset_id');
+
+-- name: InsertVideoStart :exec
+INSERT INTO media_asset_video_starts (media_asset_id, start_pts) VALUES ($1, $2);

@@ -157,8 +157,8 @@ VALUES ($1, $2, $3, 1) RETURNING id`, recordingID, asset.kind, asset.profile).Sc
 			execTransferFixture(t, pool, `INSERT INTO media_asset_copies (media_asset_id, store, rel_path, generation, state)
 VALUES ($1, $2, $3, 0, 'active')`, assetID, derivedStore, fmt.Sprintf("completion-until-encoded/%d/%s.ts", recordingID, asset.kind))
 		}
-		execTransferFixture(t, pool, `INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision)
-SELECT id, 'ts', size_bytes, content_revision FROM media_assets WHERE id = $1`, originalAssetID)
+		execTransferFixture(t, pool, `INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes, content_revision, inspector_version)
+SELECT id, 'ts', size_bytes, content_revision, 2 FROM media_assets WHERE id = $1`, originalAssetID)
 	}
 	fixture.ReadCompletionSnapshot = func(t *testing.T, assetID, copyID int64) contracttest.StorageTransferCompletionSnapshot {
 		t.Helper()

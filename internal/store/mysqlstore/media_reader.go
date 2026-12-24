@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/fetburner/rokuban/internal/store"
 )
@@ -169,9 +170,12 @@ ORDER BY d.pid`, recordingID)
 // ListRecordingDropPositions は録画のドロップ観測位置を PID 別に返す。
 func (s *Media) ListRecordingDropPositions(ctx context.Context, recordingID int64) ([]store.RecordingDropPosition, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT p.pid, p.byte_offset, p.elapsed_ms
+SELECT p.pid, p.byte_offset, p.elapsed_ms, c.jst_time, c.elapsed_ms
 FROM drop_positions p
 JOIN media_assets a ON a.id = p.media_asset_id
+LEFT JOIN media_asset_clock_anchors c
+  ON c.media_asset_id = p.media_asset_id
+ AND EXISTS (SELECT 1 FROM current_ts_scanned_originals s WHERE s.media_asset_id = c.media_asset_id)
 WHERE a.recording_id = ? AND a.kind = 'original'
 ORDER BY p.pid, p.byte_offset`, recordingID)
 	if err != nil {
@@ -181,13 +185,13 @@ ORDER BY p.pid, p.byte_offset`, recordingID)
 	out := []store.RecordingDropPosition{}
 	for rows.Next() {
 		var pos store.RecordingDropPosition
-		var elapsed sql.NullInt64
-		if err := rows.Scan(&pos.Pid, &pos.ByteOffset, &elapsed); err != nil {
+		var elapsed, anchorElapsed sql.Null[int64]
+		var anchorTime sql.Null[time.Time]
+		if err := rows.Scan(&pos.Pid, &pos.ByteOffset, &elapsed, &anchorTime, &anchorElapsed); err != nil {
 			return nil, fmt.Errorf("scanning drop positions for recording %d: %w", recordingID, err)
 		}
-		if elapsed.Valid {
-			pos.ElapsedMs = &elapsed.Int64
-		}
+		pos.ElapsedMs = nullPtr(elapsed)
+		pos.BroadcastAt = store.BroadcastTime(nullPtr(anchorTime), nullPtr(anchorElapsed), pos.ElapsedMs)
 		out = append(out, pos)
 	}
 	if err := rows.Err(); err != nil {

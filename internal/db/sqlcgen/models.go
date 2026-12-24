@@ -84,7 +84,7 @@ type CurrentCmAttempt struct {
 	PolicyGeneration int64
 }
 
-// 現在の内容のリビジョンとサイズに一致する検査の完了を持つ原本を表す。inspector を問わない。
+// 現在の内容のリビジョンとサイズに一致し、必要な版の検査の完了を持つ原本を表す。
 type CurrentInspectedOriginal struct {
 	MediaAssetID int64
 }
@@ -223,6 +223,19 @@ type MediaAsset struct {
 	ContentRevision int64
 }
 
+// MediaAssetClockAnchor は原本の TOT の JST_time と PCR を組にした 1 点の観測値。放送時刻は読むときに jst_time + (位置の elapsed_ms - elapsed_ms) で導出する。
+type MediaAssetClockAnchor struct {
+	MediaAssetID int64
+	// TOT の JST_time を日本標準時（+09:00）として解釈した絶対時刻
+	JstTime time.Time
+	// jst_time と組にした PCR base の生の 33 ビット
+	PcrBase int64
+	// 同じ時点の、最初の PCR からの経過時間
+	ElapsedMs int64
+	// アンカーの後に PCR の時計が無効になった位置。NULL なら最後まで有効
+	PcrInvalidAtByte *int64
+}
+
 // Physical copies of logical media assets; an asset without a copy row has not been assigned by storage adopt
 type MediaAssetCopy struct {
 	ID           int64
@@ -259,6 +272,7 @@ type MediaAssetInspection struct {
 	ScannedSizeBytes int64
 	ContentRevision  int64
 	Inspector        string
+	InspectorVersion int32
 }
 
 type MediaAssetThumbSmSource struct {
@@ -292,6 +306,12 @@ type MediaAssetTransferObject struct {
 	CopyID    int64
 	RelPath   string
 	CreatedAt time.Time
+}
+
+// MediaAssetVideoStart は原本で最初に現れた映像 PES の PTS（生の 33 ビット、90kHz）。
+type MediaAssetVideoStart struct {
+	MediaAssetID int64
+	StartPts     int64
 }
 
 // Physical media copies that a filesystem scan failed to observe

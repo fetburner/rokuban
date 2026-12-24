@@ -88,11 +88,12 @@ var (
 
 // EnqueueScan inserts a best-effort hint for the committed original of recordingID.
 // The periodic reconcile pass remains the source of truth if this insert fails.
-func EnqueueScan(ctx context.Context, enqueuer jobq.Enqueuer, recordingID int64, storeName string) error {
+// opts are passed to the enqueuer; without them the job runs at ScanArgs.Spec().Priority.
+func EnqueueScan(ctx context.Context, enqueuer jobq.Enqueuer, recordingID int64, storeName string, opts ...jobq.EnqueueOpt) error {
 	if enqueuer == nil {
 		return errors.New("original inspection enqueuer is nil")
 	}
-	if _, err := enqueuer.Enqueue(ctx, ScanArgs{RecordingID: recordingID, Store: storeName}); err != nil {
+	if _, err := enqueuer.Enqueue(ctx, ScanArgs{RecordingID: recordingID, Store: storeName}, opts...); err != nil {
 		return fmt.Errorf("inserting original inspection for recording %d: %w", recordingID, err)
 	}
 	return nil

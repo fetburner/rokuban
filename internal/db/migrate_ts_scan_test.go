@@ -2,10 +2,12 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
 
@@ -225,6 +227,23 @@ func TestUntilEncodedMigrationBackfillsMissingOriginalScanMarkers(t *testing.T) 
 	}
 }
 
+// TestInspectionRequiresAnInspectorVersion は、版を書かない検査の完了が拒まれることを
+// 固定する。既定値があると、書き忘れた INSERT が黙って古い版の完了になる。
+func TestInspectionRequiresAnInspectorVersion(t *testing.T) {
+	t.Parallel()
+	pool := setupTestDB(t)
+	assetID := dbtest.MediaAsset(t, pool, dbtest.Recording(t, pool))
+
+	_, err := pool.Exec(context.Background(), `
+INSERT INTO media_asset_inspections (media_asset_id, inspector, scanned_size_bytes)
+VALUES ($1, 'ts', 1)`, assetID)
+
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23502" || pgErr.ColumnName != "inspector_version" {
+		t.Fatalf("inserting without inspector_version: err = %v, want a not-null violation of inspector_version", err)
+	}
+}
+
 func createPre24MediaAsset(t *testing.T, pool *pgxpool.Pool, recordingID int64, kind string, profile *string, relPath string, sizeBytes int64) int64 {
 	t.Helper()
 	var id int64
@@ -334,7 +353,9 @@ func TestOriginalInspectionsMigrationKeepsTSCompletions(t *testing.T) {
 		t.Fatalf("inspections after migration = %v, want %v", inspectors, want)
 	}
 
-	for _, view := range []string{"current_inspected_originals", "current_ts_scanned_originals"} {
+	// 版 2 より前の完了は drop summary（current_ts_scanned_originals）には残るが、
+	// 削除可否の current_inspected_originals には入らない（読み直しを待つ）。
+	for view, wantIDs := range map[string][]int64{"current_inspected_originals": nil, "current_ts_scanned_originals": {currentID}} {
 		var got []int64
 		viewRows, err := pool.Query(ctx, `SELECT media_asset_id FROM `+view+` WHERE media_asset_id = ANY($1::bigint[]) ORDER BY media_asset_id`,
 			[]int64{currentID, staleSizeID, staleRevisionID})
@@ -349,8 +370,8 @@ func TestOriginalInspectionsMigrationKeepsTSCompletions(t *testing.T) {
 			got = append(got, id)
 		}
 		viewRows.Close()
-		if !reflect.DeepEqual(got, []int64{currentID}) {
-			t.Errorf("%s = %v, want only the current completion [%d]", view, got, currentID)
+		if !reflect.DeepEqual(got, wantIDs) {
+			t.Errorf("%s = %v, want %v", view, got, wantIDs)
 		}
 	}
 

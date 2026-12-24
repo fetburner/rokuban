@@ -147,8 +147,8 @@ func inspectRulerPassOriginal(t *testing.T, pool *pgxpool.Pool, recordingID int6
 		sizeLag = 1
 	}
 	testutil.MustExec(t, pool, "seeding ruler pass inspection", `
-INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector)
-SELECT id, size_bytes + $4, content_revision - $2, $3 FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,
+INSERT INTO media_asset_inspections (media_asset_id, scanned_size_bytes, content_revision, inspector, inspector_version)
+SELECT id, size_bytes + $4, content_revision - $2, $3, 2 FROM media_assets WHERE recording_id = $1 AND kind = 'original'`,
 		recordingID, revisionLag, inspection.Inspector, sizeLag)
 	testutil.MustExec(t, pool, "seeding ruler pass drop stats", `
 INSERT INTO drop_stats (media_asset_id, pid, packets, drops, errors, scrambled, pid_type)

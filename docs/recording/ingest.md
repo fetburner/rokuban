@@ -156,11 +156,29 @@ ingest は mirakc の status・長さ・SHA-256 を確認して原本をコミ�
 
 - 検査ジョブ: `ts_scan`（kind と物理キューは互換のため固定。実行内容は原本の検査）
 - 完了の記録: `media_asset_inspections`（`inspector` / `scanned_size_bytes` / `content_revision`）
-- 現在の完了の述語: view `current_inspected_originals`（inspector を問わない）
+- 現在の完了の述語: view `current_inspected_originals`（inspector を問わず、必要な版の完了だけ）
 - 削除対象にならない原本の方針: `until_encoded`
 - 検査対象のパケットが 0 のときの失敗: `TestInspectorRejectsFileWithoutTransportStreamPackets`
 - 壊れたバイトからの復帰: `TestInspectorRecoversFromDamagedBytes`
 - 完了と品質の分離: `internal/inspection` の `ScanWorker` と `Committer`
+
+</details>
+
+#### 放送時刻のアンカーと先頭の映像 PTS
+
+TS の検査は、統計と同じ読み出しで、放送時刻のアンカーと先頭の映像 PTS も採る。形は [record-sync](../schema/record-sync.md) にある。どちらも原本を消すと採り直せない。
+
+「先頭の映像フレームの PTS」は、ファイルで最初に現れた映像の PES ヘッダの PTS と定義する。`ffprobe` の映像の `start_pts` と、合成した TS 11 本（MPEG-2 と H.264、途中で切ったものと open GOP を含む）で一致した。実録画では未検証である。デコードできる最初のフレームの PTS ではない。
+
+`ffprobe` を使わないのは、検査ジョブが原本を 1 回読むだけで済むからである。別のジョブにすると書き手と完了の記録が 1 組増える。また参照構成の検査ジョブは、ffmpeg の無いイメージで動く。
+
+検査の完了は版を持つ。版が古い完了は、削除の条件にも定期パスの「検査済み」にも数えないので、原本が残る録画は読み直される。ドロップ統計の表示は版を見ない。原本を消した録画は読み直せないためである。
+
+<details><summary>根拠</summary>
+
+- 版: `store.TSInspectionVersion`（view `current_inspected_originals` の必要版と一致させる）
+- 読み直し: `TestTSScan_ReinspectionAddsClockRows`
+- `ffprobe` との一致の測定: ffmpeg 6.1.1
 
 </details>
 
