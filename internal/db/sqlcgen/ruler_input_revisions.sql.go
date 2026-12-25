@@ -10,14 +10,30 @@ import (
 )
 
 const bumpRulerInputRevision = `-- name: BumpRulerInputRevision :one
+INSERT INTO ruler_input_revisions (site, revision, min_plan_revision)
+VALUES ($1, 1, 1)
+ON CONFLICT (site) DO UPDATE SET
+    revision = ruler_input_revisions.revision + 1,
+    min_plan_revision = ruler_input_revisions.revision + 1
+RETURNING revision
+`
+
+func (q *Queries) BumpRulerInputRevision(ctx context.Context, site string) (int64, error) {
+	row := q.db.QueryRow(ctx, bumpRulerInputRevision, site)
+	var revision int64
+	err := row.Scan(&revision)
+	return revision, err
+}
+
+const bumpRulerIntentRevision = `-- name: BumpRulerIntentRevision :one
 INSERT INTO ruler_input_revisions (site, revision)
 VALUES ($1, 1)
 ON CONFLICT (site) DO UPDATE SET revision = ruler_input_revisions.revision + 1
 RETURNING revision
 `
 
-func (q *Queries) BumpRulerInputRevision(ctx context.Context, site string) (int64, error) {
-	row := q.db.QueryRow(ctx, bumpRulerInputRevision, site)
+func (q *Queries) BumpRulerIntentRevision(ctx context.Context, site string) (int64, error) {
+	row := q.db.QueryRow(ctx, bumpRulerIntentRevision, site)
 	var revision int64
 	err := row.Scan(&revision)
 	return revision, err
@@ -31,7 +47,9 @@ SELECT COALESCE(
 )::bigint AS revision
 `
 
-// ruler が読み取りと書き込みの間に入力が変わったかを照合する版。
+// ruler が読み取りと書き込みの間に入力が変わったかを照合する版。revision は入力を書くたびに
+// 1 進む。min_plan_revision は、最後にルール・EPG・復元で入力が変わったときの revision で、
+// これより前の版を読んだ計画は捨てる。意図と上書きの書き込みでは進まない。
 func (q *Queries) GetRulerInputRevision(ctx context.Context, site string) (int64, error) {
 	row := q.db.QueryRow(ctx, getRulerInputRevision, site)
 	var revision int64
@@ -43,12 +61,17 @@ const lockRulerInputRevision = `-- name: LockRulerInputRevision :one
 INSERT INTO ruler_input_revisions (site, revision)
 VALUES ($1, 0)
 ON CONFLICT (site) DO UPDATE SET revision = ruler_input_revisions.revision
-RETURNING revision
+RETURNING revision, min_plan_revision
 `
 
-func (q *Queries) LockRulerInputRevision(ctx context.Context, site string) (int64, error) {
+type LockRulerInputRevisionRow struct {
+	Revision        int64
+	MinPlanRevision int64
+}
+
+func (q *Queries) LockRulerInputRevision(ctx context.Context, site string) (LockRulerInputRevisionRow, error) {
 	row := q.db.QueryRow(ctx, lockRulerInputRevision, site)
-	var revision int64
-	err := row.Scan(&revision)
-	return revision, err
+	var i LockRulerInputRevisionRow
+	err := row.Scan(&i.Revision, &i.MinPlanRevision)
+	return i, err
 }

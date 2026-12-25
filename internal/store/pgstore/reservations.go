@@ -42,7 +42,7 @@ func (s *Reservations) PutIntent(ctx context.Context, site string, programID int
 	}); err != nil {
 		return fmt.Errorf("upserting intent for program %d at site %s: %w", programID, site, mapDatabaseError(err))
 	}
-	if err := bumpRulerInputRevision(ctx, q, site); err != nil {
+	if err := bumpRulerIntentRevision(ctx, q, site); err != nil {
 		return fmt.Errorf("bumping ruler input revision after intent write: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -65,7 +65,7 @@ func (s *Reservations) DeleteIntent(ctx context.Context, site string, programID 
 	}); err != nil {
 		return fmt.Errorf("deleting intent for program %d at site %s: %w", programID, site, mapDatabaseError(err))
 	}
-	if err := bumpRulerInputRevision(ctx, q, site); err != nil {
+	if err := bumpRulerIntentRevision(ctx, q, site); err != nil {
 		return fmt.Errorf("bumping ruler input revision after intent delete: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -125,7 +125,7 @@ func (s *Reservations) PatchOverrides(ctx context.Context, site string, programI
 	}); err != nil {
 		return fmt.Errorf("persisting overrides for program %d at site %s: %w", programID, site, mapDatabaseError(err))
 	}
-	if err := bumpRulerInputRevision(ctx, q, site); err != nil {
+	if err := bumpRulerIntentRevision(ctx, q, site); err != nil {
 		return fmt.Errorf("bumping ruler input revision after overrides patch: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -148,7 +148,7 @@ func (s *Reservations) DeleteOverrides(ctx context.Context, site string, program
 	}); err != nil {
 		return fmt.Errorf("deleting overrides for program %d at site %s: %w", programID, site, mapDatabaseError(err))
 	}
-	if err := bumpRulerInputRevision(ctx, q, site); err != nil {
+	if err := bumpRulerIntentRevision(ctx, q, site); err != nil {
 		return fmt.Errorf("bumping ruler input revision after overrides delete: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

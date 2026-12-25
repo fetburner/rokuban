@@ -641,8 +641,9 @@ type RuleTime struct {
 }
 
 type RulerInputRevision struct {
-	Site     string
-	Revision int64
+	Site            string
+	Revision        int64
+	MinPlanRevision int64
 }
 
 type ScheduleSync struct {

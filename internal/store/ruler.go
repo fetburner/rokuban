@@ -80,8 +80,11 @@ type RulerPassPlan struct {
 // RulerPassResult は ApplyPass が commit した書き込みの結果である。
 // 呼び出し側は、メトリクスとログをこの結果から commit 後に反映する。
 type RulerPassResult struct {
-	// InputRevisionChanged は commit 時点の版が plan.InputRevision と違い、何も書かなかったことを表す。
-	InputRevisionChanged     bool
+	// InputRevisionChanged は、読み取りの後にルール・EPG・復元で入力が変わり、何も書かなかったことを表す。
+	InputRevisionChanged bool
+	// IntentsChanged は、確定した計画の読み取りの後に意図か上書きが変わったことを表す。
+	// 計画はその変更を含まないので、呼び出し側はもう 1 パス評価する。
+	IntentsChanged           bool
 	Created                  int
 	Updated                  int
 	UnmaterializedProgramIDs []int64
@@ -100,8 +103,9 @@ type RulerPassResult struct {
 //
 // ルール・意図・上書きの書き込みと catalog の Restore は、各メソッドの tx の中で版を
 // 進める。EPG 同期は予約ドメインの書き込みを持たないので、同期の完了時にこの契約で進める。
+// 意図と上書きの書き込みだけは、先に読んだ計画を無効にしない（RulerPass.ApplyPass）。
 type RulerInputBumper interface {
-	// BumpRulerInputRevision は site の ruler 入力の版を 1 進める。
+	// BumpRulerInputRevision は site の ruler 入力の版を 1 進め、先に読んだ計画を無効にする。
 	BumpRulerInputRevision(ctx context.Context, site string) error
 }
 
@@ -127,12 +131,14 @@ type RulerPass interface {
 	ListProjectedProgramIDs(ctx context.Context, site string, programIDs []int64) ([]int64, error)
 	// ApplyPass は予約の upsert、fulfilled・released・導出削除、snapshot 追従、必要なブレーカー発動を
 	// 1 つのトランザクションで確定する。削除時には現在の program investment を再評価する。
-	// commit 時点の site の版が plan.InputRevision と違えば、何も書かずに InputRevisionChanged を返す。
+	// 読み取りの後にルール・EPG・復元で入力が変わっていれば、何も書かずに InputRevisionChanged を返す。
 	// 予約・スナップショット・ブレーカーのいずれも変わらない。
+	// 変わったのが意図か上書きだけなら、計画を確定して IntentsChanged を返す。削除の対象は
+	// 確定の直前に意図と上書きで絞り直すので、読み取りの後に入った意図の予約は消えない。
 	// 発動行の書き込みに失敗したら、削除も含めて巻き戻す。
 	// 検査: 「delete rechecks investment after the read」（読んだ後に入った意図で予約を消さない）、
 	// 「delete threshold trips breaker and keeps reservations」、「breaker write failure rolls back the pass」、
-	// 「stale input revision writes nothing」。
+	// 「stale input revision writes nothing」、「intent writes after the read still commit」。
 	ApplyPass(ctx context.Context, site string, plan RulerPassPlan) (RulerPassResult, error)
 	// PruneEndedSnapshots は指定 cutoff より前に終了した番組スナップショットを削除する。
 	// 検査: 「snapshot pruning uses the supplied cutoff」。

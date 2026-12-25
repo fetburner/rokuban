@@ -23,7 +23,6 @@ import (
 const (
 	rolesTrials     = 8
 	rolesRecordSize = 48 << 20
-	starveLimit     = 5 * time.Minute
 )
 
 // loadStats は負荷として送った API 要求の時間を持つ。
@@ -213,9 +212,6 @@ type rolesCase struct {
 	disk     int // ディスクへの同期書き込みの本数
 	queries  int
 	dbDelay  time.Duration
-	// starves は、予約が収束しないことがある条件。2 件だけ測り、starveLimit で打ち切って
-	// 失敗にはしない。
-	starves bool
 }
 
 func (c rolesCase) run(t *testing.T) {
@@ -243,22 +239,12 @@ func (c rolesCase) run(t *testing.T) {
 	reflected := &series{name: name + "/reservation-mirakc", target: targetReflected}
 	reservation := &series{name: name + "/reservation", target: targetSteadyReservation}
 	ingest := &series{name: name + "/ingest", target: targetSteady}
-	trials := rolesTrials
-	if c.starves {
-		trials = 2
-	}
-	for i := range trials {
+	for i := range rolesTrials {
 		jitter()
 		origin := time.Now()
 		s.reserve(t, 20+i)
-		if c.starves {
-			out, ok := poll(origin, starveLimit, func() bool { return s.query(t, sqlReserved, programID(20+i)) })
-			t.Logf("PROBE %s/reservation trial=%d converged=%t", name, i+1, ok)
-			reservation.add(t, out)
-		} else {
-			reflected.add(t, s.observeMirakc(t, origin, 20+i))
-			reservation.add(t, s.observe(t, origin, targetHardKill, sqlReserved, programID(20+i)))
-		}
+		reflected.add(t, s.observeMirakc(t, origin, 20+i))
+		reservation.add(t, s.observe(t, origin, targetHardKill, sqlReserved, programID(20+i)))
 		origin = time.Now()
 		s.finishRecord(t, 100+i)
 		ingest.add(t, s.observe(t, origin, targetHardKill, sqlIngestedOn, site, mockServiceID, 100+i))
@@ -289,14 +275,14 @@ func TestProbeRoles(t *testing.T) {
 		{name: "tight-pool-split", dbConfig: tight, split: true, readers: 64},
 		{name: "writes-1", readers: 1, writes: 1},
 		{name: "writes-10", readers: 1, writes: 10},
-		// ruler のパスが書き換えの間隔より長くなると、版の不一致で失敗し続ける。
-		{name: "writes-10-api-64", readers: 64, writes: 10, starves: true},
+		// ruler のパスが書き換えの間隔より長くなっても、予約が確定するかを見る。
+		{name: "writes-10-api-64", readers: 64, writes: 10},
 		{name: "db-delay-5ms", readers: 1, dbDelay: 5 * time.Millisecond},
 		{name: "db-delay-50ms", readers: 1, dbDelay: 50 * time.Millisecond},
 		{name: "db-cpu", readers: 1, queries: 16},
 		{name: "cpu", readers: 1, encoders: 8},
 		{name: "io", readers: 1, disk: 4},
-		{name: "mixed", readers: 64, writes: 1, encoders: 4, disk: 2, queries: 8, dbDelay: 5 * time.Millisecond, starves: true},
+		{name: "mixed", readers: 64, writes: 1, encoders: 4, disk: 2, queries: 8, dbDelay: 5 * time.Millisecond},
 	} {
 		t.Run(c.name, c.run)
 	}

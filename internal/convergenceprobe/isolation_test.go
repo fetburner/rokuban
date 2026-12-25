@@ -194,21 +194,21 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var retried, failed int
+	var completed, failed int
 	for line := range bytes.Lines(logged) {
 		if !bytes.Contains(line, []byte(`"`+peerSite+`"`)) {
 			continue
 		}
-		if bytes.Contains(line, []byte("inputs changed during pass")) {
-			retried++
+		if bytes.Contains(line, []byte("ruler: pass complete")) {
+			completed++
 		}
 		if bytes.Contains(line, []byte("ruler: pass failed for site")) {
 			failed++
 		}
 	}
-	t.Logf("PROBE-CHURN %s writes=%d retried_passes=%d failed_passes=%d", name, total, retried, failed)
-	if retried == 0 {
-		t.Error("ruler の版の不一致が 1 度も起きていない: 故障が起きていない")
+	t.Logf("PROBE-CHURN %s writes=%d completed_passes=%d failed_passes=%d", name, total, completed, failed)
+	if completed == 0 {
+		t.Error("書き換えが続く間に、peer の ruler のパスが 1 度も確定していない")
 	}
 	h.summary(t)
 	s.putIntent(t, peerSite, peerReserved, "record")

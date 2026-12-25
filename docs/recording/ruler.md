@@ -73,7 +73,12 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 
 定期の投入は、デプロイ形態に応じて River `PeriodicJobs` か k8s CronJob が行う（[データ層](../data.md) §2）。ルール・意図・上書きの書き込みでは、store が書き込みと同じ tx で入力の版を進め、api は commit 後に `ruler_pass` を投入する。EPG 同期では、epg_sync ワーカーが完了時に入力の版を進めてからヒントを投入する。catalog の Restore も、復元 tx の最後で構成の全 site の版を 1 ずつ進める。Restore はヒントを投入しない。版を進めるのは、復元前に入力を読んだパスの評価がコミットされるのを防ぐためである。復元したルール・意図・上書きは次の定期パスが反映する。ヒントが失われても、定期パスが永続状態から再計算する。
 
-ヒントは合流する。実行中のパスに編集のヒントが合流しても、そのパスは書き込み tx の版照合で版の不一致を検出し、読み直して編集を反映する。照合が 3 回続けて一致しなければ、その site の予約を書き換えずにジョブへエラーを返す。`ruler_pass` は失敗しても River が実行し直さないので、このジョブに合流したヒントの分は次の定期パス（既定の周期なら最大 10 分後）で反映される。
+ヒントは合流する。実行中のパスに編集のヒントが合流しても、そのパスは書き込み tx の版照合で編集に気付く。その後の扱いは、変わった入力で分ける。
+
+- 意図と上書き: 評価の結果を確定し、1 秒後に同じジョブでもう一度評価する
+- ルール・EPG・復元: 評価の結果を捨てて読み直す。3 回続けて変われば予約を書き換えずに諦め、1 秒後に同じジョブで評価し直す
+
+意図と上書きの変更で捨てないのは、パスより短い間隔で書き込みが続くと、いつまでも確定しないためである（[負荷がかかったとき](../operations/load.md#書き換えが続いても予約の評価は進む)）。確定しても、読んだ後に入った意図の予約は消えない。削除する文が、その時点の意図と上書きで対象を絞り直すからである。ルールの変更は全ての予約の導出を変えうるので、古い評価を確定しない。
 
 <details><summary>根拠</summary>
 
@@ -87,7 +92,10 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 - ヒントの合流: `UniqueOpts{ByArgs, ByState}`
 - 編集を反映するテスト: `TestRunPass_RuleEditDuringPassReevaluates`
 - 新旧パスの競合テスト: `TestRunPass_StalePassCannotOverwriteNewerPass`
-- 照合上限のテスト: `TestRunPass_InputRevisionMismatchLimit`
+- 照合上限のテスト: `TestRunPass_InputRevisionMismatchLimit` / `TestPassWorker_InputRevisionMismatchLimitReruns`
+- 意図の変更で確定するテスト: `TestPassWorker_IntentWritesDuringPassCommitAndRerun`
+- 意図の変更で確定する契約: 共通契約テスト「intent writes after the read still commit」
+- 捨てる変更の版: `ruler_input_revisions.min_plan_revision`
 
 </details>
 

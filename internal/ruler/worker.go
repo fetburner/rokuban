@@ -2,12 +2,18 @@ package ruler
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/store"
 )
+
+// rerunDelay は、評価の間に入力が変わったときに、同じジョブをもう一度走らせるまでの待ち。
+// 書き込みが続く間も、この間隔とパスの長さの和ごとに 1 回は予約が確定する。
+const rerunDelay = time.Second
 
 // Stores は ruler が予約の導出と適用に使う永続化の契約。PassWorker に埋め込み、ruler だけが使う。
 type Stores struct {
@@ -46,9 +52,15 @@ type PassWorker struct {
 // Work は ruler の 1 パス評価を実行する。対象サイトはジョブ引数の 1 サイトのみ
 // （New はサイトのスライスを受け取れるが、ジョブの排他がサイト単位のため
 // ここでは常に長さ 1 で渡す）。
+//
+// 評価の間に入力が変わったら、少し後に同じジョブを走らせ直す。その間のヒントはこのジョブに
+// 合流して消えているので、走らせ直さないと最後の書き込みが次の定期パスまで反映されない。
 func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 	r := New([]string{args.Site}, w.RulerPass, w.Breakers, w.NeverScheduled, w.LoopMarkers, &w.Config, w.ProgramSearch)
 	if err := r.RunPass(ctx); err != nil {
+		if errors.Is(err, errInputChanged) {
+			return jobq.Snooze(rerunDelay)
+		}
 		return err
 	}
 
@@ -63,5 +75,8 @@ func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 		}
 	}
 
+	if r.intentsChanged {
+		return jobq.Snooze(rerunDelay)
+	}
 	return nil
 }

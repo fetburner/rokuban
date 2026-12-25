@@ -241,13 +241,14 @@ func (s *Reservations) ApplyPass(ctx context.Context, site string, plan store.Ru
 			}
 		}
 		// 意図・上書きの書き手と同じ順で、番組の書き込みを済ませてから版をロックする。
-		revision, err := lockRulerInputRevision(ctx, tx, site)
+		revision, minPlanRevision, err := lockRulerInputRevision(ctx, tx, site)
 		if err != nil {
 			return err
 		}
-		if revision != plan.InputRevision {
+		if plan.InputRevision < minPlanRevision {
 			return errRulerInputChanged
 		}
+		result.IntentsChanged = revision != plan.InputRevision
 		return nil
 	})
 	// runTx が rollback の失敗を結合した場合は、入力の再読込で隠さずエラーを返す。
