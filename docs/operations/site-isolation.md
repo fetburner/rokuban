@@ -41,7 +41,6 @@ DB とプロセスが止まる故障は全 site に及ぶので、site 局所の
 - 滞留と書き換え: `TestProbeIsolationPeerBacklog` / `TestProbeIsolationPeerChurn`
 - 再起動と強制終了: `TestProbeIsolationRestartPeerDown` / `TestProbeIsolationPeerKilledPass`
 - ruler の停止: `TestProbeIsolationPeerRulerStall`
-- 版の不一致の上限: `maxRulerInputRevisionMismatches`
 
 </details>
 
