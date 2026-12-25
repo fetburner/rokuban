@@ -19,12 +19,16 @@ import (
 )
 
 // maxRulerInputRevisionMismatches は、1 site の評価が入力の版の照合にこの回数続けて負けたら諦める上限。
-// 上限に達した site は予約を書き換えずに諦め、このジョブに合流したヒントの分は次の定期パスで反映される。
+// 負けるのは、評価の間にルール・EPG・復元で入力が変わったときで、意図と上書きの変更では負けない。
+// 上限に達した site は予約を書き換えずに諦め、PassWorker が少し後にもう一度評価する。
 // ruler キューは同時実行 1 なので、上限を外すと読み直しを続ける site が他 site の ruler_pass を待たせる。
 const maxRulerInputRevisionMismatches = 3
 
 // beforeRulerWriteTx は入力を読んだ後、予約の書き込み tx を始める前にテストが割り込むための hook。
 var beforeRulerWriteTx func()
+
+// errInputChanged は、評価のたびに入力が変わり、予約を書き換えずに諦めたことを表す。
+var errInputChanged = errors.New("ruler input changed during the pass")
 
 // Config は Ruler の設定値。
 type Config struct {
@@ -53,6 +57,8 @@ type Ruler struct {
 	markers        store.LoopMarkers
 	programSearch  store.ProgramSearch
 	cfg            Config
+	// intentsChanged は、確定した評価の間に意図か上書きが変わった site があったことを表す。
+	intentsChanged bool
 }
 
 // New は store 契約を使う Ruler を生成する。
@@ -148,7 +154,7 @@ func (r *Ruler) runPassForSite(ctx context.Context, site string) error {
 		}
 		mismatches++
 		if mismatches >= maxRulerInputRevisionMismatches {
-			return fmt.Errorf("ruler input changed during %d consecutive passes for site %q", mismatches, site)
+			return fmt.Errorf("%w: %d consecutive times for site %q", errInputChanged, mismatches, site)
 		}
 		attrs := []any{"site", site, "retry", mismatches}
 		if applyErr != nil {
@@ -231,6 +237,9 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 	}
 	if result.InputRevisionChanged {
 		return true, nil, nil
+	}
+	if result.IntentsChanged {
+		r.intentsChanged = true
 	}
 	for _, id := range result.UnmaterializedProgramIDs {
 		slog.Warn("ruler: cannot materialize reservation without a program snapshot", "site", site, "program_id", id)

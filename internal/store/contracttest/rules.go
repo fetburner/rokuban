@@ -746,6 +746,9 @@ func runRuleRevisions(t *testing.T, newFixture NewRulesFixture) {
 			if got := after[site] - before[site]; got != wantDelta {
 				t.Errorf("%s: revision delta of site %s = %d, want %d", name, site, got, wantDelta)
 			}
+			if got := applyEmptyPlan(t, f.Pass, site, before[site]); got.InputRevisionChanged != (wantDelta == 1) || got.IntentsChanged {
+				t.Errorf("%s: plan of site %s read before the write = %+v, want discarded = %v", name, site, got, wantDelta == 1)
+			}
 		}
 	}
 	withSites := func(sites ...string) store.RuleInput {

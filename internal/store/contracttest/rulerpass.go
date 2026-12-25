@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fetburner/rokuban/internal/breaker"
+	"github.com/fetburner/rokuban/internal/reservation"
 	"github.com/fetburner/rokuban/internal/store"
 )
 
@@ -88,6 +89,7 @@ func RunRulerPass(t *testing.T, newStore NewRulerPassStore) {
 	t.Run("original commit fulfills the broadcast event without a reservation", func(t *testing.T) { runRulerFulfilled(t, checkedStore) })
 	t.Run("matching input revision commits the pass", func(t *testing.T) { runRulerRevisionMatch(t, checkedStore) })
 	t.Run("stale input revision writes nothing", func(t *testing.T) { runRulerRevisionMismatch(t, checkedStore) })
+	t.Run("intent writes after the read still commit", func(t *testing.T) { runRulerIntentWriteCommits(t, checkedStore) })
 	t.Run("bump advances the input revision by one", func(t *testing.T) { runRulerBump(t, checkedStore) })
 	t.Run("delete rechecks investment after the read", func(t *testing.T) { runRulerDeleteRechecksInvestment(t, checkedStore) })
 	t.Run("delete threshold trips breaker and keeps reservations", func(t *testing.T) { runRulerDeleteThreshold(t, checkedStore) })
@@ -646,6 +648,72 @@ func runRulerRevisionMatch(t *testing.T, newStore NewRulerPassStore) {
 	}
 	if _, err := f.Reservations.GetReservation(ctx, program.Site, program.ProgramID); err != nil {
 		t.Fatalf("GetReservation(after matching pass) = %v, want committed row", err)
+	}
+}
+
+// applyEmptyPlan は、revision を読んだ何も書かない計画を適用し、版の照合の結果を返す。
+func applyEmptyPlan(t *testing.T, pass store.RulerPass, site string, revision int64) store.RulerPassResult {
+	t.Helper()
+	result, err := pass.ApplyPass(context.Background(), site, store.RulerPassPlan{
+		InputRevision: revision, Now: time.Now().UTC(), MaxDeletesPerPass: 10, BreakerName: breaker.RulerDeletes,
+	})
+	if err != nil {
+		t.Fatalf("ApplyPass(empty plan at revision %d of site %q) = %v", revision, site, err)
+	}
+	return result
+}
+
+// runRulerIntentWriteCommits は、読み取りの後に意図が入っても計画が確定し、その意図の予約が
+// 消えないことを確かめる。その後にルールなどの入力が変わると、同じ版の計画は捨てられる。
+func runRulerIntentWriteCommits(t *testing.T, newStore NewRulerPassStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	ruleID := f.NewRule(t, "intent after read", false, 0)
+	invested := f.NewProgram(t, "gets an intent")
+	unmatched := f.NewProgram(t, "stays unmatched")
+	created := f.NewProgram(t, "is created")
+	seedRulerReservation(t, f, invested, ruleID, json.RawMessage(`{"priority":1}`))
+	seedRulerReservation(t, f, unmatched, ruleID, json.RawMessage(`{"priority":1}`))
+	read := currentRulerInputRevision(t, f.Pass, invested.Site)
+	if err := f.Reservations.PutIntent(ctx, invested.Site, invested.ProgramID, reservation.IntentRecord); err != nil {
+		t.Fatalf("PutIntent(after the read) = %v", err)
+	}
+	plan := store.RulerPassPlan{
+		InputRevision:      read,
+		SnapshotProgramIDs: []int64{created.ProgramID},
+		ExistingProgramIDs: []int64{invested.ProgramID, unmatched.ProgramID},
+		Reservations: []store.RulerReservationInput{{
+			ProgramID: created.ProgramID, RuleID: &ruleID, Base: json.RawMessage(`{"priority":2}`),
+		}},
+		DeleteProgramIDs:  []int64{invested.ProgramID, unmatched.ProgramID},
+		Now:               time.Now().UTC(),
+		MaxDeletesPerPass: 10,
+		BreakerName:       breaker.RulerDeletes,
+	}
+	result, err := f.Pass.ApplyPass(ctx, invested.Site, plan)
+	if err != nil || result.InputRevisionChanged || !result.IntentsChanged || result.Created != 1 || result.Deleted != 1 {
+		t.Fatalf("ApplyPass(intent after the read) = %+v, %v, want one created, one deleted and IntentsChanged", result, err)
+	}
+	for _, p := range []RulerProgram{created, invested} {
+		if _, err := f.Reservations.GetReservation(ctx, p.Site, p.ProgramID); err != nil {
+			t.Errorf("GetReservation(%d after the pass) = %v, want a row", p.ProgramID, err)
+		}
+	}
+	if _, err := f.Reservations.GetReservation(ctx, unmatched.Site, unmatched.ProgramID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("GetReservation(unmatched after the pass) = %v, want ErrNotFound", err)
+	}
+
+	if err := f.Bumper.BumpRulerInputRevision(ctx, invested.Site); err != nil {
+		t.Fatalf("BumpRulerInputRevision: %v", err)
+	}
+	if err := f.Reservations.PutIntent(ctx, invested.Site, invested.ProgramID, reservation.IntentSkip); err != nil {
+		t.Fatalf("PutIntent(after the bump) = %v", err)
+	}
+	if result := applyEmptyPlan(t, f.Pass, invested.Site, read); !result.InputRevisionChanged {
+		t.Errorf("ApplyPass(read before the bump) = %+v, want InputRevisionChanged even though an intent write came last", result)
+	}
+	if result := applyEmptyPlan(t, f.Pass, invested.Site, currentRulerInputRevision(t, f.Pass, invested.Site)); result.InputRevisionChanged || result.IntentsChanged {
+		t.Errorf("ApplyPass(fresh read) = %+v, want no change reported", result)
 	}
 }
 

@@ -31,9 +31,20 @@ func bumpRulerInputRevisions(ctx context.Context, q *sqlcgen.Queries, sites []st
 	return nil
 }
 
+// bumpRulerInputRevision は、ルール・EPG・復元で入力が変わったことを記録する。
+// 変更の前に入力を読んだ計画は、ApplyPass が捨てる。
 func bumpRulerInputRevision(ctx context.Context, q *sqlcgen.Queries, site string) error {
 	if _, err := q.BumpRulerInputRevision(ctx, site); err != nil {
 		return fmt.Errorf("bumping ruler input revision for site %q: %w", site, err)
+	}
+	return nil
+}
+
+// bumpRulerIntentRevision は、意図か上書きが変わったことを記録する。
+// 変更の前に入力を読んだ計画も、ApplyPass は確定する。
+func bumpRulerIntentRevision(ctx context.Context, q *sqlcgen.Queries, site string) error {
+	if _, err := q.BumpRulerIntentRevision(ctx, site); err != nil {
+		return fmt.Errorf("bumping ruler intent revision for site %q: %w", site, err)
 	}
 	return nil
 }

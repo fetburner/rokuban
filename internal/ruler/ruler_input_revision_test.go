@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/fetburner/rokuban/internal/jobq"
+	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 	"github.com/fetburner/rokuban/internal/testutil"
@@ -135,6 +137,70 @@ func TestRunPass_InputRevisionMismatchLimit(t *testing.T) {
 	ids := readRevisionTestReservations(t, pool, ctx)
 	if len(ids) != 0 {
 		t.Fatalf("reservations after failed pass = %v, want none", ids)
+	}
+}
+
+// 評価のたびに意図が書き換わっても予約は確定し、少し後にもう一度評価する。
+func TestPassWorker_IntentWritesDuringPassCommitAndRerun(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	ctx := context.Background()
+	insertRevisionTestPrograms(t, pool, ctx)
+	if _, err := pgstoretest.Rules(pool, []string{store.DefaultSite}...).Create(ctx, revisionTestRuleInput("P")); err != nil {
+		t.Fatalf("creating rule: %v", err)
+	}
+	w := newRevisionTestWorker(pool)
+	evaluations := 0
+	beforeRulerWriteTx = func() {
+		evaluations++
+		if err := pgstoretest.Reservations(pool).PutIntent(ctx, store.DefaultSite, 2, "record"); err != nil {
+			t.Fatalf("writing intent during pass: %v", err)
+		}
+	}
+	t.Cleanup(func() { beforeRulerWriteTx = nil })
+
+	err := w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite})
+	if delay, ok := jobq.SnoozeDelay(err); !ok || delay != time.Second {
+		t.Fatalf("Work() = %v, want a 1s snooze after an intent write during the pass", err)
+	}
+	if evaluations != 1 {
+		t.Errorf("evaluations = %d, want 1 (the plan is committed, not retried)", evaluations)
+	}
+	assertRevisionTestReservations(t, pool, ctx, 1)
+
+	beforeRulerWriteTx = nil
+	if err := w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite}); err != nil {
+		t.Fatalf("second Work() = %v, want nil once the inputs stop changing", err)
+	}
+	if ids := readRevisionTestReservations(t, pool, ctx); len(ids) != 2 {
+		t.Fatalf("reservations after the second pass = %v, want both programs", ids)
+	}
+}
+
+// ルールなどの入力が変わり続けて諦めたパスも、次の定期パスを待たずに評価し直す。
+func TestPassWorker_InputRevisionMismatchLimitReruns(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	ctx := context.Background()
+	w := newRevisionTestWorker(pool)
+	beforeRulerWriteTx = func() {
+		if err := pgstoretest.Reservations(pool).BumpRulerInputRevision(ctx, store.DefaultSite); err != nil {
+			t.Fatalf("bumping input revision: %v", err)
+		}
+	}
+	t.Cleanup(func() { beforeRulerWriteTx = nil })
+
+	err := w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite})
+	if delay, ok := jobq.SnoozeDelay(err); !ok || delay != time.Second {
+		t.Fatalf("Work() = %v, want a 1s snooze after giving up", err)
+	}
+}
+
+func newRevisionTestWorker(pool *pgxpool.Pool) *PassWorker {
+	reservations := pgstoretest.Reservations(pool)
+	return &PassWorker{
+		Stores:         Stores{RulerPass: reservations, ProgramSearch: pgstoretest.EPG(pool)},
+		Breakers:       pgstoretest.Breakers(pool),
+		NeverScheduled: pgstoretest.NeverScheduledEvents(pool),
+		LoopMarkers:    reservations,
 	}
 }
 

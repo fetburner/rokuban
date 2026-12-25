@@ -1968,6 +1968,8 @@ CREATE TABLE public.rule_times (
 CREATE TABLE public.ruler_input_revisions (
     site text NOT NULL,
     revision bigint NOT NULL,
+    min_plan_revision bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT ruler_input_revisions_min_plan_revision_check CHECK ((min_plan_revision >= 0)),
     CONSTRAINT ruler_input_revisions_revision_check CHECK ((revision >= 0))
 );
 

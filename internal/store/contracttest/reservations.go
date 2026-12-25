@@ -270,7 +270,8 @@ func hasPriorityOverride(raw json.RawMessage, want int) bool {
 	return *options.Priority == want
 }
 
-// runReservationRevisions は、意図と上書きの 4 つの書き込みが、それぞれ対象 site の版を 1 進めることを確かめる。
+// runReservationRevisions は、意図と上書きの 4 つの書き込みが、それぞれ対象 site の版を 1 進め、
+// 先に読んだ計画を無効にしないことを確かめる。
 func runReservationRevisions(t *testing.T, newStore NewReservationsStore) {
 	f := newStore(t)
 	if f.Pass == nil {
@@ -296,6 +297,9 @@ func runReservationRevisions(t *testing.T, newStore NewReservationsStore) {
 		}
 		if got := currentRulerInputRevision(t, f.Pass, site) - before; got != 1 {
 			t.Errorf("%s: ruler input revision delta = %d, want 1", c.name, got)
+		}
+		if got := applyEmptyPlan(t, f.Pass, site, before); got.InputRevisionChanged || !got.IntentsChanged {
+			t.Errorf("%s: plan read before the write = %+v, want it committed with IntentsChanged", c.name, got)
 		}
 	}
 }

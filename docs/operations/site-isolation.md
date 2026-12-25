@@ -25,7 +25,7 @@ DB とプロセスが止まる故障は全 site に及ぶので、site 局所の
 | mirakc が接続を拒否 | 0.2 | 15 / 29 | 0.7 | 10 |
 | mirakc が無応答 | 0.2 | 20 / 27 | 0.7 | 10 |
 | 録画の転送が止まり 20 件が滞留 | 0.2 | 15 / 24 | 0.7 | 10 |
-| 意図を書き換え続ける（毎秒約 700 件） | 0.3 | 12 / 28 | 0.8 | 10 |
+| 意図を書き換え続ける（毎秒 1,000 件以上） | 0.2 | 21 / 27 | 0.7 | 10 |
 | `reconcile_pass` の実行中に SIGKILL | 0.1 | 20 / 29 | 0.8 | 5 |
 | ruler の評価が DB の行ロックで停止 | 30 | 38 / 42 | 0.7 | 3 |
 
@@ -33,7 +33,7 @@ DB とプロセスが止まる故障は全 site に及ぶので、site 局所の
 
 故障させた側は、復旧から 60 秒以内に予約も取り込みも追いついた。強制終了の場合だけは[回収の締切](convergence.md#強制終了で予約の反映が止まる)を待つ。
 
-意図を書き換え続ける間、書き換えられる側の ruler の評価は毎回失敗した。入力の版が 3 回続けて変わるためである。人の操作では起きない速さで、健全側には及ばなかった。
+意図を書き換え続ける間も、書き換えられる側の ruler の評価は 5 分余りで 177 回確定し、失敗は無かった（[書き換えが続いても予約の評価は進む](load.md#書き換えが続いても予約の評価は進む)）。
 
 <details><summary>根拠</summary>
 
@@ -41,7 +41,6 @@ DB とプロセスが止まる故障は全 site に及ぶので、site 局所の
 - 滞留と書き換え: `TestProbeIsolationPeerBacklog` / `TestProbeIsolationPeerChurn`
 - 再起動と強制終了: `TestProbeIsolationRestartPeerDown` / `TestProbeIsolationPeerKilledPass`
 - ruler の停止: `TestProbeIsolationPeerRulerStall`
-- 版の不一致の上限: `maxRulerInputRevisionMismatches`
 
 </details>
 
