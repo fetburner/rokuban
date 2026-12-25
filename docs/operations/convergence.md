@@ -47,7 +47,9 @@ mirakc は接続のたびに既存の record の保存イベントを再送す�
 - 測定の置き場: `internal/convergenceprobe`
 - 平常と負荷: `TestProbeSteady` / `TestProbeLoad`
 - 切断: `TestProbeMirakcRefused` / `TestProbeMirakcHang` / `TestProbeDBOutage`
-- 再起動と強制終了: `TestProbeSIGTERM` / `TestProbeSIGKILL` / `TestProbeSIGKILLDuringPasses` / `TestProbeSIGKILLInMirakcHang` / `TestProbeSIGKILLDuringRuler` / `TestProbeSIGKILLDuringIngest`
+- 再起動と、実行中のジョブが無いときの強制終了: `TestProbeSIGTERM` / `TestProbeSIGKILL`
+- パスの実行中の強制終了: `TestProbeSIGKILLDuringPasses` / `TestProbeSIGKILLInMirakcHang` / `TestProbeSIGKILLDuringRuler`
+- 取り込みの実行中の強制終了: `TestProbeSIGKILLDuringIngest`
 - 接続時の再送を実 mirakc で確かめたテスト: `TestRecordLifecycle/RecordSavedResentOnConnect`
 
 </details>
