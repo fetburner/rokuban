@@ -84,7 +84,7 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 - 全 site の版を 1 ずつ進める契約: `TestCatalogContract/restore bumps revisions once`
 - 失敗時に進めない契約: `TestCatalogContract/restore failure rolls back`
 - 版更新失敗時に全書き込みを戻す契約: `TestCatalogContract/restore rolls back on revision failure`
-- ヒントの合流: `UniqueOpts{ByArgs, ByState}`
+- ヒントの合流: `UniqueOpts{ByArgs, ByState}`、枠は `rulerPassCoalesceWindow`
 - 編集を反映するテスト: `TestRunPass_RuleEditDuringPassReevaluates`
 - 新旧パスの競合テスト: `TestRunPass_StalePassCannotOverwriteNewerPass`
 - 照合上限のテスト: `TestRunPass_InputRevisionMismatchLimit`

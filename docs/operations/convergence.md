@@ -2,7 +2,7 @@
 
 # 予約の反映と取り込みの収束時間
 
-予約の反映と取り込みは、mirakc や DB の切断から戻れば 90 秒以内に追いつく。例外は、実行中のジョブを抱えたままプロセスが強制終了された場合で、数分から 10 分余り止まる。
+予約の反映と取り込みは、mirakc や DB の切断からも、プロセスの強制終了からも、90 秒以内に追いつく。例外は取り込みの転送中に強制終了された場合で、その録画の取り込みが 6 分余り止まる。
 
 ## 起点と確定点
 
@@ -34,10 +34,11 @@
 | DB が切断 | 66 / 67 | 7.3 / 15 | 各 5 |
 | SIGTERM で再起動 | 2.1 / 4.9 | 0.8 / 0.8 | 各 5 |
 | SIGKILL で再起動（実行中ジョブなし） | 19 / 19 | 0.8 / 0.8 | 各 5 |
-| `reconcile_pass` の実行中に SIGKILL | 619 と 678 | 0.7 / 0.7 | 各 2 |
+| `reconcile_pass` の実行中に SIGKILL | 20 / 79 | 0.7 / 0.7 | 各 5 |
+| mirakc の無応答中の任意の時刻に SIGKILL | 19 / 21 | 測っていない | 5 |
 | 取り込みの実行中に SIGKILL | 測っていない | 374 / 375 | 2 |
 
-平常時と同時負荷では、予約が mirakc に届くまでは最大 0.3 秒だった。
+平常時と同時負荷では、予約が mirakc に届くまでは最大 0.3 秒だった。`ruler_pass` の実行中に SIGKILL した 5 回では、最大 18 秒だった。
 
 mirakc は接続のたびに既存の record の保存イベントを再送する。取り込みが切断や再起動のあと数秒で追いつくのは、この再送があるためである。
 
@@ -46,7 +47,9 @@ mirakc は接続のたびに既存の record の保存イベントを再送す�
 - 測定の置き場: `internal/convergenceprobe`
 - 平常と負荷: `TestProbeSteady` / `TestProbeLoad`
 - 切断: `TestProbeMirakcRefused` / `TestProbeMirakcHang` / `TestProbeDBOutage`
-- 再起動と強制終了: `TestProbeSIGTERM` / `TestProbeSIGKILL` / `TestProbeSIGKILLDuringPasses` / `TestProbeSIGKILLDuringIngest`
+- 再起動と、実行中のジョブが無いときの強制終了: `TestProbeSIGTERM` / `TestProbeSIGKILL`
+- パスの実行中の強制終了: `TestProbeSIGKILLDuringPasses` / `TestProbeSIGKILLInMirakcHang` / `TestProbeSIGKILLDuringRuler`
+- 取り込みの実行中の強制終了: `TestProbeSIGKILLDuringIngest`
 - 接続時の再送を実 mirakc で確かめたテスト: `TestRecordLifecycle/RecordSavedResentOnConnect`
 
 </details>
@@ -58,33 +61,37 @@ mirakc は接続のたびに既存の record の保存イベントを再送す�
 | 対象 | 状況 | 目標 |
 |---|---|---|
 | 予約の確定 | 平常 | 45 秒 |
-| 予約の確定 | 切断や再起動からの復旧 | 90 秒 |
-| 予約の確定 | 強制終了からの復旧 | 15 分 |
+| 予約の確定 | 切断、再起動、強制終了からの復旧 | 90 秒 |
 | 取り込み（8 MiB） | 平常 | 30 秒 |
 | 取り込み（8 MiB） | 復旧 | 90 秒 |
-| 取り込み（8 MiB） | 強制終了からの復旧 | 15 分 |
+| 取り込み（8 MiB） | 転送中の強制終了からの復旧 | 15 分 |
 
 実際の録画の取り込み時間は大きさと回線で決まるので、秒の目標は置かない。未取り込みの件数が 1 時間以上 0 に戻らないときに調べる。
 
 転送には一律の期限を置かない。期限を決めた必須コピーがある場合だけ、その置き場の公開を確かめる。
 
-通知の閾値は、開始が近い未同期の予約を見る[アラート](alerts.md#開始前の未同期または観測不能)の `lead_seconds` を 900 秒以上にする。強制終了で約 11 分止まっても、開始まで数分残る。
+通知の閾値は、開始が近い未同期の予約を見る[アラート](alerts.md#開始前の未同期または観測不能)の `lead_seconds` を、復旧の目標（90 秒）に介入の余裕を足した値以上にする。
 
-## 強制終了で予約の反映が止まる
+## 強制終了からの復旧
 
-予約を反映するパスの実行中にプロセスが強制終了されると、その site の反映が 10 分余り止まる。実行中のまま残った行が、後続の投入を合流させて消すためである。
+パスの実行中にプロセスが強制終了されても、起動し直せば次のパスが 90 秒以内に走る。同じパスの投入を合流させる期限を、パスごとに短く切ってあるためである。
 
-止まるのは `reconcile_pass` である。行が回収されるのは、ジョブの締切（10 分）と `worker.rescue_stuck_jobs_after`（既定 6 分）の長い方を過ぎてからである。締切を 1 分に縮めて測ると、止まる時間は約 7 分（409〜411 秒、2 件）になった。
+強制終了されたパスの行は、実行中のまま締切まで残る。期限が無いと、その間のヒントと定期投入が全部その行に合流して消える。mirakc の無応答中は、30 秒ごとのパスが応答待ちで実行中に残りやすい。期限を付ける前は、その間の強制終了 5 回のうち 4 回で、次の予約が mirakc に届くまで 10 分前後かかった。
 
-平常時のパスは短いので、当たる時間は狭い。mirakc が無応答のときはパスが長く実行中に残るので、その最中に強制的に再起動すると当たりやすい。
+- `reconcile_pass` の期限は 30 秒で、定期投入の間隔と同じにする。これより短いと、mirakc が応答しない間に待ち行列が伸びる
+- `ruler_pass` の期限は 5 秒で、プロセスが起動し直す時間より短くする。定期投入が 10 分ごとなので、期限の間に消えたヒントは次の編集か定期まで拾われない
 
-未解決: この止まる時間を縮めるかは決めていない。
+ジョブの締切と `worker.rescue_stuck_jobs_after` を短くする形は採らない。両方を 2 分にして測ると、`reconcile_pass` は 168 秒と 198 秒で戻ったが、`ruler_pass` は約 620 秒のままだった。行を回収しても、次の定期投入まで誰もパスを投入しないためである。
+
+代償は、期限より長いパスが、別のプロセスのパスと並走しうることである。並走したときの扱いは[重複抑止と並走の限界](../data/jobs.md#重複抑止と並走の限界)にある。
+
+`epg_sync` と `record_sweep` には期限を付けていない。強制終了されると締切（10 分）まで次のパスが走らないが、どちらも遅れて困る予約の経路ではない。
 
 <details><summary>根拠</summary>
 
-- 合流の対象に実行中を含む: `pendingJobStates`（`internal/jobq/riveradapter/adapter.go`）
-- 締切: `reconcilePassJobTimeout`（`internal/jobs/spec.go`）
-- 締切を 1 分にした測定: `TestProbeSIGKILLDuringPasses`
+- 期限: `reconcilePassCoalesceWindow` / `rulerPassCoalesceWindow`（`internal/jobs/spec.go`）
+- 期限の契約: `jobq.Spec.CoalesceWindow`、共通契約テスト「coalescing window ends while the job runs」
+- 合流の対象に実行中を含む: `pendingJobStates`（`internal/jobq/riveradapter/adapter.go`）。River は実行中を外す指定を拒む
 
 </details>
 
@@ -105,7 +112,7 @@ mirakc は接続のたびに既存の record の保存イベントを再送す�
 - CronJob と KEDA で動かす k8s 構成（reconcile の投入は 1 分ごと）
 - 実機の mirakc、実際の大きさの録画、遅い回線
 - 転送の切断や強制終了からの復旧
-- `ruler_pass` の実行中の強制終了（締切は 5 分）
+- `epg_sync` と `record_sweep` の実行中の強制終了
 
 ## 測り直し
 

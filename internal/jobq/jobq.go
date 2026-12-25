@@ -52,6 +52,12 @@ type Spec struct {
 	MaxAttempts int
 	// Coalesce asks the adapter to merge pending work with identical intended identity.
 	Coalesce bool
+	// CoalesceWindow bounds how long one enqueue can absorb later ones: enqueues farther apart
+	// than the window are not merged, even while the earlier job is still running. Without it, a
+	// job left running by a dead process absorbs every enqueue until the adapter recovers it. The
+	// cost is that a job running longer than the window can overlap the next one on another
+	// worker. Zero leaves the bound to the adapter; other values must be at least one second.
+	CoalesceWindow time.Duration
 	// Priority is a scheduling hint; 1 is highest and zero selects 1.
 	Priority int
 }
@@ -355,6 +361,9 @@ func validateSpec(spec Spec, args Args) error {
 	}
 	if spec.MaxAttempts < 0 {
 		return fmt.Errorf("max attempts must not be negative, got %d", spec.MaxAttempts)
+	}
+	if spec.CoalesceWindow != 0 && spec.CoalesceWindow < time.Second {
+		return fmt.Errorf("coalesce window must be zero or at least 1s, got %s", spec.CoalesceWindow)
 	}
 	return nil
 }

@@ -146,7 +146,7 @@ ruler と reconciler をジョブにするのは、定期・冪等・パスを�
 
 #### 重複抑止と並走の限界
 
-現行 River runtime では、一意性の指定が通常運用の重複抑止にも使われる。ただし抑えるのは行の重複だけで、rescue 後に旧 Work が止まらなければ 2 実行が並走する。ruler は、並走時の正しさを adapter の一意性に依存させない。
+現行 River runtime では、一意性の指定が通常運用の重複抑止にも使われる。ただし抑えるのは行の重複だけで、rescue 後に旧 Work が止まらなければ 2 実行が並走する。ruler と reconciler のパスは合流の期限を持つので、期限より長いパスも、別のプロセスが引けば次のパスと並走する。ruler は、並走時の正しさを adapter の一意性に依存させない。
 
 worker の最大並列数はプロセスごとの値で、k8s の ScaledJob では Pod が並列に立つ。定期実行とヒントの重なりを River 内で抑止しているが、この挙動を共通契約へ持ち込まない。
 
@@ -175,10 +175,12 @@ worker の最大並列数はプロセスごとの値で、k8s の ScaledJob で�
 
 正しさはこれらに依存させない。現行 River 投影では、合流の指定を River の一意性の指定に写し、重複 enqueue を減らす。
 
+合流には期限を付けられる。期限を過ぎた投入は、前のジョブが実行中でも合流しない。死んだプロセスが残した実行中の行が、後の投入を締切まで飲み込み続けるのを防ぐためである。期限を付けるのは、投入が消えると録り逃しにつながるパスだけにする（[強制終了からの復旧](../operations/convergence.md#強制終了からの復旧)）。River は時刻を期限の長さで区切った枠で判定するので、枠の境目をまたぐ投入は期限より早く合流しなくなる。
+
 <details><summary>根拠</summary>
 
 - 共通契約のヒント: `Coalesce` と `Priority`
-- 合流の写し先: `UniqueOpts`
+- 合流の写し先: `UniqueOpts`。期限は `Spec.CoalesceWindow` で、River は `ByPeriod`、asynq は `asynq.Unique` の TTL に写す
 
 </details>
 

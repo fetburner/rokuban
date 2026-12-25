@@ -35,7 +35,7 @@ reconciler は ruler と同じ形の River ジョブで、シングルトンに�
 | 定期（既定 30 秒） | 権威 | River `PeriodicJobs` か k8s CronJob（[データ層](../data.md) §2） |
 | ruler パスの完了 | ヒント | ruler_pass ワーカー |
 
-ruler パスの完了は、パス完了時に ruler_pass ワーカーが投入する。base が変われば mirakc に反映すべき差分が増えるためである。ヒントは `UniqueOpts{ByArgs, ByState}` で合流する。
+ruler パスの完了は、パス完了時に ruler_pass ワーカーが投入する。base が変われば mirakc に反映すべき差分が増えるためである。ヒントは、30 秒の枠の中で待機中か実行中のパスに合流する（[合流と優先度の指定](../data/jobs.md#合流と優先度の指定)）。
 
 api は reconcile を直接投入しない。ルール、意図、上書きの書き込みでは、store の commit 後に `ruler_pass` を投入し、失敗はログに残す。ruler パスの完了が reconcile へのヒントになるので、予約の変更が mirakc へ反映されるまでは、定期の最大 30 秒を待たない。待ちの大きさは起動形態で違うので、形態ごとに分けて書く。
 
