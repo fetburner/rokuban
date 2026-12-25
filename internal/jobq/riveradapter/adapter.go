@@ -368,9 +368,12 @@ func makeInsertOpts(queueFor QueueFunc, args jobq.Args, options ...jobq.EnqueueO
 	}
 	if spec.Coalesce {
 		insertOpts.UniqueOpts = river.UniqueOpts{
-			ByArgs:  true,
-			ByQueue: true,
-			ByState: append([]rivertype.JobState(nil), pendingJobStates...),
+			ByArgs: true,
+			// River は一意性の対象から running を外すことを拒む。死んだプロセスが残した
+			// running の行が後の投入を飲み込み続けないように、時刻の枠で区切る。
+			ByPeriod: spec.CoalesceWindow,
+			ByQueue:  true,
+			ByState:  append([]rivertype.JobState(nil), pendingJobStates...),
 		}
 	}
 	insertOpts.Priority = jobq.EffectivePriority(spec, options...)

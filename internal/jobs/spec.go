@@ -63,6 +63,17 @@ const (
 	storageTransferJobTimeout = 5 * time.Minute
 )
 
+// パスの合流の期限。パスの実行中にプロセスが強制終了されると、実行中の行が締切まで残る。
+// 期限が無いと、その間のヒントと定期投入が全部その行に合流して消え、予約の反映が 10 分余り
+// 止まる（docs/operations/convergence.md「強制終了からの復旧」）。
+const (
+	// reconcile_pass は定期投入と同じ 30 秒。パスが期限より長引いても、待ち行列が伸びない。
+	reconcilePassCoalesceWindow = 30 * time.Second
+	// ruler_pass の定期投入は 10 分ごとなので、期限の間に消えたヒントは次の編集か定期まで
+	// 拾われない。プロセスが起動し直す時間より短くする。
+	rulerPassCoalesceWindow = 5 * time.Second
+)
+
 // EncodeUnknownDurationTimeout is the execution limit for an encode job without a saved
 // duration-based deadline, including older queued arguments. Spec.Timeout is Work's context
 // deadline, so a short estimate would fail every long encode. Slower redelivery after a process
@@ -124,18 +135,22 @@ func (a TunerSyncArgs) Spec() jobq.Spec {
 	return spec(EpgQueue, fixedTimeout(tunerSyncJobTimeout), 1, true, 1)
 }
 
-// Spec は ruler パスの論理キュー、5 分締切、合流ヒントを返す。
+// Spec は ruler パスの論理キュー、5 分締切、5 秒で切れる合流ヒントを返す。
 // Coalesce は排他を保証しない。
 // 失敗したパスは再試行せず、次の定期投入が再試行になる。
 func (a RulerPassArgs) Spec() jobq.Spec {
-	return spec(RulerQueue, fixedTimeout(rulerPassJobTimeout), 1, true, 1)
+	s := spec(RulerQueue, fixedTimeout(rulerPassJobTimeout), 1, true, 1)
+	s.CoalesceWindow = rulerPassCoalesceWindow
+	return s
 }
 
-// Spec は reconciler パスの論理キュー、10 分締切、合流ヒントを返す。
+// Spec は reconciler パスの論理キュー、10 分締切、30 秒で切れる合流ヒントを返す。
 // Queue は論理名のままにし、adapter が site 束縛に応じて物理キュー名を導出する。
 // 失敗したパスは再試行せず、次の定期投入が再試行になる。
 func (a ReconcilePassArgs) Spec() jobq.Spec {
-	return spec(ReconcilerQueue, fixedTimeout(reconcilePassJobTimeout), 1, true, 1)
+	s := spec(ReconcilerQueue, fixedTimeout(reconcilePassJobTimeout), 1, true, 1)
+	s.CoalesceWindow = reconcilePassCoalesceWindow
+	return s
 }
 
 // Spec は record sweep の論理キュー、10 分締切、合流ヒントを返す。

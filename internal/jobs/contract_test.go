@@ -101,3 +101,19 @@ func TestJobArgsSpecAndPhysicalQueue(t *testing.T) {
 		})
 	}
 }
+
+// 合流の期限を持つのは、実行中の行が残ると予約の反映が止まる 2 つのパスだけである。
+func TestPassSpecsBoundCoalescing(t *testing.T) {
+	for _, tt := range []struct {
+		args jobq.Args
+		want time.Duration
+	}{
+		{RulerPassArgs{Site: "tokyo"}, 5 * time.Second},
+		{ReconcilePassArgs{Site: "tokyo"}, 30 * time.Second},
+		{IngestJobArgs{Site: "tokyo", RecordID: "rec-1"}, 0},
+	} {
+		if got := tt.args.Spec().CoalesceWindow; got != tt.want {
+			t.Errorf("%s Spec().CoalesceWindow = %s, want literal %s", tt.args.Kind(), got, tt.want)
+		}
+	}
+}

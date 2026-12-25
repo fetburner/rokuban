@@ -137,6 +137,20 @@ func TestRegisterDuplicateKindPanics(t *testing.T) {
 	Register[testArgs](registry, testWorker{})
 }
 
+// 1 秒未満の合流の期限は adapter ごとに扱いが違うので、登録と復号の時点で拒む。
+func TestValidateSpecCoalesceWindow(t *testing.T) {
+	timeout := func(Args) time.Duration { return time.Minute }
+	for window, ok := range map[time.Duration]bool{
+		0: true, time.Second: true, 30 * time.Second: true,
+		999 * time.Millisecond: false, -time.Second: false,
+	} {
+		err := validateSpec(Spec{Queue: "q", Timeout: timeout, CoalesceWindow: window}, testArgs{})
+		if (err == nil) != ok {
+			t.Errorf("validateSpec(CoalesceWindow: %s) error = %v, want accepted = %v", window, err, ok)
+		}
+	}
+}
+
 func TestRegistryZeroArgs(t *testing.T) {
 	registry := NewRegistry()
 	if got := registry.ZeroArgs(); len(got) != 0 {

@@ -270,9 +270,9 @@ ScaledJob の reconciler は残す。常駐 worker と ScaledJob が同じキュ
 
 通常時にも ScaledJob の Job は起きる。判定の e2e で、約 8 分に sitea の ScaledJob が 1 件の Job を起こした。その Job は 0 件を claim して終わった（空振り）。同じ期間に常駐 client の watcher が sitea で 16 件、siteb で 16 件の `reconcile_pass` を claim した。siteb の ScaledJob の Job は数えていない。本番での頻度は未検証である。
 
-watcher Deployment は 2 レプリカでも worker ロールが両方で動く。リーダー選出が止めるのは watcher ロールだけだからである。River 構成では並走を claim（1 件を 1 client にだけ渡す）と `reconcile_pass` の一意制約（サイト単位。待機中と実行中を含む）で防ぐ。
+watcher Deployment は 2 レプリカでも worker ロールが両方で動く。リーダー選出が止めるのは watcher ロールだけだからである。River 構成では並走を claim（1 件を 1 client にだけ渡す）と `reconcile_pass` の一意制約（サイト単位。待機中と実行中を含む）で抑える。一意制約は 30 秒の枠ごとなので、30 秒を超えるパスは次のパスと並走しうる。
 
-asynq 構成では、`asynq.Unique` のロックが有効な間は同じサイトの `reconcile_pass` の重複投入が合流する。ロックは実行の成功時か TTL の満了時に解放される。TTL 満了後も旧パスが動いている場合の並走は未検証である。
+asynq 構成では、`asynq.Unique` のロックが有効な間は同じサイトの `reconcile_pass` の重複投入が合流する。ロックは実行の成功時か TTL（30 秒）の満了時に解放される。TTL 満了後も旧パスが動いている場合の並走は未検証である。
 
 <details><summary>根拠</summary>
 
@@ -302,7 +302,7 @@ worker を同居させると、watcher Pod のプール上限が変わる。
 
 River 構成で notifier Deployment の全レプリカが止まると、SSE 配送と ruler の常時購読が止まる（ruler の ScaledJob は残る）。回収と昇格は、watcher Deployment の常駐 client が leader になっていれば続く。notifier を落としたときに leader がどの client へ移るかは未検証である。1 つの Pod だけが落ちた場合は、残りのレプリカが SSE クライアントを受け、落ちた Pod の SSE クライアントは再接続する。以上は manifest（`replicas: 2`）と River の leader 選出からの導出で、測っていない。
 
-River 構成では、実行中のまま死んだジョブが回収されるまで、同じ種類・同じサイトの投入が合流する。その行が一意キーを占有するので、同じ kind × site の後続の投入は既存行に合流して消える（投入は気づかないうちに無かったことになる）。
+River 構成では、実行中のまま死んだジョブが回収されるまで、同じ種類・同じサイトの投入が合流する。例外は合流の期限を持つ `ruler_pass` と `reconcile_pass` で、期限を過ぎた投入は合流しない（[強制終了からの復旧](convergence.md#強制終了からの復旧)）。ほかの種類では、その行が一意キーを占有するので、同じ kind × site の後続の投入は既存行に合流して消える（投入は気づかないうちに無かったことになる）。
 
 - 通常の既定は `worker.rescue_stuck_jobs_after: 6m` で、client のジョブ timeout（既定 1 分）より長い。worker 固有の timeout が設定値より長ければ、その長い時間を rescue 判定に使う。
 - ingest は Timeout 5 分なので、停止した Work は約 6 分で retry が予約される。encode の締切は enqueue 時に録画実尺と profile rate から args へ保存する。実尺が不明な場合と締切のない旧 args は 12 時間を使う。

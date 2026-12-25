@@ -327,7 +327,7 @@ func TestProbeIsolationPeerKilledPass(t *testing.T) {
 	time.Sleep(time.Second)
 	s.signal(t, syscall.SIGKILL)
 	s.peer.restore(t)
-	peerReservation := &series{name: name + "/peer-reservation", target: targetHardKill}
+	peerReservation := &series{name: name + "/peer-reservation", target: targetRecovered}
 	origin := time.Now()
 	s.start(t)
 	s.waitAPI(t)
