@@ -623,6 +623,64 @@ func TestSweep_ConvertsFailedSchedule(t *testing.T) {
 	}
 }
 
+// 失敗で終わった予定は schedules から history に移る。
+func TestSweep_ConvertsFailedScheduleInHistory(t *testing.T) {
+	w, pool := setupTest(t)
+	const programID = int64(200004)
+	createTestReservation(t, pool, programID)
+	schedule := historySchedule(programID, "removed-from-epg")
+	finished := schedule
+	finished.State, finished.FailedReason = store.RecordingStatusFinished, nil
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	fake := newWatcherMirakcFake(t, services, nil, nil)
+	fake.SetHistory([]mirakc.Schedule{finished, schedule})
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	got := recordsStore.snapshot().failedSchedules
+	if len(got) != 1 || got[0].ProgramID != programID {
+		t.Fatalf("ProcessFailedSchedule observations = %+v, want one for program %d", got, programID)
+	}
+}
+
+func TestHandleRecordingFailed_FindsScheduleInHistory(t *testing.T) {
+	w, pool := setupTest(t)
+	const programID = int64(200005)
+	createTestReservation(t, pool, programID)
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	fake := newWatcherMirakcFake(t, services, nil, nil)
+	fake.SetHistory([]mirakc.Schedule{historySchedule(programID, "start-recording-failed")})
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+	err := w.handleRecordingFailed(context.Background(), mirakc.RecordingFailedData{
+		ProgramID: programID, Reason: mirakc.FailedReason{Type: "start-recording-failed"},
+	})
+	if err != nil {
+		t.Fatalf("handleRecordingFailed: %v", err)
+	}
+	got := recordsStore.snapshot().failedEvents
+	if len(got) != 1 || got[0].ProgramID != programID {
+		t.Fatalf("RecordFailedRecording observations = %+v, want one for program %d", got, programID)
+	}
+}
+
+func historySchedule(programID int64, reason string) mirakc.Schedule {
+	startAt := mirakc.Milliseconds(time.Now().Add(-1 * time.Hour))
+	duration := int64(3600000)
+	name := "Failed Program"
+	return mirakc.Schedule{
+		State:        store.RecordingStatusFailed,
+		Program:      mirakc.Program{ID: programID, EventID: 4, ServiceID: 1024, NetworkID: 32736, StartAt: &startAt, Duration: &duration, IsFree: true, Name: &name},
+		FailedReason: &mirakc.FailedReason{Type: reason},
+	}
+}
+
 func TestSweep_ConvertsFailedRecord(t *testing.T) {
 	w, _ := setupTest(t)
 	ctx := context.Background()

@@ -104,6 +104,13 @@ SELECT status FROM record_sync WHERE site = $1 AND record_id = $2`, site, record
 			IngestTarget: NewRecordings(pool, dbtest.StoreName), Backlog: NewRecordings(pool, dbtest.StoreName), NewObservation: newObservation,
 			SeedProgramSnapshot: seedProgramSnapshot, SeedRecordSync: seedRecordSync, SeedReservation: seedReservation,
 			NewOriginalAsset: newOriginalAsset, RecordSyncStatus: recordSyncStatus,
+			DeleteRecording: func(t *testing.T, recordingID int64) {
+				t.Helper()
+				if _, err := pool.Exec(context.Background(),
+					`UPDATE recordings SET deleted_at = now() WHERE id = $1`, recordingID); err != nil {
+					t.Fatalf("deleting recording: %v", err)
+				}
+			},
 			SetRecordSyncObservedAt: setObservedAt, SetAfterRecordAcquired: setAfterAcquired,
 		}
 	})

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -125,9 +126,9 @@ var beforeSweepProcessRecords func()
 // recordings）と突き合わせる。3 段構えの (c)（docs/recording.md §3.3）にあたる
 // レベルトリガーの真実で、SSE のヒント（(a)(b)）を取りこぼしても収束させる。
 //
-// 成功 marker を進める条件は、ListSchedules の成功、全 failed schedule の処理成功、
+// 成功 marker を進める条件は、ListSchedules と ListHistory の成功、全 failed schedule の処理成功、
 // ListRecords の成功、全 record の処理成功である。failed schedule 側を条件に含めるのは、
-// recordless な失敗が schedules API からしか復元できないからである。ListServices による
+// recordless な失敗が schedules API か history API からしか復元できないからである。ListServices による
 // キャッシュ更新の失敗は条件に含めず、前回のキャッシュを使う。サービスが見つからない
 // failed schedule は processFailedSchedule の失敗として報告されるので、別に数えると
 // 二重になる。
@@ -156,21 +157,22 @@ func (w *Watcher) Sweep(ctx context.Context) error {
 		w.services = services
 	}
 
-	// recordless な recording.failed は records API には出ないが、失敗中の
-	// schedule に failedReason が残っている間は schedules API から再構成できる。
-	// schedules の取得に失敗しても records の sweep は継続する。mirakc の版差や
+	// recordless な recording.failed は records API には出ないが、失敗した予定が
+	// failedReason 付きで schedules API か history API に残っている間は再構成できる。
+	// 失敗で終わった予定は history に移り、history の無い版の mirakc では schedules に残る。
+	// どちらの取得に失敗しても records の sweep は継続する。mirakc の版差や
 	// 一時的な API 障害で、すでに保存済みの record まで取りこぼさないため。
 	if schedules, err := w.mirakc.ListSchedules(ctx); err != nil {
 		slog.Error("listing schedules for failed recordings", "err", err)
 		errs = append(errs, fmt.Errorf("listing schedules: %w", err))
 	} else {
-		for _, schedule := range schedules {
-			if err := w.processFailedSchedule(ctx, schedule); err != nil {
-				slog.Error("sweep: processing failed schedule",
-					"program_id", schedule.Program.ID, "err", err)
-				errs = append(errs, fmt.Errorf("processing failed schedule for program_id %d: %w", schedule.Program.ID, err))
-			}
-		}
+		errs = append(errs, w.processFailedSchedules(ctx, schedules)...)
+	}
+	if history, err := w.mirakc.ListHistory(ctx); err != nil {
+		slog.Error("listing recording history for failed recordings", "err", err)
+		errs = append(errs, err)
+	} else {
+		errs = append(errs, w.processFailedSchedules(ctx, history)...)
 	}
 
 	records, err := w.mirakc.ListRecords(ctx)
@@ -242,7 +244,20 @@ func (w *Watcher) processRecord(ctx context.Context, record mirakc.Record) error
 	return nil
 }
 
-// processFailedSchedule は schedules API に残っている recordless failed を
+// processFailedSchedules は一覧の失敗した予定をそれぞれ処理し、失敗した分のエラーを返す。
+func (w *Watcher) processFailedSchedules(ctx context.Context, schedules []mirakc.Schedule) []error {
+	var errs []error
+	for _, schedule := range schedules {
+		if err := w.processFailedSchedule(ctx, schedule); err != nil {
+			slog.Error("sweep: processing failed schedule",
+				"program_id", schedule.Program.ID, "err", err)
+			errs = append(errs, fmt.Errorf("processing failed schedule for program_id %d: %w", schedule.Program.ID, err))
+		}
+	}
+	return errs
+}
+
+// processFailedSchedule は schedules API か history API にある recordless failed を
 // recordings に再構成する。SSE の recording.failed と同じ active-event に収束させ、
 // 周期 sweep では同じ event + reason を一度だけ quality_events に追記する。
 func (w *Watcher) processFailedSchedule(ctx context.Context, schedule mirakc.Schedule) error {
@@ -250,7 +265,7 @@ func (w *Watcher) processFailedSchedule(ctx context.Context, schedule mirakc.Sch
 		return nil
 	}
 
-	// schedules API には mirakc 全体の schedule が返る。Rokuban が観測すべき
+	// schedules API と history API には mirakc 全体の schedule が返る。Rokuban が観測すべき
 	// スケジュールかは、recording.failed の SSE 経路と同じく reservation の存在で
 	// 境界を引く。古い mirakc が tags を返さない場合も回収できる。
 	// 予約の無い番組はサービス詳細の問い合わせも行わない。store は書き込み tx 内で予約を再確認する。
@@ -305,7 +320,7 @@ func (w *Watcher) handleRecordingFailed(ctx context.Context, data mirakc.Recordi
 		return nil
 	}
 
-	schedule, err := w.mirakc.GetSchedule(ctx, data.ProgramID)
+	schedule, err := w.findSchedule(ctx, data.ProgramID)
 	if err != nil {
 		return fmt.Errorf("getting schedule: %w", err)
 	}
@@ -335,6 +350,27 @@ func (w *Watcher) handleRecordingFailed(ctx context.Context, data mirakc.Recordi
 		Site: w.site, Title: snapshot.title, Status: store.RecordingStatusFailed,
 	})
 	return nil
+}
+
+// findSchedule は recording.failed が指す予定を返す。録り直しを待つ予定は schedules に残り、
+// 失敗で終わった予定はイベントの時点で history に移っている。
+func (w *Watcher) findSchedule(ctx context.Context, programID int64) (*mirakc.Schedule, error) {
+	schedule, err := w.mirakc.GetSchedule(ctx, programID)
+	var apiErr *mirakc.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusNotFound {
+		return schedule, err
+	}
+	history, historyErr := w.mirakc.ListHistory(ctx)
+	if historyErr != nil {
+		return nil, errors.Join(err, historyErr)
+	}
+	// 同じ番組が何度も失敗すると複数残る。後ろほど新しい。
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Program.ID == programID && history[i].State == store.RecordingStatusFailed {
+			return &history[i], nil
+		}
+	}
+	return nil, err
 }
 
 // notify は webhook を送る。失敗はログのみ（本処理を止めない。M3-11）。

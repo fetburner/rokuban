@@ -162,6 +162,20 @@ func (s *Recordings) ProcessFailedSchedule(ctx context.Context, observation stor
 		if err != nil || !hasReservation {
 			return err
 		}
+		var deleted bool
+		if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM recordings
+    WHERE site = ? AND network_id = ? AND service_id = ? AND event_id = ?
+      AND program_start_at = ? AND deleted_at IS NOT NULL
+)`, observation.Site, observation.Snapshot.NetworkID, observation.Snapshot.ServiceID,
+			observation.Snapshot.EventID, observation.Snapshot.ProgramStartAt).Scan(&deleted); err != nil {
+			return fmt.Errorf("looking up deleted recording: %w", err)
+		}
+		if deleted {
+			result = store.ProcessResult{FailedRecordingSkipped: true}
+			return nil
+		}
 		id, reusable, err := createOrGetFailedRecording(ctx, tx, now, failedDraft(observation.Site, observation.ProgramID, observation.Snapshot, "[]", false))
 		if err != nil {
 			return fmt.Errorf("creating failed recording from schedule: %w", err)

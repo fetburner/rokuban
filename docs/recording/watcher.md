@@ -28,13 +28,13 @@ record の反映と、録画済み record の取り込み漏れは、3 つの仕
 
 ##### 失敗イベントの回収範囲
 
-3 段構えが保証するのは record の反映と取り込みだけで、失敗イベント全般の回収は保証しない。録画失敗は、API に失敗した予定か record が残っていれば、突き合わせで再構成できる。残っていない録画失敗と record 破損は、イベント配信でしか拾えない。
+3 段構えが保証するのは record の反映と取り込みだけで、失敗イベント全般の回収は保証しない。録画失敗は、API に失敗した予定か record が残っていれば、突き合わせで再構成できる。失敗で終わった予定は、mirakc の `GET /api/recording/history` に残る。残っていない録画失敗と record 破損は、イベント配信でしか拾えない。
 
 録画失敗と record 破損のイベントは、record の状態反映とは別の品質イベントである。mirakc が接続時に再送するのは、record の保存イベントだけである。
 
 突き合わせが失敗を再構成できる範囲は、次の 3 通りである。
 
-1. 失敗した予定（schedule）が失敗理由付きで残っていて、Rokuban の予約として特定できる場合は、record が無くても失敗の録画行と品質イベントを作る。予定が mirakc から削除された後は、この経路では回収できない
+1. 失敗した予定が失敗理由付きで schedules か history に残っていて、Rokuban の予約として特定できる場合は、record が無くても失敗の録画行と品質イベントを作る。history に残るのは最大 72 時間で、予約は番組終了後の GC で消える。どちらかを過ぎた後は、この経路では回収できない。ユーザーが消した録画の放送イベントは作り直さない
 2. 失敗状態と失敗理由を持つ record が残っている場合は、通常の record と同じく反映し、失敗理由も品質イベントに残す。これは mirakc が失敗 record のメタデータを保持している場合に限る
 3. record が無く、失敗した予定も削除済みか、失敗理由が返らない録画失敗は、API から再構成できない。イベント配信でしか拾えず、突き合わせでは回収しない。record 破損も、イベントの record ID と理由を API が履歴として返さないので、イベント配信でしか拾えない
 
@@ -51,7 +51,7 @@ record の反映と、録画済み record の取り込み漏れは、3 つの仕
 - イベント配信後の観測: `TestRecordObservationsContract/SSE failure suppresses sweeps including changed reasons`
 - イベント履歴の時刻: `TestRecordObservationsContract/quality events carry a readable time`
 - 品質イベント: `recording.failed` / `recording.record-broken`。接続時に再送されるのは `record-saved` だけ
-- 経路 1 の取得元: `GET /api/recording/schedules` の `state=failed` と `failedReason`。作るのは `recordings.status=failed` と `quality_events`
+- 経路 1 の取得元: `GET /api/recording/schedules` と `GET /api/recording/history` の `state=failed` と `failedReason`。作るのは `recordings.status=failed` と `quality_events`
 - 経路 2 の取得元: `GET /api/recording/records` の `recording.status=failed` と `recording.failedReason`。反映先は `record_sync` / `recordings`
 - 1 行への収束: active-event の一意制約
 

@@ -49,6 +49,35 @@ func TestGetVersion(t *testing.T) {
 	}
 }
 
+func TestListHistory(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/recording/history" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.WriteHeader(status)
+		_, _ = fmt.Fprint(w, `[{"state":"failed","program":{"id":1,"eventId":1,"serviceId":1,"networkId":1,"isFree":true},"options":{"priority":1},"tags":[],"failedReason":{"type":"removed-from-epg"}}]`)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, nil)
+
+	history, err := c.ListHistory(context.Background())
+	if err != nil || len(history) != 1 || history[0].FailedReason == nil || history[0].FailedReason.Type != "removed-from-epg" {
+		t.Fatalf("ListHistory = (%+v, %v), want one failed schedule", history, err)
+	}
+
+	// history の無い版の mirakc。
+	status = http.StatusNotFound
+	if history, err := c.ListHistory(context.Background()); err != nil || len(history) != 0 {
+		t.Fatalf("ListHistory without the API = (%+v, %v), want empty", history, err)
+	}
+
+	status = http.StatusInternalServerError
+	if _, err := c.ListHistory(context.Background()); err == nil {
+		t.Fatal("ListHistory with a server error = nil, want an error")
+	}
+}
+
 func TestListSchedules(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/recording/schedules" {

@@ -58,7 +58,9 @@ type RecordObservationFixture struct {
 	SeedProgramSnapshot func(t *testing.T, observation store.RecordObservation)
 	SeedRecordSync      func(t *testing.T, observation store.RecordObservation)
 	SeedReservation     func(t *testing.T, observation store.RecordObservation)
-	NewOriginalAsset    func(t *testing.T, recordingID int64, state string)
+	// DeleteRecording は録画をユーザーが消した状態（deleted_at あり）にする。
+	DeleteRecording  func(t *testing.T, recordingID int64)
+	NewOriginalAsset func(t *testing.T, recordingID int64, state string)
 	// RecordSyncStatus は record_sync 行の、正規化する前の status を返す。
 	// この値を返す契約の読み取りが無いので、フックのまま残す。
 	RecordSyncStatus func(t *testing.T, site, recordID string) string
@@ -107,6 +109,7 @@ func RunRecordObservations(t *testing.T, newStore NewRecordObservationStore) {
 	t.Run("event ID reuse with a new start time creates a new recording", func(t *testing.T) { runEventIDReuse(t, checkedStore) })
 	t.Run("record source", func(t *testing.T) { runRecordSource(t, checkedStore) })
 	t.Run("failed event source follows intent", func(t *testing.T) { runFailedEventSource(t, checkedStore) })
+	t.Run("failed schedule does not revive a deleted recording", func(t *testing.T) { runFailedScheduleDeleted(t, checkedStore) })
 	t.Run("failed schedule source follows intent", func(t *testing.T) { runFailedScheduleSource(t, checkedStore) })
 	t.Run("reservation existence is decided per site and program", func(t *testing.T) { runHasReservation(t, checkedStore) })
 }
@@ -923,6 +926,34 @@ func runFailedSchedule(t *testing.T, newStore NewRecordObservationStore) {
 	got := observedRecordings(t, f, success)
 	if len(got) != 1 || got[0].Status != "finished" || len(got[0].QualityEventNames) != 0 {
 		t.Fatalf("recordings after late failed schedule = %s, want one with status \"finished\" and 0 quality events", describeRecordings(got))
+	}
+}
+
+func runFailedScheduleDeleted(t *testing.T, newStore NewRecordObservationStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	observation := f.NewObservation("failed-schedule-deleted", "failed")
+	f.SeedReservation(t, observation)
+	failed := store.FailedScheduleObservation{
+		Site: observation.Site, ProgramID: observation.ProgramID,
+		Snapshot: observation.Snapshot, Reason: []byte(`{"type":"signal-loss"}`),
+	}
+	first, err := f.Store.ProcessFailedSchedule(ctx, failed)
+	if err != nil || first.RecordingID == nil {
+		t.Fatalf("ProcessFailedSchedule(first) = (%s, %v), want a recording ID", int64Text(first.RecordingID), err)
+	}
+	f.DeleteRecording(t, *first.RecordingID)
+
+	result, err := f.Store.ProcessFailedSchedule(ctx, failed)
+	if err != nil {
+		t.Fatalf("ProcessFailedSchedule(after delete) = %v", err)
+	}
+	if !result.FailedRecordingSkipped || result.RecordingID != nil || result.FailedQualityEventAdded {
+		t.Fatalf("result after delete FailedRecordingSkipped = %t, RecordingID = %s, FailedQualityEventAdded = %t, want true, nil, false",
+			result.FailedRecordingSkipped, int64Text(result.RecordingID), result.FailedQualityEventAdded)
+	}
+	if got := observedRecordings(t, f, observation); len(got) != 1 || got[0].ID != *first.RecordingID {
+		t.Fatalf("recordings after delete = %s, want only the deleted one", describeRecordings(got))
 	}
 }
 

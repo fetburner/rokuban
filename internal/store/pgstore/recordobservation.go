@@ -162,6 +162,19 @@ func (s *Recordings) ProcessFailedSchedule(ctx context.Context, observation stor
 	if err != nil {
 		return store.ProcessResult{}, err
 	}
+	var deleted bool
+	if err := tx.QueryRow(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM recordings
+    WHERE site = $1 AND network_id = $2 AND service_id = $3 AND event_id = $4
+      AND program_start_at = $5 AND deleted_at IS NOT NULL
+)`, observation.Site, observation.Snapshot.NetworkID, observation.Snapshot.ServiceID,
+		observation.Snapshot.EventID, observation.Snapshot.ProgramStartAt).Scan(&deleted); err != nil {
+		return store.ProcessResult{}, fmt.Errorf("looking up deleted recording: %w", mapDatabaseError(err))
+	}
+	if deleted {
+		return store.ProcessResult{FailedRecordingSkipped: true}, nil
+	}
 	// 既存の active-event 行があれば再利用する。ErrNoRows は、同一 active-event に
 	// 生きている non-failed 行（本物の record が既に枠を得た状態）があることを表す。
 	// 成功した行へ recording.failed を追記しない。

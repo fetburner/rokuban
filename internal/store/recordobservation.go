@@ -82,7 +82,7 @@ type ProcessResult struct {
 	// FailedRecordingSkipped は、失敗の観測を録画に帰属させなかったことを表す。同じ放送イベントに
 	// 生きた失敗でない録画（本物の成功 record が先に枠を得たもの）があるとき、失敗をその録画へ
 	// 帰属させず、録画も作らない。ProcessRecord は record 同期行を録画なしの観測として残し、
-	// ingest は起きない。
+	// ingest は起きない。ProcessFailedSchedule は、ユーザーが消した録画の放送イベントでもこれを返す。
 	FailedRecordingSkipped bool
 }
 
@@ -111,6 +111,9 @@ type RecordObservations interface {
 	// 同じ放送イベントを RecordFailedRecording が並行して観測しても、生きた失敗の録画は 1 つに収束する。
 	// 検査: contracttest.RunRecordObservations の「failed schedule and failed event converge on one live recording」。
 	// 同じ放送イベントに生きた失敗でない録画があるときは、それへ失敗を追記せず FailedRecordingSkipped を返す。
+	// 同じ放送イベントにユーザーが消した録画があるときは、録画を作り直さず FailedRecordingSkipped を返す。
+	// mirakc の history は失敗を最大 72 時間返し続けるので、作り直すと消した行が次の突き合わせで戻る。
+	// 検査: contracttest.RunRecordObservations の「failed schedule does not revive a deleted recording」。
 	// 予約が無ければ何もしない。
 	ProcessFailedSchedule(ctx context.Context, observation FailedScheduleObservation) (ProcessResult, error)
 	// RecordFailedRecording は recording.failed の観測を記録し、対象の録画 ID を返す。
