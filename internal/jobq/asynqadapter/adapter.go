@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,10 @@ const coalesceTTL = time.Hour
 // 1 分に、転送・取得とスケジューリングの余裕 10 秒を足す。
 // これらの内部間隔は公開設定ではないため、TestContract のプロセス死ケースで検査する。
 const RecoveryGrace = 2*time.Minute + 10*time.Second
+
+// enqueuedAtHeader は投入時刻（Unix ミリ秒）を持つタスクのヘッダー。asynq は一意性の判定に
+// ヘッダーを使わず、再試行と Snooze でも値を保つ（TestContract の投入時刻のテスト）。
+const enqueuedAtHeader = "rokuban-enqueued-at"
 
 // QueueFunc は args の投入先となる物理キュー名を返す。
 type QueueFunc func(args jobq.Args) (string, error)
@@ -191,7 +196,8 @@ func (adapter *Adapter) Enqueue(ctx context.Context, args jobq.Args, _ ...jobq.E
 		}
 		options = append(options, asynq.Unique(ttl))
 	}
-	_, err = adapter.client.EnqueueContext(ctx, asynq.NewTask(args.Kind(), payload), options...)
+	headers := map[string]string{enqueuedAtHeader: strconv.FormatInt(time.Now().UnixMilli(), 10)}
+	_, err = adapter.client.EnqueueContext(ctx, asynq.NewTaskWithHeaders(args.Kind(), payload, headers), options...)
 	if errors.Is(err, asynq.ErrDuplicateTask) {
 		return jobq.Result{Coalesced: true}, nil
 	}

@@ -187,6 +187,11 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 		jitter()
 		h.trial(t, s, i)
 	}
+	var pending int
+	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE kind = 'ruler_pass' AND args->>'site' = $1
+	  AND state IN ('available', 'pending', 'retryable', 'running', 'scheduled')`, peerSite).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
 	stopChurn()
 	total := 0
 	writes.Range(func(_, v any) bool { total += v.(int); return true })
@@ -209,7 +214,10 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 			failed++
 		}
 	}
-	t.Logf("PROBE-CHURN %s writes=%d completed_passes=%d failed_passes=%d rerun_passes=%d", name, total, completed, failed, rerun)
+	t.Logf("PROBE-CHURN %s writes=%d completed_passes=%d failed_passes=%d rerun_passes=%d pending_rows=%d", name, total, completed, failed, rerun, pending)
+	if pending > 10 {
+		t.Errorf("書き換えが続く間に、peer の ruler_pass の行が %d 件溜まった: 健全側を待たせる", pending)
+	}
 	if completed == 0 {
 		t.Error("書き換えが続く間に、peer の ruler のパスが 1 度も確定していない")
 	}

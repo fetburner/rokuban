@@ -180,6 +180,7 @@ worker の最大並列数はプロセスごとの値で、k8s の ScaledJob で�
 <details><summary>根拠</summary>
 
 - 共通契約のヒント: `Coalesce` と `Priority`
+- ジョブの投入時刻: `jobq.EnqueuedAt`。River は行の `created_at`、asynq はタスクのヘッダーから取る。共通契約テスト「Work sees the insertion time after a snooze」
 - 合流の写し先: `UniqueOpts`。期限は `Spec.CoalesceWindow` で、River は `ByPeriod`、asynq は `asynq.Unique` の TTL に写す
 
 </details>

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"strconv"
 	"sync"
 	"time"
 
@@ -247,6 +248,10 @@ func (adapter *Adapter) work(ctx context.Context, run *serverRun, server *asynq.
 	defer stop()
 	if run.workCtx.Err() != nil {
 		return jobq.Snooze(0)
+	}
+	// ヘッダーの無い、古い版が投入したタスクでは、投入時刻を不明のままにする。
+	if ms, err := strconv.ParseInt(task.Headers()[enqueuedAtHeader], 10, 64); err == nil {
+		workCtx = jobq.WithEnqueuedAt(workCtx, time.UnixMilli(ms))
 	}
 	outcome = jobq.OnceOutcomeJobDone
 	err = adapter.registry.Work(workCtx, args)

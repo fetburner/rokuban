@@ -493,3 +493,57 @@ func readRevisionTestReservations(t *testing.T, pool *pgxpool.Pool, ctx context.
 	}
 	return ids
 }
+
+type recordingEnqueuer struct {
+	result jobq.Result
+	err    error
+	args   []jobq.Args
+}
+
+func (e *recordingEnqueuer) Enqueue(_ context.Context, args jobq.Args, _ ...jobq.EnqueueOpt) (jobq.Result, error) {
+	if _, ok := args.(jobs.RulerPassArgs); !ok {
+		return jobq.Result{}, nil // reconcile_pass のヒント
+	}
+	e.args = append(e.args, args)
+	return e.result, e.err
+}
+
+// 合流の期限を過ぎたジョブは、走らせ直さずに投入し直して終わる。走らせ直し続けると、書き込みが
+// 続く間は期限ごとのヒントの行が終わらずに溜まり、別の site を待たせる。
+func TestPassWorker_RerunHandsOffAfterCoalesceWindow(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	args := jobs.RulerPassArgs{Site: store.DefaultSite}
+	window := args.Spec().CoalesceWindow
+	beforeRulerWriteTx = func() {
+		if err := pgstoretest.Reservations(pool).BumpRulerInputRevision(context.Background(), store.DefaultSite); err != nil {
+			t.Fatalf("bumping input revision: %v", err)
+		}
+	}
+	t.Cleanup(func() { beforeRulerWriteTx = nil })
+	young, old := context.Background(), jobq.WithEnqueuedAt(context.Background(), time.Now().Add(-3*window))
+	for _, tc := range []struct {
+		name     string
+		ctx      context.Context
+		enqueuer recordingEnqueuer
+		enqueued int
+		snoozed  bool
+	}{
+		{"投入時刻が不明なら走らせ直す", young, recordingEnqueuer{}, 0, true},
+		{"期限の中なら自分に合流するので走らせ直す", jobq.WithEnqueuedAt(young, time.Now()), recordingEnqueuer{}, 0, true},
+		{"期限を過ぎたら新しい行に渡す", old, recordingEnqueuer{}, 1, false},
+		{"別の行に合流しても終わる", old, recordingEnqueuer{result: jobq.Result{Coalesced: true}}, 1, false},
+		{"投入の失敗では走らせ直す", old, recordingEnqueuer{err: errors.New("enqueue failed")}, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newRevisionTestWorker(pool)
+			w.Enqueuer = &tc.enqueuer
+			err := w.Work(tc.ctx, args)
+			if _, snoozed := jobq.SnoozeDelay(err); snoozed != tc.snoozed || (!snoozed && err != nil) {
+				t.Errorf("Work() = %v, want snoozed = %t", err, tc.snoozed)
+			}
+			if len(tc.enqueuer.args) != tc.enqueued {
+				t.Errorf("enqueued ruler_pass = %v, want %d", tc.enqueuer.args, tc.enqueued)
+			}
+		})
+	}
+}

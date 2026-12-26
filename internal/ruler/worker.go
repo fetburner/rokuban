@@ -15,6 +15,11 @@ import (
 // 書き込みが続く間も、この間隔とパスの長さの和ごとに 1 回は予約が確定する。
 const rerunDelay = time.Second
 
+// rerunHandoffWindows は、ジョブが自分を走らせ直すのをやめて投入し直すまでの、投入からの時間を
+// 合流の期限の倍数で表す。1 倍を過ぎれば自分には合流しない。投入時刻は DB や別プロセスの時計に
+// よるので、ずれに 1 倍分の余裕を足す。
+const rerunHandoffWindows = 2
+
 // Stores は ruler が予約の導出と適用に使う永続化の契約。PassWorker に埋め込み、ruler だけが使う。
 type Stores struct {
 	RulerPass     store.RulerPass
@@ -53,8 +58,8 @@ type PassWorker struct {
 // （New はサイトのスライスを受け取れるが、ジョブがサイト単位のため
 // ここでは常に長さ 1 で渡す）。
 //
-// 評価の間に入力が変わったら、少し後に同じジョブを走らせ直す。その間のヒントはこのジョブに
-// 合流して消えているので、走らせ直さないと最後の書き込みが次の定期パスまで反映されない。
+// 評価の間に入力が変わったら、もう一度評価する（rerun）。その間のヒントはこのジョブに
+// 合流して消えていることがあり、評価し直さないと最後の書き込みが次の定期パスまで反映されない。
 // 予約を確定したパスでは、RunPass の後の失敗の有無によらず、終わりに版を読み直して判定する。
 // 版の読み直しからジョブが完了になるまでの窓は閉じていない。この間の書き込みのヒントは
 // このジョブに合流して消えるので、次の定期パスが反映する。
@@ -62,7 +67,7 @@ func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 	r := New([]string{args.Site}, w.RulerPass, w.Breakers, w.NeverScheduled, w.LoopMarkers, &w.Config, w.ProgramSearch)
 	passErr := r.RunPass(ctx)
 	if errors.Is(passErr, errInputChanged) {
-		return jobq.Snooze(rerunDelay)
+		return w.rerun(ctx, args)
 	}
 
 	// ruler パスの完了は reconcile_pass 起動契機のヒントの 1 つ（docs/recording.md
@@ -80,12 +85,30 @@ func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 		current, err := w.RulerPass.GetRulerInputRevision(ctx, args.Site)
 		if err != nil {
 			slog.Warn("ruler pass: rereading input revision failed; re-running", "site", args.Site, "err", err)
-			return jobq.Snooze(rerunDelay)
+			return w.rerun(ctx, args)
 		}
 		if current != planRevision {
 			slog.Info("ruler pass: inputs changed since the committed plan was read; re-running", "site", args.Site)
-			return jobq.Snooze(rerunDelay)
+			return w.rerun(ctx, args)
 		}
 	}
 	return passErr
+}
+
+// rerun は、もう一度の評価を予約する Work の戻り値を返す。
+//
+// 投入から間もないジョブは、投入し直しても自分に合流して消えるので、自分を走らせ直す。
+// 合流の期限を過ぎたジョブは、投入し直して終わる。投入は新しい行になるか、期限の中で投入された
+// 別の行に合流するので、どちらでも評価は残る。走らせ直し続けると、書き込みが続く間は期限ごとの
+// ヒントの行が 1 つも終わらずに溜まり、同じキューの別の site を待たせる。
+func (w *PassWorker) rerun(ctx context.Context, args jobs.RulerPassArgs) error {
+	enqueuedAt, known := jobq.EnqueuedAt(ctx)
+	if w.Enqueuer == nil || !known || time.Since(enqueuedAt) < rerunHandoffWindows*args.Spec().CoalesceWindow {
+		return jobq.Snooze(rerunDelay)
+	}
+	if _, err := w.Enqueuer.Enqueue(ctx, args); err != nil {
+		slog.Warn("ruler pass: enqueuing the next pass failed; re-running this job", "site", args.Site, "err", err)
+		return jobq.Snooze(rerunDelay)
+	}
+	return nil
 }

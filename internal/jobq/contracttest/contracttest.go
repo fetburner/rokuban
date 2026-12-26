@@ -60,6 +60,7 @@ func run(t *testing.T, factory Factory, parallel bool) {
 		{"ErrDiscard is not delivered again", testErrDiscard},
 		{"Snooze does not consume MaxAttempts", testSnoozeAttempts},
 		{"Snooze delay is a lower bound", testSnoozeDelay},
+		{"Work sees the insertion time after a snooze", testEnqueuedAt},
 		{"timeout cancels Work and retries it", testTimeout},
 		{"timeout takes precedence over Snooze", testTimeoutOverridesSnooze},
 		{"Stop cancels overdue Work and retries it", testStop},
@@ -172,6 +173,43 @@ func testSnoozeAttempts(t *testing.T, factory Factory) {
 	waitIdle(t, fixture)
 	if got := calls.Load(); got != 4 {
 		t.Errorf("Work calls = %d, want literal 4 after three snoozes", got)
+	}
+}
+
+func testEnqueuedAt(t *testing.T, factory Factory) {
+	type delivery struct {
+		at time.Time
+		ok bool
+	}
+	calls := make(chan delivery, 2)
+	var callCount atomic.Int32
+	fixture := newFixture(t, factory, contractWorker{work: func(ctx context.Context, _ contractArgs) error {
+		at, ok := jobq.EnqueuedAt(ctx)
+		calls <- delivery{at: at, ok: ok}
+		if callCount.Add(1) == 1 {
+			return jobq.Snooze(2 * time.Second)
+		}
+		return nil
+	}})
+	start(t, fixture)
+	skew, err := fixture.SnoozeClockSkew(context.Background())
+	if err != nil {
+		t.Fatalf("SnoozeClockSkew() = %v", err)
+	}
+	before := time.Now()
+	if _, err := fixture.Enqueue(context.Background(), contractArgs{TimeoutMS: 5000, MaxAttempts: 1}); err != nil {
+		t.Fatalf("Enqueue() error = %v", err)
+	}
+	after := time.Now()
+	waitIdle(t, fixture)
+	first, second := receive(t, calls), receive(t, calls)
+	// Backends may keep the time with millisecond precision.
+	allowance := skew + time.Millisecond
+	if !first.ok || first.at.Before(before.Add(-allowance)) || first.at.After(after.Add(allowance)) {
+		t.Errorf("EnqueuedAt() = %s, %t, want between %s and %s within %s", first.at, first.ok, before, after, allowance)
+	}
+	if !second.ok || !second.at.Equal(first.at) {
+		t.Errorf("EnqueuedAt() after a snooze = %s, %t, want %s", second.at, second.ok, first.at)
 	}
 }
 

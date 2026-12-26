@@ -55,6 +55,7 @@ type entry struct {
 	coalesceKey        string
 	coalesceUntil      time.Time // ゼロ値は期限なし
 	payload            []byte
+	enqueuedAt         time.Time
 	priority           int
 	maxAttempts        int
 	availableAt        time.Time
@@ -160,6 +161,7 @@ func (queue *Queue) enqueue(payload []byte, kind string, spec jobq.Spec, priorit
 		coalesceKey:        coalesceKey,
 		coalesceUntil:      coalesceUntil,
 		payload:            slices.Clone(payload),
+		enqueuedAt:         now,
 		priority:           priority,
 		maxAttempts:        spec.MaxAttempts,
 		availableAt:        now,
@@ -342,7 +344,7 @@ func (queue *Queue) execute(parent context.Context, active *execution) {
 	queue.mu.Unlock()
 
 	result := make(chan error, 1)
-	go func() { result <- queue.registry.Work(workCtx, args) }()
+	go func() { result <- queue.registry.Work(jobq.WithEnqueuedAt(workCtx, entry.enqueuedAt), args) }()
 	var workErr error
 	select {
 	case workErr = <-result:
