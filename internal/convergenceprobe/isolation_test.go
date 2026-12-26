@@ -194,7 +194,7 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var completed, failed int
+	var completed, failed, rerun int
 	for line := range bytes.Lines(logged) {
 		if !bytes.Contains(line, []byte(`"`+peerSite+`"`)) {
 			continue
@@ -202,13 +202,19 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 		if bytes.Contains(line, []byte("ruler: pass complete")) {
 			completed++
 		}
+		if bytes.Contains(line, []byte("inputs changed since the committed plan was read")) {
+			rerun++
+		}
 		if bytes.Contains(line, []byte("ruler: pass failed for site")) {
 			failed++
 		}
 	}
-	t.Logf("PROBE-CHURN %s writes=%d completed_passes=%d failed_passes=%d", name, total, completed, failed)
+	t.Logf("PROBE-CHURN %s writes=%d completed_passes=%d failed_passes=%d rerun_passes=%d", name, total, completed, failed, rerun)
 	if completed == 0 {
 		t.Error("書き換えが続く間に、peer の ruler のパスが 1 度も確定していない")
+	}
+	if rerun == 0 {
+		t.Error("書き換えが peer の ruler のパスと 1 度も重なっていない: 故障が起きていない")
 	}
 	h.summary(t)
 	s.putIntent(t, peerSite, peerReserved, "record")
