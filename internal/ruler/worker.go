@@ -44,7 +44,7 @@ type PassWorker struct {
 }
 
 // Work は ruler の 1 パス評価を実行する。対象サイトはジョブ引数の 1 サイトのみ
-// （New はサイトのスライスを受け取れるが、ジョブの排他がサイト単位のため
+// （New はサイトのスライスを受け取れるが、ジョブがサイト単位のため
 // ここでは常に長さ 1 で渡す）。
 func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 	r := New([]string{args.Site}, w.RulerPass, w.Breakers, w.NeverScheduled, w.LoopMarkers, &w.Config, w.ProgramSearch)

@@ -51,11 +51,13 @@ func workerQueueSpecs(cfg *config.Config, sites, stores []string) []jobq.QueueSp
 		// 全量同期が重ならないよう 1 本に絞る。tuner_sync も同じキューを使う
 		// （どちらも使い捨てプロジェクションの全量同期。TunerSyncArgs.Spec 参照）。
 		queue(jobs.EpgQueue, 1),
-		// サイト単位の排他は UniqueOpts が担うので、こちらも複数ワーカーは要らない。
+		// ruler の評価は全 site で 1 本ずつ行う。UniqueOpts の合流は 5 秒の枠ごとで排他ではなく、
+		// 止まった site の行の後ろで他の site が待つ（docs/operations/site-isolation.md）。
 		queue(jobs.RulerQueue, 1),
-		// reconciler も ruler と同じ理由（UniqueOpts がサイト単位の排他を担う）で 1 本に絞る。
+		// reconciler はキューが site ごとなので、1 本ならプロセス内で同じ site のパスは並走しない。
+		// UniqueOpts の合流は 30 秒の枠ごとで、プロセスをまたぐ排他ではない。
 		queue(jobs.ReconcilerQueue, 1),
-		// record_sweep も同じ理由（UniqueOpts がサイト単位の排他を担う）で 1 本に絞る。
+		// record_sweep は UniqueOpts（期限なし）がサイト単位の重複を抑えるので 1 本に絞る。
 		queue(jobs.RecordSweepQueue, 1),
 		// encode / thumbnail は CPU 拘束なので ingest とは独立に絞る。
 		queue(jobs.EncodeQueue, cfg.Encode.Concurrency),

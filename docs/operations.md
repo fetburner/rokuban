@@ -8,7 +8,7 @@
 | §1 | ジョブ化されたループの監視（`rokuban enqueue`）: 停止を見分けるメトリクス / 完走時刻の記録 / アラート式の集約と初回パス / CronJob の忘れ / record_sweep の起動契機 | [operations/monitoring-scaled-jobs.md](operations/monitoring-scaled-jobs.md) |
 | §1 | FS 置き場間の転送の監視: 転送待ちのゲージ / 背圧 / ログ / 対処 | [operations/monitoring-transfer.md](operations/monitoring-transfer.md) |
 | §2 | アラート設計: scrambled / エッジディスク残量 / 大量削除サーキットブレーカー / 開始遅延 | [operations/alerts.md](operations/alerts.md) |
-| §2 | 予約の反映と取り込みの収束時間: 実測 / 目標案 / 強制終了で止まる時間 | [operations/convergence.md](operations/convergence.md) |
+| §2 | 予約の反映と取り込みの収束時間: 実測 / 目標案 / 強制終了からの復旧 | [operations/convergence.md](operations/convergence.md) |
 | §2 | 負荷がかかったときの予約と取り込み: 実測 / 書き換えが続くと予約の評価が進まない / 判断 | [operations/load.md](operations/load.md) |
 | §2 | site 間の障害隔離: 共有するキュー / 実測 / ruler の停止が越える | [operations/site-isolation.md](operations/site-isolation.md) |
 | §3 | DB 運用: 輻輳時の隔離（プール上限 / statement_timeout）/ セッション依存機構 / autovacuum / datadir と scratch の分離 / バックアップ | [operations/database.md](operations/database.md) |

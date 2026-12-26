@@ -134,6 +134,30 @@ func TestCoalesceMergesOnlyIdenticalArgs(t *testing.T) {
 	}
 }
 
+// 合流を有効にした fake も、期限を過ぎた投入は合流させない。
+func TestCoalesceWindowExpires(t *testing.T) {
+	queue := newQueue(t, Config{Coalesce: true}, fakeWorkerFunc(func(context.Context, fakeArgs) error { return nil }))
+	args := fakeArgs{Value: "windowed", TimeoutMS: 2000, Coalesce: true, CoalesceMS: 1000}
+	enqueue := func() bool {
+		t.Helper()
+		got, err := queue.Enqueue(context.Background(), args)
+		if err != nil {
+			t.Fatalf("Enqueue() error = %v", err)
+		}
+		return got.Coalesced
+	}
+	if enqueue() {
+		t.Fatal("first Enqueue() was coalesced")
+	}
+	if !enqueue() {
+		t.Error("Enqueue() inside the window was not coalesced")
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if enqueue() {
+		t.Error("Enqueue() after the window was coalesced")
+	}
+}
+
 func TestInOrderUsesPriorityThenInsertion(t *testing.T) {
 	queue := newQueue(t, Config{InOrder: true}, fakeWorkerFunc(func(context.Context, fakeArgs) error { return nil }))
 	enqueueABC(t, queue)
@@ -282,6 +306,7 @@ type fakeArgs struct {
 	TimeoutMS   int64
 	MaxAttempts int
 	Coalesce    bool
+	CoalesceMS  int64
 	Priority    int
 }
 
@@ -300,9 +325,10 @@ func (args fakeArgs) Spec() jobq.Spec {
 			}
 			return time.Duration(args.TimeoutMS) * time.Millisecond
 		},
-		MaxAttempts: args.MaxAttempts,
-		Coalesce:    args.Coalesce,
-		Priority:    args.Priority,
+		MaxAttempts:    args.MaxAttempts,
+		Coalesce:       args.Coalesce,
+		CoalesceWindow: time.Duration(args.CoalesceMS) * time.Millisecond,
+		Priority:       args.Priority,
 	}
 }
 

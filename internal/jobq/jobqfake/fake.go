@@ -53,6 +53,7 @@ type entry struct {
 	kind               string
 	queue              string
 	coalesceKey        string
+	coalesceUntil      time.Time // ゼロ値は期限なし
 	payload            []byte
 	priority           int
 	maxAttempts        int
@@ -146,16 +147,22 @@ func (queue *Queue) enqueue(payload []byte, kind string, spec jobq.Spec, priorit
 	if spec.Coalesce && queue.config.Coalesce && queue.findCoalescedLocked(coalesceKey) {
 		return jobq.Result{Coalesced: true}, nil
 	}
+	now := time.Now()
+	var coalesceUntil time.Time
+	if spec.CoalesceWindow > 0 {
+		coalesceUntil = now.Add(spec.CoalesceWindow)
+	}
 	queue.sequence++
 	entry := &entry{
 		id:                 queue.nextIDLocked(),
 		kind:               kind,
 		queue:              spec.Queue,
 		coalesceKey:        coalesceKey,
+		coalesceUntil:      coalesceUntil,
 		payload:            slices.Clone(payload),
 		priority:           priority,
 		maxAttempts:        spec.MaxAttempts,
-		availableAt:        time.Now(),
+		availableAt:        now,
 		sequence:           queue.sequence,
 		duplicateRemaining: boolInt(queue.config.DuplicateDelivery),
 	}
@@ -165,11 +172,15 @@ func (queue *Queue) enqueue(payload []byte, kind string, spec jobq.Spec, priorit
 }
 
 func (queue *Queue) findCoalescedLocked(key string) bool {
-	if queue.active != nil && queue.active.entry.coalesceKey == key {
+	now := time.Now()
+	merges := func(entry *entry) bool {
+		return entry.coalesceKey == key && (entry.coalesceUntil.IsZero() || now.Before(entry.coalesceUntil))
+	}
+	if queue.active != nil && merges(queue.active.entry) {
 		return true
 	}
 	for _, entry := range queue.entries {
-		if entry.coalesceKey == key {
+		if merges(entry) {
 			return true
 		}
 	}

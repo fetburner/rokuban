@@ -61,24 +61,27 @@ func TestRunEnqueue_InsertsJob(t *testing.T) {
 // 既に同じサイトのジョブが待機中なら投入せず、終了コード 0 相当（error が nil）
 // であること。CronJob が失敗扱いにならないようにするための挙動
 // （docs/data.md §2、UniqueOpts による合流）。
+//
+// 合流の期限を持たない epg-sync で固定する。ruler-pass と reconcile-pass の合流は時刻の枠で
+// 区切られるので、2 回の投入が枠の境目をまたぐと両方とも入る。
 func TestRunEnqueue_AlreadyPending_SkipsWithoutError(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
 
 	var first bytes.Buffer
-	if err := runEnqueue(ctx, newRiverEnqueuer(t, pool), "ruler-pass", store.DefaultSite, &first); err != nil {
+	if err := runEnqueue(ctx, newRiverEnqueuer(t, pool), "epg-sync", store.DefaultSite, &first); err != nil {
 		t.Fatalf("runEnqueue (first): %v", err)
 	}
 
 	var second bytes.Buffer
-	if err := runEnqueue(ctx, newRiverEnqueuer(t, pool), "ruler-pass", store.DefaultSite, &second); err != nil {
+	if err := runEnqueue(ctx, newRiverEnqueuer(t, pool), "epg-sync", store.DefaultSite, &second); err != nil {
 		t.Fatalf("runEnqueue (second) returned error, want nil (合流時も終了コード 0): %v", err)
 	}
 	if !strings.Contains(second.String(), "already pending") {
 		t.Errorf("output = %q, want to contain %q", second.String(), "already pending")
 	}
 
-	requireEnqueuedJob(t, ctx, pool, "ruler-pass", store.DefaultSite)
+	requireEnqueuedJob(t, ctx, pool, "epg-sync", store.DefaultSite)
 }
 
 // epg-sync も同様に投入できること（epg_sync と ruler_pass の両方が対応していることの
@@ -299,7 +302,7 @@ func TestRunEnqueue_DeleteReconcile(t *testing.T) {
 // delete-reconcile が待機中なら投入せず exit 0 相当（error が nil）であること。
 // **CronJob が唯一の投入者**になる構成では、前の周回のジョブがまだ available の
 // まま次の発火が来る形が普通に起きる（worker が 0 にスケールしていると誰も
-// 消化しない）。ruler-pass と同じ形（UniqueOpts による合流）で固定する。
+// 消化しない）。epg-sync と同じ形（UniqueOpts による合流）で固定する。
 func TestRunEnqueue_DeleteReconcile_AlreadyPending_SkipsWithoutError(t *testing.T) {
 	pool := testutil.SetupDB(t)
 	ctx := context.Background()
