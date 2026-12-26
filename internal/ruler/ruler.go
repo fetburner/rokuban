@@ -19,8 +19,11 @@ import (
 )
 
 // maxRulerInputRevisionMismatches は、1 site の評価が入力の版の照合にこの回数続けて負けたら諦める上限。
-// 負けるのは、評価の間にルール・EPG・復元で入力が変わったときで、意図と上書きの変更では負けない。
-// 上限に達した site は予約を書き換えずに諦め、PassWorker が少し後にもう一度評価する。
+// 版の照合で負けるのは、評価の間にルール・EPG・復元で入力が変わったときで、意図と上書きの変更では
+// 負けない。ただし ApplyPass が失敗したときは、意図と上書きだけの変更でも版が進んでいれば読み直し、
+// この回数に数える。
+// 上限に達した site は予約を書き換えずに諦める。版の照合で負けたなら PassWorker が少し後にもう一度
+// 評価し、最後が ApplyPass の失敗ならそのエラーを返す。
 // ruler キューは同時実行 1 なので、上限を外すと読み直しを続ける site が他 site の ruler_pass を待たせる。
 const maxRulerInputRevisionMismatches = 3
 
@@ -57,8 +60,8 @@ type Ruler struct {
 	markers        store.LoopMarkers
 	programSearch  store.ProgramSearch
 	cfg            Config
-	// intentsChanged は、確定した評価の間に意図か上書きが変わった site があったことを表す。
-	intentsChanged bool
+	// committedRevisions は、確定した計画が読んだ入力の版を site ごとに持つ。
+	committedRevisions map[string]int64
 }
 
 // New は store 契約を使う Ruler を生成する。
@@ -89,6 +92,7 @@ func New(
 	return &Ruler{
 		sites: sites, passes: passes, breakers: breakers, neverScheduled: neverScheduled,
 		markers: markers, programSearch: programSearch, cfg: c,
+		committedRevisions: make(map[string]int64),
 	}
 }
 
@@ -154,6 +158,10 @@ func (r *Ruler) runPassForSite(ctx context.Context, site string) error {
 		}
 		mismatches++
 		if mismatches >= maxRulerInputRevisionMismatches {
+			if applyErr != nil {
+				// 本当の失敗を errInputChanged にすると、失敗が残らず評価し直しが続く。
+				return fmt.Errorf("applying ruler pass %d times for site %q: %w", mismatches, site, applyErr)
+			}
 			return fmt.Errorf("%w: %d consecutive times for site %q", errInputChanged, mismatches, site)
 		}
 		attrs := []any{"site", site, "retry", mismatches}
@@ -238,9 +246,7 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 	if result.InputRevisionChanged {
 		return true, nil, nil
 	}
-	if result.IntentsChanged {
-		r.intentsChanged = true
-	}
+	r.committedRevisions[site] = inputRevision
 	for _, id := range result.UnmaterializedProgramIDs {
 		slog.Warn("ruler: cannot materialize reservation without a program snapshot", "site", site, "program_id", id)
 	}

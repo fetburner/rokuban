@@ -61,17 +61,12 @@ const lockRulerInputRevision = `-- name: LockRulerInputRevision :one
 INSERT INTO ruler_input_revisions (site, revision)
 VALUES ($1, 0)
 ON CONFLICT (site) DO UPDATE SET revision = ruler_input_revisions.revision
-RETURNING revision, min_plan_revision
+RETURNING min_plan_revision
 `
 
-type LockRulerInputRevisionRow struct {
-	Revision        int64
-	MinPlanRevision int64
-}
-
-func (q *Queries) LockRulerInputRevision(ctx context.Context, site string) (LockRulerInputRevisionRow, error) {
+func (q *Queries) LockRulerInputRevision(ctx context.Context, site string) (int64, error) {
 	row := q.db.QueryRow(ctx, lockRulerInputRevision, site)
-	var i LockRulerInputRevisionRow
-	err := row.Scan(&i.Revision, &i.MinPlanRevision)
-	return i, err
+	var min_plan_revision int64
+	err := row.Scan(&min_plan_revision)
+	return min_plan_revision, err
 }

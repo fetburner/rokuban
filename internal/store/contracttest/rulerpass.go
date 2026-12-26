@@ -691,8 +691,8 @@ func runRulerIntentWriteCommits(t *testing.T, newStore NewRulerPassStore) {
 		BreakerName:       breaker.RulerDeletes,
 	}
 	result, err := f.Pass.ApplyPass(ctx, invested.Site, plan)
-	if err != nil || result.InputRevisionChanged || !result.IntentsChanged || result.Created != 1 || result.Deleted != 1 {
-		t.Fatalf("ApplyPass(intent after the read) = %+v, %v, want one created, one deleted and IntentsChanged", result, err)
+	if err != nil || result.InputRevisionChanged || result.Created != 1 || result.Deleted != 1 {
+		t.Fatalf("ApplyPass(intent after the read) = %+v, %v, want one created and one deleted", result, err)
 	}
 	for _, p := range []RulerProgram{created, invested} {
 		if _, err := f.Reservations.GetReservation(ctx, p.Site, p.ProgramID); err != nil {
@@ -712,8 +712,8 @@ func runRulerIntentWriteCommits(t *testing.T, newStore NewRulerPassStore) {
 	if result := applyEmptyPlan(t, f.Pass, invested.Site, read); !result.InputRevisionChanged {
 		t.Errorf("ApplyPass(read before the bump) = %+v, want InputRevisionChanged even though an intent write came last", result)
 	}
-	if result := applyEmptyPlan(t, f.Pass, invested.Site, currentRulerInputRevision(t, f.Pass, invested.Site)); result.InputRevisionChanged || result.IntentsChanged {
-		t.Errorf("ApplyPass(fresh read) = %+v, want no change reported", result)
+	if result := applyEmptyPlan(t, f.Pass, invested.Site, currentRulerInputRevision(t, f.Pass, invested.Site)); result.InputRevisionChanged {
+		t.Errorf("ApplyPass(fresh read) = %+v, want it committed", result)
 	}
 }
 

@@ -300,14 +300,13 @@ func (s *Reservations) ApplyPass(ctx context.Context, site string, plan store.Ru
 	result.NewlyTripped = deleteResult.NewlyTripped
 	result.BreakerTrippedAt = deleteResult.BreakerTrippedAt
 	result.BreakerSample = deleteResult.BreakerSample
-	locked, err := q.LockRulerInputRevision(ctx, site)
+	minPlanRevision, err := q.LockRulerInputRevision(ctx, site)
 	if err != nil {
 		return store.RulerPassResult{}, fmt.Errorf("locking ruler input revision for site %q: %w", site, err)
 	}
-	if plan.InputRevision < locked.MinPlanRevision {
+	if plan.InputRevision < minPlanRevision {
 		return store.RulerPassResult{InputRevisionChanged: true}, nil
 	}
-	result.IntentsChanged = locked.Revision != plan.InputRevision
 
 	if err := tx.Commit(ctx); err != nil {
 		return store.RulerPassResult{}, fmt.Errorf("committing ruler pass for site %q: %w", site, mapDatabaseError(err))

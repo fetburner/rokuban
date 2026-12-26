@@ -298,8 +298,8 @@ func runReservationRevisions(t *testing.T, newStore NewReservationsStore) {
 		if got := currentRulerInputRevision(t, f.Pass, site) - before; got != 1 {
 			t.Errorf("%s: ruler input revision delta = %d, want 1", c.name, got)
 		}
-		if got := applyEmptyPlan(t, f.Pass, site, before); got.InputRevisionChanged || !got.IntentsChanged {
-			t.Errorf("%s: plan read before the write = %+v, want it committed with IntentsChanged", c.name, got)
+		if got := applyEmptyPlan(t, f.Pass, site, before); got.InputRevisionChanged {
+			t.Errorf("%s: plan read before the write = %+v, want it committed", c.name, got)
 		}
 	}
 }

@@ -50,20 +50,21 @@ func bumpRulerIntentRevision(ctx context.Context, tx *sql.Tx, site string) error
 	return nil
 }
 
-// lockRulerInputRevision は版の行をロックし、現在の版と、計画が読んでいるべき最小の版を返す。
-func lockRulerInputRevision(ctx context.Context, tx *sql.Tx, site string) (revision, minPlanRevision int64, err error) {
+// lockRulerInputRevision は版の行をロックし、計画が読んでいるべき最小の版を返す。
+func lockRulerInputRevision(ctx context.Context, tx *sql.Tx, site string) (int64, error) {
 	if _, err := tx.ExecContext(ctx, `
  INSERT INTO ruler_input_revisions (site, revision) VALUES (?, 0)
  ON DUPLICATE KEY UPDATE revision = revision
  `, site); err != nil {
-		return 0, 0, fmt.Errorf("ensuring input revision row: %w", err)
+		return 0, fmt.Errorf("ensuring input revision row: %w", err)
 	}
+	var minPlanRevision int64
 	if err := tx.QueryRowContext(ctx, `
- SELECT revision, min_plan_revision FROM ruler_input_revisions WHERE site = ? FOR UPDATE
- `, site).Scan(&revision, &minPlanRevision); err != nil {
-		return 0, 0, fmt.Errorf("locking input revision row: %w", err)
+ SELECT min_plan_revision FROM ruler_input_revisions WHERE site = ? FOR UPDATE
+ `, site).Scan(&minPlanRevision); err != nil {
+		return 0, fmt.Errorf("locking input revision row: %w", err)
 	}
-	return revision, minPlanRevision, nil
+	return minPlanRevision, nil
 }
 
 var _ store.RulerInputBumper = (*Reservations)(nil)

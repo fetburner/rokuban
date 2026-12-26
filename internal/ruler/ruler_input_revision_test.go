@@ -2,6 +2,8 @@ package ruler
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -191,6 +193,174 @@ func TestPassWorker_InputRevisionMismatchLimitReruns(t *testing.T) {
 	err := w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite})
 	if delay, ok := jobq.SnoozeDelay(err); !ok || delay != time.Second {
 		t.Fatalf("Work() = %v, want a 1s snooze after giving up", err)
+	}
+}
+
+// markerHook は MarkRulerPasses に割り込む。Work の確定の後・終わりの前にあたる。
+type markerHook struct {
+	store.LoopMarkers
+	mark func() error
+}
+
+func (m markerHook) MarkRulerPasses(context.Context, []string) error { return m.mark() }
+
+// passHook は指定した呼び出しだけを差し替える。
+type passHook struct {
+	store.RulerPass
+	prune    func() error
+	apply    func() error
+	revision func() error
+}
+
+func (p passHook) PruneEndedSnapshots(ctx context.Context, before time.Time) (int64, error) {
+	if p.prune != nil {
+		if err := p.prune(); err != nil {
+			return 0, err
+		}
+	}
+	return p.RulerPass.PruneEndedSnapshots(ctx, before)
+}
+
+func (p passHook) ApplyPass(ctx context.Context, site string, plan store.RulerPassPlan) (store.RulerPassResult, error) {
+	if p.apply != nil {
+		if err := p.apply(); err != nil {
+			return store.RulerPassResult{}, err
+		}
+	}
+	return p.RulerPass.ApplyPass(ctx, site, plan)
+}
+
+func (p passHook) GetRulerInputRevision(ctx context.Context, site string) (int64, error) {
+	if p.revision != nil {
+		if err := p.revision(); err != nil {
+			return 0, err
+		}
+	}
+	return p.RulerPass.GetRulerInputRevision(ctx, site)
+}
+
+var errInjected = errors.New("injected failure")
+
+// setupRevisionTestRule は 2 番組と、keyword に当たる番組を予約するルールを用意する。
+func setupRevisionTestRule(t *testing.T, ctx context.Context, keyword string) *pgxpool.Pool {
+	t.Helper()
+	pool := testutil.SetupDB(t)
+	insertRevisionTestPrograms(t, pool, ctx)
+	if _, err := pgstoretest.Rules(pool, []string{store.DefaultSite}...).Create(ctx, revisionTestRuleInput(keyword)); err != nil {
+		t.Fatalf("creating rule: %v", err)
+	}
+	return pool
+}
+
+func setRevisionTestHook(t *testing.T, hook func()) {
+	t.Helper()
+	beforeRulerWriteTx = hook
+	t.Cleanup(func() { beforeRulerWriteTx = nil })
+}
+
+func requireSnooze(t *testing.T, err error) {
+	t.Helper()
+	if delay, ok := jobq.SnoozeDelay(err); !ok || delay != time.Second {
+		t.Fatalf("Work() = %v, want a 1s snooze", err)
+	}
+}
+
+// 確定の後の GC や成功時刻の記録が失敗しても、意図が変わっていれば評価し直す。
+// 変わっていなければ失敗をそのまま返す。
+func TestPassWorker_FailureAfterCommit(t *testing.T) {
+	failures := map[string]func(*PassWorker){
+		"gc": func(w *PassWorker) {
+			w.RulerPass = passHook{RulerPass: w.RulerPass, prune: func() error { return errInjected }}
+		},
+		"marker": func(w *PassWorker) {
+			w.LoopMarkers = markerHook{LoopMarkers: w.LoopMarkers, mark: func() error { return errInjected }}
+		},
+	}
+	for name, inject := range failures {
+		for _, changed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/changed=%t", name, changed), func(t *testing.T) {
+				ctx := context.Background()
+				pool := setupRevisionTestRule(t, ctx, "P")
+				w := newRevisionTestWorker(pool)
+				inject(w)
+				if changed {
+					setRevisionTestHook(t, func() {
+						if err := pgstoretest.Reservations(pool).PutIntent(ctx, store.DefaultSite, 2, "record"); err != nil {
+							t.Fatalf("writing intent during pass: %v", err)
+						}
+					})
+				}
+
+				err := w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite})
+				if changed {
+					requireSnooze(t, err)
+				} else if _, snoozed := jobq.SnoozeDelay(err); snoozed || !errors.Is(err, errInjected) {
+					t.Fatalf("Work() = %v, want the injected failure", err)
+				}
+				assertRevisionTestReservations(t, pool, ctx, 1)
+			})
+		}
+	}
+}
+
+// 予約の確定の後、Work が終わる前に書かれた意図も、次の Work が反映する。
+func TestPassWorker_IntentWriteAfterCommitReruns(t *testing.T) {
+	ctx := context.Background()
+	pool := setupRevisionTestRule(t, ctx, "P")
+	w := newRevisionTestWorker(pool)
+	markers := w.LoopMarkers
+	w.LoopMarkers = markerHook{LoopMarkers: markers, mark: func() error {
+		return pgstoretest.Reservations(pool).PutIntent(ctx, store.DefaultSite, 2, "record")
+	}}
+
+	requireSnooze(t, w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite}))
+	assertRevisionTestReservations(t, pool, ctx, 1)
+
+	w.LoopMarkers = markers
+	if err := w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite}); err != nil {
+		t.Fatalf("second Work() = %v, want nil", err)
+	}
+	if ids := readRevisionTestReservations(t, pool, ctx); len(ids) != 2 {
+		t.Fatalf("reservations after the second pass = %v, want both programs", ids)
+	}
+}
+
+// 版を読み直せなければ、変わっていないと断定せずに評価し直す。
+func TestPassWorker_RevisionRereadFailureReruns(t *testing.T) {
+	ctx := context.Background()
+	pool := setupRevisionTestRule(t, ctx, "P")
+	w := newRevisionTestWorker(pool)
+	reads := 0
+	w.RulerPass = passHook{RulerPass: w.RulerPass, revision: func() error {
+		if reads++; reads > 1 {
+			return errInjected
+		}
+		return nil
+	}}
+
+	requireSnooze(t, w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite}))
+}
+
+// ApplyPass が失敗し続けるときは、意図が書き換わり続けていても失敗を返す。
+func TestPassWorker_ApplyFailureUnderIntentWritesFails(t *testing.T) {
+	ctx := context.Background()
+	pool := setupRevisionTestRule(t, ctx, "P")
+	w := newRevisionTestWorker(pool)
+	attempts := 0
+	w.RulerPass = passHook{RulerPass: w.RulerPass, apply: func() error {
+		attempts++
+		if err := pgstoretest.Reservations(pool).PutIntent(ctx, store.DefaultSite, 2, "record"); err != nil {
+			t.Fatalf("writing intent during pass: %v", err)
+		}
+		return errInjected
+	}}
+
+	err := w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite})
+	if _, snoozed := jobq.SnoozeDelay(err); snoozed || !errors.Is(err, errInjected) || errors.Is(err, errInputChanged) {
+		t.Fatalf("Work() = %v, want the apply failure", err)
+	}
+	if attempts != 3 {
+		t.Errorf("ApplyPass attempts = %d, want 3", attempts)
 	}
 }
 

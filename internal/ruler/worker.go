@@ -55,13 +55,14 @@ type PassWorker struct {
 //
 // 評価の間に入力が変わったら、少し後に同じジョブを走らせ直す。その間のヒントはこのジョブに
 // 合流して消えているので、走らせ直さないと最後の書き込みが次の定期パスまで反映されない。
+// 予約を確定したパスでは、RunPass の後の失敗の有無によらず、終わりに版を読み直して判定する。
+// 版の読み直しからジョブが完了になるまでの窓は閉じていない。この間の書き込みのヒントは
+// このジョブに合流して消えるので、次の定期パスが反映する。
 func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 	r := New([]string{args.Site}, w.RulerPass, w.Breakers, w.NeverScheduled, w.LoopMarkers, &w.Config, w.ProgramSearch)
-	if err := r.RunPass(ctx); err != nil {
-		if errors.Is(err, errInputChanged) {
-			return jobq.Snooze(rerunDelay)
-		}
-		return err
+	passErr := r.RunPass(ctx)
+	if errors.Is(passErr, errInputChanged) {
+		return jobq.Snooze(rerunDelay)
 	}
 
 	// ruler パスの完了は reconcile_pass 起動契機のヒントの 1 つ（docs/recording.md
@@ -69,14 +70,22 @@ func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 	// reconcile を早める。epg_sync 完了時の ruler_pass ヒント（epg.go 参照）と同じ形。
 	// トランザクション整合の要求はなく、あくまで定期パスを前倒しするヒントなので、
 	// Enqueuer が無い場合は投入せず次の定期パスに委ねる。
-	if w.Enqueuer != nil {
+	if passErr == nil && w.Enqueuer != nil {
 		if _, insertErr := w.Enqueuer.Enqueue(ctx, jobs.ReconcilePassArgs(args)); insertErr != nil {
 			slog.Warn("ruler pass: inserting reconcile_pass hint failed", "err", insertErr)
 		}
 	}
 
-	if r.intentsChanged {
-		return jobq.Snooze(rerunDelay)
+	if planRevision, committed := r.committedRevisions[args.Site]; committed {
+		current, err := w.RulerPass.GetRulerInputRevision(ctx, args.Site)
+		if err != nil {
+			slog.Warn("ruler pass: rereading input revision failed; re-running", "site", args.Site, "err", err)
+			return jobq.Snooze(rerunDelay)
+		}
+		if current != planRevision {
+			slog.Info("ruler pass: inputs changed since the committed plan was read; re-running", "site", args.Site)
+			return jobq.Snooze(rerunDelay)
+		}
 	}
-	return nil
+	return passErr
 }

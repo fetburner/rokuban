@@ -26,4 +26,4 @@ RETURNING revision;
 INSERT INTO ruler_input_revisions (site, revision)
 VALUES ($1, 0)
 ON CONFLICT (site) DO UPDATE SET revision = ruler_input_revisions.revision
-RETURNING revision, min_plan_revision;
+RETURNING min_plan_revision;

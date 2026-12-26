@@ -81,10 +81,7 @@ type RulerPassPlan struct {
 // 呼び出し側は、メトリクスとログをこの結果から commit 後に反映する。
 type RulerPassResult struct {
 	// InputRevisionChanged は、読み取りの後にルール・EPG・復元で入力が変わり、何も書かなかったことを表す。
-	InputRevisionChanged bool
-	// IntentsChanged は、確定した計画の読み取りの後に意図か上書きが変わったことを表す。
-	// 計画はその変更を含まないので、呼び出し側はもう 1 パス評価する。
-	IntentsChanged           bool
+	InputRevisionChanged     bool
 	Created                  int
 	Updated                  int
 	UnmaterializedProgramIDs []int64
@@ -133,8 +130,9 @@ type RulerPass interface {
 	// 1 つのトランザクションで確定する。削除時には現在の program investment を再評価する。
 	// 読み取りの後にルール・EPG・復元で入力が変わっていれば、何も書かずに InputRevisionChanged を返す。
 	// 予約・スナップショット・ブレーカーのいずれも変わらない。
-	// 変わったのが意図か上書きだけなら、計画を確定して IntentsChanged を返す。削除の対象は
-	// 確定の直前に意図と上書きで絞り直すので、読み取りの後に入った意図の予約は消えない。
+	// 変わったのが意図か上書きだけなら、計画を確定する。計画はその変更を含まないので、呼び出し側は
+	// GetRulerInputRevision で版の違いを見てもう一度評価する。削除の対象は適用の瞬間の
+	// 投資で絞り直すので、読み取りの後に入った意図の予約は消えない。
 	// 発動行の書き込みに失敗したら、削除も含めて巻き戻す。
 	// 検査: 「delete rechecks investment after the read」（読んだ後に入った意図で予約を消さない）、
 	// 「delete threshold trips breaker and keeps reservations」、「breaker write failure rolls back the pass」、

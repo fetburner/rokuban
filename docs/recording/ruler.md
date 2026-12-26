@@ -78,7 +78,17 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 - 意図と上書き: 評価の結果を確定し、1 秒後に同じジョブでもう一度評価する
 - ルール・EPG・復元: 評価の結果を捨てて読み直す。3 回続けて変われば予約を書き換えずに諦め、1 秒後に同じジョブで評価し直す
 
-意図と上書きの変更で捨てないのは、パスより短い間隔で書き込みが続くと、いつまでも確定しないためである（[負荷がかかったとき](../operations/load.md#書き換えが続いても予約の評価は進む)）。確定しても、読んだ後に入った意図の予約は消えない。削除する文が、その時点の意図と上書きで対象を絞り直すからである。ルールの変更は全ての予約の導出を変えうるので、古い評価を確定しない。
+意図と上書きの変更で捨てないのは、パスより短い間隔で書き込みが続くと、いつまでも確定しないためである（[負荷がかかったとき](../operations/load.md#書き換えが続いても予約の評価は進む)）。ルールの変更は全ての予約の導出を変えうるので、古い評価を確定しない。
+
+書き込み tx が失敗したときも、版が進んでいれば読み直す。3 回目も失敗したら、そのエラーでジョブを失敗にする。
+
+###### 確定した後の読み直し
+
+予約を確定したパスは、ジョブの終わりに版を読み直し、評価が読んだ版と違えばもう一度評価する。GC や成功時刻の記録が失敗しても同じである。照合の時点の版だけで決めると、確定の直後の書き込みは、ヒントが実行中のジョブに合流して次の定期パスまで反映されない。版を読み直せないときも、もう一度評価する。
+
+未解決: 版の読み直しからジョブが完了になるまでの窓は閉じていない。この間の書き込みは次の定期パスが反映する。
+
+確定しても、読んだ後に入った意図の予約は消えない。削除する文が、その時点の意図と上書きで対象を絞り直すからである。
 
 <details><summary>根拠</summary>
 
@@ -94,6 +104,10 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 - 新旧パスの競合テスト: `TestRunPass_StalePassCannotOverwriteNewerPass`
 - 照合上限のテスト: `TestRunPass_InputRevisionMismatchLimit` / `TestPassWorker_InputRevisionMismatchLimitReruns`
 - 意図の変更で確定するテスト: `TestPassWorker_IntentWritesDuringPassCommitAndRerun`
+- 書き込み tx の失敗を返すテスト: `TestPassWorker_ApplyFailureUnderIntentWritesFails`
+- 確定の後の書き込みを拾うテスト: `TestPassWorker_IntentWriteAfterCommitReruns`
+- 確定の後の失敗のテスト: `TestPassWorker_FailureAfterCommit`
+- 読み直しの失敗のテスト: `TestPassWorker_RevisionRereadFailureReruns`
 - 意図の変更で確定する契約: 共通契約テスト「intent writes after the read still commit」
 - 捨てる変更の版: `ruler_input_revisions.min_plan_revision`
 
