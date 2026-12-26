@@ -275,6 +275,77 @@ func rulerStall(t *testing.T, name, dbConfig string) {
 	ingest.summary(t)
 }
 
+// TestProbeIsolationPeerRulerStallEdits は、peer の ruler パスが版の行ロックで止まっている間に
+// peer を合流の期限より長い間隔で編集し続ける。編集のヒントが別々の行になると、健全側の
+// 予約はその行が全部終わるまで後ろで待つので、それを測る。
+func TestProbeIsolationPeerRulerStallEdits(t *testing.T) {
+	requireProbe(t)
+	t.Parallel()
+	t.Run("default", func(t *testing.T) { rulerStallEdits(t, "iso-ruler-stall-edits", "") })
+	t.Run("long-statement-timeout", func(t *testing.T) {
+		rulerStallEdits(t, "iso-ruler-stall-edits-long", "  api_statement_timeout: 10m\n")
+	})
+}
+
+func rulerStallEdits(t *testing.T, name, dbConfig string) {
+	const (
+		stall = 90 * time.Second
+		edits = 3
+		// ruler_pass の合流の期限（5 秒）より長くする。
+		editInterval = 6 * time.Second
+		peerPending  = `SELECT count(*) FROM river_job WHERE kind = 'ruler_pass' AND args->>'site' = $1
+		  AND state IN ('available', 'pending', 'retryable', 'running', 'scheduled')`
+	)
+	s := newSitedStack(t, name, mockPrograms, dbConfig)
+	reflected := &series{name: name + "/healthy-reservation-mirakc", target: targetReflected}
+	reservation := &series{name: name + "/healthy-reservation", target: targetSteadyReservation}
+	pending := func() int {
+		var n int
+		if err := s.pool.QueryRow(context.Background(), peerPending, peerSite).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for i := range 3 {
+		s.waitFor(t, "peer の ruler_pass が残っていない", func() bool { return pending() == 0 })
+		jitter()
+		ctx := context.Background()
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT revision FROM ruler_input_revisions WHERE site = $1 FOR UPDATE`, peerSite); err != nil {
+			t.Fatal(err)
+		}
+		s.cli(t, "enqueue", "ruler-pass", "--site", peerSite)
+		s.waitFor(t, "peer の ruler パスの停止", func() bool {
+			return s.query(t, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			  WHERE datname = current_database() AND wait_event_type = 'Lock')`)
+		})
+		release := time.AfterFunc(stall, func() { _ = tx.Rollback(ctx) })
+		stalled := time.Now()
+		// 版の行は意図の保存でも書くので、API で編集するとロックで待たされる。投入だけを起こす。
+		for range edits {
+			time.Sleep(editInterval)
+			s.cli(t, "enqueue", "ruler-pass", "--site", peerSite)
+		}
+		t.Logf("PROBE %s trial=%d peer_ruler_pass_rows=%d edited_until_s=%.3f", name, i+1, pending(), time.Since(stalled).Seconds())
+		origin := time.Now()
+		s.reserve(t, 20+i)
+		var wg sync.WaitGroup
+		wg.Go(func() { reflected.add(t, s.observeMirakc(t, origin, 20+i)) })
+		wg.Go(func() {
+			reservation.add(t, s.observe(t, origin, targetHardKill, sqlReserved, programID(20+i)))
+		})
+		wg.Wait()
+		if release.Stop() {
+			_ = tx.Rollback(ctx)
+		}
+	}
+	reflected.summary(t)
+	reservation.summary(t)
+}
+
 // TestProbeIsolationRestartPeerDown は peer の mirakc が切れたまま再起動し、健全側の収束を測る。
 func TestProbeIsolationRestartPeerDown(t *testing.T) {
 	requireProbe(t)
