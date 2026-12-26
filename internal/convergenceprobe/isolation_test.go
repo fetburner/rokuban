@@ -275,25 +275,25 @@ func rulerStall(t *testing.T, name, dbConfig string) {
 	ingest.summary(t)
 }
 
-// TestProbeIsolationPeerRulerStallEdits は、peer の ruler パスが版の行ロックで止まっている間に
-// peer を合流の期限より長い間隔で編集し続ける。編集のヒントが別々の行になると、健全側の
-// 予約はその行が全部終わるまで後ろで待つので、それを測る。
-func TestProbeIsolationPeerRulerStallEdits(t *testing.T) {
+// TestProbeIsolationPeerRulerStallEnqueues は、peer の ruler パスが版の行ロックで止まっている間に
+// peer の ruler_pass を合流の期限より長い間隔で投入し続ける。投入が別々の行になると、
+// 健全側の予約はその行が全部終わるまで後ろで待つので、それを測る。
+func TestProbeIsolationPeerRulerStallEnqueues(t *testing.T) {
 	requireProbe(t)
 	t.Parallel()
-	t.Run("default", func(t *testing.T) { rulerStallEdits(t, "iso-ruler-stall-edits", "") })
+	t.Run("default", func(t *testing.T) { rulerStallEnqueues(t, "iso-ruler-stall-enqueues", "") })
 	t.Run("long-statement-timeout", func(t *testing.T) {
-		rulerStallEdits(t, "iso-ruler-stall-edits-long", "  api_statement_timeout: 10m\n")
+		rulerStallEnqueues(t, "iso-ruler-stall-enqueues-long", "  api_statement_timeout: 10m\n")
 	})
 }
 
-func rulerStallEdits(t *testing.T, name, dbConfig string) {
+func rulerStallEnqueues(t *testing.T, name, dbConfig string) {
 	const (
-		stall = 90 * time.Second
-		edits = 3
+		stall    = 90 * time.Second
+		enqueues = 3
 		// ruler_pass の合流の期限（5 秒）より長くする。
-		editInterval = 6 * time.Second
-		peerPending  = `SELECT count(*) FROM river_job WHERE kind = 'ruler_pass' AND args->>'site' = $1
+		enqueueInterval = 6 * time.Second
+		peerPending     = `SELECT count(*) FROM river_job WHERE kind = 'ruler_pass' AND args->>'site' = $1
 		  AND state IN ('available', 'pending', 'retryable', 'running', 'scheduled')`
 	)
 	s := newSitedStack(t, name, mockPrograms, dbConfig)
@@ -324,12 +324,12 @@ func rulerStallEdits(t *testing.T, name, dbConfig string) {
 		})
 		release := time.AfterFunc(stall, func() { _ = tx.Rollback(ctx) })
 		stalled := time.Now()
-		// 版の行は意図の保存でも書くので、API で編集するとロックで待たされる。投入だけを起こす。
-		for range edits {
-			time.Sleep(editInterval)
+		// 版の行は意図の保存でも書くので、API の書き込みはロックで待たされる。投入だけを起こす。
+		for range enqueues {
+			time.Sleep(enqueueInterval)
 			s.cli(t, "enqueue", "ruler-pass", "--site", peerSite)
 		}
-		t.Logf("PROBE %s trial=%d peer_ruler_pass_rows=%d edited_until_s=%.3f", name, i+1, pending(), time.Since(stalled).Seconds())
+		t.Logf("PROBE %s trial=%d peer_ruler_pass_rows=%d enqueued_until_s=%.3f", name, i+1, pending(), time.Since(stalled).Seconds())
 		origin := time.Now()
 		s.reserve(t, 20+i)
 		var wg sync.WaitGroup
