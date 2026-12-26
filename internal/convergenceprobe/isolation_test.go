@@ -10,6 +10,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/fetburner/rokuban/internal/jobq"
+	"github.com/fetburner/rokuban/internal/jobq/riveradapter"
+	"github.com/fetburner/rokuban/internal/jobs"
 )
 
 // 2 つの site（健全側 site と故障させる peerSite）を 1 プロセスで持ち、片方の故障が
@@ -187,11 +191,7 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 		jitter()
 		h.trial(t, s, i)
 	}
-	var pending int
-	if err := s.pool.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE kind = 'ruler_pass' AND args->>'site' = $1
-	  AND state IN ('available', 'pending', 'retryable', 'running', 'scheduled')`, peerSite).Scan(&pending); err != nil {
-		t.Fatal(err)
-	}
+	pending := pendingRulerPasses(t, s)
 	stopChurn()
 	total := 0
 	writes.Range(func(_, v any) bool { total += v.(int); return true })
@@ -216,7 +216,7 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 	}
 	t.Logf("PROBE-CHURN %s writes=%d completed_passes=%d failed_passes=%d rerun_passes=%d pending_rows=%d", name, total, completed, failed, rerun, pending)
 	if pending > 10 {
-		t.Errorf("書き換えが続く間に、peer の ruler_pass の行が %d 件溜まった: 健全側を待たせる", pending)
+		t.Errorf("書き換えが続く間に、ruler のキューに %d 件溜まった: 健全側を待たせる", pending)
 	}
 	if completed == 0 {
 		t.Error("書き換えが続く間に、peer の ruler のパスが 1 度も確定していない")
@@ -228,6 +228,20 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 	s.putIntent(t, peerSite, peerReserved, "record")
 	s.finishRecordOn(t, s.peerMock, peerRecorded)
 	recovery(t, s, name, func() {})
+}
+
+// pendingRulerPasses は、ruler のキューで配送を待っている行を数える。キューは全 site で共有する。
+func pendingRulerPasses(t *testing.T, s *stack) int64 {
+	t.Helper()
+	counter, err := riveradapter.NewInsertOnlyEnqueuer(s.pool, func(jobq.Args) (string, error) { return jobs.RulerQueue, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := counter.CountDeliverable(context.Background(), jobs.RulerQueue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // TestProbeIsolationPeerRulerStall は peer の ruler パスを版の行ロックで止める。ruler の
