@@ -92,6 +92,8 @@ func RunRulerPass(t *testing.T, newStore NewRulerPassStore) {
 	t.Run("intent writes after the read still commit", func(t *testing.T) { runRulerIntentWriteCommits(t, checkedStore) })
 	t.Run("bump advances the input revision by one", func(t *testing.T) { runRulerBump(t, checkedStore) })
 	t.Run("delete rechecks investment after the read", func(t *testing.T) { runRulerDeleteRechecksInvestment(t, checkedStore) })
+	t.Run("investment cancelled after the read creates no reservation", func(t *testing.T) { runRulerCancelledInvestment(t, checkedStore) })
+	t.Run("skip cancelled after the read keeps reservations outside the breaker", func(t *testing.T) { runRulerCancelledSkip(t, checkedStore) })
 	t.Run("delete threshold trips breaker and keeps reservations", func(t *testing.T) { runRulerDeleteThreshold(t, checkedStore) })
 	t.Run("breaker write failure rolls back the pass", func(t *testing.T) { runRulerBreakerRollback(t, checkedStore) })
 	t.Run("upsert reports changed rows only", func(t *testing.T) { runRulerUpsertCounts(t, checkedStore) })
@@ -245,6 +247,143 @@ func runRulerDeleteRechecksInvestment(t *testing.T, newStore NewRulerPassStore) 
 	}
 	if _, err := f.Reservations.GetReservation(ctx, program.Site, program.ProgramID); err != nil {
 		t.Fatalf("GetReservation(after stale delete) = %v, want row preserved", err)
+	}
+}
+
+// runRulerCancelledInvestment は、勝者のルールが無く record 意図か上書きだけで desired だった番組の
+// 投資が読み取りの後に消えたら、予約を作らず、既存の行も書き換えないことを確かめる。
+func runRulerCancelledInvestment(t *testing.T, newStore NewRulerPassStore) {
+	priority := 3
+	kinds := []struct {
+		name   string
+		put    func(f RulerPassFixture, p RulerProgram) error
+		cancel func(f RulerPassFixture, p RulerProgram) error
+	}{
+		{
+			name: "record intent",
+			put: func(f RulerPassFixture, p RulerProgram) error {
+				return f.Reservations.PutIntent(context.Background(), p.Site, p.ProgramID, reservation.IntentRecord)
+			},
+			cancel: func(f RulerPassFixture, p RulerProgram) error {
+				return f.Reservations.DeleteIntent(context.Background(), p.Site, p.ProgramID)
+			},
+		},
+		{
+			name: "overrides",
+			put: func(f RulerPassFixture, p RulerProgram) error {
+				return f.Reservations.PatchOverrides(context.Background(), p.Site, p.ProgramID, reservation.OverridesPatch{Priority: &priority})
+			},
+			cancel: func(f RulerPassFixture, p RulerProgram) error {
+				return f.Reservations.DeleteOverrides(context.Background(), p.Site, p.ProgramID)
+			},
+		},
+	}
+	for _, kind := range kinds {
+		t.Run(kind.name, func(t *testing.T) {
+			f := newStore(t)
+			ctx := context.Background()
+			ruleID := f.NewRule(t, "cancelled investment", false, 0)
+			fresh := f.NewProgram(t, "cancelled before the row exists")
+			old := f.NewProgram(t, "cancelled with a row")
+			keptFresh := f.NewProgram(t, "still invested without a row")
+			keptOld := f.NewProgram(t, "still invested with a row")
+			seedRulerReservation(t, f, old, ruleID, json.RawMessage(`{"priority":1}`))
+			seedRulerReservation(t, f, keptOld, ruleID, json.RawMessage(`{"priority":1}`))
+			programs := []RulerProgram{fresh, old, keptFresh, keptOld}
+			plan := store.RulerPassPlan{
+				ExistingProgramIDs: []int64{old.ProgramID, keptOld.ProgramID},
+				Now:                time.Now().UTC(),
+				MaxDeletesPerPass:  10,
+				BreakerName:        breaker.RulerDeletes,
+			}
+			for _, p := range programs {
+				if err := kind.put(f, p); err != nil {
+					t.Fatalf("investing in program %d: %v", p.ProgramID, err)
+				}
+				plan.SnapshotProgramIDs = append(plan.SnapshotProgramIDs, p.ProgramID)
+				plan.Reservations = append(plan.Reservations, store.RulerReservationInput{ProgramID: p.ProgramID})
+			}
+			plan.InputRevision = currentRulerInputRevision(t, f.Pass, fresh.Site)
+			for _, p := range []RulerProgram{fresh, old} {
+				if err := kind.cancel(f, p); err != nil {
+					t.Fatalf("cancelling program %d after the read: %v", p.ProgramID, err)
+				}
+			}
+
+			result, err := f.Pass.ApplyPass(ctx, fresh.Site, plan)
+			if err != nil || result.InputRevisionChanged || result.Created != 1 || result.Updated != 1 {
+				t.Fatalf("ApplyPass(cancelled after the read) = %+v, %v, want one created and one updated", result, err)
+			}
+			if _, err := f.Reservations.GetReservation(ctx, fresh.Site, fresh.ProgramID); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("GetReservation(cancelled without a row) = %v, want ErrNotFound", err)
+			}
+			got, err := f.Reservations.GetReservation(ctx, old.Site, old.ProgramID)
+			if err != nil || got.Reservation.RuleID == nil || *got.Reservation.RuleID != ruleID {
+				t.Errorf("GetReservation(cancelled with a row) = %+v, %v, want the row left with rule %d", got.Reservation, err, ruleID)
+			}
+			if _, err := f.Reservations.GetReservation(ctx, keptFresh.Site, keptFresh.ProgramID); err != nil {
+				t.Errorf("GetReservation(still invested without a row) = %v, want a row", err)
+			}
+			got, err = f.Reservations.GetReservation(ctx, keptOld.Site, keptOld.ProgramID)
+			if err != nil || got.Reservation.RuleID != nil {
+				t.Errorf("GetReservation(still invested with a row) = %+v, %v, want the rule cleared", got.Reservation, err)
+			}
+		})
+	}
+}
+
+// runRulerCancelledSkip は、読み取り時の skip 意図で desired から外れた予約が、その後の取り消しで
+// 消えず、大量削除ブレーカーの件数にもラッチにも入らないことを確かめる。
+func runRulerCancelledSkip(t *testing.T, newStore NewRulerPassStore) {
+	for _, latched := range []bool{false, true} {
+		t.Run(fmt.Sprintf("latched=%t", latched), func(t *testing.T) {
+			f := newStore(t)
+			ctx := context.Background()
+			ruleID := f.NewRule(t, "cancelled skip", false, 0)
+			cancelled := []RulerProgram{f.NewProgram(t, "skip cancelled first"), f.NewProgram(t, "skip cancelled second")}
+			skipped := f.NewProgram(t, "still skipped")
+			recorded := f.NewProgram(t, "skip turned into record")
+			programs := append(slices.Clone(cancelled), skipped, recorded)
+			var ids []int64
+			for _, p := range programs {
+				seedRulerReservation(t, f, p, ruleID, json.RawMessage(`{"priority":1}`))
+				if err := f.Reservations.PutIntent(ctx, p.Site, p.ProgramID, reservation.IntentSkip); err != nil {
+					t.Fatalf("PutIntent(skip %d) = %v", p.ProgramID, err)
+				}
+				ids = append(ids, p.ProgramID)
+			}
+			read := currentRulerInputRevision(t, f.Pass, skipped.Site)
+			for _, p := range cancelled {
+				if err := f.Reservations.DeleteIntent(ctx, p.Site, p.ProgramID); err != nil {
+					t.Fatalf("DeleteIntent(%d after the read) = %v", p.ProgramID, err)
+				}
+			}
+			if err := f.Reservations.PutIntent(ctx, recorded.Site, recorded.ProgramID, reservation.IntentRecord); err != nil {
+				t.Fatalf("PutIntent(record after the read) = %v", err)
+			}
+
+			result, err := f.Pass.ApplyPass(ctx, skipped.Site, store.RulerPassPlan{
+				InputRevision:          read,
+				ExistingProgramIDs:     ids,
+				DeleteProgramIDs:       ids,
+				SkipExcludedProgramIDs: ids,
+				Now:                    time.Now().UTC(),
+				MaxDeletesPerPass:      1,
+				BreakerName:            breaker.RulerDeletes,
+				BreakerTripped:         latched,
+			})
+			if err != nil {
+				t.Fatalf("ApplyPass(skip cancelled after the read) = %v", err)
+			}
+			if result.BreakerTripped || result.BreakerLatched || result.Deleted != 0 || !slices.Equal(result.ReleasedProgramIDs, []int64{skipped.ProgramID}) {
+				t.Fatalf("ApplyPass(skip cancelled after the read) = %+v, want only program %d released and the breaker untouched", result, skipped.ProgramID)
+			}
+			for _, p := range append(slices.Clone(cancelled), recorded) {
+				if _, err := f.Reservations.GetReservation(ctx, p.Site, p.ProgramID); err != nil {
+					t.Errorf("GetReservation(%d after the pass) = %v, want the row kept", p.ProgramID, err)
+				}
+			}
+		})
 	}
 }
 

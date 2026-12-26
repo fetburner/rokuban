@@ -205,6 +205,14 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 	// fulfilled は専用経路でブレーカーの外から消すので、導出削除に数えない。
 	toDelete = subtract(toDelete, fulfilled)
 
+	var skipExcluded []int64
+	for _, id := range toDelete {
+		_, matched := winner[id]
+		if _, skipped := skipIntent[id]; matched && skipped {
+			skipExcluded = append(skipExcluded, id)
+		}
+	}
+
 	dedupeMatches, err := r.applyDedupe(ctx, site, evaluationNow, desiredIDs, winner, ruleByID)
 	if err != nil {
 		return false, nil, err
@@ -219,17 +227,18 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 		beforeRulerWriteTx()
 	}
 	result, err := r.passes.ApplyPass(ctx, site, store.RulerPassPlan{
-		InputRevision:       inputRevision,
-		SnapshotProgramIDs:  snapshotProgramIDs(desiredIDs, skipIntent, existingSet),
-		ExistingProgramIDs:  keys(existingSet),
-		Reservations:        inputs,
-		FulfilledProgramIDs: fulfilled,
-		DeleteProgramIDs:    toDelete,
-		Now:                 applyNow,
-		RetractGrace:        r.cfg.RetractGrace,
-		MaxDeletesPerPass:   r.cfg.MaxDeletesPerPass,
-		BreakerName:         breaker.RulerDeletes,
-		BreakerTripped:      tripped,
+		InputRevision:          inputRevision,
+		SnapshotProgramIDs:     snapshotProgramIDs(desiredIDs, skipIntent, existingSet),
+		ExistingProgramIDs:     keys(existingSet),
+		Reservations:           inputs,
+		FulfilledProgramIDs:    fulfilled,
+		DeleteProgramIDs:       toDelete,
+		SkipExcludedProgramIDs: skipExcluded,
+		Now:                    applyNow,
+		RetractGrace:           r.cfg.RetractGrace,
+		MaxDeletesPerPass:      r.cfg.MaxDeletesPerPass,
+		BreakerName:            breaker.RulerDeletes,
+		BreakerTripped:         tripped,
 	})
 	if err != nil {
 		// 入力削除による外部キー違反などで ApplyPass が版照合まで進めない場合も、
@@ -257,8 +266,9 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 		metrics.RulerCircuitBreakerTrips.Inc()
 	}
 	if result.BreakerLatched {
+		pending := subtract(subtract(toDelete, result.ReleasedProgramIDs), skipExcluded)
 		slog.Warn("ruler: circuit breaker latched — withholding derived deletes until manually resumed",
-			"site", site, "breaker", breaker.RulerDeletes, "pending_deletes", len(toDelete)-len(result.ReleasedProgramIDs)-result.GraceProtected)
+			"site", site, "breaker", breaker.RulerDeletes, "pending_deletes", len(pending)-result.GraceProtected)
 	}
 
 	metrics.RulerReservations.WithLabelValues("created").Add(float64(result.Created))

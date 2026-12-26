@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/fetburner/rokuban/internal/breaker"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/store"
@@ -361,6 +362,56 @@ func TestPassWorker_ApplyFailureUnderIntentWritesFails(t *testing.T) {
 	}
 	if attempts != 3 {
 		t.Errorf("ApplyPass attempts = %d, want 3", attempts)
+	}
+}
+
+// 読み取りの後に録画の意図が取り消された番組の予約は作らない。
+func TestPassWorker_RecordIntentCancelledDuringPass(t *testing.T) {
+	ctx := context.Background()
+	pool := setupRevisionTestRule(t, ctx, "P")
+	reservations := pgstoretest.Reservations(pool)
+	if err := reservations.PutIntent(ctx, store.DefaultSite, 2, "record"); err != nil {
+		t.Fatalf("PutIntent: %v", err)
+	}
+	setRevisionTestHook(t, func() {
+		if err := reservations.DeleteIntent(ctx, store.DefaultSite, 2); err != nil {
+			t.Fatalf("deleting intent during pass: %v", err)
+		}
+	})
+
+	requireSnooze(t, newRevisionTestWorker(pool).Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite}))
+	assertRevisionTestReservations(t, pool, ctx, 1)
+}
+
+// 読み取りの後に除外が取り消された予約は、上限を超える件数でも消さず、ブレーカーも発動しない。
+func TestPassWorker_SkipCancelledDuringPass(t *testing.T) {
+	ctx := context.Background()
+	pool := setupRevisionTestRule(t, ctx, "program")
+	reservations := pgstoretest.Reservations(pool)
+	w := newRevisionTestWorker(pool)
+	w.Config.MaxDeletesPerPass = 1
+	if err := w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite}); err != nil {
+		t.Fatalf("first Work() = %v", err)
+	}
+	for _, id := range []int64{1, 2} {
+		if err := reservations.PutIntent(ctx, store.DefaultSite, id, "skip"); err != nil {
+			t.Fatalf("PutIntent(skip %d): %v", id, err)
+		}
+	}
+	setRevisionTestHook(t, func() {
+		for _, id := range []int64{1, 2} {
+			if err := reservations.DeleteIntent(ctx, store.DefaultSite, id); err != nil {
+				t.Fatalf("deleting intent during pass: %v", err)
+			}
+		}
+	})
+
+	requireSnooze(t, w.Work(ctx, jobs.RulerPassArgs{Site: store.DefaultSite}))
+	if ids := readRevisionTestReservations(t, pool, ctx); len(ids) != 2 {
+		t.Fatalf("reservations = %v, want both kept", ids)
+	}
+	if tripped, err := pgstoretest.Breakers(pool).IsTripped(ctx, store.DefaultSite, breaker.RulerDeletes); err != nil || tripped {
+		t.Fatalf("IsTripped() = %t, %v, want false", tripped, err)
 	}
 }
 

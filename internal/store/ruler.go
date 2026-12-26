@@ -68,6 +68,10 @@ type RulerPassPlan struct {
 	Reservations        []RulerReservationInput
 	FulfilledProgramIDs []int64
 	DeleteProgramIDs    []int64
+	// SkipExcludedProgramIDs は DeleteProgramIDs のうち、勝者のルールはあるが、読み取り時の skip 意図で
+	// desired から外れた番組 ID である。適用時に released の条件を満たすものだけを消し、残りは
+	// 導出削除・撤回猶予・ブレーカーの対象にしない。
+	SkipExcludedProgramIDs []int64
 	// Now は撤回猶予窓の判定に使う適用時刻である。
 	Now               time.Time
 	RetractGrace      time.Duration
@@ -131,12 +135,15 @@ type RulerPass interface {
 	// 読み取りの後にルール・EPG・復元で入力が変わっていれば、何も書かずに InputRevisionChanged を返す。
 	// 予約・スナップショット・ブレーカーのいずれも変わらない。
 	// 変わったのが意図か上書きだけなら、計画を確定する。計画はその変更を含まないので、呼び出し側は
-	// GetRulerInputRevision で版の違いを見てもう一度評価する。削除の対象は適用の瞬間の
-	// 投資で絞り直すので、読み取りの後に入った意図の予約は消えない。
+	// GetRulerInputRevision で版の違いを見てもう一度評価する。予約の書き込みと削除は適用の瞬間の
+	// 投資で絞り直すので、読み取りの後に入った意図の予約は消えず、RuleID の無い入力のうち投資が
+	// 取り消された番組は書かない。
 	// 発動行の書き込みに失敗したら、削除も含めて巻き戻す。
 	// 検査: 「delete rechecks investment after the read」（読んだ後に入った意図で予約を消さない）、
 	// 「delete threshold trips breaker and keeps reservations」、「breaker write failure rolls back the pass」、
-	// 「stale input revision writes nothing」、「intent writes after the read still commit」。
+	// 「stale input revision writes nothing」、「intent writes after the read still commit」、
+	// 「investment cancelled after the read creates no reservation」、
+	// 「skip cancelled after the read keeps reservations outside the breaker」。
 	ApplyPass(ctx context.Context, site string, plan RulerPassPlan) (RulerPassResult, error)
 	// PruneEndedSnapshots は指定 cutoff より前に終了した番組スナップショットを削除する。
 	// 検査: 「snapshot pruning uses the supplied cutoff」。
