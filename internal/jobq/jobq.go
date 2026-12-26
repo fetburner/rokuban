@@ -56,7 +56,8 @@ type Spec struct {
 	// than the window are not merged, even while the earlier job is still running. Without it, a
 	// job left running by a dead process absorbs every enqueue until the adapter recovers it. The
 	// cost is that a job running longer than the window can overlap the next one on another
-	// worker. Zero leaves the bound to the adapter; other values must be at least one second.
+	// worker. Zero leaves the bound to the adapter; other values must be at least one second
+	// and require Coalesce.
 	CoalesceWindow time.Duration
 	// Priority is a scheduling hint; 1 is highest and zero selects 1.
 	Priority int
@@ -364,6 +365,9 @@ func validateSpec(spec Spec, args Args) error {
 	}
 	if spec.CoalesceWindow != 0 && spec.CoalesceWindow < time.Second {
 		return fmt.Errorf("coalesce window must be zero or at least 1s, got %s", spec.CoalesceWindow)
+	}
+	if spec.CoalesceWindow != 0 && !spec.Coalesce {
+		return errors.New("coalesce window requires coalescing")
 	}
 	return nil
 }

@@ -144,7 +144,7 @@ func TestValidateSpecCoalesceWindow(t *testing.T) {
 		0: true, time.Second: true, 30 * time.Second: true,
 		999 * time.Millisecond: false, -time.Second: false,
 	} {
-		err := validateSpec(Spec{Queue: "q", Timeout: timeout, CoalesceWindow: window}, testArgs{})
+		err := validateSpec(Spec{Queue: "q", Timeout: timeout, Coalesce: true, CoalesceWindow: window}, testArgs{})
 		if (err == nil) != ok {
 			t.Errorf("validateSpec(CoalesceWindow: %s) error = %v, want accepted = %v", window, err, ok)
 		}
