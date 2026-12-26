@@ -56,36 +56,50 @@ export const DEVICES = {
 }
 
 /**
- * trackAPI はページの API の要求を数える。started は今まで始まった数、pending は終わっていない数である。
- * 画面の準備の判定に使う。
+ * trackAPI はページの API の要求を、出した文書ごとに数える。画面の準備の判定に使う。
+ *
+ * 文書を読み直すと、前の文書が出しかけていた要求は取り消される。このとき Chrome は、要求を出したこと
+ * （requestWillBeSent）だけを知らせ、終わったことも失敗したことも知らせない。前の文書の要求を待つと
+ * いつまでも準備ができないので、今の文書の要求だけを見る。
  */
-function trackAPI(page) {
-  const state = { started: 0, pending: new Set(), urls: [], unfinished: () => [] }
-  // 応答を受け取った要求は終わったとみなす。CPU を絞ると requestfinished が届かない要求があった。
-  state.unfinished = () => [...state.pending].filter((request) => !request.response())
+async function trackAPI(page) {
+  const cdp = await page.createCDPSession()
+  const loaders = new Map()
+  const requests = []
+  const settled = new Set()
+  const state = {
+    loader: undefined,
+    /** 今の文書が出した要求。出した文書がまだ分からない要求も、待つ側に倒して含める。 */
+    current: () => requests.filter((request) => (loaders.get(request.id) ?? state.loader) === state.loader),
+    // 応答を受け取った要求は終わったとみなす。CPU を絞ると requestfinished が届かない要求があった。
+    unfinished: () => state.current().filter((request) => !settled.has(request) && !request.response()),
+  }
+  cdp.on('Network.requestWillBeSent', ({ requestId, loaderId }) => loaders.set(requestId, loaderId))
+  cdp.on('Page.frameNavigated', ({ frame }) => { if (!frame.parentId) state.loader = frame.loaderId })
+  await cdp.send('Page.enable')
+  await cdp.send('Network.enable')
+  state.loader = (await cdp.send('Page.getFrameTree')).frameTree.frame.loaderId
   page.on('request', (request) => {
     // 画面の取得だけを数える。書き込みの要求（再生中の再生位置の保存など）は画面の準備と関係なく続く。
-    if (!isScreenAPI(request.url()) || request.method() !== 'GET') return
-    state.started += 1
-    state.pending.add(request)
-    state.urls.push(request.url())
+    if (isScreenAPI(request.url()) && request.method() === 'GET') requests.push(request)
   })
-  const settle = (request) => state.pending.delete(request)
+  const settle = (request) => settled.add(request)
   page.on('requestfinished', settle)
   page.on('requestfailed', settle)
   return state
 }
 
 /**
- * waitReady は、from 番目より後に始まった API の要求が 1 本以上あり、それがすべて終わって 2 フレーム描くまで待つ。
+ * waitReady は、今の文書で from 番目より後に始まった API の要求が 1 本以上あり、それがすべて終わって 2 フレーム
+ * 描くまで待つ。previous を渡すと、その文書から次の文書へ替わるまでは準備ができたとみなさない。
  * screen が surfaceReady の画面なら、その条件も満たすまで待つ。経過した ms を返す。
  */
-async function waitReady(page, api, from, screen, started) {
+async function waitReady(page, api, { from = 0, previous }, screen, started) {
   const deadline = started + 30_000
   for (;;) {
     assert.ok(performance.now() < deadline, `${screen.name} did not become ready; unfinished API: ` +
       api.unfinished().map((request) => request.url()).join(', '))
-    if (api.started > from && api.unfinished().length === 0) {
+    if (api.loader !== previous && api.current().length > from && api.unfinished().length === 0) {
       const ready = await page.evaluate(
         (surfaces, home, sel, fixture, marker, ready) => {
           const check = new Function('return ' + ready)()
@@ -122,7 +136,7 @@ async function navigate(page, api, screen) {
     screen = { ...screen, path }
   }
   const sentinel = await page.evaluate(() => (globalThis.rokubanCommonPaths = String(Math.random())))
-  const from = api.started
+  const from = api.current().length
   const started = performance.now()
   // スマホのボトムタブは頻度の低い画面を「その他」に畳むので、見えなければ「その他」を開いてから押す。
   // 「その他」を開く時間も、利用者がその画面へ移る時間に含める。
@@ -147,26 +161,26 @@ async function navigate(page, api, screen) {
     }
   }
   assert.ok(clicked, `no visible navigation link to ${screen.path}`)
-  const elapsed = await waitReady(page, api, from, screen, started)
+  const elapsed = await waitReady(page, api, { from }, screen, started)
   assert.equal(await page.evaluate(() => globalThis.rokubanCommonPaths), sentinel, 'navigation reloaded the document')
   return elapsed
 }
 
 /** reload は、今の画面を読み直して準備ができるまでの ms を返す。JS・CSS・フォントはキャッシュから読む。 */
 async function reload(page, api, screen) {
-  const from = api.started
+  const previous = api.loader
   const started = performance.now()
   await page.reload({ waitUntil: 'domcontentloaded' })
-  return waitReady(page, api, from, screen, started)
+  return waitReady(page, api, { previous }, screen, started)
 }
 
 /** open は、空のキャッシュで画面を開いて準備ができるまでの ms と、その間に始まった API の URL を返す。 */
 async function open(page, api, origin, screen) {
-  const from = api.started
+  const previous = api.loader
   const started = performance.now()
   await page.goto(origin + screen.path, { waitUntil: 'domcontentloaded' })
-  const elapsed = await waitReady(page, api, from, screen, started)
-  return { elapsed, urls: api.urls.slice(from) }
+  const elapsed = await waitReady(page, api, { previous }, screen, started)
+  return { elapsed, urls: api.current().map((request) => request.url()) }
 }
 
 /**
@@ -181,7 +195,7 @@ async function measureBrowser({ chrome, headless, work, variants, samples }) {
   for (const { origin } of variants) {
     await withChrome(chrome, work, headless, async (page) => {
       await emulate(page, 'desktop')
-      await open(page, trackAPI(page), origin, SCREENS[0])
+      await open(page, await trackAPI(page), origin, SCREENS[0])
     })
   }
   for (const device of Object.keys(DEVICES)) {
@@ -191,7 +205,7 @@ async function measureBrowser({ chrome, headless, work, variants, samples }) {
         // 1 回の失敗で全体を止めず、失敗として数えて次の回へ進む。
         await withChrome(chrome, work, headless, async (page) => {
           await emulate(page, device)
-          const api = trackAPI(page)
+          const api = await trackAPI(page)
           for (const screen of SCREENS) {
             // 初回は画面ごとに新しいキャッシュで測りたいが、プロファイルを作り直すと遅いので、
             // ホームだけを初回とし、ほかの画面は再訪と画面遷移で測る。
@@ -200,9 +214,11 @@ async function measureBrowser({ chrome, headless, work, variants, samples }) {
               rows.push({ ...tag, device, iteration, screen: screen.name, kind: 'first', ms: first.elapsed })
             } else {
               await open(page, api, origin, SCREENS[0])
-              const from = api.started
+              const from = api.current().length
               rows.push({ ...tag, device, iteration, screen: screen.name, kind: 'navigate', ms: await navigate(page, api, screen) })
-              if (device === 'desktop' && iteration === 1 && origin === variants[0].origin) apiURLs.set(screen.name, api.urls.slice(from))
+              if (device === 'desktop' && iteration === 1 && origin === variants[0].origin) {
+                apiURLs.set(screen.name, api.current().slice(from).map((request) => request.url()))
+              }
             }
             rows.push({ ...tag, device, iteration, screen: screen.name, kind: 'reload', ms: await reload(page, api, screen) })
           }
@@ -254,7 +270,7 @@ async function profileScreens({ chrome, headless, work, origin, rounds }) {
     for (let iteration = 1; iteration <= rounds; iteration++) {
       await withChrome(chrome, work, headless, async (page) => {
         await emulate(page, 'mobile-cpu4')
-        const api = trackAPI(page)
+        const api = await trackAPI(page)
         const cdp = await page.createCDPSession()
         for (const screen of SCREENS) {
           await open(page, api, origin, SCREENS[0])
@@ -296,7 +312,7 @@ async function collectHomeAPI({ chrome, headless, work, origin }) {
   let urls = []
   await withChrome(chrome, work, headless, async (page) => {
     await emulate(page, 'desktop')
-    const api = trackAPI(page)
+    const api = await trackAPI(page)
     urls = (await open(page, api, origin, SCREENS[0])).urls
   })
   return urls
@@ -361,7 +377,7 @@ async function main() {
       // 測定と同じく、サーバーと DB を温めてから記録する。
       await withChrome(chrome, work, headless, async (page) => {
         await emulate(page, 'desktop')
-        await open(page, trackAPI(page), env.origin, SCREENS[0])
+        await open(page, await trackAPI(page), env.origin, SCREENS[0])
       })
       const { summary, failures, report } = await profileScreens({ chrome, headless, work, origin: env.origin, rounds })
       await writeFile(join(out, 'profile.json'), JSON.stringify({ commit, chrome: chrome.version, rounds, summary, failures }, null, 2) + '\n')

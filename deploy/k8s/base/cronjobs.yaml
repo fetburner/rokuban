@@ -12,7 +12,8 @@
 #     `deploy/k8s/e2e/lib/kube.sh`）。**シェルを挟まないことは運用上も安い** ---
 #     シェルを挟むと `rokuban` の終了コードがシェルのものに化ける
 #   - **`enqueue` は同じジョブが待機中なら投入せず exit 0 を返す**（UniqueOpts で
-#     合流する）。重ねて叩いても CronJob が失敗扱いにならないので、
+#     合流する。`ruler-pass` と `reconcile-pass` は合流の期限を過ぎると投入する）。
+#     重ねて叩いても CronJob が失敗扱いにならないので、
 #     `concurrencyPolicy` と schedule を厳密に噛み合わせる必要はない
 #   - **schedule は実運用の間隔を書く。** 受け入れ判定は 180 秒以内の自然発火を
 #     要求するが、そのために base を短くしない --- 判定用の間隔は

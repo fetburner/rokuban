@@ -852,10 +852,10 @@ func TestProbeSIGKILL(t *testing.T) {
 func TestProbeSIGKILLDuringPasses(t *testing.T) {
 	requireProbe(t)
 	t.Parallel()
-	reservation := &series{name: "sigkill-during-pass/reservation", target: targetHardKill}
-	ingest := &series{name: "sigkill-during-pass/ingest", target: targetHardKill}
+	reservation := &series{name: "sigkill-during-pass/reservation", target: targetRecovered}
+	ingest := &series{name: "sigkill-during-pass/ingest", target: targetRecovered}
 	t.Run("trials", func(t *testing.T) {
-		for n := range 2 {
+		for n := range trials {
 			t.Run(fmt.Sprint(n), func(t *testing.T) {
 				t.Parallel()
 				name := fmt.Sprintf("sigkill-during-pass-%d", n)
@@ -888,6 +888,79 @@ func TestProbeSIGKILLDuringPasses(t *testing.T) {
 	})
 	reservation.summary(t)
 	ingest.summary(t)
+}
+
+// TestProbeSIGKILLDuringRuler は ruler_pass の実行中に SIGKILL する。版の行ロックで
+// パスを止めておき、起動し直した後の新しい予約が mirakc に届くまでを測る。
+func TestProbeSIGKILLDuringRuler(t *testing.T) {
+	requireProbe(t)
+	t.Parallel()
+	reflected := &series{name: "sigkill-during-ruler/reservation-mirakc", target: targetRecovered}
+	t.Run("trials", func(t *testing.T) {
+		for n := range trials {
+			t.Run(fmt.Sprint(n), func(t *testing.T) {
+				t.Parallel()
+				s := newStack(t, fmt.Sprintf("sigkill-during-ruler-%d", n))
+				s.reserve(t, 19)
+				s.waitFor(t, "最初の予約", func() bool { return s.query(t, sqlReserved, programID(19)) })
+				jitter()
+				ctx := context.Background()
+				tx, err := s.pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tx.Exec(ctx, `SELECT revision FROM ruler_input_revisions WHERE site = $1 FOR UPDATE`, site); err != nil {
+					t.Fatal(err)
+				}
+				s.cli(t, "enqueue", "ruler-pass", "--site", site)
+				s.waitFor(t, "ruler_pass の停止", func() bool {
+					return s.query(t, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+					  WHERE datname = current_database() AND wait_event_type = 'Lock')`)
+				})
+				s.signal(t, syscall.SIGKILL)
+				_ = tx.Rollback(ctx)
+				origin := time.Now()
+				s.start(t)
+				s.waitAPI(t)
+				s.reserve(t, 20)
+				reflected.add(t, s.observeMirakc(t, origin, 20))
+			})
+		}
+	})
+	reflected.summary(t)
+}
+
+// TestProbeSIGKILLInMirakcHang は、mirakc が無応答の間の任意の時刻に SIGKILL する。
+// ジョブは手で投入しない。30 秒ごとの定期パスが応答待ちで実行中に残りやすいので、
+// ふつうの再起動がどれだけ当たるかも見る。
+func TestProbeSIGKILLInMirakcHang(t *testing.T) {
+	requireProbe(t)
+	t.Parallel()
+	reflected := &series{name: "sigkill-in-hang/reservation-mirakc", target: targetRecovered}
+	reservation := &series{name: "sigkill-in-hang/reservation", target: targetRecovered}
+	t.Run("trials", func(t *testing.T) {
+		for n := range trials {
+			t.Run(fmt.Sprint(n), func(t *testing.T) {
+				t.Parallel()
+				s := newStack(t, fmt.Sprintf("sigkill-in-hang-%d", n))
+				s.mirakc.hangOn(t, nil)
+				time.Sleep(40 * time.Second)
+				jitter()
+				running := s.mirakc.holding("/api/recording/schedules") > 0
+				s.signal(t, syscall.SIGKILL)
+				s.mirakc.restore(t)
+				origin := time.Now()
+				s.start(t)
+				s.waitAPI(t)
+				s.reserve(t, 20)
+				t.Logf("PROBE sigkill-in-hang/%d pass_running_at_kill=%t", n, running)
+				reflected.add(t, s.observeMirakc(t, origin, 20))
+				reservation.add(t, s.observe(t, origin, targetHardKill, sqlReserved, programID(20)))
+			})
+		}
+	})
+	reflected.summary(t)
+	reservation.summary(t)
 }
 
 // TestProbeSIGKILLDuringIngest は取り込みの転送中に SIGKILL する。

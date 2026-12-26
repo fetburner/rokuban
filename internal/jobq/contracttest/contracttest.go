@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,6 +67,7 @@ func run(t *testing.T, factory Factory, parallel bool) {
 		{"coalescing accepts one or more deliveries", testCoalescing},
 		{"coalescing releases completed Args", testCoalescingAfterCompletion},
 		{"coalescing releases Args after final failure", testCoalescingAfterFinalFailure},
+		{"coalescing window ends while the job runs", testCoalesceWindowEndsWhileRunning},
 		{"coalescing distinguishes different Args", testCoalescingDistinguishesArgs},
 		{"coalescing distinguishes Timeout in Args", testCoalescingDistinguishesTimeout},
 		{"Register rejects a nonpositive timeout", testRegisterTimeout},
@@ -371,6 +373,47 @@ func testCoalescingAfterCompletion(t *testing.T, factory Factory) {
 	}
 }
 
+// testCoalesceWindowEndsWhileRunning は、合流の期限を過ぎた投入が、実行中の同じ Args の
+// ジョブに飲み込まれずに配送されることを検査する。実行中のまま残ったジョブが後の投入を
+// 止め続けないための性質である。
+func testCoalesceWindowEndsWhileRunning(t *testing.T, factory Factory) {
+	var calls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	fixture := newFixture(t, factory, contractWorker{work: func(context.Context, contractArgs) error {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return nil
+	}})
+	args := contractArgs{Value: "windowed", TimeoutMS: 30_000, Coalesce: true, CoalesceMS: 1000}
+	start(t, fixture)
+	if _, err := fixture.Enqueue(context.Background(), args); err != nil {
+		t.Fatalf("first Enqueue() error = %v", err)
+	}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first job did not start within 10s")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	result, err := fixture.Enqueue(context.Background(), args)
+	if err != nil {
+		t.Fatalf("second Enqueue() error = %v", err)
+	}
+	if result.Coalesced {
+		t.Error("Enqueue() after the window was merged into the running job, want a new job")
+	}
+	unblock()
+	waitIdle(t, fixture)
+	if got := calls.Load(); got != 2 {
+		t.Errorf("Work calls = %d, want literal 2", got)
+	}
+}
+
 func testCoalescingAfterFinalFailure(t *testing.T, factory Factory) {
 	var calls atomic.Int32
 	fixture := newFixture(t, factory, contractWorker{work: func(context.Context, contractArgs) error {
@@ -489,6 +532,7 @@ type contractArgs struct {
 	TimeoutMS      int64
 	MaxAttempts    int
 	Coalesce       bool
+	CoalesceMS     int64
 	Priority       int
 	InvalidTimeout bool
 }
@@ -518,9 +562,10 @@ func (args contractArgs) Spec() jobq.Spec {
 			}
 			return time.Duration(args.TimeoutMS) * time.Millisecond
 		},
-		MaxAttempts: args.MaxAttempts,
-		Coalesce:    args.Coalesce,
-		Priority:    args.Priority,
+		MaxAttempts:    args.MaxAttempts,
+		Coalesce:       args.Coalesce,
+		CoalesceWindow: time.Duration(args.CoalesceMS) * time.Millisecond,
+		Priority:       args.Priority,
 	}
 }
 

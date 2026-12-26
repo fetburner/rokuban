@@ -330,7 +330,7 @@ tombstone も含む全体の一意索引へ広げる migration を含む版で�
 | `record_sweep` | 5 分 | なし | なし |
 
 - 5 つとも起動直後に 1 回走る設定になっている
-- ヒントは、引数と状態で一意にして定期実行に合流する。ルールや予約を連続で編集してもパスは 1 回で足りる
+- ヒントは、引数と状態で一意にして定期実行に合流する。ルールや予約を連続で編集してもパスは増えにくい。ただし `ruler_pass` は 5 秒、`reconcile_pass` は 30 秒の時刻の枠で区切るので、枠をまたぐ投入は合流しない（[強制終了からの復旧](../operations/convergence.md#強制終了からの復旧)）
 - `worker.periodic_jobs: false`（k8s 構成）ではどのジョブも自動投入されない。CronJob から `rokuban enqueue` で投入する
 
 `tuner_sync` はコード固定で設定キーを持たない。運用者が触る理由がないからである。ルール・意図・上書きの編集では、api が store の commit 後にヒントを投入する。投入に失敗してもログに残すだけで、定期パスが拾う。`record_sweep` は SSE の再接続を契機にする案を見送ったので、前倒しのヒントを持たない。
@@ -339,6 +339,7 @@ tombstone も含む全体の一意索引へ広げる migration を含む版で�
 
 - 起動直後に 1 回走る設定: `RunOnStart`
 - 定期実行に合流させる一意化: `UniqueOpts{ByArgs, ByState}`
+- パスの合流の枠: `rulerPassCoalesceWindow` / `reconcilePassCoalesceWindow`
 
 </details>
 

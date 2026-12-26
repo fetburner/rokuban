@@ -21,7 +21,7 @@ import (
 // adapter を差し替えても製品から見た上限が変わらないよう、River の既定に合わせる。
 const DefaultMaxAttempts = 25
 
-// coalesceTTL は同一タスクの投入を束ねる最長時間。
+// coalesceTTL は、Spec.CoalesceWindow を持たないタスクの投入を束ねる最長時間。
 // 成功や RevokeTask でロックが外れることは TestContract の合流テストが固定する。
 // 滞留や Snooze の連鎖が TTL を超えると、以後の投入は合流せず、重複配送は
 // worker の冪等性で吸収する。短い TTL では同じ args の連鎖が並びやすくなる。
@@ -185,7 +185,11 @@ func (adapter *Adapter) Enqueue(ctx context.Context, args jobq.Args, _ ...jobq.E
 		asynq.Queue(queue), asynq.MaxRetry(math.MaxInt32), asynq.Timeout(time.Duration(math.MaxInt64)),
 	}
 	if spec.Coalesce {
-		options = append(options, asynq.Unique(coalesceTTL))
+		ttl := coalesceTTL
+		if spec.CoalesceWindow > 0 {
+			ttl = min(ttl, spec.CoalesceWindow)
+		}
+		options = append(options, asynq.Unique(ttl))
 	}
 	_, err = adapter.client.EnqueueContext(ctx, asynq.NewTask(args.Kind(), payload), options...)
 	if errors.Is(err, asynq.ErrDuplicateTask) {

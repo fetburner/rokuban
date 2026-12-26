@@ -73,7 +73,7 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 
 定期の投入は、デプロイ形態に応じて River `PeriodicJobs` か k8s CronJob が行う（[データ層](../data.md) §2）。ルール・意図・上書きの書き込みでは、store が書き込みと同じ tx で入力の版を進め、api は commit 後に `ruler_pass` を投入する。EPG 同期では、epg_sync ワーカーが完了時に入力の版を進めてからヒントを投入する。catalog の Restore も、復元 tx の最後で構成の全 site の版を 1 ずつ進める。Restore はヒントを投入しない。版を進めるのは、復元前に入力を読んだパスの評価がコミットされるのを防ぐためである。復元したルール・意図・上書きは次の定期パスが反映する。ヒントが失われても、定期パスが永続状態から再計算する。
 
-ヒントは合流する。実行中のパスに編集のヒントが合流しても、そのパスは書き込み tx の版照合で編集に気付く。その後の扱いは、変わった入力で分ける。
+ヒントは 5 秒の枠の中で合流し、枠を越えたヒントは次のパスになる。実行中のパスに編集のヒントが合流しても、そのパスは書き込み tx の版照合で編集に気付く。その後の扱いは、変わった入力で分ける。
 
 - 意図と上書き: 評価の結果を確定し、1 秒後に同じジョブでもう一度評価する
 - ルール・EPG・復元: 評価の結果を捨てて読み直す。3 回続けて変われば予約を書き換えずに諦め、1 秒後に同じジョブで評価し直す
@@ -106,7 +106,7 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 - 全 site の版を 1 ずつ進める契約: `TestCatalogContract/restore bumps revisions once`
 - 失敗時に進めない契約: `TestCatalogContract/restore failure rolls back`
 - 版更新失敗時に全書き込みを戻す契約: `TestCatalogContract/restore rolls back on revision failure`
-- ヒントの合流: `UniqueOpts{ByArgs, ByState}`
+- ヒントの合流: `UniqueOpts{ByArgs, ByState}`、枠は `rulerPassCoalesceWindow`
 - 編集を反映するテスト: `TestRunPass_RuleEditDuringPassReevaluates`
 - 新旧パスの競合テスト: `TestRunPass_StalePassCannotOverwriteNewerPass`
 - 照合上限のテスト: `TestRunPass_InputRevisionMismatchLimit` / `TestPassWorker_InputRevisionMismatchLimitReruns`

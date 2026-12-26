@@ -63,8 +63,9 @@ metadata:
     rokuban.fetburner.net/queue: ruler
 spec:
   pollingInterval: 30
-  # ruler_pass は UniqueOpts で合流するので、待ち行列に積み上がるのは高々
-  # 数件である。上限は「ヒントが刺さった直後に少し並ぶ」ぶんだけ。
+  # ruler_pass の合流は 5 秒の枠ごとなので、パスが止まっている site には、ヒントが
+  # 続くかぎり行が溜まる。上限は「ヒントが刺さった直後に少し並ぶ」ぶんだけで、
+  # 止まった site の行が全部の Job を占有しうる（docs/operations/site-isolation.md）。
   maxReplicaCount: 3
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
