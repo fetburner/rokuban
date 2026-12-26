@@ -151,6 +151,15 @@ func TestValidateSpecCoalesceWindow(t *testing.T) {
 	}
 }
 
+// 合流しない Spec の合流の期限は使われないので、書き間違いとして拒む。
+func TestValidateSpecCoalesceWindowRequiresCoalesce(t *testing.T) {
+	timeout := func(Args) time.Duration { return time.Minute }
+	err := validateSpec(Spec{Queue: "q", Timeout: timeout, CoalesceWindow: time.Second}, testArgs{})
+	if err == nil {
+		t.Error("validateSpec(Coalesce: false, CoalesceWindow: 1s) error = nil, want rejection")
+	}
+}
+
 func TestRegistryZeroArgs(t *testing.T) {
 	registry := NewRegistry()
 	if got := registry.ZeroArgs(); len(got) != 0 {
