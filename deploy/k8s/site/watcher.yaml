@@ -8,8 +8,10 @@
 # リーダー選出が止めるのは watcher ロールだけで、worker ロールは両方の
 # レプリカで動く。`reconciler_<site>` は River の claim（`FOR UPDATE SKIP LOCKED`）が
 # 1 件を 1 つの client にだけ渡し、`reconcile_pass` の一意制約（サイト単位・待機中と
-# 実行中を含む）が同じ site の 2 本目を積ませないので、並走しない。
-# これは受け入れ判定ハーネスの判定 4 が kind で実測している
+# 実行中を含む）が重複を抑える。一意制約は 30 秒の枠ごとなので、30 秒を超えるパスは、
+# もう一方のレプリカが次のパスを引くと並走しうる
+# （docs/operations/convergence.md「強制終了からの復旧」）。
+# SSE を 1 本しか張らないことは、受け入れ判定ハーネスの判定 4 が kind で実測している
 # （`deploy/k8s/e2e/checks/04-watcher-singleton.sh`）。
 #
 # **advisory lock のキーはサイトで修飾される**（`watcher:<site>`）。修飾が無いと、
