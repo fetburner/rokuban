@@ -90,11 +90,12 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 
 ###### 読み取りの後の意図の変更
 
-古い評価を確定しても、適用の瞬間の意図と上書きに反する書き込みや削除はしない。
+古い評価を確定するとき、削除の対象と勝者のルールが無い番組の書き込みは、各文の実行時点の意図と上書きで絞り直す。意図と上書きの削除は番組のスナップショットをロックしないので、文の実行から確定までの間の取り消しは次の評価に任せる。
 
-- 後から入った意図と上書き: 削除の文が対象を絞り直すので、予約は消えない。
-- 後から取り消された record 意図と上書き: 勝者のルールが無い番組は、適用の瞬間に投資が無ければ書かない。既存の行はそのまま残し、次のパスの削除の判定に任せる。
-- 後から取り消された skip 意図: skip で desired から外した行は、適用の瞬間に[解放の条件](breaker.md#対象と対象外の区別)を満たさなければ残す。大量削除ブレーカーの件数にも入れない。
+- 後から入った record 意図と上書き: 削除の文が対象を絞り直すので、予約は消えない。
+- 後から入った skip 意図: 勝者のルールがある番組は、予約の行を書く。reconciler が有効な skip を読み直して同期から外すので、mirakc には載らない。
+- 後から取り消された record 意図と上書き: 勝者のルールが無い番組は、書く文の実行時点で投資が無ければ書かない。既存の行はそのまま残し、次のパスの削除の判定に任せる。
+- 後から取り消された skip 意図: skip で desired から外した行は、削除の文の実行時点で[解放の条件](breaker.md#対象と対象外の区別)を満たさなければ残す。大量削除ブレーカーの件数にも入れない。
 
 <details><summary>根拠</summary>
 
@@ -114,6 +115,7 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 - 確定の後の書き込みを拾うテスト: `TestPassWorker_IntentWriteAfterCommitReruns`
 - 確定の後の失敗のテスト: `TestPassWorker_FailureAfterCommit`
 - 読み直しの失敗のテスト: `TestPassWorker_RevisionRereadFailureReruns`
+- 後から入った skip を同期から外す判定: `reservation.EvaluateSyncCandidates` / `TestReconciler_SkippedReservationNotScheduled`
 - 後から取り消された投資のテスト: `TestPassWorker_RecordIntentCancelledDuringPass`
 - 後から取り消された投資の契約: 共通契約テスト「investment cancelled after the read creates no reservation」
 - 後から取り消された除外のテスト: `TestPassWorker_SkipCancelledDuringPass`

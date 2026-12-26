@@ -135,9 +135,10 @@ type RulerPass interface {
 	// 読み取りの後にルール・EPG・復元で入力が変わっていれば、何も書かずに InputRevisionChanged を返す。
 	// 予約・スナップショット・ブレーカーのいずれも変わらない。
 	// 変わったのが意図か上書きだけなら、計画を確定する。計画はその変更を含まないので、呼び出し側は
-	// GetRulerInputRevision で版の違いを見てもう一度評価する。予約の書き込みと削除は適用の瞬間の
-	// 投資で絞り直すので、読み取りの後に入った意図の予約は消えず、RuleID の無い入力のうち投資が
-	// 取り消された番組は書かない。
+	// GetRulerInputRevision で版の違いを見てもう一度評価する。削除の対象と RuleID の無い入力は、
+	// 各文の実行時点の投資で絞り直すので、読み取りの後に入った record 意図と上書きの予約は消えず、
+	// 投資が取り消された番組は書かない。RuleID のある入力は、後から skip が入っても書く。文の実行から
+	// 確定までの間の取り消しは、次の評価に任せる。
 	// 発動行の書き込みに失敗したら、削除も含めて巻き戻す。
 	// 検査: 「delete rechecks investment after the read」（読んだ後に入った意図で予約を消さない）、
 	// 「delete threshold trips breaker and keeps reservations」、「breaker write failure rolls back the pass」、

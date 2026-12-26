@@ -17,6 +17,8 @@ desired は「(ルール勝者 − intent skip) ∪ investment（record 意図 �
 - `reservations.rule_id IS NULL`: いまルールが base を供給していない行
 - `program_intents.action='skip'`: ユーザーが「録るな」と書いた
 
+読み取り時の skip 意図で desired から外した行は、どちらも立たなければ導出削除にも回さず残す（[読み取りの後の意図の変更](ruler.md#読み取りの後の意図の変更)）。
+
 `rule_id IS NULL` だけでは、ユーザー由来の証明にならない。この列は EPG の変化だけでも NULL になる。投資を持つ行はルールが外れても desired に残るので、そのパスで upsert される。`internal/store/pgstore/rulerpass.go` の `resolved` CTE が凍結するのは `base` と dedup 根拠 2 列だけである。`rule_id = EXCLUDED.rule_id` がそのまま NULL を書く。
 
 <details><summary>根拠</summary>
