@@ -552,7 +552,9 @@ func TestSchemaV1_ProgramSnapshotGCCascadesToReservationIntentAndOverrides(t *te
 
 	// 核心: DeleteEndedProgramSnapshots を 1 回呼ぶだけで 3 表が CASCADE で
 	// 一緒に落ちる（#27 の主要な利益）。
-	deleted, err := q.DeleteEndedProgramSnapshots(ctx, time.Now())
+	deleted, err := q.DeleteEndedProgramSnapshots(ctx, sqlcgen.DeleteEndedProgramSnapshotsParams{
+		Site: site, Cutoff: time.Now(),
+	})
 	if err != nil {
 		t.Fatalf("DeleteEndedProgramSnapshots: %v", err)
 	}

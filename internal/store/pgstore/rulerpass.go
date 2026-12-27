@@ -512,9 +512,11 @@ func removeProgramIDs(programIDs, removed []int64) []int64 {
 	return result
 }
 
-// PruneEndedSnapshots は指定 cutoff より前に終了した番組スナップショットを削除する。
-func (s *Reservations) PruneEndedSnapshots(ctx context.Context, before time.Time) (int64, error) {
-	deleted, err := sqlcgen.New(s.pool).DeleteEndedProgramSnapshots(ctx, before)
+// PruneEndedSnapshots は site の、指定 cutoff より前に終了した番組スナップショットを削除する。
+func (s *Reservations) PruneEndedSnapshots(ctx context.Context, site string, before time.Time) (int64, error) {
+	deleted, err := sqlcgen.New(s.pool).DeleteEndedProgramSnapshots(ctx, sqlcgen.DeleteEndedProgramSnapshotsParams{
+		Site: site, Cutoff: before,
+	})
 	if err != nil {
 		return 0, fmt.Errorf("pruning ended program snapshots: %w", mapDatabaseError(err))
 	}

@@ -2126,7 +2126,7 @@ func TestReconciler_NeverScheduledEventSurvivesProgramSnapshotGC(t *testing.T) {
 
 	// ruler.runGC と同じ 1 本の DELETE（DeleteEndedProgramSnapshots）を直接
 	// 呼ぶ。FK の ON DELETE CASCADE で reservations も一緒に落ちる。
-	if _, err := pgstoretest.Reservations(pool).PruneEndedSnapshots(ctx, time.Now()); err != nil {
+	if _, err := pgstoretest.Reservations(pool).PruneEndedSnapshots(ctx, res.Site, time.Now()); err != nil {
 		t.Fatalf("running program_snapshots GC: %v", err)
 	}
 

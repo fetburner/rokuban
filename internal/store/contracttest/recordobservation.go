@@ -436,7 +436,7 @@ func runRecordSource(t *testing.T, newStore NewRecordObservationStore) {
 			setup: func(t *testing.T, f RecordObservationFixture, observation store.RecordObservation) {
 				observation.Snapshot.ProgramStartAt = time.Now().UTC().Add(-48 * time.Hour)
 				seedRuleReservation(t, f, observation)
-				deleted, err := f.RulerPass.PruneEndedSnapshots(context.Background(), time.Now().UTC().Add(-24*time.Hour))
+				deleted, err := f.RulerPass.PruneEndedSnapshots(context.Background(), observation.Site, time.Now().UTC().Add(-24*time.Hour))
 				if err != nil || deleted != 1 {
 					t.Fatalf("PruneEndedSnapshots() = (%d, %v), want one deleted snapshot", deleted, err)
 				}

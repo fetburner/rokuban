@@ -1372,6 +1372,42 @@ func TestRunPass_ReturnsSiteErrorWhenGCSucceeds(t *testing.T) {
 	}
 }
 
+// failingSitePrune は指定サイトの GC だけにエラーを注入する。
+type failingSitePrune struct {
+	store.RulerPass
+	site string
+	err  error
+}
+
+func (p failingSitePrune) PruneEndedSnapshots(ctx context.Context, site string, before time.Time) (int64, error) {
+	if site == p.site {
+		return 0, p.err
+	}
+	return p.RulerPass.PruneEndedSnapshots(ctx, site, before)
+}
+
+// 1 つの site の GC が失敗しても、残りの site の GC は飛ばさない。
+func TestRunPass_GCFailureDoesNotSkipOtherSites(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	ctx := context.Background()
+
+	const programID = 10000
+	insertReservationDirect(t, pool, ctx, programID, "終了番組", time.Now().Add(-2*time.Hour))
+
+	gcErr := errors.New("injected ruler GC failure")
+	reservations := pgstoretest.Reservations(pool)
+	passes := failingSitePrune{RulerPass: reservations, site: "broken", err: gcErr}
+	r := ruler.New([]string{"broken", testSite}, passes, pgstoretest.Breakers(pool),
+		pgstoretest.NeverScheduledEvents(pool), reservations,
+		&ruler.Config{RetentionGrace: time.Hour}, pgstoretest.EPG(pool))
+	if err := r.RunPass(ctx); !errors.Is(err, gcErr) {
+		t.Errorf("RunPass error = %v, want wrapped GC error %v", err, gcErr)
+	}
+	if reservationExists(t, pool, ctx, programID) {
+		t.Error("reservation past end+grace should have been GC'd")
+	}
+}
+
 // GC が失敗したパスでは、site 評価が成功していても ruler marker を進めない。
 // marker 更新の条件（site 成功 + GC 成功）を実際の runGC 経路で固定する。
 func TestRunPass_DoesNotMarkWhenGCFails(t *testing.T) {

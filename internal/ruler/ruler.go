@@ -24,7 +24,7 @@ import (
 // この回数に数える。
 // 上限に達した site は予約を書き換えずに諦める。版の照合で負けたなら PassWorker が少し後にもう一度
 // 評価し、最後が ApplyPass の失敗ならそのエラーを返す。
-// ruler キューは同時実行 1 なので、上限を外すと読み直しを続ける site が他 site の ruler_pass を待たせる。
+// 上限を外すと、読み直しを続ける site が締切まで worker の枠を持ち続ける。
 const maxRulerInputRevisionMismatches = 3
 
 // beforeRulerWriteTx は入力を読んだ後、予約の書き込み tx を始める前にテストが割り込むための hook。
@@ -97,7 +97,7 @@ func New(
 }
 
 // RunPass は全サイトの全量評価を実行し、続けて番組終了後の GC を 1 回行う。
-// 成功 marker は、その site の評価と GC の両方が成功したときだけ更新する。
+// 成功 marker は、GC が全て成功したパスで、評価に成功した site のぶんだけ更新する。
 func (r *Ruler) RunPass(ctx context.Context) error {
 	if r.programSearch == nil {
 		return fmt.Errorf("program search store is required")
@@ -465,18 +465,29 @@ func keys(values map[int64]struct{}) []int64 {
 
 // runGC は終了時刻に保持猶予を足した cutoff より古い番組と、古い欠測観測を削除する。
 // GC は導出削除のブレーカー対象ではなく、ブレーカーが発動中でも実行する。
+// 番組は評価した site のものだけを消す。別の site の評価が行ロックを持ったまま止まっていても、
+// 待たないためである。評価に失敗した site のぶんも消す。
 func (r *Ruler) runGC(ctx context.Context) error {
 	cutoff := r.cfg.Now().Add(-r.cfg.RetentionGrace)
-	deletedSnapshots, err := r.passes.PruneEndedSnapshots(ctx, cutoff)
-	if err != nil {
-		return fmt.Errorf("deleting ended program snapshots: %w", err)
+	var deletedSnapshots int64
+	var snapshotErrs []error
+	for _, site := range r.sites {
+		deleted, err := r.passes.PruneEndedSnapshots(ctx, site, cutoff)
+		if err != nil {
+			snapshotErrs = append(snapshotErrs, fmt.Errorf("deleting ended program snapshots for site %q: %w", site, err))
+			continue
+		}
+		deletedSnapshots += deleted
+	}
+	metrics.RulerReservations.WithLabelValues("gc").Add(float64(deletedSnapshots))
+	if err := errors.Join(snapshotErrs...); err != nil {
+		return err
 	}
 	horizon := r.cfg.RetentionGrace + 30*24*time.Hour
 	deletedNeverScheduledEvents, err := r.neverScheduled.PruneNeverScheduled(ctx, horizon)
 	if err != nil {
 		return fmt.Errorf("deleting stale never-scheduled events: %w", err)
 	}
-	metrics.RulerReservations.WithLabelValues("gc").Add(float64(deletedSnapshots))
 	if deletedSnapshots > 0 || deletedNeverScheduledEvents > 0 {
 		slog.Info("ruler: GC complete",
 			"cutoff", cutoff,

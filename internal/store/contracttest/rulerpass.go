@@ -26,11 +26,13 @@ type RulerProgram struct {
 
 // RulerPassFixture は ruler pass と、実装が使う永続状態の仕込み口をまとめる。
 type RulerPassFixture struct {
-	Pass                 store.RulerPass
-	Bumper               store.RulerInputBumper
-	Reservations         store.Reservations
-	Breakers             store.Breakers
-	NewProgram           func(t *testing.T, title string) RulerProgram
+	Pass         store.RulerPass
+	Bumper       store.RulerInputBumper
+	Reservations store.Reservations
+	Breakers     store.Breakers
+	NewProgram   func(t *testing.T, title string) RulerProgram
+	// NewProgramAt は NewProgram と同じ番組を、指定した site に作る。
+	NewProgramAt         func(t *testing.T, site, title string) RulerProgram
 	NewRule              func(t *testing.T, name string, dedupeEnabled bool, threshold float32) int64
 	NewFinishedRecording func(t *testing.T, ruleID int64, program RulerProgram, title string) int64
 	SetRuleOrder         func(t *testing.T, ruleID int64, enabled bool, priority int32)
@@ -102,6 +104,7 @@ func RunRulerPass(t *testing.T, newStore NewRulerPassStore) {
 	t.Run("dedupe skips only on complete history", func(t *testing.T) { runRulerDedupeSourceQuality(t, checkedStore) })
 	t.Run("program ID reuse detection uses the supplied time", func(t *testing.T) { runRulerProgramIDReuseTime(t, checkedStore) })
 	t.Run("snapshot pruning uses the supplied cutoff", func(t *testing.T) { runRulerSnapshotPruneTime(t, checkedStore) })
+	t.Run("snapshot pruning leaves other sites", func(t *testing.T) { runRulerSnapshotPruneSite(t, checkedStore) })
 	t.Run("reservation series follow rule and program changes", func(t *testing.T) { runRulerReservationSeriesFollowsChanges(t, checkedStore) })
 }
 
@@ -715,18 +718,36 @@ func runRulerSnapshotPruneTime(t *testing.T, newStore NewRulerPassStore) {
 	f.SetProgramStarts(t, newProgram, newStart, newProgram.StartAt)
 
 	cutoff := oldStart.Add(24 * time.Hour)
-	deleted, err := f.Pass.PruneEndedSnapshots(ctx, cutoff)
+	deleted, err := f.Pass.PruneEndedSnapshots(ctx, oldProgram.Site, cutoff)
 	if err != nil {
 		t.Fatalf("PruneEndedSnapshots(cutoff): %v", err)
 	}
 	if deleted != 1 {
 		t.Fatalf("PruneEndedSnapshots(cutoff) = %d, want one snapshot before supplied cutoff", deleted)
 	}
-	if again, err := f.Pass.PruneEndedSnapshots(ctx, cutoff); err != nil || again != 0 {
+	if again, err := f.Pass.PruneEndedSnapshots(ctx, oldProgram.Site, cutoff); err != nil || again != 0 {
 		t.Fatalf("second PruneEndedSnapshots(cutoff) = (%d, %v), want (0, nil): snapshot for program %d remains before supplied cutoff", again, err, oldProgram.ProgramID)
 	}
-	if later, err := f.Pass.PruneEndedSnapshots(ctx, newStart.Add(24*time.Hour)); err != nil || later != 1 {
+	if later, err := f.Pass.PruneEndedSnapshots(ctx, newProgram.Site, newStart.Add(24*time.Hour)); err != nil || later != 1 {
 		t.Fatalf("PruneEndedSnapshots(after new start) = (%d, %v), want (1, nil): snapshot for program %d was pruned by the earlier cutoff", later, err, newProgram.ProgramID)
+	}
+}
+
+func runRulerSnapshotPruneSite(t *testing.T, newStore NewRulerPassStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	mine := f.NewProgram(t, "ended snapshot")
+	other := f.NewProgramAt(t, "contract-ruler-pass-other", "ended snapshot of another site")
+	start := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
+	f.SetProgramStarts(t, mine, start, mine.StartAt)
+	f.SetProgramStarts(t, other, start, other.StartAt)
+
+	cutoff := start.Add(24 * time.Hour)
+	for _, program := range []RulerProgram{mine, other} {
+		deleted, err := f.Pass.PruneEndedSnapshots(ctx, program.Site, cutoff)
+		if err != nil || deleted != 1 {
+			t.Fatalf("PruneEndedSnapshots(%q) = (%d, %v), want (1, nil): only the snapshot of that site", program.Site, deleted, err)
+		}
 	}
 }
 

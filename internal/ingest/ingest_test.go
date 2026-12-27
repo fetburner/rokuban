@@ -3359,7 +3359,7 @@ func TestIngestWorker_SnapshotGCedBeyondGrace_FreezesDefaults(t *testing.T) {
 
 	// ruler の GC 本体（internal/ruler.runGC が呼ぶ RulerPass.PruneEndedSnapshots と同じ契約）。FK CASCADE で
 	// reservations / program_intents / program_overrides も一緒に落ちる。
-	deleted, err := pgstoretest.Reservations(pool).PruneEndedSnapshots(ctx, time.Now().Add(-24*time.Hour))
+	deleted, err := pgstoretest.Reservations(pool).PruneEndedSnapshots(ctx, "default", time.Now().Add(-24*time.Hour))
 	testutil.RequireNoError(t, err, "running GC")
 	if deleted != 1 {
 		t.Fatalf("PruneEndedSnapshots deleted %d rows, want 1 "+

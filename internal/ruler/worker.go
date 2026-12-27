@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/fetburner/rokuban/internal/jobq"
@@ -52,11 +53,17 @@ type PassWorker struct {
 	Breakers       store.Breakers
 	NeverScheduled store.NeverScheduledEvents
 	LoopMarkers    store.LoopMarkers
+
+	// running は、このプロセスで評価中の site を持つ。
+	running sync.Map
 }
 
 // Work は ruler の 1 パス評価を実行する。対象サイトはジョブ引数の 1 サイトのみ
 // （New はサイトのスライスを受け取れるが、ジョブがサイト単位のため
 // ここでは常に長さ 1 で渡す）。
+//
+// 同じプロセスで同じ site を評価している間は、評価せずに後回しにする。worker の並列数は site の
+// 数なので、評価が止まった site が使う枠は 1 つで済み、別の site には必ず枠が残る。
 //
 // 評価の間に入力が変わったら、もう一度評価する（rerun）。その間のヒントはこのジョブに
 // 合流して消えていることがあり、評価し直さないと最後の書き込みが次の定期パスまで反映されない。
@@ -64,6 +71,12 @@ type PassWorker struct {
 // 版の読み直しからジョブが完了になるまでの窓は閉じていない。この間の書き込みのヒントは
 // このジョブに合流して消えるので、次の定期パスが反映する。
 func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
+	if _, busy := w.running.LoadOrStore(args.Site, struct{}{}); busy {
+		slog.Info("ruler pass: the site is already being evaluated; deferring", "site", args.Site)
+		return w.rerun(ctx, args)
+	}
+	defer w.running.Delete(args.Site)
+
 	r := New([]string{args.Site}, w.RulerPass, w.Breakers, w.NeverScheduled, w.LoopMarkers, &w.Config, w.ProgramSearch)
 	passErr := r.RunPass(ctx)
 	if errors.Is(passErr, errInputChanged) {
@@ -100,7 +113,8 @@ func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 // 投入から間もないジョブは、投入し直しても自分に合流して消えるので、自分を走らせ直す。
 // 合流の期限を過ぎたジョブは、投入し直して終わる。投入は新しい行になるか、期限の中で投入された
 // 別の行に合流するので、どちらでも評価は残る。走らせ直し続けると、書き込みが続く間は期限ごとの
-// ヒントの行が 1 つも終わらずに溜まり、同じキューの別の site を待たせる。
+// ヒントの行が 1 つも終わらずに溜まり、同じキューの別の site を待たせる。評価が止まった site の行も、
+// 同じ理由で投入し直して終わらせる。
 func (w *PassWorker) rerun(ctx context.Context, args jobs.RulerPassArgs) error {
 	enqueuedAt, known := jobq.EnqueuedAt(ctx)
 	if w.Enqueuer == nil || !known || time.Since(enqueuedAt) < rerunHandoffWindows*args.Spec().CoalesceWindow {

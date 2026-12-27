@@ -100,5 +100,9 @@ SELECT true AS locked FROM program_snapshots WHERE site = $1 AND program_id = $2
 -- 行を掃除する」規則を足してはならない --- 掃除しないなら害はない（この GC が
 -- 拾う）が、掃除規則は intent の作成とレースする（ruler の導出削除が並行して
 -- 作られた手動予約を消したのと同じ形。#29）。
+--
+-- 消すのは 1 つの site の行だけにする。止まった ruler のパスは自分の site の行ロックを持つので、
+-- 全 site を消すと別の site の GC が待つ。設定から外した site の行は、設定に戻すまで残る。
 DELETE FROM program_snapshots
-WHERE start_at + (duration_ms * interval '1 millisecond') < $1;
+WHERE site = $1
+  AND start_at + (duration_ms * interval '1 millisecond') < sqlc.arg(cutoff)::timestamptz;

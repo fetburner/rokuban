@@ -64,8 +64,9 @@ metadata:
 spec:
   pollingInterval: 30
   # ruler_pass の合流は 5 秒の枠ごとなので、パスが止まっている site には、ヒントが
-  # 続くかぎり行が溜まる。上限は「ヒントが刺さった直後に少し並ぶ」ぶんだけで、
-  # 止まった site の行が全部の Job を占有しうる（docs/operations/site-isolation.md）。
+  # 続くかぎり行が増える。上限は「ヒントが刺さった直後に少し並ぶ」ぶんだけなので、
+  # 止まった site の行が全部の Job を占有しうる。別の site の行は notifier の常駐 worker が
+  # 引く。常駐は site ごとに 1 件しか評価しない（docs/operations/site-isolation.md）。
   maxReplicaCount: 3
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

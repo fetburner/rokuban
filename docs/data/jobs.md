@@ -158,7 +158,7 @@ worker の最大並列数はプロセスごとの値で、k8s の ScaledJob で�
 <details><summary>根拠</summary>
 
 - 重複抑止に使う指定: `UniqueOpts`
-- プロセスごとの並列数: `MaxWorkers: 1`
+- プロセスごとの並列数: reconciler は `MaxWorkers: 1`、ruler は設定にある site の数（同じ site は `ruler.PassWorker` が 1 つに絞る）
 - ruler のパスの読みと書き: `runPassForSite`
 - 編集を反映するテスト: `TestRunPass_RuleEditDuringPassReevaluates`
 - 新旧パスの競合テスト: `TestRunPass_StalePassCannotOverwriteNewerPass`

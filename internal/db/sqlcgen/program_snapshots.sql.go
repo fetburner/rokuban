@@ -12,8 +12,14 @@ import (
 
 const deleteEndedProgramSnapshots = `-- name: DeleteEndedProgramSnapshots :execrows
 DELETE FROM program_snapshots
-WHERE start_at + (duration_ms * interval '1 millisecond') < $1
+WHERE site = $1
+  AND start_at + (duration_ms * interval '1 millisecond') < $2::timestamptz
 `
+
+type DeleteEndedProgramSnapshotsParams struct {
+	Site   string
+	Cutoff time.Time
+}
 
 // **番組終了後の GC はこの 1 本だけになる。** FK の ON DELETE CASCADE で
 // reservations / program_intents / program_overrides が一緒に落ちる
@@ -25,8 +31,11 @@ WHERE start_at + (duration_ms * interval '1 millisecond') < $1
 // 行を掃除する」規則を足してはならない --- 掃除しないなら害はない（この GC が
 // 拾う）が、掃除規則は intent の作成とレースする（ruler の導出削除が並行して
 // 作られた手動予約を消したのと同じ形。#29）。
-func (q *Queries) DeleteEndedProgramSnapshots(ctx context.Context, startAt time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteEndedProgramSnapshots, startAt)
+//
+// 消すのは 1 つの site の行だけにする。止まった ruler のパスは自分の site の行ロックを持つので、
+// 全 site を消すと別の site の GC が待つ。設定から外した site の行は、設定に戻すまで残る。
+func (q *Queries) DeleteEndedProgramSnapshots(ctx context.Context, arg DeleteEndedProgramSnapshotsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEndedProgramSnapshots, arg.Site, arg.Cutoff)
 	if err != nil {
 		return 0, err
 	}

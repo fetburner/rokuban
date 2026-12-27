@@ -98,6 +98,8 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 
 投入時刻が分からないジョブと、投入に失敗したジョブは、自分を走らせ直す。
 
+同じ site を評価している間に配られたジョブも、評価せずに同じ扱いにする。止まった site の行が、別の site の評価を待たせないためである（[ruler の停止は site を越えない](../operations/site-isolation.md#ruler-の停止は-site-を越えない)）。
+
 ###### 読み取りの後の意図の変更
 
 古い評価を確定するとき、削除の対象と勝者のルールが無い番組の書き込みは、各文の実行時点の意図と上書きで絞り直す。意図と上書きの削除は番組のスナップショットをロックしないので、文の実行から確定までの間の取り消しは次の評価に任せる。
@@ -487,11 +489,13 @@ ingest は原本 `media_asset` の INSERT と同じ transaction で `recording_p
 
 終了した番組の予約・意図・上書きは、番組の終了から EPG の保持猶予を過ぎると、スナップショットと一緒に物理削除する。録画履歴は失われない。**GC は大量削除サーキットブレーカーの対象外で、発動中でも動く。**
 
-対象は `reservations` / `program_intents` / `program_overrides` の物理削除（GC）と `never_scheduled_events` の物理削除である。これらは ruler の 1 パス内で、全サイト評価の後に 1 回だけ行う。実装は `internal/ruler/ruler.go` の `runGC` である。DELETE は 2 本ある。1 本目は `program_snapshots` が対象で、`start_at + duration_ms < now() - 猶予` を満たす行を消す。
+対象は `reservations` / `program_intents` / `program_overrides` の物理削除（GC）と `never_scheduled_events` の物理削除である。これらは ruler の 1 パス内で、評価の後に 1 回だけ行う。実装は `internal/ruler/ruler.go` の `runGC` である。DELETE は 2 本ある。1 本目は `program_snapshots` が対象で、パスが評価した site の、`start_at + duration_ms < now() - 猶予` を満たす行を消す。評価に失敗した site の行も消す。
+
+site で絞るのは、[止まった site が別の site を待たせない](../operations/site-isolation.md#ruler-の停止は-site-を越えない)ためである。止まったパスは自分の site の番組の行ロックを持つので、全 site を消すと、別の site の GC がそのロックを待つ。代償として、設定から外した site の行は、設定に戻すまで残る。
 
 これは `reservations` の active/detached/orphaned を問わない。`(site, program_id)` FK が `ON DELETE CASCADE` なので、`reservations` / `program_intents` / `program_overrides` はスナップショットと一緒に落ちる。猶予には既存の `epg.retention_grace`（既定 24h、EPG プロジェクションのローリングウィンドウと同じ設定）をそのまま流用する。専用の設定項目を増やさず、「EPG から消える」と「予約・意図として GC される」の寿命を揃える。
 
-2 本目は `never_scheduled_events` が対象である。この表は `program_snapshots` への FK を持たないため 1 本目の CASCADE では消えない。そこで `retention_grace + 30日` を超えた行だけを独立に刈る。この表の読者（`never_recorded` の導出・容量需要・重複判定）は通常どおり `reservations` 行を経由して届くが、`program_id` 再利用で新番組が旧番組と同じキーから到達可能になる経路ではこの寿命差が実害を持つ。`program_id` 再利用の発生頻度と判定基準は未検証で、ruler は現在検出だけを行う。
+2 本目は `never_scheduled_events` が対象である。この表は `program_snapshots` への FK を持たないため 1 本目の CASCADE では消えない。そこで `retention_grace + 30日` を超えた行だけを独立に刈る。こちらは site で絞らない。ruler の評価はこの表の行をロックしないからである。この表の読者（`never_recorded` の導出・容量需要・重複判定）は通常どおり `reservations` 行を経由して届くが、`program_id` 再利用で新番組が旧番組と同じキーから到達可能になる経路ではこの寿命差が実害を持つ。`program_id` 再利用の発生頻度と判定基準は未検証で、ruler は現在検出だけを行う。
 
 `recordings` はこの 2 本の削除で録画履歴（recordings/media_assets）を失わない。
 

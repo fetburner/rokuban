@@ -33,6 +33,9 @@ func newRulerPassFixture(t *testing.T, pool *pgxpool.Pool) contracttest.RulerPas
 		NewProgram: func(t *testing.T, title string) contracttest.RulerProgram {
 			return seedRulerPassProgram(t, pool, title)
 		},
+		NewProgramAt: func(t *testing.T, site, title string) contracttest.RulerProgram {
+			return seedRulerPassProgramAt(t, pool, site, title)
+		},
 		NewRule: func(t *testing.T, name string, dedupeEnabled bool, threshold float32) int64 {
 			return seedRulerPassRule(t, pool, name, dedupeEnabled, threshold)
 		},
@@ -102,8 +105,12 @@ UPDATE epg_programs SET name = $3 WHERE site = $1 AND program_id = $2`, program.
 
 func seedRulerPassProgram(t *testing.T, pool *pgxpool.Pool, title string) contracttest.RulerProgram {
 	t.Helper()
+	return seedRulerPassProgramAt(t, pool, "contract-ruler-pass", title)
+}
+
+func seedRulerPassProgramAt(t *testing.T, pool *pgxpool.Pool, site, title string) contracttest.RulerProgram {
+	t.Helper()
 	ctx := context.Background()
-	const site = "contract-ruler-pass"
 	const networkID = int32(32736)
 	const serviceID = int32(5168)
 	programID := int64(700000000000000) + rulerPassProgramCounter.Add(1)

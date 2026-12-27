@@ -169,7 +169,7 @@ UPDATE のトリガーは、タイトルが変わったときだけ当てる。�
 
 一意化すると 2 本目の編集を捨てる。捨てると、1 本目が古いルール集合で評価し終えた時点で打ち止めになる。2 本目の編集は、次の定期再評価（15 分）まで反映されない。「実行中を除いた状態集合」では、一意化の代用にならない。River が一意性の状態集合から実行中を外した集合を、挿入時にエラーにするからである。
 
-再評価ジョブは、cleanup キュー（site 非依存の DB ジョブ用）で走らせる。ruler キューは同時実行 1 で、サイトごとの ruler パスが並ぶので、全件評価（0.86 s）で塞がない。
+再評価ジョブは、cleanup キュー（site 非依存の DB ジョブ用）で走らせる。ruler キューの同時実行は site の数で、サイトごとの ruler パスが並ぶので、全件評価（0.86 s）で塞がない。
 
 代償は、素早く N 回編集すると、全件評価が N 回直列に走ることである（1 回 0.86 s / 73,000 行）。編集はまれな操作なので許容する。
 
@@ -178,7 +178,7 @@ UPDATE のトリガーは、タイトルが変わったときだけ当てる。�
 - ロックのキー: `LockLabelRuleReevaluation` の 1 箇所。テストは `TestCatalogContract/restore_waits_before_writing_for_label_rule_reevaluation`
 - 外した集合をエラーにする River の設定: `UniqueOpts.ByState` から `running` を外した集合（`requiredV3states`）
 - cleanup キューを使う他のジョブ: `delete_reconcile` / `catalog_export`
-- ruler キューの設定: `MaxWorkers: 1`
+- ruler キューの設定: `workerQueueSpecs`（`cmd/rokuban/workerspec.go`）
 
 </details>
 

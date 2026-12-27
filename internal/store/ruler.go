@@ -146,7 +146,9 @@ type RulerPass interface {
 	// 「investment cancelled after the read creates no reservation」、
 	// 「skip cancelled after the read keeps reservations outside the breaker」。
 	ApplyPass(ctx context.Context, site string, plan RulerPassPlan) (RulerPassResult, error)
-	// PruneEndedSnapshots は指定 cutoff より前に終了した番組スナップショットを削除する。
-	// 検査: 「snapshot pruning uses the supplied cutoff」。
-	PruneEndedSnapshots(ctx context.Context, before time.Time) (int64, error)
+	// PruneEndedSnapshots は site の、指定 cutoff より前に終了した番組スナップショットを削除する。
+	// 他の site の行には触れない。その site の評価が行ロックを持ったまま止まっていると、触れた側も
+	// 待つためである。
+	// 検査: 「snapshot pruning uses the supplied cutoff」、「snapshot pruning leaves other sites」。
+	PruneEndedSnapshots(ctx context.Context, site string, before time.Time) (int64, error)
 }

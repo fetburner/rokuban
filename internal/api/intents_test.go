@@ -148,7 +148,7 @@ func TestDeleteEndedProgramIntents(t *testing.T) {
 		})
 	}
 
-	deleted, err := pgstoretest.Reservations(pool).PruneEndedSnapshots(ctx, time.Now())
+	deleted, err := pgstoretest.Reservations(pool).PruneEndedSnapshots(ctx, "default", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
