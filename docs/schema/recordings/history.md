@@ -94,9 +94,9 @@ CREATE INDEX ON recordings (id) WHERE purged_at IS NULL;  -- purge 判定（削�
 
 **録画履歴の行は、mirakc が報告した録画の試行だけを持ち、書き手は watcher だけである。** 録画されなかった試行も行にする。番組終了まで schedule が一度も観測されなかったものは試行ではないので、行を作らず、欠測として別の表に書く。
 
-watcher が mirakc の record を初めて観測すると（SSE または全量の突き合わせ）、record の番組とサービスのペイロードからスナップショットして行を INSERT し、同期表の行から参照する。開始の失敗など、record が存在しない録画失敗は、状態が失敗の行を作り、品質イベントに理由を記録する。SSE を取りこぼしても、失敗した schedule が schedules API に残っている間は、定期の突き合わせが同じ行を再構成する。録画されなかった試行も履歴に残る。
+watcher が mirakc の record を初めて観測すると（SSE または全量の突き合わせ）、record の番組とサービスのペイロードからスナップショットして行を INSERT し、同期表の行から参照する。開始の失敗など、record が存在しない録画失敗は、状態が失敗の行を作り、品質イベントに理由を記録する。SSE を取りこぼしても、失敗した schedule が schedules API か録画履歴の API に残っている間は、定期の突き合わせが同じ行を再構成する。録画されなかった試行も履歴に残る。
 
-records API に残る失敗状態・失敗理由付きの record についても、突き合わせが失敗理由を品質イベントに補完する。schedule が削除済みで record も無い録画失敗と record 破損は、mirakc API だけでは再構成できず、SSE でしか拾えない。
+records API に残る失敗状態・失敗理由付きの record についても、突き合わせが失敗理由を品質イベントに補完する。失敗した schedule がどちらの API にも無く record も無い録画失敗と、record 破損は、mirakc API だけでは再構成できず、SSE でしか拾えない。
 
 番組終了時点で schedule が一度も観測されなかった場合は、reconciler が後述の欠測の表に書き、ライブラリには失敗した録画として出さない。同じ放送イベントに mirakc 由来の失敗行が既にある状態で、後から成功 record が初観測されたときは、失敗行に枠を明け渡させてから、新しい行を INSERT する（下記「同一イベントの重複防止」の supersede 参照）。
 

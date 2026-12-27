@@ -24,6 +24,7 @@ const (
 	servicesPath  = "/api/services"
 	programsPath  = "/api/programs"
 	tunersPath    = "/api/tuners"
+	historyPath   = "/api/recording/history"
 	schedulesPath = "/api/recording/schedules"
 	recordsPath   = "/api/recording/records"
 )
@@ -52,6 +53,7 @@ type Fake struct {
 	programs []mirakc.Program
 	tuners   []mirakc.Tuner
 
+	history   []mirakc.Schedule
 	schedules []mirakc.Schedule
 	records   []mirakc.Record
 	streams   map[string][]byte
@@ -94,6 +96,14 @@ func (f *Fake) SetTuners(tuners []mirakc.Tuner) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.tuners = clone(tuners)
+}
+
+// SetHistory は GET /api/recording/history が返す予定を置き換える。
+// 呼ばないうちは、history の無い版の mirakc と同じく 404 を返す。
+func (f *Fake) SetHistory(history []mirakc.Schedule) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.history = clone(history)
 }
 
 // SetSchedules は GET /api/recording/schedules が返すスケジュールを置き換える。
@@ -200,6 +210,8 @@ func (f *Fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, nonNil(f.programs))
 	case r.Method == http.MethodGet && r.URL.Path == tunersPath:
 		writeJSON(w, http.StatusOK, nonNil(f.tuners))
+	case r.Method == http.MethodGet && r.URL.Path == historyPath && f.history != nil:
+		writeJSON(w, http.StatusOK, f.history)
 	case r.Method == http.MethodGet && r.URL.Path == schedulesPath:
 		writeJSON(w, http.StatusOK, nonNil(f.schedules))
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, schedulesPath+"/"):

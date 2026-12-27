@@ -148,7 +148,7 @@ func attributeRecord(ctx context.Context, tx *sql.Tx, now time.Time, observation
 	}
 }
 
-// ProcessFailedSchedule は schedules API に残っている recordless failed を録画に再構成する。
+// ProcessFailedSchedule は schedules API か history API に残っている recordless failed を録画に再構成する。
 // SSE の recording.failed と同じ active-event に収束させ、周期 sweep では同じ event + reason を
 // 一度だけ quality_events に追記する。
 func (s *Recordings) ProcessFailedSchedule(ctx context.Context, observation store.FailedScheduleObservation) (store.ProcessResult, error) {
@@ -161,6 +161,20 @@ func (s *Recordings) ProcessFailedSchedule(ctx context.Context, observation stor
 		_, hasReservation, err := getReservation(ctx, tx, observation.Site, observation.ProgramID)
 		if err != nil || !hasReservation {
 			return err
+		}
+		var deleted bool
+		if err := tx.QueryRowContext(ctx, `
+SELECT EXISTS (
+    SELECT 1 FROM recordings
+    WHERE site = ? AND network_id = ? AND service_id = ? AND event_id = ?
+      AND program_start_at = ? AND deleted_at IS NOT NULL
+)`, observation.Site, observation.Snapshot.NetworkID, observation.Snapshot.ServiceID,
+			observation.Snapshot.EventID, observation.Snapshot.ProgramStartAt).Scan(&deleted); err != nil {
+			return fmt.Errorf("looking up deleted recording: %w", err)
+		}
+		if deleted {
+			result = store.ProcessResult{FailedRecordingSkipped: true}
+			return nil
 		}
 		id, reusable, err := createOrGetFailedRecording(ctx, tx, now, failedDraft(observation.Site, observation.ProgramID, observation.Snapshot, "[]", false))
 		if err != nil {
@@ -190,10 +204,9 @@ func (s *Recordings) ProcessFailedSchedule(ctx context.Context, observation stor
 }
 
 // RecordFailedRecording は recording.failed の観測を記録し、録画 ID を返す。
-// 予約が無いときは何も記録せず recorded=false を返す。
-func (s *Recordings) RecordFailedRecording(ctx context.Context, observation store.FailedRecordingObservation) (int64, bool, error) {
-	var recordingID int64
-	recorded := false
+// 予約が無いときは何も記録せず Recorded=false を返す。
+func (s *Recordings) RecordFailedRecording(ctx context.Context, observation store.FailedRecordingObservation) (store.FailedRecordingResult, error) {
+	var result store.FailedRecordingResult
 	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
 		now, err := transactionTime(ctx, tx)
 		if err != nil {
@@ -207,17 +220,26 @@ func (s *Recordings) RecordFailedRecording(ctx context.Context, observation stor
 		if err != nil {
 			return fmt.Errorf("marshalling failed recording quality event: %w", err)
 		}
-		recordingID, err = createFailedRecording(ctx, tx, now, failedDraft(observation.Site, observation.ProgramID, observation.Snapshot, events, true))
+		recordingID, err := createFailedRecording(ctx, tx, now, failedDraft(observation.Site, observation.ProgramID, observation.Snapshot, events, true))
 		if err != nil {
 			return fmt.Errorf("creating failed recording: %w", err)
 		}
-		recorded = true
+		// upsert がこの行の行ロックを取っているので、並行する観測は commit を待ってから自分の追記をする。
+		// この tx が書いた行は先発の追記も含めて読めるので、1 件になるのは 1 つの観測だけである。
+		var failures int
+		if err := tx.QueryRowContext(ctx, `
+SELECT COUNT(*)
+FROM recordings r, JSON_TABLE(r.quality_events, '$[*]' COLUMNS (event_name VARCHAR(64) PATH '$.event')) e
+WHERE r.id = ? AND e.event_name = 'recording.failed'`, recordingID).Scan(&failures); err != nil {
+			return fmt.Errorf("counting failed quality events: %w", err)
+		}
+		result = store.FailedRecordingResult{RecordingID: recordingID, Recorded: true, FirstFailure: failures == 1}
 		return nil
 	})
 	if err != nil {
-		return 0, false, err
+		return store.FailedRecordingResult{}, err
 	}
-	return recordingID, recorded, nil
+	return result, nil
 }
 
 // AppendRecordBrokenEvent は record に紐づく録画があれば破損イベントを追記する。

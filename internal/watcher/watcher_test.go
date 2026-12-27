@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/fetburner/rokuban/internal/config"
 	"github.com/fetburner/rokuban/internal/jobq"
 	jobqtestutil "github.com/fetburner/rokuban/internal/jobq/jobqfake/testutil"
 	"github.com/fetburner/rokuban/internal/jobs"
@@ -24,6 +25,7 @@ import (
 	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/pgstore/pgstoretest"
 	"github.com/fetburner/rokuban/internal/testutil"
+	"github.com/fetburner/rokuban/internal/webhook"
 )
 
 func newWatcherMirakcFake(t *testing.T, services []mirakc.Service, schedules []mirakc.Schedule, records []mirakc.Record) *mirakctest.Fake {
@@ -98,7 +100,7 @@ func (r *failingRecords) DeleteStaleRecordSyncs(ctx context.Context, site string
 	return r.RecordObservations.DeleteStaleRecordSyncs(ctx, site, liveRecordIDs)
 }
 
-func (r *failingRecords) RecordFailedRecording(ctx context.Context, observation store.FailedRecordingObservation) (int64, bool, error) {
+func (r *failingRecords) RecordFailedRecording(ctx context.Context, observation store.FailedRecordingObservation) (store.FailedRecordingResult, error) {
 	r.mu.Lock()
 	r.failedEventObservations = append(r.failedEventObservations, observation)
 	r.mu.Unlock()
@@ -544,6 +546,29 @@ func TestSweep_ListSchedulesFailureDoesNotAdvanceMarker(t *testing.T) {
 	requireRecordSweepMarker(t, pool, markerAt)
 }
 
+// history の 404 以外の失敗は marker を進めない。records の突き合わせは続ける。
+func TestSweep_ListHistoryFailureDoesNotAdvanceMarker(t *testing.T) {
+	w, pool := setupTest(t)
+	ctx := context.Background()
+	record := testRecord("sweep-after-history-list-failure", 200016, store.RecordingStatusFinished)
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	fake := newWatcherMirakcFake(t, nil, nil, []mirakc.Record{record})
+	fake.FailNext(http.MethodGet, "/api/recording/history", 1, http.StatusInternalServerError)
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+	markerAt := seedRecordSweepMarker(t, pool)
+
+	err := w.Sweep(ctx)
+	if err == nil || !strings.Contains(err.Error(), "listing recording history") {
+		t.Fatalf("Sweep error = %v, want listing-history failure", err)
+	}
+	calls := recordsStore.snapshot().calls
+	if want := []string{"delete-stale", "record:" + record.ID}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("store calls after ListHistory failure = %v, want %v", calls, want)
+	}
+	requireRecordSweepMarker(t, pool, markerAt)
+}
+
 func TestSweep_FailedScheduleProcessingDoesNotAdvanceMarker(t *testing.T) {
 	w, pool := setupTest(t)
 	ctx := context.Background()
@@ -620,6 +645,184 @@ func TestSweep_ConvertsFailedSchedule(t *testing.T) {
 	requireRecordingSnapshotEqual(t, got[0].Snapshot, wantSnapshot)
 	if want := []string{fmt.Sprintf("failed-schedule:%d", programID), "delete-stale"}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("Sweep store calls = %v, want %v", calls, want)
+	}
+}
+
+// 失敗で終わった予定は schedules から history に移る。
+func TestSweep_ConvertsFailedScheduleInHistory(t *testing.T) {
+	w, pool := setupTest(t)
+	const programID = int64(200004)
+	createTestReservation(t, pool, programID)
+	schedule := historySchedule(programID, "removed-from-epg")
+	finished := schedule
+	finished.State, finished.FailedReason = store.RecordingStatusFinished, nil
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	fake := newWatcherMirakcFake(t, services, nil, nil)
+	fake.SetHistory([]mirakc.Schedule{finished, schedule})
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+	got := recordsStore.snapshot().failedSchedules
+	if len(got) != 1 || got[0].ProgramID != programID {
+		t.Fatalf("ProcessFailedSchedule observations = %+v, want one for program %d", got, programID)
+	}
+}
+
+func TestHandleRecordingFailed_FindsScheduleInHistory(t *testing.T) {
+	w, pool := setupTest(t)
+	const programID = int64(200005)
+	createTestReservation(t, pool, programID)
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	fake := newWatcherMirakcFake(t, services, nil, nil)
+	fake.SetHistory([]mirakc.Schedule{historySchedule(programID, "start-recording-failed")})
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+	err := w.handleRecordingFailed(context.Background(), mirakc.RecordingFailedData{
+		ProgramID: programID, Reason: mirakc.FailedReason{Type: "start-recording-failed"},
+	})
+	if err != nil {
+		t.Fatalf("handleRecordingFailed: %v", err)
+	}
+	got := recordsStore.snapshot().failedEvents
+	if len(got) != 1 || got[0].ProgramID != programID {
+		t.Fatalf("RecordFailedRecording observations = %+v, want one for program %d", got, programID)
+	}
+}
+
+// io-error では予定の state が変わらないので、直後に止まった予定は finished で history に残る。
+func TestHandleRecordingFailed_FindsFinishedScheduleInHistory(t *testing.T) {
+	w, pool := setupTest(t)
+	const programID = int64(200006)
+	createTestReservation(t, pool, programID)
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	finished := historySchedule(programID, "io-error")
+	finished.State, finished.FailedReason = store.RecordingStatusFinished, nil
+	fake := newWatcherMirakcFake(t, services, nil, nil)
+	fake.SetHistory([]mirakc.Schedule{finished})
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+	reason := mirakc.FailedReason{Type: "io-error"}
+	if err := w.handleRecordingFailed(context.Background(), mirakc.RecordingFailedData{ProgramID: programID, Reason: reason}); err != nil {
+		t.Fatalf("handleRecordingFailed: %v", err)
+	}
+	got := recordsStore.snapshot().failedEvents
+	if len(got) != 1 || got[0].ProgramID != programID {
+		t.Fatalf("RecordFailedRecording observations = %+v, want one for program %d", got, programID)
+	}
+	wantReason, err := json.Marshal(reason)
+	if err != nil {
+		t.Fatalf("marshalling expected reason: %v", err)
+	}
+	if !bytes.Equal(got[0].Reason, wantReason) {
+		t.Errorf("RecordFailedRecording reason = %s, want the event's reason %s", got[0].Reason, wantReason)
+	}
+}
+
+func TestHandleRecordingFailed_UsesNewestScheduleInHistory(t *testing.T) {
+	w, pool := setupTest(t)
+	const programID = int64(200007)
+	createTestReservation(t, pool, programID)
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	older := historySchedule(programID, "pipeline-error")
+	newer := historySchedule(programID, "io-error")
+	olderName, newerName := "古い予定", "新しい予定"
+	older.Program.Name, newer.Program.Name = &olderName, &newerName
+	newer.State, newer.FailedReason = store.RecordingStatusFinished, nil
+	fake := newWatcherMirakcFake(t, services, nil, nil)
+	fake.SetHistory([]mirakc.Schedule{older, newer, historySchedule(programID+1, "io-error")})
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+	if err := w.handleRecordingFailed(context.Background(), mirakc.RecordingFailedData{
+		ProgramID: programID, Reason: mirakc.FailedReason{Type: "io-error"},
+	}); err != nil {
+		t.Fatalf("handleRecordingFailed: %v", err)
+	}
+	got := recordsStore.snapshot().failedEvents
+	if len(got) != 1 || got[0].Snapshot.Title != newerName {
+		t.Fatalf("RecordFailedRecording observations = %+v, want one with title %q", got, newerName)
+	}
+}
+
+// 失敗の webhook は、失敗の観測の経路と順序によらず録画ごとに 1 回だけ送る。
+func TestRecordingFailedWebhookIsSentOncePerRecording(t *testing.T) {
+	const programID = int64(200008)
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	schedule := historySchedule(programID, "pipeline-error")
+	// history は JSON を経てミリ秒になる。直接渡す経路と同じ放送イベントになるよう揃える。
+	startAt := mirakc.Milliseconds(schedule.Program.StartAt.Time().Truncate(time.Millisecond))
+	schedule.Program.StartAt = &startAt
+	record := testRecord("webhook-once-failed-record", programID, store.RecordingStatusFailed)
+	record.Program = schedule.Program
+	record.Recording.FailedReason = schedule.FailedReason
+	event := func(ctx context.Context, w *Watcher) error {
+		return w.handleRecordingFailed(ctx, mirakc.RecordingFailedData{ProgramID: programID, Reason: *schedule.FailedReason})
+	}
+	sweptSchedule := func(ctx context.Context, w *Watcher) error { return w.processFailedSchedule(ctx, schedule) }
+	savedRecord := func(ctx context.Context, w *Watcher) error { return w.processRecord(ctx, record) }
+
+	for _, tc := range []struct {
+		name  string
+		steps []func(context.Context, *Watcher) error
+	}{
+		{name: "repeated events", steps: []func(context.Context, *Watcher) error{event, event}},
+		{name: "schedule then event", steps: []func(context.Context, *Watcher) error{sweptSchedule, event}},
+		{name: "event then schedule", steps: []func(context.Context, *Watcher) error{event, sweptSchedule}},
+		{name: "record then event", steps: []func(context.Context, *Watcher) error{savedRecord, event}},
+		{name: "event then record", steps: []func(context.Context, *Watcher) error{event, savedRecord}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, pool := setupTest(t)
+			createTestReservation(t, pool, programID)
+			fake := newWatcherMirakcFake(t, services, nil, nil)
+			fake.SetHistory([]mirakc.Schedule{schedule})
+			w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+			var mu sync.Mutex
+			var received []webhook.Event
+			server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				var ev webhook.Event
+				if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
+					t.Errorf("decoding webhook body: %v", err)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				received = append(received, ev)
+			}))
+			t.Cleanup(server.Close)
+			w.webhook = webhook.New(config.WebhookConfig{URL: server.URL})
+
+			for i, step := range tc.steps {
+				if err := step(context.Background(), w); err != nil {
+					t.Fatalf("step %d: %v", i, err)
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(received) != 1 || received[0].Type != webhook.EventRecordingFailed {
+				t.Fatalf("webhook events = %+v, want one %q", received, webhook.EventRecordingFailed)
+			}
+		})
+	}
+}
+
+func historySchedule(programID int64, reason string) mirakc.Schedule {
+	startAt := mirakc.Milliseconds(time.Now().Add(-1 * time.Hour))
+	duration := int64(3600000)
+	name := "Failed Program"
+	return mirakc.Schedule{
+		State:        store.RecordingStatusFailed,
+		Program:      mirakc.Program{ID: programID, EventID: 4, ServiceID: 1024, NetworkID: 32736, StartAt: &startAt, Duration: &duration, IsFree: true, Name: &name},
+		FailedReason: &mirakc.FailedReason{Type: reason},
 	}
 }
 

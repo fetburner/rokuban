@@ -70,6 +70,10 @@ VALUES (?, ?, ?, ?, 0, ?)`,
 				}
 				return status
 			},
+			DeleteRecording: func(t *testing.T, recordingID int64) {
+				t.Helper()
+				execFixture(t, db, `UPDATE recordings SET deleted_at = CURRENT_TIMESTAMP(6) WHERE id = ?`, recordingID)
+			},
 			SetRecordSyncObservedAt: func(t *testing.T, site, recordID string, observedAt time.Time) {
 				t.Helper()
 				execFixture(t, db, `UPDATE record_sync SET observed_at = ? WHERE site = ? AND record_id = ?`, observedAt, site, recordID)
