@@ -241,11 +241,11 @@ func (s *Reservations) ApplyPass(ctx context.Context, site string, plan store.Ru
 			}
 		}
 		// 意図・上書きの書き手と同じ順で、番組の書き込みを済ませてから版をロックする。
-		revision, err := lockRulerInputRevision(ctx, tx, site)
+		minPlanRevision, err := lockRulerInputRevision(ctx, tx, site)
 		if err != nil {
 			return err
 		}
-		if revision != plan.InputRevision {
+		if plan.InputRevision < minPlanRevision {
 			return errRulerInputChanged
 		}
 		return nil
@@ -290,6 +290,13 @@ const reservationChanged = `(
  ))
 )`
 
+// writableReservation は、入力 d を予約に書いてよい条件である。勝者の無い行は、適用の瞬間に投資が
+// ある番組だけを書く。引数は site。MySQL の REPEATABLE READ では、ただの SELECT は tx の
+// スナップショットを読むが、DML の中の副問い合わせは最新のコミットを読むので、DML の条件に置く。
+const writableReservation = `(d.rule_id IS NOT NULL OR EXISTS (
+ SELECT 1 FROM program_investments v WHERE v.site = ? AND v.program_id = d.program_id
+))`
+
 // lockRulerPrograms は予約の差分と削除を確定するまで、対象の番組行を保持する。
 func lockRulerPrograms(ctx context.Context, tx *sql.Tx, site string, plan store.RulerPassPlan) ([]int64, error) {
 	ids := make([]int64, 0, len(plan.Reservations)+len(plan.FulfilledProgramIDs)+len(plan.DeleteProgramIDs))
@@ -308,7 +315,7 @@ func lockRulerPrograms(ctx context.Context, tx *sql.Tx, site string, plan store.
  `, scanProgramID, site, programIDsJSON(ids))
 }
 
-// upsertRulerReservations はロックした番組の予約を書き、変更した ID を数える。
+// upsertRulerReservations はロックした番組の予約を書き、書いた行を数える。
 func upsertRulerReservations(ctx context.Context, tx *sql.Tx, site string, plan store.RulerPassPlan, locked []int64, now time.Time, result *store.RulerPassResult) error {
 	if len(plan.Reservations) == 0 {
 		return nil
@@ -334,21 +341,23 @@ func upsertRulerReservations(ctx context.Context, tx *sql.Tx, site string, plan 
  SELECT d.program_id FROM `+rulerReservationTable+` AS d
  LEFT JOIN reservations r ON r.site = ? AND r.program_id = d.program_id
  WHERE r.program_id IS NULL OR `+reservationChanged, scanProgramID, payload, site)
+	// changed は書き込みの要否だけに使う。件数は DML が実際に書いた行数から取る。
 	if err != nil || len(changed) == 0 {
 		return err
 	}
 
-	if _, err := tx.ExecContext(ctx, `
+	updated, err := tx.ExecContext(ctx, `
  UPDATE reservations r JOIN `+rulerReservationTable+` AS d ON d.program_id = r.program_id
  SET r.rule_id = d.rule_id,
      r.base = IF(d.rule_id IS NOT NULL, d.base, r.base),
      r.dedup_match_recording_id = IF(d.rule_id IS NOT NULL, d.dedup_match_recording_id, r.dedup_match_recording_id),
      r.dedup_similarity = IF(d.rule_id IS NOT NULL, d.dedup_similarity, r.dedup_similarity),
      r.updated_at = ?
- WHERE r.site = ? AND `+reservationChanged, payload, now, site); err != nil {
+ WHERE r.site = ? AND `+reservationChanged+` AND `+writableReservation, payload, now, site, site)
+	if err != nil {
 		return fmt.Errorf("updating changed reservations: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
+	inserted, err := tx.ExecContext(ctx, `
  INSERT INTO reservations (site, program_id, rule_id, base, dedup_match_recording_id, dedup_similarity, created_at, updated_at)
  SELECT ?, d.program_id, d.rule_id,
         IF(d.rule_id IS NOT NULL, d.base, NULL),
@@ -356,19 +365,20 @@ func upsertRulerReservations(ctx context.Context, tx *sql.Tx, site string, plan 
         IF(d.rule_id IS NOT NULL, d.dedup_similarity, NULL), ?, ?
  FROM `+rulerReservationTable+` AS d
  LEFT JOIN reservations r ON r.site = ? AND r.program_id = d.program_id
- WHERE r.program_id IS NULL
- `, site, now, now, payload, site); err != nil {
+ WHERE r.program_id IS NULL AND `+writableReservation, site, now, now, payload, site, site)
+	if err != nil {
 		return fmt.Errorf("inserting new reservations: %w", err)
 	}
 
-	existing := rulerProgramIDSet(plan.ExistingProgramIDs)
-	for _, id := range changed {
-		if _, ok := existing[id]; ok {
-			result.Updated++
-		} else {
-			result.Created++
-		}
+	updatedRows, err := updated.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("counting updated reservations: %w", err)
 	}
+	insertedRows, err := inserted.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("counting inserted reservations: %w", err)
+	}
+	result.Updated, result.Created = int(updatedRows), int(insertedRows)
 	return nil
 }
 
@@ -420,7 +430,8 @@ func applyRulerDeletes(ctx context.Context, tx *sql.Tx, site string, plan store.
 		}
 		result.ReleasedProgramIDs = released
 	}
-	derived := removeRulerProgramIDs(plan.DeleteProgramIDs, released)
+	// skip で desired から外した行は、released で消えなければ取り消されたので残す。
+	derived := removeRulerProgramIDs(removeRulerProgramIDs(plan.DeleteProgramIDs, released), plan.SkipExcludedProgramIDs)
 	if plan.RetractGrace > 0 && len(derived) > 0 {
 		protected, err := queryRows(ctx, tx, "grace-protected reservations", `
   SELECT r.program_id FROM reservations r

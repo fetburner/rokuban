@@ -19,12 +19,19 @@ import (
 )
 
 // maxRulerInputRevisionMismatches は、1 site の評価が入力の版の照合にこの回数続けて負けたら諦める上限。
-// 上限に達した site は予約を書き換えずに諦め、このジョブに合流したヒントの分は次の定期パスで反映される。
+// 版の照合で負けるのは、評価の間にルール・EPG・復元で入力が変わったときで、意図と上書きの変更では
+// 負けない。ただし ApplyPass が失敗したときは、意図と上書きだけの変更でも版が進んでいれば読み直し、
+// この回数に数える。
+// 上限に達した site は予約を書き換えずに諦める。版の照合で負けたなら PassWorker が少し後にもう一度
+// 評価し、最後が ApplyPass の失敗ならそのエラーを返す。
 // ruler キューは同時実行 1 なので、上限を外すと読み直しを続ける site が他 site の ruler_pass を待たせる。
 const maxRulerInputRevisionMismatches = 3
 
 // beforeRulerWriteTx は入力を読んだ後、予約の書き込み tx を始める前にテストが割り込むための hook。
 var beforeRulerWriteTx func()
+
+// errInputChanged は、評価のたびに入力が変わり、予約を書き換えずに諦めたことを表す。
+var errInputChanged = errors.New("ruler input changed during the pass")
 
 // Config は Ruler の設定値。
 type Config struct {
@@ -53,6 +60,8 @@ type Ruler struct {
 	markers        store.LoopMarkers
 	programSearch  store.ProgramSearch
 	cfg            Config
+	// committedRevisions は、確定した計画が読んだ入力の版を site ごとに持つ。
+	committedRevisions map[string]int64
 }
 
 // New は store 契約を使う Ruler を生成する。
@@ -83,6 +92,7 @@ func New(
 	return &Ruler{
 		sites: sites, passes: passes, breakers: breakers, neverScheduled: neverScheduled,
 		markers: markers, programSearch: programSearch, cfg: c,
+		committedRevisions: make(map[string]int64),
 	}
 }
 
@@ -148,7 +158,11 @@ func (r *Ruler) runPassForSite(ctx context.Context, site string) error {
 		}
 		mismatches++
 		if mismatches >= maxRulerInputRevisionMismatches {
-			return fmt.Errorf("ruler input changed during %d consecutive passes for site %q", mismatches, site)
+			if applyErr != nil {
+				// 本当の失敗を errInputChanged にすると、失敗が残らず評価し直しが続く。
+				return fmt.Errorf("applying ruler pass %d times for site %q: %w", mismatches, site, applyErr)
+			}
+			return fmt.Errorf("%w: %d consecutive times for site %q", errInputChanged, mismatches, site)
 		}
 		attrs := []any{"site", site, "retry", mismatches}
 		if applyErr != nil {
@@ -191,6 +205,14 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 	// fulfilled は専用経路でブレーカーの外から消すので、導出削除に数えない。
 	toDelete = subtract(toDelete, fulfilled)
 
+	var skipExcluded []int64
+	for _, id := range toDelete {
+		_, matched := winner[id]
+		if _, skipped := skipIntent[id]; matched && skipped {
+			skipExcluded = append(skipExcluded, id)
+		}
+	}
+
 	dedupeMatches, err := r.applyDedupe(ctx, site, evaluationNow, desiredIDs, winner, ruleByID)
 	if err != nil {
 		return false, nil, err
@@ -205,17 +227,18 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 		beforeRulerWriteTx()
 	}
 	result, err := r.passes.ApplyPass(ctx, site, store.RulerPassPlan{
-		InputRevision:       inputRevision,
-		SnapshotProgramIDs:  snapshotProgramIDs(desiredIDs, skipIntent, existingSet),
-		ExistingProgramIDs:  keys(existingSet),
-		Reservations:        inputs,
-		FulfilledProgramIDs: fulfilled,
-		DeleteProgramIDs:    toDelete,
-		Now:                 applyNow,
-		RetractGrace:        r.cfg.RetractGrace,
-		MaxDeletesPerPass:   r.cfg.MaxDeletesPerPass,
-		BreakerName:         breaker.RulerDeletes,
-		BreakerTripped:      tripped,
+		InputRevision:          inputRevision,
+		SnapshotProgramIDs:     snapshotProgramIDs(desiredIDs, skipIntent, existingSet),
+		ExistingProgramIDs:     keys(existingSet),
+		Reservations:           inputs,
+		FulfilledProgramIDs:    fulfilled,
+		DeleteProgramIDs:       toDelete,
+		SkipExcludedProgramIDs: skipExcluded,
+		Now:                    applyNow,
+		RetractGrace:           r.cfg.RetractGrace,
+		MaxDeletesPerPass:      r.cfg.MaxDeletesPerPass,
+		BreakerName:            breaker.RulerDeletes,
+		BreakerTripped:         tripped,
 	})
 	if err != nil {
 		// 入力削除による外部キー違反などで ApplyPass が版照合まで進めない場合も、
@@ -232,6 +255,7 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 	if result.InputRevisionChanged {
 		return true, nil, nil
 	}
+	r.committedRevisions[site] = inputRevision
 	for _, id := range result.UnmaterializedProgramIDs {
 		slog.Warn("ruler: cannot materialize reservation without a program snapshot", "site", site, "program_id", id)
 	}
@@ -242,8 +266,9 @@ func (r *Ruler) runPassForSiteAttempt(ctx context.Context, site string, inputRev
 		metrics.RulerCircuitBreakerTrips.Inc()
 	}
 	if result.BreakerLatched {
+		pending := subtract(subtract(toDelete, result.ReleasedProgramIDs), skipExcluded)
 		slog.Warn("ruler: circuit breaker latched — withholding derived deletes until manually resumed",
-			"site", site, "breaker", breaker.RulerDeletes, "pending_deletes", len(toDelete)-len(result.ReleasedProgramIDs)-result.GraceProtected)
+			"site", site, "breaker", breaker.RulerDeletes, "pending_deletes", len(pending)-result.GraceProtected)
 	}
 
 	metrics.RulerReservations.WithLabelValues("created").Add(float64(result.Created))

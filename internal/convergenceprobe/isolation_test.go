@@ -10,6 +10,10 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/fetburner/rokuban/internal/jobq"
+	"github.com/fetburner/rokuban/internal/jobq/riveradapter"
+	"github.com/fetburner/rokuban/internal/jobs"
 )
 
 // 2 つの site（健全側 site と故障させる peerSite）を 1 プロセスで持ち、片方の故障が
@@ -187,6 +191,7 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 		jitter()
 		h.trial(t, s, i)
 	}
+	pending := pendingRulerPasses(t, s)
 	stopChurn()
 	total := 0
 	writes.Range(func(_, v any) bool { total += v.(int); return true })
@@ -194,26 +199,49 @@ func TestProbeIsolationPeerChurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var retried, failed int
+	var completed, failed, rerun int
 	for line := range bytes.Lines(logged) {
 		if !bytes.Contains(line, []byte(`"`+peerSite+`"`)) {
 			continue
 		}
-		if bytes.Contains(line, []byte("inputs changed during pass")) {
-			retried++
+		if bytes.Contains(line, []byte("ruler: pass complete")) {
+			completed++
+		}
+		if bytes.Contains(line, []byte("inputs changed since the committed plan was read")) {
+			rerun++
 		}
 		if bytes.Contains(line, []byte("ruler: pass failed for site")) {
 			failed++
 		}
 	}
-	t.Logf("PROBE-CHURN %s writes=%d retried_passes=%d failed_passes=%d", name, total, retried, failed)
-	if retried == 0 {
-		t.Error("ruler の版の不一致が 1 度も起きていない: 故障が起きていない")
+	t.Logf("PROBE-CHURN %s writes=%d completed_passes=%d failed_passes=%d rerun_passes=%d pending_rows=%d", name, total, completed, failed, rerun, pending)
+	if pending > 10 {
+		t.Errorf("書き換えが続く間に、ruler のキューに %d 件溜まった: 健全側を待たせる", pending)
+	}
+	if completed == 0 {
+		t.Error("書き換えが続く間に、peer の ruler のパスが 1 度も確定していない")
+	}
+	if rerun == 0 {
+		t.Error("書き換えが peer の ruler のパスと 1 度も重なっていない: 故障が起きていない")
 	}
 	h.summary(t)
 	s.putIntent(t, peerSite, peerReserved, "record")
 	s.finishRecordOn(t, s.peerMock, peerRecorded)
 	recovery(t, s, name, func() {})
+}
+
+// pendingRulerPasses は、ruler のキューで配送を待っている行を数える。キューは全 site で共有する。
+func pendingRulerPasses(t *testing.T, s *stack) int64 {
+	t.Helper()
+	counter, err := riveradapter.NewInsertOnlyEnqueuer(s.pool, func(jobq.Args) (string, error) { return jobs.RulerQueue, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := counter.CountDeliverable(context.Background(), jobs.RulerQueue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // TestProbeIsolationPeerRulerStall は peer の ruler パスを版の行ロックで止める。ruler の

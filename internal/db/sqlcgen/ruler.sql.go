@@ -119,9 +119,9 @@ type DeleteReleasedReservationsBySiteAndProgramIDsParams struct {
 // epg_sync / ruler / reconciler はこの 2 表に一切書かない。よって EPG が
 // 壊れてもこの文が消す件数は「人が書いた回数」で頭打ちになる。
 //
-// 逆に rule_id が非 NULL で skip 意図も無い行は「ルールが base を供給しているのに
-// desired から外れた」= EPG 由来と区別できない削除であり、この文の対象外
-// （上の DeleteReservationsBySiteAndProgramIDs 側でブレーカーを通す）。
+// 逆に rule_id が非 NULL で skip 意図も無い行は、この文の対象外。EPG 由来と区別
+// できないので上の DeleteReservationsBySiteAndProgramIDs 側でブレーカーを通す。
+// ただし読み取り時の skip で desired から外れた行は、残す（下記）。
 //
 // 境界: EPG 欠損中は投資を持つ行の rule_id が一斉に NULL に落ちるので、その最中に
 // ユーザーが投資を消すと、健全な EPG ならルール由来で残ったはずの予約がブレーカーの
@@ -130,9 +130,10 @@ type DeleteReleasedReservationsBySiteAndProgramIDsParams struct {
 // 境界 (c)）。
 //
 // 分類そのものをこの WHERE に置いてあるのは #29 型の窓を作らないため。呼び出し側は
-// toDelete 全体をこの文に渡し、RETURNING で「実際にここで消えた集合」を受け取って、
-// その差集合をブレーカー対象の導出削除とする。分類がトランザクション外の古い
-// 読み取りで決まる余地がない（上の DELETE と同じ規律）。
+// toDelete 全体をこの文に渡し、RETURNING で「実際にここで消えた集合」を受け取る。
+// その差集合からさらに SkipExcludedProgramIDs（読み取り時の skip で外れた行）を
+// 除いたものを、ブレーカー対象の導出削除とする。この除外はトランザクション外の
+// 読み取りに基づくが、行を残す側にだけ働くので、古くても予約を消さない。
 func (q *Queries) DeleteReleasedReservationsBySiteAndProgramIDs(ctx context.Context, arg DeleteReleasedReservationsBySiteAndProgramIDsParams) ([]int64, error) {
 	rows, err := q.db.Query(ctx, deleteReleasedReservationsBySiteAndProgramIDs, arg.Site, arg.ProgramIds)
 	if err != nil {
@@ -569,7 +570,8 @@ type ListRetractGraceProtectedProgramIDsBySiteAndProgramIDsParams struct {
 // 猶予（ruler.retract_grace, issue #428）で削除を見送る programId を、
 // derivedDeletes（toDelete から released --- ユーザーの明示操作でしか説明できない
 // 削除、intent skip / intent クリア / 最後の investment だった overrides の削除
-// --- を引いた後の、ブレーカー対象の削除候補）の中から絞り込む。denpa の
+// --- と、読み取り時の skip で desired から外れた行を引いた後の、ブレーカー対象の
+// 削除候補）の中から絞り込む。denpa の
 // 「開始 N 時間前以降はルールから外れても引っ込めない。ただしルールごと削除・停止
 // されたぶんは直前でも引っ込める」に倣う（docs/recording/ruler.md §3.1）。
 //

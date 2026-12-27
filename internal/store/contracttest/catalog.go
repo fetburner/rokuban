@@ -245,6 +245,9 @@ func runCatalogRestoreBumpsRulerInputRevisions(t *testing.T, newStore NewCatalog
 				if want := revisionsBefore[site] + 1; revisionAfter != want {
 					t.Errorf("%s ruler input revision after restore = %d, want %d", site, revisionAfter, want)
 				}
+				if got := applyEmptyPlan(t, f.Pass, site, revisionsBefore[site]); !got.InputRevisionChanged {
+					t.Errorf("%s plan read before restore = %+v, want InputRevisionChanged", site, got)
+				}
 			}
 		})
 	}

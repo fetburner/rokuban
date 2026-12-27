@@ -107,6 +107,21 @@ type Enqueuer interface {
 	Enqueue(ctx context.Context, args Args, opts ...EnqueueOpt) (Result, error)
 }
 
+type enqueuedAtKey struct{}
+
+// WithEnqueuedAt returns the Work context of a job inserted at the given time. Adapters call it
+// for every delivery whose insertion time they know.
+func WithEnqueuedAt(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, enqueuedAtKey{}, at)
+}
+
+// EnqueuedAt reports when the job being worked was inserted, by the clock of the adapter or its
+// backend. Snoozes and retries keep the value. ok is false when the adapter does not know it.
+func EnqueuedAt(ctx context.Context) (at time.Time, ok bool) {
+	at, ok = ctx.Value(enqueuedAtKey{}).(time.Time)
+	return at, ok
+}
+
 // DeliverableCounter は物理キューを 1 台の worker が引き受けた場合に配送される件数を数える。
 // HTTP 層から adapter を隠し、River と asynq の両 adapter が同じ操作を実装できるよう
 // jobq に置く。lease が有効な実行中ジョブは含めない。

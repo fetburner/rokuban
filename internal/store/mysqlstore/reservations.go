@@ -98,7 +98,7 @@ func (s *Reservations) PutIntent(ctx context.Context, site string, programID int
   `, site, programID, action, now, now); err != nil {
 			return fmt.Errorf("upserting program intent: %w", err)
 		}
-		return bumpRulerInputRevision(ctx, tx, site)
+		return bumpRulerIntentRevision(ctx, tx, site)
 	})
 }
 
@@ -108,7 +108,7 @@ func (s *Reservations) DeleteIntent(ctx context.Context, site string, programID 
 		if _, err := tx.ExecContext(ctx, `DELETE FROM program_intents WHERE site = ? AND program_id = ?`, site, programID); err != nil {
 			return fmt.Errorf("deleting program intent: %w", err)
 		}
-		return bumpRulerInputRevision(ctx, tx, site)
+		return bumpRulerIntentRevision(ctx, tx, site)
 	})
 }
 
@@ -149,7 +149,7 @@ func (s *Reservations) PatchOverrides(ctx context.Context, site string, programI
   `, site, programID, string(payload), now, now); err != nil {
 			return fmt.Errorf("upserting program overrides: %w", err)
 		}
-		return bumpRulerInputRevision(ctx, tx, site)
+		return bumpRulerIntentRevision(ctx, tx, site)
 	})
 }
 
@@ -159,7 +159,7 @@ func (s *Reservations) DeleteOverrides(ctx context.Context, site string, program
 		if err := deleteProgramOverrides(ctx, tx, site, programID); err != nil {
 			return err
 		}
-		return bumpRulerInputRevision(ctx, tx, site)
+		return bumpRulerIntentRevision(ctx, tx, site)
 	})
 }
 

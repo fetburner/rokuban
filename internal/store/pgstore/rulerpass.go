@@ -248,6 +248,12 @@ resolved AS (
            CASE WHEN d.rule_id IS NOT NULL THEN d.dedup_similarity ELSE r.dedup_similarity END AS dedup_similarity
     FROM input d
     LEFT JOIN reservations r ON r.site = $1 AND r.program_id = d.program_id
+    -- 勝者の無い行は、適用の瞬間に投資がある番組だけを書く。読み取りの後に意図や上書きが
+    -- 取り消されていれば、予約を作らず、既存の行もそのまま残す。
+    WHERE d.rule_id IS NOT NULL OR EXISTS (
+        SELECT 1 FROM program_investments v
+        WHERE v.site = $1 AND v.program_id = d.program_id
+    )
 )
 INSERT INTO reservations (
     site, program_id, rule_id, base,
@@ -300,11 +306,11 @@ func (s *Reservations) ApplyPass(ctx context.Context, site string, plan store.Ru
 	result.NewlyTripped = deleteResult.NewlyTripped
 	result.BreakerTrippedAt = deleteResult.BreakerTrippedAt
 	result.BreakerSample = deleteResult.BreakerSample
-	lockedRevision, err := q.LockRulerInputRevision(ctx, site)
+	minPlanRevision, err := q.LockRulerInputRevision(ctx, site)
 	if err != nil {
 		return store.RulerPassResult{}, fmt.Errorf("locking ruler input revision for site %q: %w", site, err)
 	}
-	if lockedRevision != plan.InputRevision {
+	if plan.InputRevision < minPlanRevision {
 		return store.RulerPassResult{InputRevisionChanged: true}, nil
 	}
 
@@ -424,7 +430,8 @@ func applyRulerDeletes(ctx context.Context, q *sqlcgen.Queries, site string, pla
 		return result, fmt.Errorf("deleting released reservations for site %q: %w", site, mapDatabaseError(err))
 	}
 	result.ReleasedProgramIDs = released
-	derivedDeletes := removeProgramIDs(plan.DeleteProgramIDs, released)
+	// skip で desired から外した行は、released で消えなければ取り消されたので残す。
+	derivedDeletes := removeProgramIDs(removeProgramIDs(plan.DeleteProgramIDs, released), plan.SkipExcludedProgramIDs)
 	if plan.RetractGrace > 0 && len(derivedDeletes) > 0 {
 		protected, err := q.ListRetractGraceProtectedProgramIDsBySiteAndProgramIDs(ctx, sqlcgen.ListRetractGraceProtectedProgramIDsBySiteAndProgramIDsParams{
 			Site: site, ProgramIds: derivedDeletes, Now: plan.Now, GraceUntil: plan.Now.Add(plan.RetractGrace),

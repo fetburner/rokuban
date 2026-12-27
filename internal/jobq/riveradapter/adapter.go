@@ -306,7 +306,7 @@ func (worker *riverWorker[T]) Timeout(job *river.Job[riverArgs[T]]) time.Duratio
 }
 
 func (worker *riverWorker[T]) Work(ctx context.Context, job *river.Job[riverArgs[T]]) error {
-	err := worker.registry.Work(ctx, job.Args.args)
+	err := worker.registry.Work(jobq.WithEnqueuedAt(ctx, job.CreatedAt), job.Args.args)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		err = ctxErr
 	}

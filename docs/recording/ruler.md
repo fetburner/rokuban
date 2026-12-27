@@ -73,7 +73,39 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 
 定期の投入は、デプロイ形態に応じて River `PeriodicJobs` か k8s CronJob が行う（[データ層](../data.md) §2）。ルール・意図・上書きの書き込みでは、store が書き込みと同じ tx で入力の版を進め、api は commit 後に `ruler_pass` を投入する。EPG 同期では、epg_sync ワーカーが完了時に入力の版を進めてからヒントを投入する。catalog の Restore も、復元 tx の最後で構成の全 site の版を 1 ずつ進める。Restore はヒントを投入しない。版を進めるのは、復元前に入力を読んだパスの評価がコミットされるのを防ぐためである。復元したルール・意図・上書きは次の定期パスが反映する。ヒントが失われても、定期パスが永続状態から再計算する。
 
-ヒントは 5 秒の枠の中で合流し、枠を越えたヒントは次のパスになる。実行中のパスに編集のヒントが合流しても、そのパスは書き込み tx の版照合で版の不一致を検出し、読み直して編集を反映する。照合が 3 回続けて一致しなければ、その site の予約を書き換えずにジョブへエラーを返す。`ruler_pass` は失敗しても River が実行し直さないので、このジョブに合流したヒントの分は次の定期パス（既定の周期なら最大 10 分後）で反映される。
+ヒントは 5 秒の枠の中で合流し、枠を越えたヒントは次のパスになる。実行中のパスに編集のヒントが合流しても、そのパスは書き込み tx の版照合で編集に気付く。その後の扱いは、変わった入力で分ける。
+
+- 意図と上書き: 評価の結果を確定し、1 秒後にもう一度評価する
+- ルール・EPG・復元: 評価の結果を捨てて読み直す。3 回続けて変われば予約を書き換えずに諦め、1 秒後に評価し直す
+
+意図と上書きの変更で捨てないのは、パスより短い間隔で書き込みが続くと、いつまでも確定しないためである（[負荷がかかったとき](../operations/load.md#書き換えが続いても予約の評価は進む)）。ルールの変更は全ての予約の導出を変えうるので、古い評価を確定しない。
+
+書き込み tx が失敗したときも、版が進んでいれば読み直す。3 回目も失敗したら、そのエラーでジョブを失敗にする。
+
+###### 確定した後の読み直し
+
+予約を確定したパスは、ジョブの終わりに版を読み直し、評価が読んだ版と違えばもう一度評価する。GC や成功時刻の記録が失敗しても同じである。照合の時点の版だけで決めると、確定の直後の書き込みは、ヒントが実行中のジョブに合流して次の定期パスまで反映されない。版を読み直せないときも、もう一度評価する。
+
+未解決: 版の読み直しからジョブが完了になるまでの窓は閉じていない。この間の書き込みは次の定期パスが反映する。
+
+###### もう一度評価するジョブ
+
+投入から 10 秒までのジョブは、1 秒後に自分を走らせ直す。10 秒を過ぎたジョブは、次の評価を投入し直して終わる。どちらでも、もう一度の評価は残る。
+
+10 秒は合流の期限の 2 倍である。期限の中で投入し直しても、自分に合流して消える。期限を過ぎていれば、`ruler_pass` の投入は新しい行になるか、期限の中の別の行に合流する。
+
+走らせ直し続ける形は採らない。書き換えが続く間、期限ごとのヒントの行が 1 つも終わらずに溜まり、同じキューの別の site を待たせる。その形で測ると、5 分余りで約 70 行が溜まり、別の site の予約が mirakc に届くまでが 0.1 秒から 6.1 秒に延び続けた。
+
+投入時刻が分からないジョブと、投入に失敗したジョブは、自分を走らせ直す。
+
+###### 読み取りの後の意図の変更
+
+古い評価を確定するとき、削除の対象と勝者のルールが無い番組の書き込みは、各文の実行時点の意図と上書きで絞り直す。意図と上書きの削除は番組のスナップショットをロックしないので、文の実行から確定までの間の取り消しは次の評価に任せる。
+
+- 後から入った record 意図と上書き: 削除の文が対象を絞り直すので、予約は消えない。
+- 後から入った skip 意図: 勝者のルールがある番組は、予約の行を書く。reconciler が有効な skip を読み直して同期から外すので、mirakc には載らない。
+- 後から取り消された record 意図と上書き: 勝者のルールが無い番組は、書く文の実行時点で投資が無ければ書かない。既存の行はそのまま残し、次のパスの削除の判定に任せる。
+- 後から取り消された skip 意図: skip で desired から外した行は、削除の文の実行時点で[解放の条件](breaker.md#対象と対象外の区別)を満たさなければ残す。大量削除ブレーカーの件数にも入れない。
 
 <details><summary>根拠</summary>
 
@@ -87,7 +119,21 @@ ruler は EPG の番組をルールと突き合わせ、あるべき予約（des
 - ヒントの合流: `UniqueOpts{ByArgs, ByState}`、枠は `rulerPassCoalesceWindow`
 - 編集を反映するテスト: `TestRunPass_RuleEditDuringPassReevaluates`
 - 新旧パスの競合テスト: `TestRunPass_StalePassCannotOverwriteNewerPass`
-- 照合上限のテスト: `TestRunPass_InputRevisionMismatchLimit`
+- 照合上限のテスト: `TestRunPass_InputRevisionMismatchLimit` / `TestPassWorker_InputRevisionMismatchLimitReruns`
+- 意図の変更で確定するテスト: `TestPassWorker_IntentWritesDuringPassCommitAndRerun`
+- 書き込み tx の失敗を返すテスト: `TestPassWorker_ApplyFailureUnderIntentWritesFails`
+- 確定の後の書き込みを拾うテスト: `TestPassWorker_IntentWriteAfterCommitReruns`
+- 確定の後の失敗のテスト: `TestPassWorker_FailureAfterCommit`
+- 読み直しの失敗のテスト: `TestPassWorker_RevisionRereadFailureReruns`
+- 投入し直して終わるテスト: `TestPassWorker_RerunHandsOffAfterCoalesceWindow`、期限の倍数は `rerunHandoffWindows`
+- 行が溜まらないことの測定: `TestProbeIsolationPeerChurn`
+- 後から入った skip を同期から外す判定: `reservation.EvaluateSyncCandidates` / `TestReconciler_SkippedReservationNotScheduled`
+- 後から取り消された投資のテスト: `TestPassWorker_RecordIntentCancelledDuringPass`
+- 後から取り消された投資の契約: 共通契約テスト「investment cancelled after the read creates no reservation」
+- 後から取り消された除外のテスト: `TestPassWorker_SkipCancelledDuringPass`
+- 後から取り消された除外の契約: 共通契約テスト「skip cancelled after the read keeps reservations outside the breaker」
+- 意図の変更で確定する契約: 共通契約テスト「intent writes after the read still commit」
+- 捨てる変更の版: `ruler_input_revisions.min_plan_revision`
 
 </details>
 

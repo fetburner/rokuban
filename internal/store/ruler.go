@@ -68,6 +68,10 @@ type RulerPassPlan struct {
 	Reservations        []RulerReservationInput
 	FulfilledProgramIDs []int64
 	DeleteProgramIDs    []int64
+	// SkipExcludedProgramIDs は DeleteProgramIDs のうち、勝者のルールはあるが、読み取り時の skip 意図で
+	// desired から外れた番組 ID である。適用時に released の条件を満たすものだけを消し、残りは
+	// 導出削除・撤回猶予・ブレーカーの対象にしない。
+	SkipExcludedProgramIDs []int64
 	// Now は撤回猶予窓の判定に使う適用時刻である。
 	Now               time.Time
 	RetractGrace      time.Duration
@@ -80,7 +84,7 @@ type RulerPassPlan struct {
 // RulerPassResult は ApplyPass が commit した書き込みの結果である。
 // 呼び出し側は、メトリクスとログをこの結果から commit 後に反映する。
 type RulerPassResult struct {
-	// InputRevisionChanged は commit 時点の版が plan.InputRevision と違い、何も書かなかったことを表す。
+	// InputRevisionChanged は、読み取りの後にルール・EPG・復元で入力が変わり、何も書かなかったことを表す。
 	InputRevisionChanged     bool
 	Created                  int
 	Updated                  int
@@ -100,8 +104,9 @@ type RulerPassResult struct {
 //
 // ルール・意図・上書きの書き込みと catalog の Restore は、各メソッドの tx の中で版を
 // 進める。EPG 同期は予約ドメインの書き込みを持たないので、同期の完了時にこの契約で進める。
+// 意図と上書きの書き込みだけは、先に読んだ計画を無効にしない（RulerPass.ApplyPass）。
 type RulerInputBumper interface {
-	// BumpRulerInputRevision は site の ruler 入力の版を 1 進める。
+	// BumpRulerInputRevision は site の ruler 入力の版を 1 進め、先に読んだ計画を無効にする。
 	BumpRulerInputRevision(ctx context.Context, site string) error
 }
 
@@ -127,12 +132,19 @@ type RulerPass interface {
 	ListProjectedProgramIDs(ctx context.Context, site string, programIDs []int64) ([]int64, error)
 	// ApplyPass は予約の upsert、fulfilled・released・導出削除、snapshot 追従、必要なブレーカー発動を
 	// 1 つのトランザクションで確定する。削除時には現在の program investment を再評価する。
-	// commit 時点の site の版が plan.InputRevision と違えば、何も書かずに InputRevisionChanged を返す。
+	// 読み取りの後にルール・EPG・復元で入力が変わっていれば、何も書かずに InputRevisionChanged を返す。
 	// 予約・スナップショット・ブレーカーのいずれも変わらない。
+	// 変わったのが意図か上書きだけなら、計画を確定する。計画はその変更を含まないので、呼び出し側は
+	// GetRulerInputRevision で版の違いを見てもう一度評価する。削除の対象と RuleID の無い入力は、
+	// 各文の実行時点の投資で絞り直すので、読み取りの後に入った record 意図と上書きの予約は消えず、
+	// 投資が取り消された番組は書かない。RuleID のある入力は、後から skip が入っても書く。文の実行から
+	// 確定までの間の取り消しは、次の評価に任せる。
 	// 発動行の書き込みに失敗したら、削除も含めて巻き戻す。
 	// 検査: 「delete rechecks investment after the read」（読んだ後に入った意図で予約を消さない）、
 	// 「delete threshold trips breaker and keeps reservations」、「breaker write failure rolls back the pass」、
-	// 「stale input revision writes nothing」。
+	// 「stale input revision writes nothing」、「intent writes after the read still commit」、
+	// 「investment cancelled after the read creates no reservation」、
+	// 「skip cancelled after the read keeps reservations outside the breaker」。
 	ApplyPass(ctx context.Context, site string, plan RulerPassPlan) (RulerPassResult, error)
 	// PruneEndedSnapshots は指定 cutoff より前に終了した番組スナップショットを削除する。
 	// 検査: 「snapshot pruning uses the supplied cutoff」。
