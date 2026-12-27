@@ -353,7 +353,7 @@ func (w *Watcher) handleRecordingFailed(ctx context.Context, data mirakc.Recordi
 }
 
 // findSchedule は recording.failed が指す予定を返す。録り直しを待つ予定は schedules に残り、
-// 失敗で終わった予定はイベントの時点で history に移っている。
+// 終わった予定は history に移っている。
 func (w *Watcher) findSchedule(ctx context.Context, programID int64) (*mirakc.Schedule, error) {
 	schedule, err := w.mirakc.GetSchedule(ctx, programID)
 	var apiErr *mirakc.APIError
@@ -365,8 +365,10 @@ func (w *Watcher) findSchedule(ctx context.Context, programID int64) (*mirakc.Sc
 		return nil, errors.Join(err, historyErr)
 	}
 	// 同じ番組が何度も失敗すると複数残る。後ろほど新しい。
+	// state では絞らない。mirakc は io-error では予定の state を変えないので、直後に録画が止まると
+	// 予定は finished で history に移る。ここで使うのは番組情報だけで、失敗理由はイベントが持つ。
 	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].Program.ID == programID && history[i].State == store.RecordingStatusFailed {
+		if history[i].Program.ID == programID {
 			return &history[i], nil
 		}
 	}

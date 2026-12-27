@@ -670,6 +670,64 @@ func TestHandleRecordingFailed_FindsScheduleInHistory(t *testing.T) {
 	}
 }
 
+// io-error では予定の state が変わらないので、直後に止まった予定は finished で history に残る。
+func TestHandleRecordingFailed_FindsFinishedScheduleInHistory(t *testing.T) {
+	w, pool := setupTest(t)
+	const programID = int64(200006)
+	createTestReservation(t, pool, programID)
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	finished := historySchedule(programID, "io-error")
+	finished.State, finished.FailedReason = store.RecordingStatusFinished, nil
+	fake := newWatcherMirakcFake(t, services, nil, nil)
+	fake.SetHistory([]mirakc.Schedule{finished})
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+	reason := mirakc.FailedReason{Type: "io-error"}
+	if err := w.handleRecordingFailed(context.Background(), mirakc.RecordingFailedData{ProgramID: programID, Reason: reason}); err != nil {
+		t.Fatalf("handleRecordingFailed: %v", err)
+	}
+	got := recordsStore.snapshot().failedEvents
+	if len(got) != 1 || got[0].ProgramID != programID {
+		t.Fatalf("RecordFailedRecording observations = %+v, want one for program %d", got, programID)
+	}
+	wantReason, err := json.Marshal(reason)
+	if err != nil {
+		t.Fatalf("marshalling expected reason: %v", err)
+	}
+	if !bytes.Equal(got[0].Reason, wantReason) {
+		t.Errorf("RecordFailedRecording reason = %s, want the event's reason %s", got[0].Reason, wantReason)
+	}
+}
+
+func TestHandleRecordingFailed_UsesNewestScheduleInHistory(t *testing.T) {
+	w, pool := setupTest(t)
+	const programID = int64(200007)
+	createTestReservation(t, pool, programID)
+	services := []mirakc.Service{{ServiceID: 1024, NetworkID: 32736, Name: "NHK総合", Channel: mirakc.ServiceChannel{Type: "GR", Channel: "27"}}}
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	older := historySchedule(programID, "pipeline-error")
+	newer := historySchedule(programID, "io-error")
+	olderName, newerName := "古い予定", "新しい予定"
+	older.Program.Name, newer.Program.Name = &olderName, &newerName
+	newer.State, newer.FailedReason = store.RecordingStatusFinished, nil
+	fake := newWatcherMirakcFake(t, services, nil, nil)
+	fake.SetHistory([]mirakc.Schedule{older, newer, historySchedule(programID+1, "io-error")})
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+
+	if err := w.handleRecordingFailed(context.Background(), mirakc.RecordingFailedData{
+		ProgramID: programID, Reason: mirakc.FailedReason{Type: "io-error"},
+	}); err != nil {
+		t.Fatalf("handleRecordingFailed: %v", err)
+	}
+	got := recordsStore.snapshot().failedEvents
+	if len(got) != 1 || got[0].Snapshot.Title != newerName {
+		t.Fatalf("RecordFailedRecording observations = %+v, want one with title %q", got, newerName)
+	}
+}
+
 func historySchedule(programID int64, reason string) mirakc.Schedule {
 	startAt := mirakc.Milliseconds(time.Now().Add(-1 * time.Hour))
 	duration := int64(3600000)
