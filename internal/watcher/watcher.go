@@ -140,6 +140,7 @@ var beforeSweepProcessRecords func()
 // MaxAttempts は 1）。部分失敗後の継続と marker 非更新は
 // TestSweep_PartialRecordFailureDoesNotAdvanceMarker、
 // TestSweep_ListSchedulesFailureDoesNotAdvanceMarker、
+// TestSweep_ListHistoryFailureDoesNotAdvanceMarker、
 // TestSweep_FailedScheduleProcessingDoesNotAdvanceMarker が検証する。
 //
 // M2-18 で record_sweep ジョブ（SweepWorker、このパッケージ）から呼ばれる形に

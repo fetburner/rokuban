@@ -546,6 +546,29 @@ func TestSweep_ListSchedulesFailureDoesNotAdvanceMarker(t *testing.T) {
 	requireRecordSweepMarker(t, pool, markerAt)
 }
 
+// history の 404 以外の失敗は marker を進めない。records の突き合わせは続ける。
+func TestSweep_ListHistoryFailureDoesNotAdvanceMarker(t *testing.T) {
+	w, pool := setupTest(t)
+	ctx := context.Background()
+	record := testRecord("sweep-after-history-list-failure", 200016, store.RecordingStatusFinished)
+	recordsStore := &failingRecords{RecordObservations: w.records}
+	w.records = recordsStore
+	fake := newWatcherMirakcFake(t, nil, nil, []mirakc.Record{record})
+	fake.FailNext(http.MethodGet, "/api/recording/history", 1, http.StatusInternalServerError)
+	w.mirakc = mirakc.NewClient(fake.URL(), nil)
+	markerAt := seedRecordSweepMarker(t, pool)
+
+	err := w.Sweep(ctx)
+	if err == nil || !strings.Contains(err.Error(), "listing recording history") {
+		t.Fatalf("Sweep error = %v, want listing-history failure", err)
+	}
+	calls := recordsStore.snapshot().calls
+	if want := []string{"delete-stale", "record:" + record.ID}; !reflect.DeepEqual(calls, want) {
+		t.Errorf("store calls after ListHistory failure = %v, want %v", calls, want)
+	}
+	requireRecordSweepMarker(t, pool, markerAt)
+}
+
 func TestSweep_FailedScheduleProcessingDoesNotAdvanceMarker(t *testing.T) {
 	w, pool := setupTest(t)
 	ctx := context.Background()
