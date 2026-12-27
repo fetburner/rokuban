@@ -1,4 +1,14 @@
 /**
+ * Feeding Media Source Extensions, from wherever the `MediaSource` lives.
+ *
+ * This module compiles into both programs: on the page it uses the DOM's MSE
+ * declarations, in the worker the ones in worker-mse.d.ts. Nothing here
+ * touches a media element -- the two things that need one, moving the playhead
+ * and reading it, go through `seek` and `setCurrentTime` -- so the same buffer
+ * management runs whether MSE is on the page or in the worker.
+ */
+import { type Opening, type SoundReplacement } from "./protocol.js";
+/**
  * Whether Media Source Extensions here will take this codec.
  *
  * Asking the constructor that would be opened rather than `MediaSource`, which
@@ -26,9 +36,15 @@ export declare function requiresManagedMediaSource(): boolean;
 export interface FragmentSink {
     /** Resolves once there is room for more fragments. */
     ready(): Promise<void>;
-    /** Take the initialization segment and open the stream for `mimeCodec`. */
-    open(mimeCodec: string, data: ArrayBuffer): Promise<void>;
-    push(data: ArrayBuffer, start: number, randomAccess: boolean): void;
+    /** Take the initialization segments and open the stream for them. */
+    open(picture: Opening, sound: Opening | null): Promise<void>;
+    /** Either is null where the fragment has none of it. */
+    push(picture: ArrayBuffer | null, sound: ArrayBuffer | null, start: number, randomAccess: boolean): void;
+    /**
+     * Put these where the sound at the same times is, whether it has been
+     * appended or is still on its way.
+     */
+    replaceSound(segments: SoundReplacement[]): void;
     /**
      * Throw away everything buffered and everything queued, and expect the
      * fragments after this to belong somewhere else on the timeline.
@@ -63,6 +79,8 @@ export interface MseSinkOptions {
     keepBehindSeconds: number;
     /** Move the playhead, which only whoever holds the media element can do. */
     seek(time: number): void;
+    /** The sound given to `replaceSound` is in the buffer, all of it. */
+    onSoundReplaced?(): void;
     /** Whether there is room for more fragments. */
     onReadyChange?(ready: boolean): void;
     /** Whether the media buffer is full and conversion has to wait. */
@@ -75,6 +93,15 @@ export interface MseSinkOptions {
     onMark?(name: "sourceopen" | "appended"): void;
     onError?(error: Error): void;
 }
+/**
+ * The picture and the sound each go into a `SourceBuffer` of their own.
+ *
+ * One that holds both takes what is appended to it as a single run of the
+ * timeline, so laying other sound over what is buffered would go back over the
+ * picture too: Chrome removes what it held of that from there on, and playback
+ * stands still until the conversion catches up. In a buffer of its own the
+ * sound can be replaced a frame at a time with the picture playing on.
+ */
 export declare class MseSink implements FragmentSink {
     #private;
     /**
@@ -96,8 +123,9 @@ export declare class MseSink implements FragmentSink {
      * Open the stream, or -- for the initialization segment a seek brings with
      * it -- re-open the one already running.
      */
-    open(mimeCodec: string, data: ArrayBuffer): Promise<void>;
-    push(data: ArrayBuffer, start: number, randomAccess: boolean): void;
+    open(picture: Opening, sound: Opening | null): Promise<void>;
+    push(picture: ArrayBuffer | null, sound: ArrayBuffer | null, start: number, randomAccess: boolean): void;
+    replaceSound(segments: SoundReplacement[]): void;
     /**
      * How long the whole presentation is.
      *

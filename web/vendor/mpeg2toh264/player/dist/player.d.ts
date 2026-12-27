@@ -263,14 +263,20 @@ export declare class Mpeg2TsPlayer extends EventTarget {
      */
     get audio(): AudioTracks | null;
     /**
-     * Take the sound from another of the service's streams from here on.
+     * Take the sound from another of the service's streams.
      *
-     * From here on, and no further back: the fragments already converted carry
-     * the sound they were made with and are in the buffer being played, so the
-     * change arrives when the playhead reaches what is being converted now --
-     * a few seconds on a live stream, and however far ahead the buffer has run
-     * on a recording. Emptying the buffer to make it immediate would take the
-     * picture with it.
+     * What is already converted is gone back over, so the change is heard at the
+     * playhead rather than where the conversion had got to, and seeking back into
+     * the buffer does not bring the old sound with it. The picture is left alone
+     * and nothing is fetched again. What the browser had already taken from the
+     * buffer to play next is still the old sound, a few tenths of a second of it.
+     * It takes more each time playback runs dry, and from the second time on the
+     * playhead is put back where it stands for it to let go of that: a `seeking`
+     * and a `seeked` the viewer did not ask for.
+     *
+     * A stream whose sample rate is not that of the one playing takes over from
+     * what is converted next, as does one this service has only now begun to
+     * carry from where it begins.
      *
      * The PID is one of `audio.available`. One the program map has yet to name
      * is remembered until it does, so a page restoring a viewer's choice may
@@ -282,8 +288,7 @@ export declare class Mpeg2TsPlayer extends EventTarget {
      * two channels of one stream rather than two streams.
      *
      * A bilingual broadcast in Japan is carried either way, and which way is not
-     * the viewer's business: `audio.dualMono` says which control to offer. This
-     * one describes nothing anew, so the change costs no restart point.
+     * the viewer's business: `audio.dualMono` says which control to offer.
      */
     selectDualMono(sub: boolean): void;
     /** Which side of the wire ended up owning the MediaSource. */
