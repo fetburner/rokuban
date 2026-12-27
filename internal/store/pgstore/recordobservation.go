@@ -138,7 +138,7 @@ func (s *Recordings) ProcessRecord(ctx context.Context, observation store.Record
 	return result, nil
 }
 
-// ProcessFailedSchedule は schedules API に残っている recordless failed を録画に再構成する。
+// ProcessFailedSchedule は schedules API か history API に残っている recordless failed を録画に再構成する。
 // SSE の recording.failed と同じ active-event に収束させ、周期 sweep では同じ event + reason を
 // 一度だけ quality_events に追記する。
 func (s *Recordings) ProcessFailedSchedule(ctx context.Context, observation store.FailedScheduleObservation) (store.ProcessResult, error) {

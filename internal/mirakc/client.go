@@ -96,7 +96,7 @@ func (c *Client) ListSchedules(ctx context.Context) ([]Schedule, error) {
 }
 
 // ListHistory は GET /api/recording/history を呼ぶ。
-// mirakc は終了した予定と失敗した予定を schedules から history に移し、最大 72 時間残す。
+// mirakc は終了した予定と失敗した予定を schedules から history に移し、番組の開始時刻の 72 時間後に消す。
 // history の無い版の mirakc は 404 を返すので、そのときは空を返す（失敗した予定は schedules に残る）。
 func (c *Client) ListHistory(ctx context.Context) ([]Schedule, error) {
 	var schedules []Schedule

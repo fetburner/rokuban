@@ -34,11 +34,13 @@ record の反映と、録画済み record の取り込み漏れは、3 つの仕
 
 突き合わせが失敗を再構成できる範囲は、次の 3 通りである。
 
-1. 失敗した予定が失敗理由付きで schedules か history に残っていて、Rokuban の予約として特定できる場合は、record が無くても失敗の録画行と品質イベントを作る。history に残るのは最大 72 時間で、予約は番組終了後の GC で消える。どちらかを過ぎた後は、この経路では回収できない。ユーザーが消した録画の放送イベントは作り直さない
+1. 失敗した予定が失敗理由付きで schedules か history に残っていて、Rokuban の予約として特定できる場合は、record が無くても失敗の録画行と品質イベントを作る。history の予定は番組の開始時刻の 72 時間後に消えるので、放送の何日も前に EPG から消えた番組は、その分長く残る。予約は番組終了後の GC で消える。どちらかを過ぎた後は、この経路では回収できない。ユーザーが消した録画の放送イベントは作り直さない
 2. 失敗状態と失敗理由を持つ record が残っている場合は、通常の record と同じく反映し、失敗理由も品質イベントに残す。これは mirakc が失敗 record のメタデータを保持している場合に限る
-3. record が無く、失敗した予定も削除済みか、失敗理由が返らない録画失敗は、API から再構成できない。イベント配信でしか拾えず、突き合わせでは回収しない。record 破損も、イベントの record ID と理由を API が履歴として返さないので、イベント配信でしか拾えない
+3. record が無く、失敗した予定も削除済みか、失敗理由が返らない録画失敗は、API から再構成できない。イベント配信でしか拾えず、突き合わせでは回収しない。失敗で終わった予定は録画履歴に残るが、例外がある。サービスごと EPG から消えて削除された予定は、今の mirakc では history に入らないので、ここに当たる。record 破損も、イベントの record ID と理由を API が履歴として返さないので、イベント配信でしか拾えない
 
 「コンテンツが無い」record が API に見えても、そこから record 破損が何回起きたかを推測して品質イベントを作らない。
+
+番組が EPG から一時的に消えると、放送前の番組にも失敗の録画行と通知ができる。番組が EPG に戻れば予約は再登録され、普通に録画される。開始時刻が同じなら、失敗の録画行は成功の録画に枠を譲る。開始時刻がずれていれば、両方の行が残る。これは許容する。
 
 失敗の録画行は、削除・置換されていない録画行を放送イベントごとに 1 行とする一意制約により、イベント配信と突き合わせのどちらが先でも 1 行に収束する。突き合わせが同じ失敗を次回以降も観測しても、録画行に失敗を追記済みと記録してあるので、品質イベントは最初の 1 度だけ追記する。理由が変わっても、突き合わせから追加の失敗イベントは作らない。理由の違いは失敗が再発した証拠にならず、突き合わせからは失敗の履歴を再現できないからである。一方、イベント配信で届く record 破損や繰り返しの録画失敗は、観測したイベントの履歴として既存の追記経路に残す。
 
@@ -53,8 +55,10 @@ record の反映と、録画済み record の取り込み漏れは、3 つの仕
 - イベント配信後の観測: `TestRecordObservationsContract/SSE failure suppresses sweeps including changed reasons`
 - イベント履歴の時刻: `TestRecordObservationsContract/quality events carry a readable time`
 - 品質イベント: `recording.failed` / `recording.record-broken`。接続時に再送されるのは `record-saved` だけ
-- 最初の失敗だけの通知: `TestRecordingFailedWebhookIsSentOncePerRecording`、`TestRecordObservationsContract/concurrent failed events report one first failure`
+- 最初の失敗だけの通知（経路と順序）: `TestRecordingFailedWebhookIsSentOncePerRecording`
+- 最初の失敗だけの通知（並行する観測）: `TestRecordObservationsContract/concurrent failed events report one first failure`
 - 経路 1 の取得元: `GET /api/recording/schedules` と `GET /api/recording/history` の `state=failed` と `failedReason`。作るのは `recordings.status=failed` と `quality_events`
+- EPG から消えた予定の失敗理由: `removed-from-epg`。成功の録画に枠を譲る条件は、`program_start_at` を含む放送イベントの一致
 - 経路 2 の取得元: `GET /api/recording/records` の `recording.status=failed` と `recording.failedReason`。反映先は `record_sync` / `recordings`
 - 1 行への収束: active-event の一意制約
 

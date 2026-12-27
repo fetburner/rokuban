@@ -39,7 +39,7 @@ type RecordObservation struct {
 	FailedReason  json.RawMessage
 }
 
-// FailedScheduleObservation は schedules API から再構成した失敗を表す。
+// FailedScheduleObservation は schedules API か history API から再構成した失敗を表す。
 type FailedScheduleObservation struct {
 	Site      string
 	ProgramID int64
@@ -124,7 +124,7 @@ type RecordObservations interface {
 	// 検査: contracttest.RunRecordObservations の「failed schedule and failed event converge on one live recording」。
 	// 同じ放送イベントに生きた失敗でない録画があるときは、それへ失敗を追記せず FailedRecordingSkipped を返す。
 	// 同じ放送イベントにユーザーが消した録画があるときは、録画を作り直さず FailedRecordingSkipped を返す。
-	// mirakc の history は失敗を最大 72 時間返し続けるので、作り直すと消した行が次の突き合わせで戻る。
+	// mirakc の history は失敗を番組の開始時刻の 72 時間後まで返し続けるので、作り直すと消した行が次の突き合わせで戻る。
 	// 検査: contracttest.RunRecordObservations の「failed schedule does not revive a deleted recording」。
 	// 予約が無ければ何もしない。
 	ProcessFailedSchedule(ctx context.Context, observation FailedScheduleObservation) (ProcessResult, error)
