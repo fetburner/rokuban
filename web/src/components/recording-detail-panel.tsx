@@ -763,7 +763,7 @@ export function RecordingDetail({
               </button>
             )}
             {(recording.encodeStatus?.length ?? 0) > 0 && (
-              <button type="button" className="inline-flex min-h-6 pointer-coarse:min-h-11 items-center" aria-label="エンコード状態を記録タブで見る" onClick={() => setSelectedTab('record')}>
+              <button type="button" className="inline-flex min-h-6 max-w-full flex-wrap pointer-coarse:min-h-11 items-center gap-x-2 gap-y-1" aria-label="エンコード状態を記録タブで見る" onClick={() => setSelectedTab('record')}>
                 <EncodeStatusBadges recording={recording} />
               </button>
             )}
@@ -988,7 +988,7 @@ export function RecordingDetail({
                 {(recording.encodeStatus?.length ?? 0) > 0 && (
                   <div data-testid="recording-diagnostic-row" className="flex flex-wrap items-center gap-2">
                     <span className="text-muted-foreground">エンコード</span>
-                    <EncodeStatusBadges recording={recording} />
+                    <EncodeStatusBadges recording={recording} fullProfile />
                   </div>
                 )}
                 <div data-testid="recording-diagnostic-row" className="flex flex-wrap items-center gap-2">

@@ -191,7 +191,9 @@ export function RecordingRow({
         <div
           data-testid="recording-row-metadata"
           className={cn(
-            'flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground',
+            // 項目は行の幅を上限にし、超えたら項目の中で折り返す。局名・site 名・停滞中の
+            // 取り込みバッジも、2 列のカードでは幅を超えうる（issue #2750）。
+            'flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground wrap-anywhere *:max-w-full',
             // Noto の swap でメタデータが 1 行から 2 行に折り返すと、その行より
             // 下の全行が一度に動く（412px の実ブラウザで行の高さが 69px から
             // 89px に変わる）。モバイルの list だけ 2 行ぶんの高さを先に確保し、
