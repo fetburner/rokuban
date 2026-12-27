@@ -48,7 +48,9 @@ DB とプロセスが止まる故障は全 site に及ぶので、site 局所の
 
 ruler の評価は、同じ site を同時に 1 つだけ走らせ、並列数を site の数にする。止まった site が使う枠は 1 つで済み、別の site には必ず枠が残る。
 
-評価中の site の行をもう 1 件引いた worker は、評価せずに枠を返す。行は 1 秒後にもう一度配り、投入から 10 秒を過ぎた行は投入し直して 1 つにまとめる（[もう一度評価するジョブ](../recording/ruler.md#もう一度評価するジョブ)）。止まっている間に投入が続いても、行は数件より増えない。
+評価中の site の行をもう 1 件引いた worker は、評価せずに枠を返す。行は 1 秒の snooze の後にもう一度配り、投入から 10 秒を過ぎた行は投入し直して 1 つにまとめる（[もう一度評価するジョブ](../recording/ruler.md#もう一度評価するジョブ)）。止まっている間に投入が続いても、行は数件より増えない。
+
+パスの終わりの[番組終了後の GC](../recording/ruler.md#番組終了後の-gc)は、評価した site の番組だけを消す。止まったパスは自分の site の番組の行ロックを持つので、全 site を消すと、健全な site の GC がそのロックを待つ。
 
 測定では、行ロックで 1 つの site の評価を止めた。値は、健全側の予約が mirakc に届くまでの秒で、各 3 件の全試行である。連投では、6 秒おきに 3 件を続けて投入し、最後の投入の直後に予約を起こした。
 
@@ -63,7 +65,9 @@ ruler の評価は、同じ site を同時に 1 つだけ走らせ、並列数�
 
 ruler のキューを site ごとに分ける形も採らない。ruler は DB だけを触り、site に束縛しない中央の worker が全 site を引く。分けると、site を足すたびに中央の購読と k8s の ScaledJob も足すことになる。
 
-代償は、評価中の site に届いた次のヒントが、最大で約 1 秒遅れることである。site が 1 つの構成では並列数が 1 のままなので、変わらない。
+代償の 1 つは、評価中の site に届いた次のヒントの評価が遅れることである。そのジョブは snooze を繰り返すので、いまの評価が終わってから、次に配られるまで待つ。この待ちの上限はコードからの計算で、測った値ではない。River では約 2 秒で、snooze の 1 秒と取得周期の既定 1 秒を足した値である。asynq では約 4 秒である。snooze の 1 秒に `retryDelay` が 1 秒を足す。さらに、期限の来たタスクを戻す周期と、空のキューを見る間隔の既定が 1 秒ずつある。site が 1 つの構成では並列数が 1 のままなので、変わらない。
+
+もう 1 つは、設定から外した site の終了済みの番組が、設定に戻すまで残ることである。その site は評価しないので、GC も走らない。
 
 k8s の base では、止まった site の行が ruler の ScaledJob の枠を占有しうる。別の site の行は notifier の常駐 worker が引くので、待たされないと考えられる。これは測っていない。
 
@@ -71,9 +75,14 @@ k8s の base では、止まった site の行が ruler の ScaledJob の枠を�
 
 - 並列数: `workerQueueSpecs`（`cmd/rokuban/workerspec.go`）、`TestNewWorkerSpec_Queues` / `TestNewWorkerSpec_NoSites`
 - 同じ site を 1 つに絞る: `ruler.PassWorker` の `running`、`TestPassWorker_StalledSiteHoldsOneSlot`
+- GC を site に絞る: `PruneEndedSnapshots`、`TestPassWorker_GCDoesNotWaitForStalledSite`
+- snooze の長さ: `rerunDelay`（`internal/ruler/worker.go`）
+- asynq の足し分と周期: `retryDelay` / `delayedTaskCheckInterval`（`internal/jobq/asynqadapter`）
+- 依存の既定値: River の `FetchPollInterval`、asynq の `TaskCheckInterval`
 - 打ち切りの設定: `db.api_statement_timeout`（[DB 運用](database.md)）
 - 版の行をロックして停止させた測定: `TestProbeIsolationPeerRulerStall`
 - 停止中に投入を繰り返した測定: `TestProbeIsolationPeerRulerStallEnqueues`（投入は `rokuban enqueue`。API の書き込みは版の行を書くのでロックを待つ）
+- 保持猶予を過ぎた番組がある停止の測定（値は未取得）: `TestProbeIsolationPeerRulerStallEnded`
 - k8s の base の引き手: `rokuban-worker-ruler` の `maxReplicaCount` と notifier の常駐 worker
 
 </details>
@@ -86,3 +95,4 @@ k8s の base では、止まった site の行が ruler の ScaledJob の枠を�
 - CPU やディスクの帯域を使い切る取り込みの滞留
 - ルールや番組が多く、ruler の評価そのものが長い site
 - 3 つ以上の site
+- 止めた site に保持猶予を過ぎた番組がある ruler の停止

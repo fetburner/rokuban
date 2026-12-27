@@ -497,13 +497,17 @@ func removeRulerProgramIDs(ids, removed []int64) []int64 {
 	})
 }
 
-// PruneEndedSnapshots は指定時刻より前に終了した番組のスナップショットを削除する。
-func (s *Reservations) PruneEndedSnapshots(ctx context.Context, before time.Time) (int64, error) {
+// PruneEndedSnapshots は site の、指定時刻より前に終了した番組のスナップショットを削除する。
+// 主キーの索引を指定するのは、オプティマイザが表の走査を選ぶと別の site の行もロックし、その site の
+// 評価が止まっていると待つためである。単一表の DELETE には索引の指定を書けないので、複数表の形にする。
+// 検査は TestPruneEndedSnapshotsDoesNotWaitForOtherSite。
+func (s *Reservations) PruneEndedSnapshots(ctx context.Context, site string, before time.Time) (int64, error) {
 	var deleted int64
 	err := runTx(ctx, s.db, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `
-  DELETE FROM program_snapshots WHERE TIMESTAMPADD(MICROSECOND, duration_ms * 1000, start_at) < ?
-  `, before)
+  DELETE s FROM program_snapshots AS s FORCE INDEX (PRIMARY)
+  WHERE s.site = ? AND TIMESTAMPADD(MICROSECOND, s.duration_ms * 1000, s.start_at) < ?
+  `, site, before)
 		if err != nil {
 			return fmt.Errorf("deleting ended snapshots: %w", err)
 		}

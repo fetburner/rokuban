@@ -250,7 +250,7 @@ func TestSnapshotPruneNotifiesCascadedDeletes(t *testing.T) {
 	})
 	execFixture(t, db, "INSERT INTO program_intents (site, program_id, action) VALUES (?, ?, 'record')", p.Site, p.ProgramID)
 	execFixture(t, db, "DELETE FROM notifications")
-	if n, err := NewReservations(db).PruneEndedSnapshots(ctx, start.Add(time.Hour)); err != nil || n != 1 {
+	if n, err := NewReservations(db).PruneEndedSnapshots(ctx, p.Site, start.Add(time.Hour)); err != nil || n != 1 {
 		t.Fatalf("PruneEndedSnapshots = (%d, %v), want (1, nil)", n, err)
 	}
 	var matching int

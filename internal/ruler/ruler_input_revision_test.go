@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/fetburner/rokuban/internal/breaker"
+	"github.com/fetburner/rokuban/internal/db/dbtest"
 	"github.com/fetburner/rokuban/internal/jobq"
 	"github.com/fetburner/rokuban/internal/jobs"
 	"github.com/fetburner/rokuban/internal/store"
@@ -213,13 +214,13 @@ type passHook struct {
 	revision func() error
 }
 
-func (p passHook) PruneEndedSnapshots(ctx context.Context, before time.Time) (int64, error) {
+func (p passHook) PruneEndedSnapshots(ctx context.Context, site string, before time.Time) (int64, error) {
 	if p.prune != nil {
 		if err := p.prune(); err != nil {
 			return 0, err
 		}
 	}
-	return p.RulerPass.PruneEndedSnapshots(ctx, before)
+	return p.RulerPass.PruneEndedSnapshots(ctx, site, before)
 }
 
 func (p passHook) ApplyPass(ctx context.Context, site string, plan store.RulerPassPlan) (store.RulerPassResult, error) {
@@ -606,5 +607,41 @@ func TestPassWorker_StalledSiteHoldsOneSlot(t *testing.T) {
 	}
 	if err := work(context.Background(), stalled); err != nil {
 		t.Errorf("Work() after the stall = %v, want nil", err)
+	}
+}
+
+// 止まった site が終了済みの番組の行ロックを持っていても、別の site の Work は GC で待たない。
+func TestPassWorker_GCDoesNotWaitForStalledSite(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupDB(t)
+	sites := []string{"stalled", store.DefaultSite}
+	for i, site := range sites {
+		dbtest.ProgramSnapshot(t, pool, int64(i+1), func(p *dbtest.ProgramSnapshotParams) {
+			p.Site = site
+			p.StartAt = time.Now().Add(-48 * time.Hour)
+		})
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("beginning the stalled transaction: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM program_snapshots WHERE site = $1 FOR UPDATE`, "stalled"); err != nil {
+		t.Fatalf("locking the stalled site's snapshot: %v", err)
+	}
+
+	workCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := newRevisionTestWorker(pool).Work(workCtx, jobs.RulerPassArgs{Site: store.DefaultSite}); err != nil {
+		t.Fatalf("Work() of another site = %v, want nil", err)
+	}
+	for site, want := range map[string]int{"stalled": 1, store.DefaultSite: 0} {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM program_snapshots WHERE site = $1`, site).Scan(&n); err != nil {
+			t.Fatalf("counting snapshots of %q: %v", site, err)
+		}
+		if n != want {
+			t.Errorf("snapshots of %q = %d, want %d", site, n, want)
+		}
 	}
 }

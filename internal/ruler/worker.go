@@ -72,6 +72,7 @@ type PassWorker struct {
 // このジョブに合流して消えるので、次の定期パスが反映する。
 func (w *PassWorker) Work(ctx context.Context, args jobs.RulerPassArgs) error {
 	if _, busy := w.running.LoadOrStore(args.Site, struct{}{}); busy {
+		slog.Info("ruler pass: the site is already being evaluated; deferring", "site", args.Site)
 		return w.rerun(ctx, args)
 	}
 	defer w.running.Delete(args.Site)

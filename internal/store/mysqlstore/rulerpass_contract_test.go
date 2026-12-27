@@ -1,12 +1,14 @@
 package mysqlstore
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/fetburner/rokuban/internal/mysqltest"
 	"github.com/fetburner/rokuban/internal/serieskey"
+	"github.com/fetburner/rokuban/internal/store"
 	"github.com/fetburner/rokuban/internal/store/contracttest"
 )
 
@@ -28,6 +30,9 @@ func newRulerPassFixture(t *testing.T, db *sql.DB) contracttest.RulerPassFixture
 		Breakers:     NewBreakers(db),
 		NewProgram: func(t *testing.T, title string) contracttest.RulerProgram {
 			return seedReservationProgram(t, db, title, contracttest.ReservationProgramOptions{Projection: true, Snapshot: true})
+		},
+		NewProgramAt: func(t *testing.T, site, title string) contracttest.RulerProgram {
+			return seedReservationProgram(t, db, title, contracttest.ReservationProgramOptions{Projection: true, Snapshot: true, Site: site})
 		},
 		NewRule: func(t *testing.T, name string, dedupeEnabled bool, threshold float32) int64 {
 			var value *float32
@@ -127,4 +132,28 @@ func seedFinishedRecording(t *testing.T, db *sql.DB, ruleID int64, p contracttes
                          channel, title, program_start_at, program_duration_ms, status, series_key)
  VALUES (?, 'rule', ?, ?, ?, ?, 'store contract', 'GR', '27', ?, ?, 1800000, 'finished', ?)
  `, ruleID, p.Site, fixtureNetworkID, fixtureServiceID, p.EventID, title, p.StartAt.Add(-48*time.Hour), series))
+}
+
+// 別の site の行がロックされていても、GC は待たない。削除が表を走査するとロックされた行で待つので、
+// 消す site の行を多くする。ロックする行は、消す site の主キーの範囲のすぐ後ろに置く。
+func TestPruneEndedSnapshotsDoesNotWaitForOtherSite(t *testing.T) {
+	t.Parallel()
+	db := mysqltest.SetupDB(t)
+	ended := time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)
+	const rows = 20
+	for range rows {
+		seedReservationProgram(t, db, "ended", contracttest.ReservationProgramOptions{Snapshot: true, StartAt: ended})
+	}
+	stalled := seedReservationProgram(t, db, "ended of a stalled site", contracttest.ReservationProgramOptions{
+		Snapshot: true, StartAt: ended, Site: "stalled",
+	})
+	release := holdProgramSnapshot(t, db, stalled.Site, stalled.ProgramID)
+	defer release()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	deleted, err := NewReservations(db).PruneEndedSnapshots(ctx, store.DefaultSite, ended.Add(24*time.Hour))
+	if err != nil || deleted != rows {
+		t.Fatalf("PruneEndedSnapshots = (%d, %v), want (%d, nil)", deleted, err, rows)
+	}
 }

@@ -252,13 +252,51 @@ func pendingRulerPasses(t *testing.T, s *stack) int64 {
 func TestProbeIsolationPeerRulerStall(t *testing.T) {
 	requireProbe(t)
 	t.Parallel()
-	t.Run("default", func(t *testing.T) { rulerStall(t, "iso-ruler-stall", "") })
+	t.Run("default", func(t *testing.T) { rulerStall(t, "iso-ruler-stall", "", false) })
 	t.Run("long-statement-timeout", func(t *testing.T) {
-		rulerStall(t, "iso-ruler-stall-long", "  api_statement_timeout: 10m\n")
+		rulerStall(t, "iso-ruler-stall-long", "  api_statement_timeout: 10m\n", false)
 	})
 }
 
-func rulerStall(t *testing.T, name, dbConfig string) {
+// TestProbeIsolationPeerRulerStallEnded は、止めた site に保持猶予を過ぎた番組がある条件で測る。
+// 止まったパスはその番組の行ロックを持つので、健全側の GC がそれに触れると待たされる。
+func TestProbeIsolationPeerRulerStallEnded(t *testing.T) {
+	requireProbe(t)
+	t.Parallel()
+	t.Run("default", func(t *testing.T) { rulerStall(t, "iso-ruler-stall-ended", "", true) })
+	t.Run("long-statement-timeout", func(t *testing.T) {
+		rulerStall(t, "iso-ruler-stall-ended-long", "  api_statement_timeout: 10m\n", true)
+	})
+}
+
+// seedEndedPeerProgram は、peer に保持猶予を過ぎた番組の予約の意図を直接作る。ruler のパスが次に
+// GC するまで残る。
+func seedEndedPeerProgram(t *testing.T, s *stack, event int) {
+	t.Helper()
+	start := time.Now().Add(-25 * time.Hour)
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO epg_programs (site, program_id, network_id, service_id, event_id, start_at, duration_ms, end_at, name)
+		  VALUES ($1, $2, $3, $4, $5, $6, 1800000, $7, 'ended')`,
+			[]any{peerSite, programID(event), mockNetworkID, mockServiceID, event, start, start.Add(30 * time.Minute)}},
+		{`INSERT INTO program_snapshots (site, program_id, title, start_at, duration_ms,
+		    network_id, service_id, channel_type, channel, event_id, service_name)
+		  SELECT p.site, p.program_id, p.name, p.start_at, p.duration_ms,
+		         s.network_id, s.service_id, s.channel_type, s.channel, p.event_id, s.name
+		  FROM epg_programs p JOIN epg_services s USING (site, network_id, service_id)
+		  WHERE p.site = $1 AND p.program_id = $2`, []any{peerSite, programID(event)}},
+		{`INSERT INTO program_intents (site, program_id, action) VALUES ($1, $2, 'record')`,
+			[]any{peerSite, programID(event)}},
+	} {
+		if _, err := s.pool.Exec(context.Background(), stmt.sql, stmt.args...); err != nil {
+			t.Fatalf("seeding ended peer program: %v", err)
+		}
+	}
+}
+
+func rulerStall(t *testing.T, name, dbConfig string, ended bool) {
 	const stall = 90 * time.Second
 	s := newSitedStack(t, name, mockPrograms, dbConfig)
 	s.putIntent(t, peerSite, peerReserved, "record")
@@ -276,11 +314,22 @@ func rulerStall(t *testing.T, name, dbConfig string) {
 		if _, err := tx.Exec(ctx, `SELECT revision FROM ruler_input_revisions WHERE site = $1 FOR UPDATE`, peerSite); err != nil {
 			t.Fatal(err)
 		}
+		// 版の行をロックした後に作るので、先に走るパスが GC で消すことはない。
+		endedEvent := 90000 + i
+		if ended {
+			seedEndedPeerProgram(t, s, endedEvent)
+		}
 		s.cli(t, "enqueue", "ruler-pass", "--site", peerSite)
 		s.waitFor(t, "peer の ruler パスの停止", func() bool {
 			return s.query(t, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 			  WHERE datname = current_database() AND wait_event_type = 'Lock')`)
 		})
+		if ended {
+			s.waitFor(t, "終了済みの番組の行ロック", func() bool {
+				return s.query(t, `SELECT NOT EXISTS (SELECT 1 FROM program_snapshots
+				  WHERE site = $1 AND program_id = $2 FOR UPDATE SKIP LOCKED)`, peerSite, programID(endedEvent))
+			})
+		}
 		release := time.AfterFunc(stall, func() { _ = tx.Rollback(ctx) })
 		origin := time.Now()
 		s.reserve(t, 20+i)

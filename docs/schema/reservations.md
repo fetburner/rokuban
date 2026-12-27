@@ -543,6 +543,8 @@ Mirakurun 互換の programId は、ネットワーク・サービス・イベ�
 
 GC は、番組スナップショットからの 1 本の DELETE に集約している。参照の無い行を掃除する規則は、意図の作成とレースするので足してはならない。
 
+DELETE は、パスが評価した site の行だけを消す。理由と代償は [ruler](../recording/ruler.md#番組終了後の-gc) にある。
+
 予約・意図・上書きは、この表への外部キーを CASCADE で持つので、1 本で 3 表とも一緒に落ちる。録画履歴は予約への外部キーを持たないので、この削除で録画履歴とメディアアセットは失われない。
 
 **この表からの DELETE 経路は GC 1 本に限定すること。** 他の場所から消せると、意図を巻き添えにする。特に「参照が 1 つも無いスナップショット行を掃除する」規則を足してはならない。掃除しないなら害はなく、GC が拾う。だが掃除規則は、意図の作成とレースする。ruler の導出削除が並行して作られた手動予約を消したのと同じ形である（[invariants.md](../invariants.md) §9「適用の瞬間」）。
@@ -551,7 +553,7 @@ GC は、番組スナップショットからの 1 本の DELETE に集約して
 
 <details><summary>根拠</summary>
 
-- GC の DELETE: `DeleteEndedProgramSnapshots`。条件は `start_at + duration_ms < now() - epg.retention_grace`
+- GC の DELETE: `DeleteEndedProgramSnapshots`。条件は `site` の一致と `start_at + duration_ms < now() - epg.retention_grace`
 - CASCADE の対象: `reservations` / `program_intents` / `program_overrides`（`(site, program_id)` FK を `ON DELETE CASCADE` で持つ）
 - 外部キーを持たない表: `recordings` / `media_assets`
 
