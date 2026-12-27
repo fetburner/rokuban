@@ -79,7 +79,7 @@ func TestNewWorkerSpec_Queues(t *testing.T) {
 		{Logical: "default", Physical: []string{"default"}, MaxWorkers: 100},
 		{Logical: "ingest", Physical: []string{"ingest_tokyo", "ingest_takamatsu"}, MaxWorkers: 5},
 		{Logical: "epg", Physical: []string{"epg_tokyo", "epg_takamatsu"}, MaxWorkers: 1},
-		{Logical: "ruler", Physical: []string{"ruler"}, MaxWorkers: 1},
+		{Logical: "ruler", Physical: []string{"ruler"}, MaxWorkers: 2},
 		{Logical: "reconciler", Physical: []string{"reconciler_tokyo", "reconciler_takamatsu"}, MaxWorkers: 1},
 		{Logical: "watcher", Physical: []string{"watcher_tokyo", "watcher_takamatsu"}, MaxWorkers: 1},
 		{Logical: "encode", Physical: []string{"encode_test-store"}, MaxWorkers: 2},
@@ -390,6 +390,12 @@ func TestNewWorkerSpec_NoSites(t *testing.T) {
 		}
 		if wantEmpty != (len(q.Physical) == 0) {
 			t.Errorf("queue %q Physical = %v, empty want %v", q.Logical, q.Physical, wantEmpty)
+		}
+	}
+	// 中央の worker は束縛なしで全 site の ruler を引くので、並列数は設定にある site の数のままにする。
+	for _, q := range spec.Queues {
+		if q.Logical == "ruler" && q.MaxWorkers != 2 {
+			t.Errorf("ruler MaxWorkers with 0 bound sites = %d, want 2 (configured sites)", q.MaxWorkers)
 		}
 	}
 	if got := len(spec.PeriodicJobs); got != 8 {

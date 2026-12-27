@@ -547,3 +547,64 @@ func TestPassWorker_RerunHandsOffAfterCoalesceWindow(t *testing.T) {
 		})
 	}
 }
+
+// blockingRevision は、指定した site の評価を入力の版の読み取りで止める。
+type blockingRevision struct {
+	store.RulerPass
+	site    string
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingRevision) GetRulerInputRevision(ctx context.Context, site string) (int64, error) {
+	if site == b.site {
+		b.entered <- struct{}{}
+		<-b.release
+	}
+	return b.RulerPass.GetRulerInputRevision(ctx, site)
+}
+
+// 評価が止まった site の行は、2 件目から評価せずに枠を返す。別の site の評価は進む。
+func TestPassWorker_StalledSiteHoldsOneSlot(t *testing.T) {
+	pool := testutil.SetupDB(t)
+	w := newRevisionTestWorker(pool)
+	blocking := &blockingRevision{RulerPass: w.RulerPass, site: "stalled", entered: make(chan struct{}, 8), release: make(chan struct{})}
+	w.RulerPass = blocking
+	enqueuer := &recordingEnqueuer{}
+	w.Enqueuer = enqueuer
+	stalled := jobs.RulerPassArgs{Site: "stalled"}
+	first := make(chan error, 1)
+	go func() { first <- w.Work(context.Background(), stalled) }()
+	<-blocking.entered
+
+	// 止まった site の 2 件目以降が評価に入ると release を待ち続けるので、別の goroutine で待つ。
+	work := func(ctx context.Context, args jobs.RulerPassArgs) error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- w.Work(ctx, args) }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			close(blocking.release)
+			t.Fatalf("Work(%q) did not return while another job of the stalled site was running", args.Site)
+			return nil
+		}
+	}
+	requireSnooze(t, work(jobq.WithEnqueuedAt(context.Background(), time.Now()), stalled))
+	old := jobq.WithEnqueuedAt(context.Background(), time.Now().Add(-3*stalled.Spec().CoalesceWindow))
+	if err := work(old, stalled); err != nil || len(enqueuer.args) != 1 {
+		t.Errorf("Work() of an old job = %v with %d enqueues, want nil with 1", err, len(enqueuer.args))
+	}
+	if err := work(context.Background(), jobs.RulerPassArgs{Site: store.DefaultSite}); err != nil {
+		t.Errorf("Work() of another site = %v, want nil", err)
+	}
+
+	close(blocking.release)
+	if err := <-first; err != nil {
+		t.Errorf("stalled Work() = %v, want nil after the stall ends", err)
+	}
+	if err := work(context.Background(), stalled); err != nil {
+		t.Errorf("Work() after the stall = %v, want nil", err)
+	}
+}

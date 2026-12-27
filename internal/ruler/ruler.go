@@ -24,7 +24,7 @@ import (
 // この回数に数える。
 // 上限に達した site は予約を書き換えずに諦める。版の照合で負けたなら PassWorker が少し後にもう一度
 // 評価し、最後が ApplyPass の失敗ならそのエラーを返す。
-// ruler キューは同時実行 1 なので、上限を外すと読み直しを続ける site が他 site の ruler_pass を待たせる。
+// 上限を外すと、読み直しを続ける site が締切まで worker の枠を持ち続ける。
 const maxRulerInputRevisionMismatches = 3
 
 // beforeRulerWriteTx は入力を読んだ後、予約の書き込み tx を始める前にテストが割り込むための hook。
