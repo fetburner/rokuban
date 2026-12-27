@@ -50,7 +50,7 @@ ruler の評価は、同じ site を同時に 1 つだけ走らせ、並列数�
 
 評価中の site の行をもう 1 件引いた worker は、評価せずに枠を返す。行は 1 秒の snooze の後にもう一度配り、投入から 10 秒を過ぎた行は投入し直して 1 つにまとめる（[もう一度評価するジョブ](../recording/ruler.md#もう一度評価するジョブ)）。止まっている間に投入が続いても、行は数件より増えない。
 
-パスの終わりの[番組終了後の GC](../recording/ruler.md#番組終了後の-gc)は、評価した site の番組だけを消す。止まったパスは自分の site の番組の行ロックを持つので、全 site を消すと、健全な site の GC がそのロックを待つ。
+パスの終わりの[番組終了後の GC](../recording/ruler.md#番組終了後の-gc)は、評価した site の番組だけを消す。止まったパスは自分の site の番組の行ロックを持つので、全 site を消すと、健全な site の GC がそのロックを待つ。GC で全 site を消す形では、止めた site に保持猶予を過ぎた番組があると、健全側の予約が mirakc に届くまで最大 25 秒かかった（6 件）。
 
 測定では、行ロックで 1 つの site の評価を止めた。値は、健全側の予約が mirakc に届くまでの秒で、各 3 件の全試行である。連投では、6 秒おきに 3 件を続けて投入し、最後の投入の直後に予約を起こした。
 
@@ -60,6 +60,8 @@ ruler の評価は、同じ site を同時に 1 つだけ走らせ、並列数�
 | 1 件 | 10 分 | 90 | 0.0 / 0.1 / 0.1 |
 | 連投 | 既定（30 秒） | 72 / 72 / 72 | 0.3 / 0.3 / 0.2 |
 | 連投 | 10 分 | 72 / 72 / 72 | 0.2 / 0.3 / 0.2 |
+| 1 件、保持猶予を過ぎた番組あり | 既定（30 秒） | 測っていない | 0.1 / 0.1 / 0.1 |
+| 1 件、保持猶予を過ぎた番組あり | 10 分 | 測っていない | 0.1 / 0.1 / 0.1 |
 
 並列数を増やすだけの形は採らない。止まった側の行が複数あると、増やした枠も埋まる。
 
@@ -82,7 +84,7 @@ k8s の base では、止まった site の行が ruler の ScaledJob の枠を�
 - 打ち切りの設定: `db.api_statement_timeout`（[DB 運用](database.md)）
 - 版の行をロックして停止させた測定: `TestProbeIsolationPeerRulerStall`
 - 停止中に投入を繰り返した測定: `TestProbeIsolationPeerRulerStallEnqueues`（投入は `rokuban enqueue`。API の書き込みは版の行を書くのでロックを待つ）
-- 保持猶予を過ぎた番組がある停止の測定（値は未取得）: `TestProbeIsolationPeerRulerStallEnded`
+- 保持猶予を過ぎた番組がある停止の測定: `TestProbeIsolationPeerRulerStallEnded`
 - k8s の base の引き手: `rokuban-worker-ruler` の `maxReplicaCount` と notifier の常駐 worker
 
 </details>
@@ -95,4 +97,3 @@ k8s の base では、止まった site の行が ruler の ScaledJob の枠を�
 - CPU やディスクの帯域を使い切る取り込みの滞留
 - ルールや番組が多く、ruler の評価そのものが長い site
 - 3 つ以上の site
-- 止めた site に保持猶予を過ぎた番組がある ruler の停止
