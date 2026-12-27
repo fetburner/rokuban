@@ -51,14 +51,14 @@ func TestRecordingDerivedColumnsFollowSnapshot(t *testing.T) {
 			failedEvent.Snapshot.EventID++
 			seedContractProgramSnapshot(t, db, failedEvent.Site, failedEvent.ProgramID, failedEvent.Snapshot)
 			execFixture(t, db, `INSERT INTO reservations (site, program_id) VALUES (?, ?)`, failedEvent.Site, failedEvent.ProgramID)
-			id, recorded, err := recordings.RecordFailedRecording(ctx, store.FailedRecordingObservation{
+			event, err := recordings.RecordFailedRecording(ctx, store.FailedRecordingObservation{
 				Site: failedEvent.Site, ProgramID: failedEvent.ProgramID, Snapshot: failedEvent.Snapshot,
 				Reason: []byte(`{"type":"recording-failed"}`),
 			})
-			if err != nil || !recorded {
-				t.Fatalf("RecordFailedRecording = (%d, %t, %v), want recorded", id, recorded, err)
+			if err != nil || !event.Recorded {
+				t.Fatalf("RecordFailedRecording = (%+v, %v), want recorded", event, err)
 			}
-			requireDerivedColumns(t, db, id, tc.wantKey, tc.wantGenre)
+			requireDerivedColumns(t, db, event.RecordingID, tc.wantKey, tc.wantGenre)
 
 			failedSchedule := base
 			failedSchedule.ProgramID += 2

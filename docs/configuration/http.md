@@ -70,7 +70,7 @@ webhook が送るのは、録画の完了・失敗、エンコードの完了・
 | type | 発火点 | 追加フィールド |
 |---|---|---|
 | `recording.finished` | watcher（`status` が finished へ遷移したとき 1 回） | — |
-| `recording.failed` | watcher（mirakc の失敗イベントを受けるごと） | — |
+| `recording.failed` | watcher（録画に最初の失敗を記録したとき 1 回） | — |
 | `encode.finished` | EncodeWorker（コミット成功時。冪等スキップでは発火しない） | `profile` |
 | `encode.failed` | EncodeWorker（River の試行ごと） | `profile` / `attempt` / `maxAttempts` |
 | `recording.deleted` | 削除 reconcile（ごみ箱の録画の最後のアセットを物理削除したとき 1 回） | — |

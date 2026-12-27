@@ -90,6 +90,9 @@ func RunRecordObservations(t *testing.T, newStore NewRecordObservationStore) {
 	t.Run("failed quality observation is idempotent", func(t *testing.T) { runFailedQualityIdempotency(t, checkedStore) })
 	t.Run("failed schedule is deduplicated and typed skip is returned", func(t *testing.T) { runFailedSchedule(t, checkedStore) })
 	t.Run("failed event returns its recording id", func(t *testing.T) { runFailedEventRecordingID(t, checkedStore) })
+	t.Run("only the first failed event is the first failure", func(t *testing.T) { runFirstFailure(t, checkedStore) })
+	t.Run("failed event after a sweep failure is not the first failure", func(t *testing.T) { runFirstFailureAfterSweep(t, checkedStore) })
+	t.Run("concurrent failed events report one first failure", func(t *testing.T) { runConcurrentFirstFailure(t, checkedStore) })
 	t.Run("failed event snapshot is persisted", func(t *testing.T) { runFailedEventSnapshot(t, checkedStore) })
 	t.Run("failed event without reservation records nothing", func(t *testing.T) { runFailedEventWithoutReservation(t, checkedStore) })
 	t.Run("failed schedule and failed event converge on one live recording", func(t *testing.T) { runFailedConvergence(t, checkedStore) })
@@ -354,29 +357,29 @@ func runEventIDReuse(t *testing.T, newStore NewRecordObservationStore) {
 	failedFirst.ProgramID += 100
 	failedFirst.Snapshot.EventID++
 	f.SeedReservation(t, failedFirst)
-	failedFirstID, recorded, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
+	firstEvent, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
 		Site: failedFirst.Site, ProgramID: failedFirst.ProgramID, Snapshot: failedFirst.Snapshot,
 		Reason: []byte(`{"type":"recording-failed"}`),
 	})
-	if err != nil || !recorded {
-		t.Fatalf("RecordFailedRecording(first): (%d, %t, %v), want recorded", failedFirstID, recorded, err)
+	if err != nil || !firstEvent.Recorded {
+		t.Fatalf("RecordFailedRecording(first): (%+v, %v), want recorded", firstEvent, err)
 	}
 	failedSecond := failedFirst
 	failedSecond.RecordID = "failed-event-second"
 	failedSecond.Snapshot.ProgramStartAt = failedSecond.Snapshot.ProgramStartAt.Add(24 * time.Hour)
 	f.SeedReservation(t, failedSecond)
-	failedSecondID, recorded, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
+	secondEvent, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
 		Site: failedSecond.Site, ProgramID: failedSecond.ProgramID, Snapshot: failedSecond.Snapshot,
 		Reason: []byte(`{"type":"recording-failed"}`),
 	})
-	if err != nil || !recorded || failedFirstID == failedSecondID {
-		t.Fatalf("RecordFailedRecording(reused event) = (%d, %t, %v), want a distinct recording from %d", failedSecondID, recorded, err, failedFirstID)
+	if err != nil || !secondEvent.Recorded || firstEvent.RecordingID == secondEvent.RecordingID {
+		t.Fatalf("RecordFailedRecording(reused event) = (%+v, %v), want a distinct recording from %d", secondEvent, err, firstEvent.RecordingID)
 	}
-	if got := observedRecordings(t, f, failedFirst); len(got) != 1 || got[0].ID != failedFirstID {
-		t.Fatalf("first failed event recordings = %s, want one with ID %d", describeRecordings(got), failedFirstID)
+	if got := observedRecordings(t, f, failedFirst); len(got) != 1 || got[0].ID != firstEvent.RecordingID {
+		t.Fatalf("first failed event recordings = %s, want one with ID %d", describeRecordings(got), firstEvent.RecordingID)
 	}
-	if got := observedRecordings(t, f, failedSecond); len(got) != 1 || got[0].ID != failedSecondID {
-		t.Fatalf("reused failed event recordings = %s, want one with ID %d", describeRecordings(got), failedSecondID)
+	if got := observedRecordings(t, f, failedSecond); len(got) != 1 || got[0].ID != secondEvent.RecordingID {
+		t.Fatalf("reused failed event recordings = %s, want one with ID %d", describeRecordings(got), secondEvent.RecordingID)
 	}
 }
 
@@ -466,16 +469,16 @@ func runFailedEventSource(t *testing.T, newStore NewRecordObservationStore) {
 	if err := f.Reservations.PutIntent(context.Background(), observation.Site, observation.ProgramID, reservation.IntentRecord); err != nil {
 		t.Fatalf("PutIntent: %v", err)
 	}
-	id, recorded, err := f.Store.RecordFailedRecording(context.Background(), store.FailedRecordingObservation{
+	result, err := f.Store.RecordFailedRecording(context.Background(), store.FailedRecordingObservation{
 		Site: observation.Site, ProgramID: observation.ProgramID, Snapshot: observation.Snapshot,
 		Reason: []byte(`{"type":"tuner-unavailable"}`),
 	})
-	if err != nil || !recorded || id == 0 {
-		t.Fatalf("RecordFailedRecording() = (%d, %t, %v), want recorded with an ID", id, recorded, err)
+	if err != nil || !result.Recorded || result.RecordingID == 0 {
+		t.Fatalf("RecordFailedRecording() = (%+v, %v), want recorded with an ID", result, err)
 	}
 	got := observedRecordings(t, f, observation)
-	if len(got) != 1 || got[0].ID != id || got[0].Source != reservation.SourceManual {
-		t.Fatalf("failed event recordings = %s, want one with ID %d and source %q", describeRecordings(got), id, reservation.SourceManual)
+	if len(got) != 1 || got[0].ID != result.RecordingID || got[0].Source != reservation.SourceManual {
+		t.Fatalf("failed event recordings = %s, want one with ID %d and source %q", describeRecordings(got), result.RecordingID, reservation.SourceManual)
 	}
 }
 
@@ -492,16 +495,16 @@ func runFailedEventSnapshot(t *testing.T, newStore NewRecordObservationStore) {
 		ProgramDurationMs: 5_400_000,
 	}
 	f.SeedReservation(t, observation)
-	id, recorded, err := f.Store.RecordFailedRecording(context.Background(), store.FailedRecordingObservation{
+	result, err := f.Store.RecordFailedRecording(context.Background(), store.FailedRecordingObservation{
 		Site: observation.Site, ProgramID: observation.ProgramID, Snapshot: observation.Snapshot,
 		Reason: []byte(`{"type":"tuner-unavailable"}`),
 	})
-	if err != nil || !recorded || id == 0 {
-		t.Fatalf("RecordFailedRecording() = (%d, %t, %v), want recorded with an ID", id, recorded, err)
+	if err != nil || !result.Recorded || result.RecordingID == 0 {
+		t.Fatalf("RecordFailedRecording() = (%+v, %v), want recorded with an ID", result, err)
 	}
 	got := observedRecordings(t, f, observation)
-	if len(got) != 1 || got[0].ID != id {
-		t.Fatalf("failed event recordings = %s, want one with ID %d", describeRecordings(got), id)
+	if len(got) != 1 || got[0].ID != result.RecordingID {
+		t.Fatalf("failed event recordings = %s, want one with ID %d", describeRecordings(got), result.RecordingID)
 	}
 	requireRecordingSnapshot(t, got[0].Snapshot, observation.Snapshot)
 }
@@ -857,7 +860,7 @@ func runFailedSSEThenSweep(t *testing.T, newStore NewRecordObservationStore) {
 	observation := f.NewObservation("sse-then-sweep", "failed")
 	observation.FailedReason = []byte(`{"type":"signal-loss"}`)
 	f.SeedReservation(t, observation)
-	if _, _, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{Site: observation.Site, ProgramID: observation.ProgramID, Snapshot: observation.Snapshot, Reason: observation.FailedReason}); err != nil {
+	if _, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{Site: observation.Site, ProgramID: observation.ProgramID, Snapshot: observation.Snapshot, Reason: observation.FailedReason}); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
@@ -968,10 +971,11 @@ func runFailedEventRecordingID(t *testing.T, newStore NewRecordObservationStore)
 	}
 	wantID := int64(0)
 	for range 2 {
-		id, recorded, err := f.Store.RecordFailedRecording(ctx, failed)
-		if err != nil || !recorded {
-			t.Fatalf("RecordFailedRecording() = (%d, %t, %v), want recorded", id, recorded, err)
+		result, err := f.Store.RecordFailedRecording(ctx, failed)
+		if err != nil || !result.Recorded {
+			t.Fatalf("RecordFailedRecording() = (%+v, %v), want recorded", result, err)
 		}
+		id := result.RecordingID
 		if id == 0 || (wantID != 0 && id != wantID) {
 			t.Fatalf("RecordFailedRecording() id = %d, want stable non-zero id %d", id, wantID)
 		}
@@ -983,15 +987,114 @@ func runFailedEventRecordingID(t *testing.T, newStore NewRecordObservationStore)
 	}
 }
 
+// runFirstFailure は、失敗の品質イベントは観測のたびに残り、最初の失敗と報告するのは 1 回目だけであることを固定する。
+func runFirstFailure(t *testing.T, newStore NewRecordObservationStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	observation := f.NewObservation("first-failure", "failed")
+	f.SeedReservation(t, observation)
+	failed := store.FailedRecordingObservation{
+		Site: observation.Site, ProgramID: observation.ProgramID,
+		Snapshot: observation.Snapshot, Reason: []byte(`{"type":"recording-failed"}`),
+	}
+	for i, want := range []bool{true, false} {
+		result, err := f.Store.RecordFailedRecording(ctx, failed)
+		if err != nil || !result.Recorded || result.FirstFailure != want {
+			t.Fatalf("RecordFailedRecording(#%d) = (%+v, %v), want recorded with FirstFailure=%t", i+1, result, err, want)
+		}
+	}
+	got := observedRecordings(t, f, observation)
+	if len(got) != 1 || len(got[0].QualityEventNames) != 2 {
+		t.Fatalf("recordings after two failed events = %s, want one with 2 quality events", describeRecordings(got))
+	}
+}
+
+// runFirstFailureAfterSweep は、突き合わせ（失敗 schedule か失敗 record）が先に失敗を記録した録画では、
+// 失敗イベントを最初の失敗と報告しないことを固定する。
+func runFirstFailureAfterSweep(t *testing.T, newStore NewRecordObservationStore) {
+	for _, tc := range []struct {
+		name  string
+		sweep func(context.Context, store.RecordObservations, store.RecordObservation) (store.ProcessResult, error)
+	}{
+		{name: "failed schedule", sweep: func(ctx context.Context, s store.RecordObservations, o store.RecordObservation) (store.ProcessResult, error) {
+			return s.ProcessFailedSchedule(ctx, store.FailedScheduleObservation{
+				Site: o.Site, ProgramID: o.ProgramID, Snapshot: o.Snapshot, Reason: o.FailedReason,
+			})
+		}},
+		{name: "failed record", sweep: func(ctx context.Context, s store.RecordObservations, o store.RecordObservation) (store.ProcessResult, error) {
+			return s.ProcessRecord(ctx, o)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStore(t)
+			ctx := context.Background()
+			observation := f.NewObservation("first-failure-after-sweep", "failed")
+			observation.FailedReason = []byte(`{"type":"signal-loss"}`)
+			f.SeedReservation(t, observation)
+			swept, err := tc.sweep(ctx, f.Store, observation)
+			if err != nil || !swept.FailedQualityEventAdded || swept.RecordingID == nil {
+				t.Fatalf("sweep = (%+v, %v), want a recording with an added failure", swept, err)
+			}
+			result, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
+				Site: observation.Site, ProgramID: observation.ProgramID,
+				Snapshot: observation.Snapshot, Reason: observation.FailedReason,
+			})
+			if err != nil || !result.Recorded || result.RecordingID != *swept.RecordingID || result.FirstFailure {
+				t.Fatalf("RecordFailedRecording() = (%+v, %v), want recorded on %d with FirstFailure=false", result, err, *swept.RecordingID)
+			}
+		})
+	}
+}
+
+// runConcurrentFirstFailure は、並行する失敗イベントのうち 1 つだけが最初の失敗になることを固定する。
+func runConcurrentFirstFailure(t *testing.T, newStore NewRecordObservationStore) {
+	f := newStore(t)
+	ctx := context.Background()
+	observation := f.NewObservation("first-failure-concurrent", "failed")
+	f.SeedReservation(t, observation)
+	event := store.FailedRecordingObservation{
+		Site: observation.Site, ProgramID: observation.ProgramID,
+		Snapshot: observation.Snapshot, Reason: []byte(`{"type":"recording-failed"}`),
+	}
+	const contenders = 8
+	start := make(chan struct{})
+	errs := make(chan error, contenders)
+	var firsts atomic.Int32
+	var wg sync.WaitGroup
+	for range contenders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			result, err := f.Store.RecordFailedRecording(ctx, event)
+			if result.FirstFailure {
+				firsts.Add(1)
+			}
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent RecordFailedRecording() = %v, want success", err)
+		}
+	}
+	if got := firsts.Load(); got != 1 {
+		t.Fatalf("first failures = %d, want 1 among %d concurrent events", got, contenders)
+	}
+}
+
 func runFailedEventWithoutReservation(t *testing.T, newStore NewRecordObservationStore) {
 	f := newStore(t)
 	observation := f.NewObservation("failed-event-no-reservation", "failed")
-	id, recorded, err := f.Store.RecordFailedRecording(context.Background(), store.FailedRecordingObservation{
+	result, err := f.Store.RecordFailedRecording(context.Background(), store.FailedRecordingObservation{
 		Site: observation.Site, ProgramID: observation.ProgramID,
 		Snapshot: observation.Snapshot, Reason: []byte(`{"type":"recording-failed"}`),
 	})
-	if err != nil || recorded || id != 0 {
-		t.Fatalf("RecordFailedRecording(no reservation) = (%d, %t, %v), want (0, false, nil)", id, recorded, err)
+	if err != nil || result != (store.FailedRecordingResult{}) {
+		t.Fatalf("RecordFailedRecording(no reservation) = (%+v, %v), want a zero result and no error", result, err)
 	}
 	if got := observedRecordings(t, f, observation); len(got) != 0 {
 		t.Fatalf("recordings without reservation = %s, want none", describeRecordings(got))
@@ -1022,7 +1125,7 @@ func runFailedConvergence(t *testing.T, newStore NewRecordObservationStore) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, _, err := f.Store.RecordFailedRecording(ctx, event)
+			_, err := f.Store.RecordFailedRecording(ctx, event)
 			errs <- err
 		}()
 		go func() {
@@ -1150,7 +1253,7 @@ func runQualityEventTime(t *testing.T, newStore NewRecordObservationStore) {
 	if _, err := f.Store.ProcessRecord(ctx, failed); err != nil {
 		t.Fatalf("ProcessRecord(failed) = %v", err)
 	}
-	if _, _, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
+	if _, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
 		Site: failed.Site, ProgramID: failed.ProgramID, Snapshot: failed.Snapshot, Reason: []byte(`{"type":"other"}`),
 	}); err != nil {
 		t.Fatalf("RecordFailedRecording() = %v", err)
@@ -1169,7 +1272,7 @@ func runQualityEventTime(t *testing.T, newStore NewRecordObservationStore) {
 	fresh.ProgramID++
 	fresh.Snapshot.EventID++
 	f.SeedReservation(t, fresh)
-	if _, _, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
+	if _, err := f.Store.RecordFailedRecording(ctx, store.FailedRecordingObservation{
 		Site: fresh.Site, ProgramID: fresh.ProgramID, Snapshot: fresh.Snapshot, Reason: []byte(`{"type":"other"}`),
 	}); err != nil {
 		t.Fatalf("RecordFailedRecording(fresh) = %v", err)

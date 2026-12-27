@@ -55,6 +55,17 @@ type FailedRecordingObservation struct {
 	Reason    json.RawMessage
 }
 
+// FailedRecordingResult は recording.failed の観測を記録した結果を返す。
+type FailedRecordingResult struct {
+	// RecordingID は失敗を記録した録画である。Recorded が false のときは 0。
+	RecordingID int64
+	// Recorded は失敗を記録したかを表す。予約が消えていたときは false。
+	Recorded bool
+	// FirstFailure は、この観測がその録画に記録した最初の失敗かを表す。
+	// 呼び出し側はこれが true のときだけ通知する。
+	FirstFailure bool
+}
+
 // IngestPriorityAfterFinish は、録画の完了後に初めて取り込む ingest に付ける優先度である。
 // 録画中に始める ingest は番組長のあいだ worker 枠を保持するので、完了後に取り込むものは
 // 優先度を下げて、録画中の取り込みを待たせない。録画中の ingest は ingest ジョブの既定の優先度を使う。
@@ -77,7 +88,8 @@ type ProcessResult struct {
 	// IngestPriority は ingest ジョブの優先度である。0 はジョブの既定を使う。
 	IngestPriority int
 	// FailedQualityEventAdded は、失敗理由の品質イベントをこの観測で初めて追記したかを表す。
-	// 呼び出し側はこれが true のときだけ失敗のメトリクスと通知を出す。
+	// 呼び出し側はこれが true のときだけ失敗のメトリクスと通知を出す。同じ録画に対して、後の
+	// RecordFailedRecording は FirstFailure=false を返す。
 	FailedQualityEventAdded bool
 	// FailedRecordingSkipped は、失敗の観測を録画に帰属させなかったことを表す。同じ放送イベントに
 	// 生きた失敗でない録画（本物の成功 record が先に枠を得たもの）があるとき、失敗をその録画へ
@@ -117,10 +129,14 @@ type RecordObservations interface {
 	// 予約が無ければ何もしない。
 	ProcessFailedSchedule(ctx context.Context, observation FailedScheduleObservation) (ProcessResult, error)
 	// RecordFailedRecording は recording.failed の観測を記録し、対象の録画 ID を返す。
-	// 予約が消えていたときは何も記録せず recorded=false を返す。
+	// 予約が消えていたときは何も記録せず Recorded=false を返す。
+	// 失敗の品質イベントは観測のたびに追記する。FirstFailure は、この録画に記録した最初の失敗のときだけ
+	// true である。ProcessRecord・ProcessFailedSchedule が先に失敗を記録していれば false になる。
+	// 同じ録画への並行する観測が、両方とも true になることはない。
+	// 検査: contracttest.RunRecordObservations の「only the first failed event is the first failure」、「failed event after a sweep failure is not the first failure」、「concurrent failed events report one first failure」。
 	// 同じ放送イベントを ProcessFailedSchedule が並行して観測しても、生きた失敗の録画は 1 つに収束する。
 	// 検査: contracttest.RunRecordObservations の「failed schedule and failed event converge on one live recording」。
-	RecordFailedRecording(ctx context.Context, observation FailedRecordingObservation) (recordingID int64, recorded bool, err error)
+	RecordFailedRecording(ctx context.Context, observation FailedRecordingObservation) (FailedRecordingResult, error)
 	// AppendRecordBrokenEvent は record に紐づく録画があれば破損イベントを追記する。
 	AppendRecordBrokenEvent(ctx context.Context, site, recordID, reason string) (bool, error)
 	// DeleteStaleRecordSyncs は全量観測に無い record 同期行を削除する。

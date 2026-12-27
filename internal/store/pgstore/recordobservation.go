@@ -211,11 +211,12 @@ SELECT EXISTS (
 }
 
 // RecordFailedRecording は recording.failed の観測を記録し、録画 ID を返す。
-// 予約が無いときは何も記録せず recorded=false を返す。
-func (s *Recordings) RecordFailedRecording(ctx context.Context, observation store.FailedRecordingObservation) (recordingID int64, recorded bool, err error) {
+// 予約が無いときは何も記録せず Recorded=false を返す。
+func (s *Recordings) RecordFailedRecording(ctx context.Context, observation store.FailedRecordingObservation) (store.FailedRecordingResult, error) {
+	var none store.FailedRecordingResult
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, false, fmt.Errorf("beginning failed recording transaction: %w", err)
+		return none, fmt.Errorf("beginning failed recording transaction: %w", err)
 	}
 	defer rollback(tx)
 	q := sqlcgen.New(tx)
@@ -223,31 +224,40 @@ func (s *Recordings) RecordFailedRecording(ctx context.Context, observation stor
 		Site: observation.Site, ProgramID: observation.ProgramID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
+		return none, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("looking up reservation: %w", err)
+		return none, fmt.Errorf("looking up reservation: %w", err)
 	}
 	source, err := deriveRecordingSource(ctx, q, observation.Site, observation.ProgramID, true)
 	if err != nil {
-		return 0, false, err
+		return none, err
 	}
 	events, err := qualityEvents("recording.failed", observation.Reason)
 	if err != nil {
-		return 0, false, fmt.Errorf("marshalling failed recording quality event: %w", err)
+		return none, fmt.Errorf("marshalling failed recording quality event: %w", err)
 	}
-	recordingID, err = q.CreateFailedRecording(ctx, withFailedEventSnapshot(observation.Snapshot, sqlcgen.CreateFailedRecordingParams{
+	recordingID, err := q.CreateFailedRecording(ctx, withFailedEventSnapshot(observation.Snapshot, sqlcgen.CreateFailedRecordingParams{
 		RuleID: res.RuleID, Source: source, Site: observation.Site,
 		NetworkID: observation.Snapshot.NetworkID, ServiceID: observation.Snapshot.ServiceID,
 		EventID: observation.Snapshot.EventID, QualityEvents: events,
 	}))
 	if err != nil {
-		return 0, false, fmt.Errorf("creating failed recording: %w", mapDatabaseError(err))
+		return none, fmt.Errorf("creating failed recording: %w", mapDatabaseError(err))
+	}
+	// upsert がこの行の行ロックを取っているので、並行する観測は commit を待ってから自分の追記をする。
+	// 追記の後に数えれば、1 件になるのは 1 つの観測だけである。
+	var failures int
+	if err := tx.QueryRow(ctx, `
+SELECT count(*)
+FROM recordings r CROSS JOIN LATERAL jsonb_array_elements(r.quality_events) AS e(value)
+WHERE r.id = $1 AND e.value->>'event' = 'recording.failed'`, recordingID).Scan(&failures); err != nil {
+		return none, fmt.Errorf("counting failed quality events: %w", mapDatabaseError(err))
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, false, fmt.Errorf("committing failed recording transaction: %w", mapDatabaseError(err))
+		return none, fmt.Errorf("committing failed recording transaction: %w", mapDatabaseError(err))
 	}
-	return recordingID, true, nil
+	return store.FailedRecordingResult{RecordingID: recordingID, Recorded: true, FirstFailure: failures == 1}, nil
 }
 
 // AppendRecordBrokenEvent は record に紐づく録画があれば破損イベントを追記する。

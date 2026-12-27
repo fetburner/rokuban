@@ -231,6 +231,13 @@ func (w *Watcher) processRecord(ctx context.Context, record mirakc.Record) error
 	}
 
 	// DB が永続化した後に通知。失敗しても本処理は成功扱い（M3-11）。
+	// この経路が録画の最初の失敗を記録すると、後の recording.failed は通知しないので、ここで通知する。
+	if result.RecordingID != nil && result.FailedQualityEventAdded {
+		w.notify(ctx, webhook.Event{
+			Type: webhook.EventRecordingFailed, RecordingID: *result.RecordingID,
+			Site: w.site, Title: result.Title, Status: store.RecordingStatusFailed,
+		})
+	}
 	if result.RecordingID != nil && record.Recording.Status == store.RecordingStatusFinished && result.PreviousStatus != store.RecordingStatusFinished {
 		w.notify(ctx, webhook.Event{
 			Type:        webhook.EventRecordingFinished,
@@ -333,7 +340,7 @@ func (w *Watcher) handleRecordingFailed(ctx context.Context, data mirakc.Recordi
 		return fmt.Errorf("marshalling failed reason: %w", err)
 	}
 	snapshot := snapshotFromSchedule(*schedule, *service)
-	recordingID, recorded, err := w.records.RecordFailedRecording(ctx, store.FailedRecordingObservation{
+	result, err := w.records.RecordFailedRecording(ctx, store.FailedRecordingObservation{
 		Site: w.site, ProgramID: data.ProgramID,
 		Snapshot: snapshot.recordingSnapshot(schedule.Program.NetworkID, schedule.Program.ServiceID, schedule.Program.EventID),
 		Reason:   reasonJSON,
@@ -341,12 +348,13 @@ func (w *Watcher) handleRecordingFailed(ctx context.Context, data mirakc.Recordi
 	if err != nil {
 		return fmt.Errorf("recording failed event: %w", err)
 	}
-	if !recorded {
-		// 予約が照会の後に消えていた。
+	// 予約が照会の後に消えていたときは何も記録されない。通知は録画ごとに最初の失敗だけにする。
+	// 失敗した予定は reconciler が番組の終わりまで作り直すので、観測のたびに送ると通知が繰り返される。
+	if !result.Recorded || !result.FirstFailure {
 		return nil
 	}
 	w.notify(ctx, webhook.Event{
-		Type: webhook.EventRecordingFailed, RecordingID: recordingID,
+		Type: webhook.EventRecordingFailed, RecordingID: result.RecordingID,
 		Site: w.site, Title: snapshot.title, Status: store.RecordingStatusFailed,
 	})
 	return nil
