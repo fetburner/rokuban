@@ -920,7 +920,7 @@ export function RecordingDetail({
                         data-testid="recording-version-row"
                         className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm"
                       >
-                        <span className="font-medium">{asset.cut ? `カット版 (${asset.profile})` : asset.profile}</span>
+                        <span className="min-w-0 font-medium wrap-anywhere">{asset.cut ? `カット版 (${asset.profile})` : asset.profile}</span>
                         {showEncoded && asset.profile === activePlaybackProfile && <span className="rounded bg-foreground px-1.5 py-0.5 text-xs text-background">再生中</span>}
                         {/* 値札から ⋯ までを 1 つにまとめる。狭い幅では一緒に次の行の右端へ折り返す（⋯ だけが行頭に落ちない）。 */}
                         <div className="ml-auto flex items-center gap-3">

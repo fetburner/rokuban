@@ -286,10 +286,11 @@ function PlaybackSettingsMenu({
   const rates = PLAYBACK_RATES.includes(playbackRate) ? PLAYBACK_RATES : [...PLAYBACK_RATES, playbackRate].sort((a, b) => a - b)
   const row =
     'flex min-h-13 w-full items-center gap-4 px-5 text-left outline-none active:bg-muted focus-visible:bg-muted md:min-h-11 md:gap-3.5 md:px-4 md:hover:bg-white/10 md:focus-visible:bg-white/15 md:active:bg-white/15'
-  const value = 'flex shrink-0 items-center gap-1 text-sm text-muted-foreground md:text-white/70'
+  // 縮むのは現在値だけにする。プロファイル名の長さに上限は無く、現在値を縮めないと設定名が 1 字ずつ折り返す。
+  const value = 'ml-auto flex min-w-0 items-center gap-1 text-sm text-muted-foreground md:text-white/70'
   const header =
     'flex h-12 w-full items-center gap-2.5 border-b border-border px-3 font-semibold outline-none focus-visible:bg-muted md:mb-1 md:h-11 md:border-white/15 md:focus-visible:bg-white/15'
-  const option = cn(row, 'min-h-12 md:min-h-10 md:gap-3')
+  const option = cn(row, 'min-h-12 py-2 md:min-h-10 md:gap-3')
 
   const submenuRow = (
     key: 'speed' | 'quality' | 'audio',
@@ -308,10 +309,10 @@ function PlaybackSettingsMenu({
       onClick={() => enter(key)}
     >
       {icon}
-      <span className="flex-1">{label}</span>
+      <span className="shrink-0 whitespace-nowrap">{label}</span>
       <span id={`${id}-${key}-value`} className={value}>
-        {current}
-        <ChevronRight className="size-4" aria-hidden />
+        <span className="truncate">{current}</span>
+        <ChevronRight className="size-4 shrink-0" aria-hidden />
       </span>
     </button>
   )
@@ -359,7 +360,8 @@ function PlaybackSettingsMenu({
       onClick={() => choose(apply)}
     >
       <span className="flex w-5 shrink-0 justify-center">{selected && <Check className="size-5" aria-hidden />}</span>
-      <span className="flex-1">{label}</span>
+      {/* 行リストで省略した名前の全体を読める場所なので、省略せずに折り返す。 */}
+      <span className="min-w-0 flex-1 wrap-anywhere">{label}</span>
       {size !== undefined && <span className="shrink-0 font-mono text-xs text-muted-foreground md:text-white/60">{size}</span>}
     </button>
   )

@@ -129,6 +129,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | シークバーのプレビュー（`seek-tiles.mjs`） | [checks/playback.md](checks/playback.md) |
 | CM 検出のロゴ位置（`cm-logo-area.mjs`） | [checks/recordings.md](checks/recordings.md) |
 | チャプターの目盛りと自動スキップ（`chapters.mjs`） | [checks/playback.md](checks/playback.md) |
+| 再生設定の長いプロファイル名（`playback-settings-long-value.mjs`） | [checks/playback.md](checks/playback.md) |
 | 次のエピソード・終端カード・棚（`recording-next-episode.mjs`） | [checks/recordings.md](checks/recordings.md) |
 | 番組表の表示形式（`programs-view.mjs`） | [checks/programs.md](checks/programs.md) |
 | 表示切替の形（`program-view-switches.mjs`） | [checks/programs.md](checks/programs.md) |
