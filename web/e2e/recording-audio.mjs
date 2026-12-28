@@ -1,9 +1,10 @@
 // 録画の原本 TS の音声切替を、先読みがたまった状態で判定する。jsdom では測れないものだけをここで見る
 // （e2e/README.md）。設定メニューの選択肢を押してから、WebAudio で聞こえる音が替わるまでを測る。
 //
-// フィクスチャは 2 つで、どちらも主が 440 Hz、副が 880 Hz、左右同じ音。
+// フィクスチャは、どれも主が 440 Hz、副が 880 Hz、左右同じ音。
 //   音声 2 本     1 本目が主、2 本目が副
 //   二重音声 1 本 1 本の音声の中に主と副（channel_configuration 0、SCE 2 つ）
+//   周波数の違う 2 本 主と副のサンプリング周波数が違う。副は途中で 440 Hz に変わる
 //
 // 判定（①〜③ は両方のフィクスチャ、④ と ⑤ は音声 2 本だけ）:
 //   ① 副 → 標準 → 主 → 副 と選び、毎回 1 秒以内に選んだ音だけになる。先読みを聴き終えても前の音へ戻らず、
@@ -12,6 +13,8 @@
 //   ③ 続けて選ぶと、最後に選んだ音になる
 //   ④ 一時停止中に選ぶと、再開から 1 秒以内に選んだ音だけになる
 //   ⑤ バッファの外へシークした直後に選ぶと、シーク先で選んだ音になる
+// 周波数の違う 2 本（48 kHz と 32 kHz の両方向）だけの判定:
+//   ⑥ 副へ替えた後も、高さが変わる音が、放送でのその時刻に聞こえる。バッファに穴も空かない
 //
 // 使い方（サーバーも DB も要らない。API は page.route で差し替える）:
 //   E2E_URL=http://localhost:4173 node e2e/run.mjs recording-audio
@@ -22,7 +25,9 @@ import { ListRecordingsResponseItem } from '../src/api/zod.ts'
 import {
   chooseAudio,
   ensureDualMonoTs,
+  ensureTwoRateTs,
   ensureTwoStreamTs,
+  mainToneFrom,
   openAudioMenu,
   position,
   readAhead,
@@ -88,6 +93,15 @@ const FIXTURES = [
   { name: '音声 2 本', ts: ensureTwoStreamTs(path.join(fixtureDir, `two-streams-${SECONDS}s.ts`), SECONDS), more: true },
   { name: '二重音声 1 本', ts: ensureDualMonoTs(path.join(fixtureDir, `dual-mono-${SECONDS}s.ts`), SECONDS), more: false },
 ]
+
+// 副の高さが変わる時刻。選んだ時に変換済みの分（先読み）より後ろに置く。
+const TONE_CHANGE_AT = 30
+// 遅い側は、測る窓（43 ms）と、映像の最初のフレームと音声の始まりの差のぶんを見込む。
+const TONE_CHANGE_TOLERANCE = 0.15
+const RATE_FIXTURES = [[48_000, 32_000], [32_000, 48_000]].map(([mainRate, subRate]) => ({
+  name: `${mainRate / 1000} kHz から ${subRate / 1000} kHz`,
+  ts: ensureTwoRateTs(path.join(fixtureDir, `rate-${mainRate}-${subRate}-${TONE_CHANGE_AT}s.ts`), 45, { mainRate, subRate, changeAt: TONE_CHANGE_AT }),
+}))
 
 async function openRecording(browser, bytes) {
   const page = await browser.newPage()
@@ -213,9 +227,55 @@ async function checkFixture(browser, { name, ts, more }) {
   await page.close()
 }
 
+/** waitForBuffered は `to` 秒までバッファに入るまで待ち、入った範囲をすべて返す。 */
+async function waitForBuffered(page, to) {
+  await page.waitForFunction((end) => {
+    const { buffered } = document.querySelector('video')
+    return buffered.length > 0 && buffered.end(buffered.length - 1) > end
+  }, to, { timeout: 20_000 })
+  return page.evaluate(() => {
+    const { buffered } = document.querySelector('video')
+    return [...Array(buffered.length).keys()].map((i) => [buffered.start(i), buffered.end(i)])
+  })
+}
+
+async function checkRates(browser, { name, ts }) {
+  log(`\n=== ${name}: ⑥ サンプリング周波数の違う音声へ替えた後の、映像とのずれ ===`)
+  const { page } = await openRecording(browser, readFileSync(ts))
+  await chooseAudio(page, SETTINGS, 'sub')
+  // バッファの外へのシークは TS を読み直すので、ずれが消えてしまう。バッファの中だけを進む。
+  const seekInside = async (to) => {
+    const ranges = await waitForBuffered(page, to + 1)
+    if (!ranges.some(([start, end]) => start <= to && to < end)) {
+      throw new Error(`${name} ⑥: バッファに穴が空いて ${to} 秒へ進めない（${JSON.stringify(ranges)}）`)
+    }
+    await page.evaluate((at) => { document.querySelector('video').currentTime = at }, to)
+    return ranges
+  }
+  for (const to of [6, 14, 22]) await seekInside(to)
+  const ranges = await seekInside(TONE_CHANGE_AT - 1.5)
+  await page.waitForFunction(() => !document.querySelector('video').seeking, undefined, { timeout: 10_000 })
+  const from = await page.evaluate(() => performance.now())
+  await sleep(1000)
+  const before = await soundSince(page, 'sub', from)
+  if (before.latencyMs === null) ng.push(`${name} ⑥: 副音声に替わっていない`)
+  await sleep(1500)
+  const heardAt = await mainToneFrom(page, from)
+  log(`  放送の ${TONE_CHANGE_AT} 秒で変わる音: 再生位置 ${heardAt?.toFixed(2) ?? '—'} 秒、バッファ ${JSON.stringify(ranges)}`)
+  if (heardAt === null || heardAt < TONE_CHANGE_AT - 0.05 || heardAt > TONE_CHANGE_AT + TONE_CHANGE_TOLERANCE) {
+    ng.push(`${name} ⑥: 放送の ${TONE_CHANGE_AT} 秒で変わる音が、再生位置 ${heardAt?.toFixed(2) ?? '—'} 秒で聞こえる`)
+  }
+  if (ranges.length !== 1) ng.push(`${name} ⑥: バッファに穴が空いた（${JSON.stringify(ranges)}）`)
+  await page.close()
+}
+
 const browser = await launchBrowser('chromium', { channel: 'chrome' })
 try {
   for (const fixture of FIXTURES) await checkFixture(browser, fixture)
+  for (const fixture of RATE_FIXTURES) {
+    // 穴が空いた時点で打ち切る。もう一方の向きの判定は続ける。
+    await checkRates(browser, fixture).catch((err) => ng.push(err instanceof Error ? err.message : String(err)))
+  }
 } catch (err) {
   ng.push(`例外: ${err instanceof Error ? err.message : String(err)}`)
 }
