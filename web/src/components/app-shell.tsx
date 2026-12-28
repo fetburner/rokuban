@@ -455,7 +455,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         本文へ移動
       </a>
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* 本文のはみ出しをこの列で止める最後の守り。横にはみ出した要素が 1 つでもあると、
+          モバイルのブラウザは表示領域の計算を文書の幅へ広げ、fixed のボトムタブを画面の外へ
+          置く（issue #2751）。`hidden` ではなく `clip` にするのは、スクロール容器を作らず、
+          中の sticky・文書スクロール・位置の復元をそのまま使うため。md 以上はボトムタブが無く、
+          切ると行のフォーカスリングの左端が欠けるので切らない。はみ出しそのものは
+          直した扱いにしない: e2e はこの列の scrollWidth と要素の矩形で落とす
+          （docs/frontend/shell.md「はみ出しを本文の列で止める」）。 */}
+      <div data-testid="app-content" className="flex min-w-0 flex-1 flex-col max-md:overflow-x-clip">
         {/* 接続断・サーキットブレーカーの居座り通知は、どのページでも見えるよう
             ルーティングされる children の外・全ページ共通の位置に置く */}
         <StickyBanners />

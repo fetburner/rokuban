@@ -751,7 +751,7 @@ export function RecordingDetail({
       <div data-testid="recording-player-column" className="min-w-0 flex flex-col gap-4">
         <section data-testid="recording-title-row" className="flex flex-col gap-2">
           <h2 className="text-xl font-semibold leading-tight">{programTitle(recording.title)}</h2>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground *:max-w-full">
             <RecordingVerdictBadge
               recording={recording}
               isTrashed={trash}
@@ -791,7 +791,7 @@ export function RecordingDetail({
             <div
               data-testid="recording-series-links"
               className={cn(
-                'flex flex-wrap items-center gap-x-4 gap-y-1 text-sm',
+                'flex flex-wrap items-center gap-x-4 gap-y-1 text-sm wrap-anywhere *:max-w-full',
                 // 棚がある幅では、行の中身がシリーズのリンクだけなら行ごと出さない（空の余白を残さない）。
                 hasShelf && !(next !== undefined && !hasPlayerBar) && 'lg:hidden',
               )}
@@ -801,7 +801,7 @@ export function RecordingDetail({
                   回のタイトルとシリーズ名が同じ録画でタイトルの繰り返しに見えないよう、
                   「シリーズ」の見出し語と下線を付ける。 */}
               <span className={cn('inline-flex items-center gap-1.5', hasShelf && 'lg:hidden')}>
-                <span className="text-muted-foreground">シリーズ</span>
+                <span className="shrink-0 text-muted-foreground">シリーズ</span>
                 <Link
                   to="/recordings/$id/series"
                   params={{ id: String(recording.id) }}
@@ -882,7 +882,7 @@ export function RecordingDetail({
           >
             {activeTab === 'programme' && (
               <section data-testid="recording-program-group" aria-label="番組" className="flex flex-col gap-4">
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm wrap-anywhere">
                   <dt className="text-muted-foreground">チャンネル</dt>
                   <dd>{recording.serviceName}（{recording.channelType} {recording.channel}）{showSite ? ` · ${recording.site}` : ''}</dd>
                   {Number.isFinite(recordingStartMs) && recordingStartMs !== timeline.programmeStartMs && (

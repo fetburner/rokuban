@@ -268,7 +268,7 @@ export function ReservationDetailPage() {
               to="/programs"
               search={{ view: 'grid', at: Date.parse(reservation.startAt) }}
               data-testid="reservation-program-link"
-              className="mt-1 inline-flex min-h-6 flex-wrap items-center text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground"
+              className="mt-1 inline-flex min-h-6 flex-wrap items-center text-sm wrap-anywhere text-muted-foreground underline underline-offset-2 hover:text-foreground"
             >
               {[
                 reservation.serviceName,

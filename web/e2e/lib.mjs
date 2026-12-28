@@ -246,7 +246,17 @@ export function sseKeepAlive(route) {
  * する契約にした --- 204 が必要なスクリプトは自分の handler に明記する
  * （`cls.mjs` 参照）。
  */
-export async function installApiStubs(page, handler) {
+export async function installApiStubs(page, handler, { containOverflow = false } = {}) {
+  if (!containOverflow) {
+    // 本文の列の `overflow-x: clip`（app-shell.tsx）を外して測る。付けたままだと、はみ出しがあっても
+    // documentElement.scrollWidth が増えず、各スクリプトの「横にはみ出さない」判定が何も見なくなる。
+    // clip が効いた製品のままの姿は layout-overflow.mjs が `containOverflow: true` で測る。
+    await page.addInitScript(() => {
+      const sheet = new CSSStyleSheet()
+      sheet.replaceSync('[data-testid="app-content"] { overflow-x: visible !important; }')
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+    })
+  }
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
     const p = url.pathname

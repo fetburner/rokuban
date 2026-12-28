@@ -511,7 +511,7 @@ function RuleRow({
         <div className="col-span-2 row-start-2 min-w-0 md:col-start-1 md:col-span-1 md:row-start-2">
           {/* 条件が空 = 全番組にマッチする、という危険な状態を一覧でも
               見えるようにする（設定を開かないと気付けない事故を防ぐ）。 */}
-          <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-sm">
+          <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-sm *:max-w-full">
             {conditions.length === 0 ? (
               <span className="font-medium text-warning">
                 条件なし（すべての番組にマッチ）
@@ -525,7 +525,7 @@ function RuleRow({
             )}
           </div>
 
-          <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-sm text-muted-foreground pointer-coarse:pb-1">
+          <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-sm text-muted-foreground *:max-w-full pointer-coarse:pb-1">
             <span>優先度 {rule.priority}</span>
             <span>{keepOriginalLabel(keep)}</span>
             <span>

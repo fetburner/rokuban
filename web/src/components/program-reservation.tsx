@@ -163,7 +163,7 @@ export function ProgramReservationSummary({
             data-testid="program-row-meta"
             className="flex flex-nowrap items-center gap-x-2 text-sm text-muted-foreground"
           >
-            {siteName && <span className="shrink-0">{siteName}</span>}
+            {siteName && <span className="max-w-2/5 shrink-0 truncate">{siteName}</span>}
             {serviceName && <span className="min-w-0 truncate">{serviceName}</span>}
             <span className="shrink-0">{formatDuration(program.durationMs)}</span>
             {!program.isFree && <span className="shrink-0">有料</span>}

@@ -225,7 +225,7 @@ export function RuleSourceBanner({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/40 px-4 py-2 text-xs">
-      <span>
+      <span className="min-w-0">
         ルール「{rule.name}」の条件を編集中です。「ルールを上書き保存」で保存すると、このルール自体が書き換わります。元のルールを残したい場合は「別の新しいルールとして保存」を使ってください。
       </span>
       <Button type="button" variant="outline" size="sm" render={<Link to="/rules" />}>

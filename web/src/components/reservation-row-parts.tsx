@@ -25,16 +25,16 @@ export function ReservationOrigin({
     return <span className="shrink-0">{outsideRule ? 'ルール条件外' : 'ルール'}</span>
   }
   return (
-    <span className="inline-flex min-h-6 shrink-0 items-center gap-1">
+    <span className="inline-flex min-h-6 max-w-full items-center gap-1">
       <Link
         to="/search"
         search={{ ruleId: reservation.ruleId }}
-        className="relative z-10 inline-flex min-h-6 pointer-coarse:min-h-11 items-center px-1 text-foreground underline underline-offset-2"
+        className="relative z-10 inline-flex min-h-6 min-w-0 pointer-coarse:min-h-11 items-center px-1 text-foreground underline underline-offset-2"
         aria-label={`ルール「${ruleLabel(reservation.ruleId)}」`}
       >
-        ルール「{ruleLabel(reservation.ruleId)}」
+        <span className="truncate">ルール「{ruleLabel(reservation.ruleId)}」</span>
       </Link>
-      {outsideRule && <span>条件外</span>}
+      {outsideRule && <span className="shrink-0">条件外</span>}
     </span>
   )
 }

@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils'
 function StorageRootCapacity({ root, nowMs }: { root: StorageRoot; nowMs: number }) {
   const stale = isObservationStale(root.observedAt, nowMs)
   return (
-    <section className="rounded-md border border-border p-3">
+    <section className="min-w-0 rounded-md border border-border p-3">
       <h3 className="mb-2 text-sm font-medium text-foreground">
         {`${root.root === 'media' ? 'アーカイブ' : 'スクラッチ'}（${root.store}）`}
       </h3>
@@ -188,7 +188,7 @@ export function StorageBalance({
     >
       <summary
         className={cn(
-          'flex cursor-pointer list-none flex-wrap items-center gap-x-1 gap-y-1 sm:gap-x-3',
+          'flex cursor-pointer list-none flex-wrap items-center gap-x-1 gap-y-1 *:max-w-full sm:gap-x-3',
           compact ? 'py-1' : 'px-4 py-2',
           'pointer-coarse:min-h-11',
         )}

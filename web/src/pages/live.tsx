@@ -641,7 +641,7 @@ export function LivePage() {
             )}
             <div>
               <div className="flex items-center gap-2">
-                <p className="font-medium">{selectedService.name}</p>
+                <p className="min-w-0 font-medium">{selectedService.name}</p>
                 {/* チャンネル種別（GR/BS/CS）は選択のコストを判断する手がかり
                     （issue #234 の含むもの 1）。「チューナーが空いている」等の
                     保証はしない中立の事実表示 --- mirakc には Rokuban から見えない

@@ -103,7 +103,7 @@ function TunerStatusLine({
 
   return (
     <p
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground *:max-w-full"
       data-site={site}
       data-testid={showSite ? `tuner-status-${site}` : 'tuner-status'}
     >

@@ -248,7 +248,7 @@ export function SeriesHubPage() {
             <div className="min-w-0">
               {effectiveSeries !== undefined && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="truncate text-lg font-medium">{effectiveSeries}</h2>
+                  <h2 className="max-w-full text-lg font-medium">{effectiveSeries}</h2>
                   {manualRule !== undefined && <ManualSeriesBadge />}
                 </div>
               )}
@@ -289,9 +289,20 @@ export function SeriesHubPage() {
               {recurringRule !== undefined ? (
                 <Button
                   variant="outline"
-                  render={<Link to="/search" search={{ ruleId: recurringRule.id }} />}
+                  className="max-w-full"
+                  render={
+                    <Link
+                      to="/search"
+                      search={{ ruleId: recurringRule.id }}
+                      aria-label={`ルール「${recurringRule.name}」で毎回録画中`}
+                    />
+                  }
                 >
-                  ルール「{recurringRule.name}」で毎回録画中
+                  {/* 名前だけを省略し、何のボタンかは残す。全文はリンク先のルールで読める。 */}
+                  <span className="flex min-w-0">
+                    <span className="truncate">ルール「{recurringRule.name}</span>
+                    <span className="shrink-0">」で毎回録画中</span>
+                  </span>
                 </Button>
               ) : (
                 recurringCondition !== undefined && (
@@ -426,7 +437,7 @@ function UpcomingRowItem({ row }: { row: UpcomingRow }) {
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-border p-3">
       <span className="text-sm text-foreground">{programTitle(row.name)}</span>
-      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground *:max-w-full">
         <span>{formatDateTime(row.startAt)}</span>
         <span>{formatDuration(row.durationMs)}</span>
         {row.sites.map((site) => (

@@ -367,7 +367,7 @@ function ChannelOption({
       )}
       <span className="truncate">{label}</span>
       {secondary !== undefined && (
-        <span className="ml-auto shrink-0 text-xs text-muted-foreground">{secondary}</span>
+        <span className="ml-auto max-w-2/5 shrink-0 truncate text-xs text-muted-foreground">{secondary}</span>
       )}
     </button>
   )
