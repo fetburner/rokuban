@@ -7,6 +7,11 @@
 // `seeking` listener, which is the timing that loses the buffer mid-seek, with
 // the MediaSource in the worker and on the page.
 //
+// The second check seeks to just past what is converted, while the conversion
+// is running. The conversion may fill the buffer up to there before the read
+// throws it away, and the seek then lands, or is landing, in media that goes.
+// Whether it does is a race, so it is run EDGE_SEEKS times.
+//
 // Needs ffmpeg/ffprobe, Google Chrome, and `corepack pnpm install` in web/.
 // MPEG2TOH264_PLAYER_DIST overrides the player build under test (used to check
 // that this script fails on a broken build). MPEG2TOH264_CHROME_PATH and
@@ -31,6 +36,7 @@ const CLIP_SECONDS = 40;
 const FIRST_SEEK_SECONDS = 30;
 // How far ahead of the playhead the second seek lands, inside the old buffer.
 const SECOND_SEEK_AHEAD_SECONDS = 2;
+const EDGE_SEEKS = 36;
 const TYPES = { ".js": "text/javascript", ".html": "text/html; charset=utf-8" };
 
 const PAGE = `<!doctype html>
@@ -240,6 +246,45 @@ async function runSeekDuringSeek(browser, server, mediaSource) {
   }
 }
 
+// Seeks to just past the buffer's end while it is being filled, each on a page of its own.
+async function runSeeksPastEdge(browser, server, mediaSource) {
+  log(`${mediaSource}: ${EDGE_SEEKS} seeks to just past what is converted`);
+  const attempt = async (index) => {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await page.goto(server.origin + "/index.html?mediaSource=" + mediaSource, { timeout: 15_000 });
+      return await withTimeout(page.evaluate(async (ahead) => {
+        const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const video = window.video;
+        const ends = () => [...Array(video.buffered.length).keys()].map((i) => [video.buffered.start(i), video.buffered.end(i)]);
+        video.muted = true;
+        while (!(ends().at(-1)?.[1] >= 1.5)) await pause(2);
+        void video.play().catch(() => {});
+        const target = ends().at(-1)[1] + ahead;
+        video.currentTime = target;
+        const deadline = performance.now() + 5_000;
+        while (performance.now() < deadline) {
+          await pause(20);
+          if (!video.seeking && video.currentTime > target + 0.8) return null;
+        }
+        return JSON.stringify({ target, t: video.currentTime, seeking: video.seeking, readyState: video.readyState, buffered: ends(), errors: window.errors });
+      }, 0.02 + (index % 8) * 0.15), 25_000, "seek past the edge");
+    } finally {
+      await context.close();
+    }
+  };
+  const stuck = [];
+  // Three at a time keeps the conversion slow enough to be caught at it.
+  for (let index = 0; index < EDGE_SEEKS; index += 3) {
+    const results = await Promise.all([index, index + 1, index + 2].map(attempt));
+    stuck.push(...results.filter((result) => result !== null));
+  }
+  if (stuck.length) return `${mediaSource}: ${stuck.length} of ${EDGE_SEEKS} seeks past the edge did not play on, the first ${stuck[0]}`;
+  log(`  PASS: all ${EDGE_SEEKS} played on`);
+  return null;
+}
+
 async function main() {
   const clip = await makeClip();
   log(`clip: ${clip.seconds.toFixed(2)} s, ${clip.bytes.length} bytes`);
@@ -256,6 +301,8 @@ async function main() {
     for (const mediaSource of ["worker", "main"]) {
       const failure = await runSeekDuringSeek(browser, server, mediaSource);
       if (failure) failures.push(failure);
+      const edge = await runSeeksPastEdge(browser, server, mediaSource);
+      if (edge) failures.push(edge);
     }
   } finally {
     await browser.close();

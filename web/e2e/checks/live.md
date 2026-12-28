@@ -26,7 +26,7 @@ E2E_LIVE_SERVICE_A=9001 E2E_LIVE_SERVICE_B=9002 node e2e/run.mjs live
 
 ### ライブの音声切替（`live-audio.mjs`）
 
-音声の主 / 副の選択が、実際に聞こえる音を替えることを、実 Chrome の WebAudio で見る。サーバーも DB も要らず、CI の browser-e2e で回る。手順と判定は [docs/runbook/live.md](../../../docs/runbook/live.md) §②の「音声の切替」にある。
+音声の主 / 副の選択が、再生が途切れた後でも 1 秒以内に、実際に聞こえる音を替えることを、実 Chrome の WebAudio で見る。二重音声と、先読みがたまった録画は [playback.md](playback.md) §録画の音声切替 が見る。サーバーも DB も要らず、CI の browser-e2e で回る。手順と判定は [docs/runbook/live.md](../../../docs/runbook/live.md) §②の「音声の切替」にある。
 
 ```sh
 E2E_URL=http://localhost:4173 node e2e/run.mjs live-audio
