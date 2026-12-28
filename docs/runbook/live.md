@@ -53,7 +53,7 @@ docker compose restart rokuban
 
 二重音声の主 / 副が正しく分かれて聞こえることは、二重音声の放送でしか確かめられない。
 
-ブラウザ側の切替は、合成の TS で `node e2e/run.mjs live-audio recording-audio` が見る。録画の判定は、音声 2 本と二重音声の両方を見る。
+ブラウザ側の切替は、合成の TS で `node e2e/run.mjs --scripts live-audio,recording-audio` が見る。録画の判定は、音声 2 本と二重音声の両方を見る。
 
 実放送で分かっていることと、まだ確かめていないことは次のとおり。
 
