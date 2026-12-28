@@ -14,7 +14,14 @@
 //
 //   cd web && pnpm build && pnpm exec vite preview --port 4173 --strictPort &
 //   E2E_URL=http://localhost:4173 node e2e/run.mjs chip-overflow
-import { finish, launchBrowser, log, sseKeepAlive, verifyBundleMatchesOrExit } from './lib.mjs'
+import {
+  finish,
+  launchBrowser,
+  log,
+  removeOverflowContainment,
+  sseKeepAlive,
+  verifyBundleMatchesOrExit,
+} from './lib.mjs'
 
 const BASE = process.env.E2E_URL ?? 'http://localhost:4173'
 /** 判定するビューポート幅。実機で最も狭い層（iPhone SE = 320px）に合わせる。 */
@@ -81,6 +88,8 @@ async function openStubbed(pathname, label) {
     log(`NG  ページ例外（${label}）:`, e.message)
     ng.push(`pageerror（${label}）`)
   })
+  // ①③は文書の幅を見るので、本文の列の clip を外してから開く。
+  await removeOverflowContainment(p)
   await p.route('**/api/**', async (route) => {
     const requested = new URL(route.request().url()).pathname
     if (requested === '/api/events') return sseKeepAlive(route)

@@ -12,9 +12,12 @@
 // 合格なら exit 0、1 つでも NG なら exit 1。判定の一覧は checks/layout.md。
 import {
   GetProgramReservationResponse,
+  GetStorageResponseItem,
   ListCMLogosResponseItem,
   ListRecordingsResponseItem,
   ListRulesResponseItem,
+  ListServicesResponseItem,
+  ListTunersResponseItem,
   SearchProgramsResponseItem,
 } from '../src/api/zod.ts'
 import { FIXED_NOW, SITE, SITE2, apiHandler, iso, recordings as baseRecordings, services } from './design-fixtures.mjs'
@@ -116,7 +119,8 @@ const inspect = () => {
         }
       }
       if (el instanceof SVGElement) return
-      const clipsX = style.overflowX !== 'visible' && el !== column
+      // ページの本文全体を切る指定（ホームの管理表示）は、名前を省略する枠ではないので中身も見る。
+      const clipsX = style.overflowX !== 'visible' && el !== column && !el.matches('[data-testid="page-content"]')
       if (clipsX) {
         // 縦スクロールの枠（ダイアログ・シート）は、overflow-x を書かなくても auto になる。
         // 横に動く枠として意図したものは overflow-x-auto を明示しているので、クラスで見分ける。
@@ -292,11 +296,32 @@ const searchMatches = [SITE, SITE2].map((site, i) => ({
   isFree: false,
 }))
 
-/** auditHandler はデザイン判定の応答に、そちらに無い画面（予約詳細・CM ロゴ・検索結果）のぶんを足す。 */
+/** media の置き場が 2 つ以上のときだけ、ホームと録画一覧に置き場の名前が出る。 */
+const mediaStores = ['takamatsu', 'matsuyama'].map((store) => ({
+  store,
+  root: 'media',
+  path: '/media',
+  totalBytes: 1_000_000_000_000,
+  usedBytes: 300_000_000_000,
+  availableBytes: 700_000_000_000,
+  observedAt: iso(FIXED_NOW.getTime()),
+}))
+
+/** ライブ画面は、チューナーの応答があるサイトが 2 つ以上のときだけ site の名前を出す。 */
+const tuners = [
+  { index: 0, name: 'PX-W3U4', types: ['GR'], isAvailable: true, isFault: false, observedAt: iso(FIXED_NOW.getTime()) },
+]
+
+/**
+ * auditHandler はデザイン判定の応答に、そちらに無い画面（予約詳細・CM ロゴ・検索結果）と、
+ * 名前が出る条件を満たすデータ（複数の置き場・チューナー）を足す。
+ */
 function auditHandler(options) {
   const base = apiHandler(options)
   return (request) => {
     const { path, json, route } = request
+    if (path === '/api/storage') return json(mediaStores)
+    if (/^\/api\/sites\/[^/]+\/tuners$/.test(path)) return json(tuners)
     if (path === `/api/sites/${SITE}/programs/9001/reservation`) return json(reservationDetail)
     if (path === `/api/recordings/${detailRecording.id}` && route.request().method() === 'GET') return json(detailRecording)
     if (path === '/api/rules') return json([rule])
@@ -304,6 +329,17 @@ function auditHandler(options) {
     if (path === '/api/cm-logos') return json([cmLogo])
     if (path === '/api/programs/search') return json(searchMatches)
     if (/\/overlaps$/.test(path)) return json({ count: 1, reservations: [reservationDetail] })
+    // シリーズ表示の回ごとの行は、同じシリーズの予約が 2 件以上あるときだけ開ける。
+    // フィクスチャの予約はどれもシリーズを持たないので、先頭の予約に回を 1 件足す。
+    if (path === '/api/reservations') {
+      const addEpisode = (list) => {
+        if (list.length === 0) return list
+        const first = { ...list[0], series: list[0].title }
+        const next = { ...first, id: 90, programId: 9090, startAt: iso(Date.parse(first.startAt) + 86_400_000) }
+        return [first, ...list.slice(1), next]
+      }
+      return base({ ...request, json: (body) => json(addEpisode(body)) })
+    }
     return base(request)
   }
 }
@@ -315,6 +351,8 @@ await validateFixturesOrExit([
   ['rule', ListRulesResponseItem, rule],
   ['cmLogo', ListCMLogosResponseItem, cmLogo],
   ...searchMatches.map((m) => [m.name, SearchProgramsResponseItem, m]),
+  ...mediaStores.map((root) => [`storage ${root.store}`, GetStorageResponseItem, root]),
+  ...tuners.map((t) => [`tuner ${t.name}`, ListTunersResponseItem, t]),
 ], ng)
 
 log('\n=== ⓪ 配っている bundle と dist/ の一致 ===')
@@ -377,6 +415,13 @@ const deleteRuleDialog = {
     await page.getByRole('alertdialog').waitFor()
   },
 }
+const deleteLabelRuleDialog = {
+  name: '分類ルールの削除の確認',
+  open: async (page) => {
+    await page.getByRole('button', { name: '削除', exact: true }).first().click()
+    await page.getByRole('dialog').waitFor()
+  },
+}
 const filterPanel = {
   name: '絞り込み',
   open: async (page) => {
@@ -395,7 +440,15 @@ const targets = [
   homeWatchScreen,
   ...screens
     .filter(({ name }) => name !== 'search')
-    .map((screen) => (screen.name === 'rules' ? { ...screen, overlay: deleteRuleDialog } : screen)),
+    .map((screen) => {
+      if (screen.name === 'rules') return { ...screen, overlay: deleteRuleDialog }
+      if (screen.name === 'series') return { ...screen, overlay: deleteLabelRuleDialog }
+      // 予約一覧の並びの既定はシリーズなので、時刻順は指定して開く。
+      if (screen.name === 'reservations') {
+        return { ...screen, wait: '[data-testid="reservation-secondary"]', storage: { 'rokuban:reservations:group': 'time' } }
+      }
+      return screen
+    }),
   {
     name: 'search',
     path: '/search?ruleId=1',
@@ -415,7 +468,22 @@ const targets = [
   },
   { ...recordingDetailScreen, tabs: ['版', '記録', '番組'] },
   { name: 'reservation-detail', path: `/reservations/${SITE}/9001`, wait: 'text=エンコードと保持' },
-  { name: 'reservations-series', path: '/reservations', wait: 'text=容量不足', storage: { 'rokuban:reservations:group': 'series' } },
+  {
+    name: 'reservations-series',
+    path: '/reservations',
+    wait: 'text=容量不足',
+    storage: { 'rokuban:reservations:group': 'series' },
+    // 回ごとの行は、開くまで描かれない。
+    prepare: async (page) => {
+      const toggles = page.getByRole('button', { name: /の予約を開く$/ })
+      await toggles.first().waitFor()
+      // 押しても開かない行があると終わらないので、初めの件数だけ押して、残りは失敗として報告する。
+      for (let left = await toggles.count(); left > 0; left--) await toggles.first().click()
+      const closed = await toggles.count()
+      if (closed > 0) throw new Error(`押しても開かない予約の行が ${closed} 件ある`)
+      await page.getByRole('list', { name: /の予約$/ }).first().waitFor()
+    },
+  },
   { name: 'recordings-list', path: '/recordings', wait: 'text=録画中', storage: { 'rokuban:recordings:view': 'list' }, overlay: filterPanel },
   { name: 'cm-logos', path: '/cm-logos', wait: 'text=直す →' },
   { name: 'cm-logo-station', path: `/cm-logos/${cmLogo.networkId}/${cmLogo.serviceId}`, wait: 'text=高度な操作' },
@@ -535,15 +603,128 @@ for (const [view, width] of [['card', 393], ['list', 360]]) {
 log('\n=== ④ 文字を 1.3 倍にした一覧 ===')
 {
   const long = stretcher(ASCII_TAIL)
-  for (const target of targets.filter(({ name }) => ['recordings', 'reservations', 'rules', 'series'].includes(name))) {
-    const handler = withLongText(apiHandler({ multiSite: true, extraRecording: true }), long)
-    const { context, page } = await open(target.path, { width: 360, touch: true, handler })
-    await page.locator(target.wait).first().waitFor({ timeout: 15_000 })
-    await page.addStyleTag({ content: 'html { font-size: 130% }' })
-    await settle(page)
-    await judge(page, `④ ${target.name} 360px 文字 1.3 倍`, { nav: true })
+  const names = ['recordings', 'reservations', 'reservations-series', 'rules', 'series']
+  for (const target of targets.filter(({ name }) => names.includes(name))) {
+    const handler = withLongText(auditHandler({ multiSite: true, extraRecording: true }), long)
+    const { context, page } = await open(target.path, { width: 360, touch: true, handler, storage: target.storage })
+    const label = `④ ${target.name} 360px 文字 1.3 倍`
+    try {
+      await page.locator(target.wait).first().waitFor({ timeout: 15_000 })
+      await target.prepare?.(page)
+      await page.addStyleTag({ content: 'html { font-size: 130% }' })
+      await settle(page)
+      await judge(page, label, { nav: true })
+    } catch (error) {
+      ng.push(`${label}: 操作が進まない（${error.message.split('\n')[0]}）`)
+    }
     await context.close()
   }
+}
+
+// --- ⑤ チャンネル選択の補助ラベル -----------------------------------------------
+//
+// 同じ名前の局は補助ラベルでしか見分けられず、行を押すと選択が切り替わるだけなので、全文が行に
+// 出ていなければならない。②の長い名前は同名の局を作らず、補助ラベルが出ないので、別に測る。
+log('\n=== ⑤ 同名の局の補助ラベルが全文読める ===')
+
+/** twin は地上波の 1 局。`id` は `networkId * 100000 + serviceId`。 */
+const twin = (networkId, serviceId, name, remoteControlKeyId, channel, hasPrograms = true) => ({
+  id: networkId * 100000 + serviceId,
+  networkId,
+  serviceId,
+  name,
+  channelType: 'GR',
+  channel,
+  remoteControlKeyId,
+  hasLogoData: false,
+  hasPrograms,
+})
+
+const LONG_NAME = ASCII_TAIL
+const twins = [
+  // 3 桁番号で見分かれる組。
+  twin(32736, 1024, 'NHK総合', 1, '27'),
+  twin(32736, 1025, 'NHK総合', 1, '27', false),
+  // 3 桁番号も物理チャンネルも同じで、局 ID まで使う組。
+  twin(32737, 1024, 'テレビ大阪', 1, '27'),
+  twin(32738, 1024, 'テレビ大阪', 1, '27'),
+  // 局名も補助ラベル（中の物理チャンネル）も折り返せない 128 文字の組。
+  twin(32739, 1024, LONG_NAME, 3, ASCII_TAIL),
+  twin(32740, 1024, LONG_NAME, 3, ASCII_TAIL),
+]
+
+/**
+ * `short` は普通の長さの局名で、切れてはならない。`oneLine` は行に余白がある組で、局名と補助ラベルが
+ * 同じ行に並ぶ。局 ID まで付く補助ラベルは、次の行へ送られてよい。
+ */
+const twinRows = [
+  { name: 'NHK総合', secondary: '地上波 011', short: true, oneLine: true },
+  { name: 'NHK総合', secondary: '地上波 012 ・ 番組なし', short: true, oneLine: true },
+  { name: 'テレビ大阪', secondary: '地上波 011 ・ 27 ・ #3273701024', short: true },
+  { name: 'テレビ大阪', secondary: '地上波 011 ・ 27 ・ #3273801024', short: true },
+  { name: LONG_NAME, secondary: `地上波 031 ・ ${ASCII_TAIL} ・ #3273901024`, short: false },
+  { name: LONG_NAME, secondary: `地上波 031 ・ ${ASCII_TAIL} ・ #3274001024`, short: false },
+]
+
+await validateFixturesOrExit(twins.map((s) => [`twin ${s.id}`, ListServicesResponseItem, s]), ng)
+
+/** measureRow は選択肢の 1 行の中で、局名・補助ラベル・チェックの枠・番号がどう描かれたかを読む。 */
+const measureRow = (row, { name, secondary }) => {
+  const leaf = (text) => [...row.querySelectorAll('span')].find((s) => s.children.length === 0 && s.textContent === text)
+  const measure = (el) => {
+    const r = el.getBoundingClientRect()
+    return {
+      top: r.top,
+      bottom: r.bottom,
+      right: r.right,
+      width: Math.round(r.width),
+      lines: Math.round(r.height / parseFloat(getComputedStyle(el).lineHeight)),
+      cut: el.scrollWidth > el.clientWidth,
+    }
+  }
+  const [box, badge] = row.children
+  return {
+    row: { right: row.getBoundingClientRect().right, overflow: row.scrollWidth - row.clientWidth },
+    box: [box.getBoundingClientRect().width, box.getBoundingClientRect().height],
+    badge: measure(badge),
+    name: measure(leaf(name)),
+    secondary: measure(leaf(secondary)),
+  }
+}
+
+for (const [width, touch] of [[360, true], [1280, false]]) {
+  const base = apiHandler()
+  const handler = (request) =>
+    request.path === `/api/sites/${SITE}/services` ? request.json(twins) : base(request)
+  const { context, page } = await open('/recordings', { width, touch, handler })
+  try {
+    await page.getByRole('button', { name: /^絞り込み/ }).click()
+    await page.getByRole('button', { name: /^チャンネル/ }).click()
+    await page.getByRole('checkbox', { name: /番組なし/ }).waitFor()
+    await settle(page)
+    await judge(page, `⑤ チャンネル選択 ${width}px`, { nav: width < 768, covered: true })
+    for (const expected of twinRows) {
+      const tag = expected.short ? `${expected.name} / ${expected.secondary}` : `128 文字 ${expected.secondary.slice(-11)}`
+      const label = `⑤ ${width}px ${tag}`
+      const row = page.getByRole('checkbox').filter({ has: page.getByText(expected.secondary, { exact: true }) })
+      const m = await row.evaluate(measureRow, expected)
+      log(`  ${label}: 局名 ${m.name.width}px ${m.name.lines} 行${m.name.cut ? '（省略）' : ''}、補助ラベル ${m.secondary.width}px ${m.secondary.lines} 行`)
+      if (m.secondary.cut || m.secondary.right > m.row.right + 1) ng.push(`${label}: 補助ラベルの全文が読めない`)
+      if (m.row.overflow > 1) ng.push(`${label}: 行の中身が ${m.row.overflow}px はみ出す`)
+      if (m.box[0] !== 16 || m.box[1] !== 16) ng.push(`${label}: チェックの枠が ${m.box.join('×')}px に潰れる`)
+      if (m.badge.cut || m.badge.lines !== 1) ng.push(`${label}: リモコン番号が潰れる`)
+      // 省略してよいのは 128 文字の局名だけ。その場合も見分けられる幅を残す。
+      if (m.name.width < 100 && m.name.cut) ng.push(`${label}: 局名が ${m.name.width}px しか残らない`)
+      if (expected.short && m.name.cut) ng.push(`${label}: 局名が切れる`)
+      const sameLine = m.name.top < m.secondary.bottom && m.secondary.top < m.name.bottom
+      if (expected.oneLine && (!sameLine || m.secondary.lines !== 1)) {
+        ng.push(`${label}: 局名と補助ラベルが 1 行に並ばない`)
+      }
+    }
+  } catch (error) {
+    ng.push(`⑤ ${width}px: 操作が進まない（${error.message.split('\n')[0]}）`)
+  }
+  await context.close()
 }
 
 await finish(ng, browser)

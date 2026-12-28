@@ -55,7 +55,7 @@
 
 切るのは最後の守りで、はみ出した項目の側も直す。切られた部分は読めず、押せないためである。項目の側の規則は [design.md](design.md)「長い名前は自分の枠の中で収める」にある。
 
-**切った列のはみ出しは文書の幅に出ないので、判定は列の幅と要素の矩形で見る。** 文書の幅だけを見る判定は、列を切った時点で何が起きても緑になる。ほかの実ブラウザ判定は、列を切る指定を外した状態で測る。
+**切った列のはみ出しは文書の幅に出ないので、判定は列の幅と要素の矩形で見る。** 文書の幅だけを見る判定は、列を切った時点で何が起きても緑になる。文書の幅で見るほかの実ブラウザ判定は、列を切る指定を外した状態で測る。
 
 サイドバーが出る幅では切らない。広がって困る固定タブが無く、切ると、幅いっぱいの行のフォーカスリングがサイドバーとの境で 2〜3px 欠けるためである。
 
@@ -87,7 +87,7 @@
 - 列を切る指定: `components/app-shell.tsx` の `max-md:overflow-x-clip`、`data-testid="app-content"`
 - スクロール容器を作る `hidden` にしない理由: 中の `sticky` と文書スクロールを保つ
 - 試作の比較対象: `overflow-x: clip`、`minimum-scale=1`、`100dvh` のグリッド
-- 判定で列を切る指定を外す場所: `web/e2e/lib.mjs` の `installApiStubs`
+- 判定で列を切る指定を外す場所: `web/e2e/lib.mjs` の `removeOverflowContainment`（`installApiStubs` が既定で呼び、自前で差し替える `chip-overflow.mjs` は直接呼ぶ）
 - 後から届いた長い名前の判定: `web/e2e/layout-overflow.mjs` の ③
 - 文書スクロールを前提にする側: `useWindowVirtualizer`、`IntersectionObserver`、`window.scrollTo`
 
