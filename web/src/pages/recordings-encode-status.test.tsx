@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Recording } from '@/api/generated'
@@ -132,6 +132,11 @@ async function renderList(recordings: Recording[]) {
   )
 }
 
+/** badgeTexts は画面に出ているエンコードのバッジの文言を、並び順のまま返す。 */
+function badgeTexts(): (string | null)[] {
+  return screen.queryAllByTestId('encode-status-badge').map((badge) => badge.textContent)
+}
+
 describe('エンコード試行状態の表示', () => {
   it('queued / running / failed をそれぞれ文言で出す', async () => {
     await renderRecording(
@@ -146,9 +151,7 @@ describe('エンコード試行状態の表示', () => {
     )
 
     expect(await screen.findByText('エンコード状態を見る録画')).toBeInTheDocument()
-    expect(screen.getByText('h264: エンコード待ち')).toBeInTheDocument()
-    expect(screen.getByText('h265: エンコード中')).toBeInTheDocument()
-    expect(screen.getByText('aac: エンコード失敗')).toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード待ち: h264', 'エンコード中: h265', 'エンコード失敗: aac'])
   })
 
   it('途中参加では running を先に出し、次の SSE 進捗から百分率を出す', async () => {
@@ -159,7 +162,8 @@ describe('エンコード試行状態の表示', () => {
       }),
     )
 
-    expect(await screen.findByText('mobile: エンコード中')).toBeInTheDocument()
+    expect(await screen.findByText('エンコード中:')).toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード中: mobile'])
     act(() => {
       EventSourceStub.last?.emit(
         'encode-progress',
@@ -171,7 +175,7 @@ describe('エンコード試行状態の表示', () => {
         }),
       )
     })
-    expect(screen.getByText('mobile: エンコード中 42%')).toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード中 42%: mobile'])
   })
 
   it('画面未表示中に届いた値を、後から開いた running に流用しない', () => {
@@ -206,8 +210,7 @@ describe('エンコード試行状態の表示', () => {
       </QueryClientProvider>,
     )
 
-    expect(screen.getByText('mobile: エンコード中')).toBeInTheDocument()
-    expect(screen.queryByText('mobile: エンコード中 50%')).not.toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード中: mobile'])
   })
 
   it('durable 状態が running でなくなったら最後の進捗を破棄する', () => {
@@ -235,7 +238,7 @@ describe('エンコード試行状態の表示', () => {
         }),
       )
     })
-    expect(screen.getByText('mobile: エンコード中 50%')).toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード中 50%: mobile'])
 
     view.rerender(
       <QueryClientProvider client={queryClient}>
@@ -245,7 +248,7 @@ describe('エンコード試行状態の表示', () => {
         />
       </QueryClientProvider>,
     )
-    expect(screen.getByText('mobile: エンコード失敗')).toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード失敗: mobile'])
 
     view.rerender(
       <QueryClientProvider client={queryClient}>
@@ -253,8 +256,23 @@ describe('エンコード試行状態の表示', () => {
         <EncodeStatusBadges recording={running} />
       </QueryClientProvider>,
     )
-    expect(screen.getByText('mobile: エンコード中')).toBeInTheDocument()
-    expect(screen.queryByText('mobile: エンコード中 50%')).not.toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード中: mobile'])
+  })
+
+  it('状態と名前を別の要素にし、全文は名前の省略がない記録タブにも出す', async () => {
+    const profile = 'h264_vaapi_'.repeat(12).slice(0, 128)
+    await renderRecording(
+      sampleRecording({
+        encodeProfiles: [profile],
+        encodeStatus: [{ profile, state: 'awaiting_review' }],
+      }),
+    )
+
+    // 省略は CSS だけで行い、状態の要素には名前を混ぜない（幅は e2e が測る）。
+    expect(await screen.findByText('チャプターの確認待ち:')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'エンコード状態を記録タブで見る' }))
+    const observations = await screen.findByTestId('recording-observations')
+    expect(within(observations).getByText(profile)).not.toHaveClass('truncate')
   })
 
   it('encodeStatus が省略されているときは何も出さない（プロファイル未設定・全完了済みの両方に使う）', async () => {
@@ -274,8 +292,7 @@ describe('エンコード試行状態の表示', () => {
     )
 
     expect(await screen.findByText('エンコード状態を見る録画')).toBeInTheDocument()
-    expect(screen.getByText('h265: エンコード待ち')).toBeInTheDocument()
-    expect(screen.queryByText(/h264: エンコード/)).not.toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード待ち: h265'])
   })
 })
 
@@ -290,7 +307,8 @@ describe('録画一覧のエンコードバッジ', () => {
       }),
     ])
 
-    expect(await screen.findByText('mobile: エンコード中')).toBeInTheDocument()
+    expect(await screen.findByText('エンコード中:')).toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード中: mobile'])
     act(() => {
       EventSourceStub.last?.emit(
         'encode-progress',
@@ -302,7 +320,7 @@ describe('録画一覧のエンコードバッジ', () => {
         }),
       )
     })
-    expect(screen.getByText('mobile: エンコード中 50%')).toBeInTheDocument()
+    expect(badgeTexts()).toEqual(['エンコード中 50%: mobile'])
   })
 
   it('失敗しているプロファイルがある録画は行を展開しなくても分かる', async () => {
@@ -324,6 +342,6 @@ describe('録画一覧のエンコードバッジ', () => {
     expect(await screen.findByText('失敗している録画')).toBeInTheDocument()
     expect(screen.getByText('正常な録画')).toBeInTheDocument()
     // 失敗している行にだけバッジが出る。
-    expect(screen.getAllByText('h264: エンコード失敗')).toHaveLength(1)
+    expect(badgeTexts()).toEqual(['エンコード失敗: h264'])
   })
 })

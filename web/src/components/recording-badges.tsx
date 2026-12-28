@@ -144,11 +144,23 @@ export function DropBadges({ summary }: { summary: DropSummary }) {
  * 目立たせる）。`queued` / `running` は `IngestBadge` と同じ `bg-muted`
  * （状況の説明であって信号ではない。docs/frontend/design.md「色は信号のみ」）。
  *
- * プロファイル名を前置するのは、事後追加（issue #133）で複数プロファイルを
+ * プロファイル名を添えるのは、事後追加（issue #133）で複数プロファイルを
  * 依頼した録画では「どのプロファイルが失敗したか」が言えないと運用判断に
  * 使えないため（ドロップ統計の種別列と同じ判断）。
+ *
+ * 状態を先に置き、名前と別の要素にする。1 行に収まらなければ名前が次の行へ
+ * 折り返し、それでも収まらない名前だけが末尾で省略される。名前は設定で決まる
+ * 任意の長さなので、状態と 1 つの文字列にすると状態ごとあふれるか省略される
+ * （issue #2750。判定は web/e2e/recording-encode-badge-overflow.mjs）。
  */
-export function EncodeStatusBadges({ recording }: { recording: Recording }) {
+export function EncodeStatusBadges({
+  recording,
+  fullProfile = false,
+}: {
+  recording: Recording
+  /** 長い名前を省略せず、折り返して全文を出す（録画詳細の「記録」タブ）。 */
+  fullProfile?: boolean
+}) {
   const statuses = recording.encodeStatus ?? []
   const runningProfiles = useMemo(
     () =>
@@ -166,15 +178,18 @@ export function EncodeStatusBadges({ recording }: { recording: Recording }) {
       {statuses.map((s) => (
         <span
           key={s.profile}
+          data-testid="encode-status-badge"
           className={cn(
-            'shrink-0 rounded px-1.5 py-0.5 text-xs',
+            'flex max-w-full flex-wrap gap-x-1 rounded px-1.5 py-0.5 text-left text-xs',
             s.state === 'failed'
               ? 'bg-destructive/10 text-destructive'
               : 'bg-muted text-foreground',
           )}
         >
-          {s.profile}:{' '}
-          {encodeJobStatusLabel(s.state, s.state === 'running' ? progress.get(s.profile) : undefined)}
+          <span>
+            {encodeJobStatusLabel(s.state, s.state === 'running' ? progress.get(s.profile) : undefined)}:
+          </span>{' '}
+          <span className={fullProfile ? 'min-w-0 wrap-anywhere' : 'truncate'}>{s.profile}</span>
         </span>
       ))}
     </>
