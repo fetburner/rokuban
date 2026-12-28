@@ -1057,7 +1057,7 @@ export function CMLogoStationPage() {
       />
       <PageContent className="flex flex-col gap-6 px-4 py-4">
         <section className="flex flex-col gap-2" aria-labelledby="cm-station-heading">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 *:max-w-full">
             <h2 id="cm-station-heading" className="text-lg font-semibold">{logo.serviceName}</h2>
             <span className={cn('rounded px-1.5 py-0.5 text-xs', badge.attention ? 'bg-destructive/10 text-destructive' : 'bg-muted text-foreground')}>
               {badge.label}
@@ -1118,7 +1118,7 @@ function LogoRow({ logo }: { logo: CMLogoState }) {
           {logo.previewPng ? <img src={`data:image/png;base64,${logo.previewPng}`} alt="" className="max-h-full max-w-full object-contain" /> : <ScanLine aria-hidden="true" className="size-5 text-muted-foreground" />}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 *:max-w-full">
             <span className="font-medium">{logo.serviceName}</span>
             <span className="text-xs text-muted-foreground">{logo.site}</span>
             {(badge.attention || logo.candidate?.state === 'ready') && (

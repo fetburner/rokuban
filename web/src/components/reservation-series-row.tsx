@@ -103,7 +103,7 @@ export function ReservationSeriesRow({
               >
                 {title}
               </span>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground *:max-w-full">
                 <span className="shrink-0">{formatDateTime(next.startAt)}</span>
                 <span className="shrink-0">{next.serviceName}</span>
                 <span className="shrink-0">{formatDuration(next.durationMs)}</span>
@@ -264,7 +264,7 @@ function ReservationEpisodeRow({
       <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 pl-7">
         <span className="shrink-0 text-sm">{formatDateTime(reservation.startAt)}</span>
         <span className="min-w-0 flex-1 truncate text-sm">{title}</span>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 max-w-full text-xs text-muted-foreground *:max-w-full">
           <span className="shrink-0">{formatDuration(reservation.durationMs)}</span>
           {showSite && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5">{reservation.site}</span>}
           <ReservationOrigin reservation={reservation} ruleLabel={ruleLabel} />

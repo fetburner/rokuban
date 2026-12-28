@@ -365,10 +365,16 @@ function ChannelOption({
           {remoteControlKeyId}
         </span>
       )}
-      <span className="truncate">{label}</span>
-      {secondary !== undefined && (
-        <span className="ml-auto shrink-0 text-xs text-muted-foreground">{secondary}</span>
-      )}
+      {/* 補足ラベルは同名の局を見分ける唯一の手がかりで、区別に効く部分ほど末尾にある。この行は
+          押すと選択が切り替わるだけで全文を読む先が無いので、省略しない。局名と同じ行に入り
+          切らないときは次の行へ送り、それでも長ければ語の途中で折る（合否は
+          e2e/layout-overflow.mjs の⑤）。 */}
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+        <span className="min-w-0 truncate">{label}</span>
+        {secondary !== undefined && (
+          <span className="ml-auto max-w-full text-xs wrap-anywhere text-muted-foreground">{secondary}</span>
+        )}
+      </span>
     </button>
   )
 }

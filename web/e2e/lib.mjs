@@ -230,6 +230,20 @@ export function sseKeepAlive(route) {
 }
 
 /**
+ * removeOverflowContainment は本文の列の `overflow-x: clip`（app-shell.tsx）を外す。付けたままだと、
+ * はみ出しがあっても documentElement.scrollWidth が増えず、「横にはみ出さない」判定が何も見なくなる。
+ * `goto` より前に呼ぶ。`installApiStubs` は既定でこれを呼ぶので、直接使うのは自前で `page.route` する
+ * スクリプトだけ。clip が効いた製品のままの姿は layout-overflow.mjs が `containOverflow: true` で測る。
+ */
+export async function removeOverflowContainment(page) {
+  await page.addInitScript(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync('[data-testid="app-content"] { overflow-x: visible !important; }')
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+  })
+}
+
+/**
  * installApiStubs は `/api/**` を丸ごとブラウザ側で差し替える配線だけを共通化
  * する。各スクリプト固有の応答（フィクスチャ）は `handler` に残す --- `handler`
  * は `{ path, url, json, route }` を受け取り、**必ず** `json(...)` か
@@ -246,7 +260,8 @@ export function sseKeepAlive(route) {
  * する契約にした --- 204 が必要なスクリプトは自分の handler に明記する
  * （`cls.mjs` 参照）。
  */
-export async function installApiStubs(page, handler) {
+export async function installApiStubs(page, handler, { containOverflow = false } = {}) {
+  if (!containOverflow) await removeOverflowContainment(page)
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
     const p = url.pathname

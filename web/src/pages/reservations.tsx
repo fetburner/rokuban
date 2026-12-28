@@ -360,7 +360,7 @@ function ReservationRow({
         <div className="truncate text-base">{programTitle(reservation.title)}</div>
         <div
           data-testid="reservation-secondary"
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground *:max-w-full"
         >
           <span className="shrink-0">{reservation.serviceName}</span>
           <ReservationOrigin reservation={reservation} ruleLabel={ruleLabel} />

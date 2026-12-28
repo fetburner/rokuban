@@ -125,6 +125,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | 予約一覧の容量確認失敗（`reservations-capacity-error.mjs`） | [checks/reservations-search.md](checks/reservations-search.md) |
 | 予約一覧取得失敗時の番組表レイアウト（`programs-reservation-error.mjs`） | [checks/programs.md](checks/programs.md) |
 | 読み込み中のレイアウトシフト（`cls.mjs`） | [checks/layout.md](checks/layout.md) |
+| 長い名前のはみ出しとボトムタブ（`layout-overflow.mjs`） | [checks/layout.md](checks/layout.md) |
 | チップの横あふれ（`chip-overflow.mjs`） | [checks/design.md](checks/design.md) |
 | 個人化の持続（`personalization.mjs`） | [checks/design.md](checks/design.md) |
 | シークバーのプレビュー（`seek-tiles.mjs`） | [checks/playback.md](checks/playback.md) |

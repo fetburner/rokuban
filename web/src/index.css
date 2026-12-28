@@ -348,6 +348,11 @@
     }
   body {
     @apply bg-background text-foreground;
+    /* 名前・識別子・エラーは改行できない任意の長さになりうる。入り切らない語だけを途中で折る。
+       継承するので全画面とポータルに届く。flex の子が縮む下限（min-content）は変えないので、
+       縮める側には別に min-w-0 / max-w-full が要る（docs/frontend/design.md「長い名前は
+       自分の枠の中で収める」）。 */
+    overflow-wrap: break-word;
     }
   html {
     /* 時刻・尺・サイズ・ドロップ数・PID が縦に並ぶ計器盤（docs/frontend/design.md

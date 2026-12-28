@@ -650,7 +650,7 @@ function OpsStorageLine({
         return (
           <section
             key={media.store}
-            className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground"
+            className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 border-t border-border pt-2 text-xs text-muted-foreground *:max-w-full"
             data-testid="home-ops-storage"
           >
             {!singleStore && <span className="font-medium text-foreground">{media.store}</span>}
