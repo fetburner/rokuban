@@ -44,6 +44,24 @@ export function ensureTwoStreamTs(file, seconds) {
   ]))
 }
 
+/**
+ * ensureTwoRateTs は、サンプリング周波数の違う音声 2 本の TS を一度だけ作る。1 本目は MAIN_HZ のままで、
+ * 2 本目は `changeAt` 秒で SUB_HZ から MAIN_HZ へ高さが変わる。変わる音が聞こえた再生位置から、映像とのずれが読める。
+ */
+export function ensureTwoRateTs(file, seconds, { mainRate, subRate, changeAt }) {
+  const sub = `aevalsrc='0.125*sin(2*PI*if(lt(t,${changeAt}),${SUB_HZ},${MAIN_HZ})*t)':s=${subRate}`
+  return buildOnce(file, (out) => ffmpeg([
+    ...VIDEO_INPUT,
+    '-f', 'lavfi', '-i', `sine=frequency=${MAIN_HZ}:sample_rate=${mainRate}`,
+    '-f', 'lavfi', '-i', sub,
+    '-map', '0:v', '-map', '1:a', '-map', '2:a',
+    '-t', String(seconds),
+    ...VIDEO_CODEC,
+    '-c:a', 'aac', '-b:a', '64k', '-ac', '2',
+    '-f', 'mpegts', out,
+  ]))
+}
+
 /** adtsFrames は ADTS（CRC なし）を、ヘッダを含むフレームに分ける。 */
 function adtsFrames(bytes) {
   const frames = []
@@ -109,7 +127,7 @@ export function ensureDualMonoTs(file, seconds) {
 
 /**
  * startToneRecorder は <video> の音を左右別に 10 ms ごとに測り、映像のフレームが出た時刻とともに記録し続ける。
- * 記録は `window.__tones`（時刻と、左右それぞれの MAIN_HZ・SUB_HZ の強さ）と `window.__frames` に残る。
+ * 記録は `window.__tones`（時刻と再生位置と、左右それぞれの MAIN_HZ・SUB_HZ の強さ）と `window.__frames` に残る。
  * 1 回の窓は約 43 ms で、遅れの測定はそのぶん長めに出る。
  */
 export async function startToneRecorder(page) {
@@ -141,7 +159,7 @@ export async function startToneRecorder(page) {
     window.__tones = []
     window.__frames = []
     setInterval(() => {
-      const row = { at: performance.now(), sides: [] }
+      const row = { at: performance.now(), position: video.currentTime, sides: [] }
       for (const analyser of sides) {
         analyser.getFloatTimeDomainData(samples)
         row.sides.push([strength(mainHz), strength(subHz)])
@@ -190,6 +208,11 @@ export async function chooseAudio(page, settingsLabel, choice) {
   await page.getByRole('menuitemradio', { name: LABELS[choice], exact: true }).click()
   return page.evaluate(() => window.__chosenAt)
 }
+
+/** mainToneFrom は `since` 以降で、左右とも MAIN_HZ だけになった最初の再生位置を返す（ならなければ null）。 */
+export const mainToneFrom = (page, since) => page.evaluate((from) =>
+  window.__tones.find((row) => row.at >= from && row.sides.every(([main, sub]) => main > 0.02 && main > sub * 4))?.position ?? null
+, since)
 
 /**
  * soundSince は `since` 以降の記録を集計する。

@@ -352,12 +352,12 @@ class E {
     }
   }
   /** How far past the playhead the buffer reaches, in seconds. */
-  #F() {
+  #O() {
     const e = this.#B()?.end;
     return e === void 0 ? 0 : e - this.#f;
   }
   #_() {
-    const e = this.#a, t = e.flatMap((s) => s.queue).reduce((s, { data: r }) => s + r.byteLength, 0), i = !e.some((s) => s.full) && this.#h && this.#F() < this.#s.maxAheadSeconds && t < this.#s.queueHighWaterMark && e.every((s) => s.queue.length < 2);
+    const e = this.#a, t = e.flatMap((s) => s.queue).reduce((s, { data: r }) => s + r.byteLength, 0), i = !e.some((s) => s.full) && this.#h && this.#O() < this.#s.maxAheadSeconds && t < this.#s.queueHighWaterMark && e.every((s) => s.queue.length < 2);
     this.#p.set(i) && this.#s.onReadyChange?.(i);
   }
   /**
@@ -383,7 +383,7 @@ class E {
     );
   }
 }
-const S = "" + new URL("assets/worker-DIURC4Ye.js", import.meta.url).href, k = S, d = 0.1, l = [
+const S = "" + new URL("assets/worker-C6POGtpU.js", import.meta.url).href, k = S, d = 0.1, l = [
   "loadedmetadata",
   "loadeddata",
   "canplay",
@@ -454,7 +454,7 @@ class R extends EventTarget {
   constructor(e, t = {}) {
     super(), this.video = e, this.#e = t, this.#M = t.follow ?? !1;
     const i = t.mediaSource ?? "auto";
-    this.#s = i === "auto" ? c(t.preferManagedMediaSource) ? "worker" : "main" : i, this.video.addEventListener("seeking", this.#V), this.video.addEventListener("seeked", this.#z);
+    this.#s = i === "auto" ? c(t.preferManagedMediaSource) ? "worker" : "main" : i, this.video.addEventListener("seeking", this.#G), this.video.addEventListener("seeked", this.#z);
     for (const s of l)
       this.video.addEventListener(s, this.#K);
     t.deinterlace && (this.deinterlace = !0);
@@ -622,7 +622,7 @@ class R extends EventTarget {
     this.stop();
     const t = this.#t;
     this.#f = null, this.#S(), this.#N(), this.#a = h(), this.#l = this.#a;
-    const i = this.#F(), s = new Promise((r, f) => {
+    const i = this.#O(), s = new Promise((r, f) => {
       this.#y = { resolve: r, reject: f };
     });
     return this.#k("loading"), i.postMessage({
@@ -657,7 +657,7 @@ class R extends EventTarget {
   /** Stop, and give up the worker. The player cannot be loaded again. */
   destroy() {
     if (!this.#b) {
-      this.stop(), this.#b = !0, this.video.removeEventListener("seeking", this.#V), this.video.removeEventListener("seeked", this.#z);
+      this.stop(), this.#b = !0, this.video.removeEventListener("seeking", this.#G), this.video.removeEventListener("seeked", this.#z);
       for (const e of l)
         this.video.removeEventListener(e, this.#K);
       this.#i?.destroy(), this.#i = null, this.#n?.terminate(), this.#n = null;
@@ -669,7 +669,7 @@ class R extends EventTarget {
   removeEventListener(e, t, i) {
     super.removeEventListener(e, t, i);
   }
-  #F() {
+  #O() {
     if (!this.#n) {
       const e = new Worker(
         this.#e.workerUrl ?? k,
@@ -743,7 +743,7 @@ class R extends EventTarget {
           this.#U(t.name, t.at);
           break;
         case "seek":
-          this.#G(t.time);
+          this.#V(t.time);
           break;
         case "progress":
           this.#c("progress", {
@@ -761,7 +761,7 @@ class R extends EventTarget {
           this.#$();
           break;
         case "completed":
-          this.#i?.encodedVideo?.finish(), this.#k("completed"), this.#s === "worker" && this.#O();
+          this.#i?.encodedVideo?.finish(), this.#k("completed"), this.#s === "worker" && this.#H();
           break;
         case "video-data":
           t.data === null ? this.#i?.encodedVideo?.reset() : this.#i?.encodedVideo?.append(t.data);
@@ -797,7 +797,7 @@ class R extends EventTarget {
       queueHighWaterMark: this.#e.queueHighWaterMark ?? 33554432,
       maxAheadSeconds: this.#e.maxAheadSeconds ?? 8,
       keepBehindSeconds: this.#e.keepBehindSeconds ?? 10,
-      seek: (i) => this.#G(i),
+      seek: (i) => this.#V(i),
       onSoundReplaced: () => {
         e === this.#t && this.#j();
       },
@@ -839,7 +839,7 @@ class R extends EventTarget {
     const e = this.#t, t = this.#h;
     t && t.finish().then(
       () => {
-        e === this.#t && this.#O();
+        e === this.#t && this.#H();
       },
       (i) => {
         e === this.#t && this.#R(a(i));
@@ -858,10 +858,10 @@ class R extends EventTarget {
    * buffered range is a real seek too: that range is about to be thrown away,
    * and nothing would bring the media back.
    */
-  #V = () => {
+  #G = () => {
     if (this.#E = 0, this.#f === null || this.#o === "idle" || this.#o === "error") return;
     const e = this.video.currentTime;
-    if (this.#H(e) && !this.#r) {
+    if (this.#F(e) && !this.#r) {
       this.#p = !1;
       return;
     }
@@ -878,7 +878,7 @@ class R extends EventTarget {
    * A playhead before the media moves to where it begins; see
    * MseSink#startAtMedia.
    */
-  #G(e) {
+  #V(e) {
     this.#r = !1, this.video.currentTime < e ? this.video.currentTime = e : this.#x();
   }
   /**
@@ -896,7 +896,7 @@ class R extends EventTarget {
   #x() {
     if (!this.#p || this.#r) return;
     const { currentTime: e } = this.video;
-    this.#H(e) && (this.#p = !1, this.video.currentTime = e);
+    this.#F(e) && (this.#p = !1, this.video.currentTime = e);
   }
   /** A seek that lands once the read's own media is in has landed for good. */
   #z = () => {
@@ -917,7 +917,7 @@ class R extends EventTarget {
   #j() {
     if (this.#E < 2 || this.#r) return;
     const { currentTime: e, seeking: t, ended: i } = this.video;
-    t || i || !this.#H(e) || (this.video.currentTime = e);
+    t || i || !this.#F(e) || (this.video.currentTime = e);
   }
   #K = (e) => {
     this.#o !== "idle" && (this.#U(e.type, h()), e.type === "waiting" && (!this.video.seeking && this.video.played.length > 0 && this.#E++, this.#J()));
@@ -965,7 +965,7 @@ class R extends EventTarget {
     const i = t - this.#a, s = Math.max(0, t - this.#l);
     this.#l = Math.max(this.#l, t), this.#c("timing", { name: e, sinceLoad: i, sincePrevious: s });
   }
-  #H(e) {
+  #F(e) {
     const t = this.video.buffered;
     for (let i = 0; i < t.length; i++)
       if (e >= t.start(i) && e < t.end(i))
@@ -995,11 +995,11 @@ class R extends EventTarget {
       200
     ));
   }
-  #O() {
+  #H() {
     this.#d !== null && (clearInterval(this.#d), this.#d = null);
   }
   #X() {
-    this.#O(), this.#r = !1, this.#E = 0, this.#p = !1, this.#i?.encodedVideo?.reset(), this.#S(), this.#h?.close(), this.#h = null, this.#m && URL.revokeObjectURL(this.#m), this.#m = null, this.#g?.remove(), this.#g = null, this.#v && (this.video.disableRemotePlayback = !1, this.#v = !1), this.video.removeAttribute("src"), this.video.srcObject = null, this.video.load();
+    this.#H(), this.#r = !1, this.#E = 0, this.#p = !1, this.#i?.encodedVideo?.reset(), this.#S(), this.#h?.close(), this.#h = null, this.#m && URL.revokeObjectURL(this.#m), this.#m = null, this.#g?.remove(), this.#g = null, this.#v && (this.video.disableRemotePlayback = !1, this.#v = !1), this.video.removeAttribute("src"), this.video.srcObject = null, this.video.load();
   }
   #R(e) {
     this.#X(), this.#k("error"), this.#W(e), this.#c("error", { error: e });
