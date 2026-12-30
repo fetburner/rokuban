@@ -132,6 +132,22 @@ pnpm build && pnpm preview --port 4173 --strictPort &
 E2E_URL=http://localhost:4173 node e2e/run.mjs programs-empty-window
 ```
 
+### 一覧の自動読み込みが止まらないこと（`auto-load-stalls.mjs`）
+
+続きを読み終えても末尾の番兵が見えたままの場面を作り、番組表と録画一覧が次を読むことを見る。IntersectionObserver は「見える・見えない」の変化しか知らせないので、変化だけを待つ実装はここで止まる。
+
+- 1 局に絞った番組表と、1 窓に 1 件しか一致しない条件の番組表が、スクロールなしで画面を埋め、埋まったら止まる（1280×1080）
+- 続きが描かれたのと同じフレームで末尾へスクロールしても、次の窓を読む
+- 続きの取得中に SSE の取り直しが割り込んでも、取り直した後に続きを読む。録画詳細のシリーズ棚の同じ場面は `recording-detail-layout.mjs` が見る
+- 録画一覧の取り直しが失敗してエラー表示になっても、再試行の後に末尾で続きを読む
+
+直す前の実装では 6 つの場面のすべてで落ちることを確かめた。
+
+```sh
+pnpm build && pnpm preview --port 4173 --strictPort &
+E2E_URL=http://localhost:4173 node e2e/run.mjs auto-load-stalls
+```
+
 ### 予約一覧取得失敗時の番組表レイアウト（`programs-reservation-error.mjs`）
 
 `pages/programs.tsx` のグリッドの高さ予算は次の式で決まる。`height: calc(100dvh - var(--page-header-height, 0px) - var(--sticky-banners-height, 0px))` である。`reservations.isPending` / `isError` のバナーを `PageHeader` の**外**（通常フローの兄弟）に置くと、バナーの高さがどちらの CSS 変数にも入らない。すると 100dvh で組んだ画面なのに文書がビューポートを超え、ページ全体がスクロールする（実測: 外に置くと 1440x900 で 949px / 900px、`PageHeader` の中なら 900px / 900px）。この失敗はレイアウトそのものなので jsdom（`pnpm test`）では原理的に検出できない。

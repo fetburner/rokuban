@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react'
+import { useRef, type RefObject } from 'react'
 
 import { EmptyState, ErrorState, ListSkeleton, PageContent } from '@/components/page'
 import {
@@ -7,15 +7,17 @@ import {
   type ReservationActions,
 } from '@/components/program-list'
 import { Button } from '@/components/ui/button'
-import { shouldAutoLoadNextPage, shouldShowLoadMoreButton } from '@/lib/auto-load'
+import { shouldShowLoadMoreButton } from '@/lib/auto-load'
 import { domLayoutMeasurable } from '@/lib/list-virtualization'
 import type { SiteProgram, SiteService } from '@/lib/all-sites-services'
+import { useAutoLoadNextPage } from '@/lib/use-auto-load'
 
 interface ListQueryState {
   isError: boolean
   isPending: boolean
   isPlaceholderData: boolean
   hasNextPage: boolean
+  isFetching: boolean
   isFetchingNextPage: boolean
   isFetchNextPageError: boolean
   fetchNextPage: () => Promise<unknown>
@@ -58,11 +60,8 @@ export function ProgramsListView({
 }) {
   const sentinelRef = useRef<HTMLDivElement>(null)
   // 番兵の <div> は、一覧が実際に描かれ、直近の窓が新しい表示行を追加したときにしか
-  // 存在しない。IntersectionObserver を組み立てる effect を番兵の有無と無関係な値
-  // （以前は `[showGrid]`）だけに依存させると、初回マウント時点では
-  // sentinelRef.current がまだ null で、以後組み立て直されず自動読み込みが永遠に
-  // 発火しない。番兵が DOM にあるかどうかを明示的な依存にして、描画されたタイミングで
-  // 確実に組み立て直す。
+  // 存在しない。番兵が DOM にあるかどうかを useAutoLoadNextPage に渡し、描画された
+  // タイミングで観測を始めさせる。
   //
   // 条件の一致集合を待つ間は、全番組を出したまま番兵を置かない。置くと、一致しない
   // 窓でも番兵が見えて次の窓を取り、空窓で手動に切り替える導線を飛ばしてしまう。
@@ -83,45 +82,12 @@ export function ProgramsListView({
       autoLoadFailed: query.isFetchNextPageError,
     })
 
-  // IntersectionObserver を張り直さず、最新の Query 操作と状態を読む。
-  const autoLoadStateRef = useRef({
-    hasNextPage: query.hasNextPage,
-    isFetchingNextPage: query.isFetchingNextPage,
-    autoLoadFailed: query.isFetchNextPageError,
-    fetchNextPage: query.fetchNextPage,
+  useAutoLoadNextPage({
+    sentinelRef,
+    mounted: sentinelMounted,
+    rowCount: programs.length,
+    query,
   })
-  useEffect(() => {
-    autoLoadStateRef.current = {
-      hasNextPage: query.hasNextPage,
-      isFetchingNextPage: query.isFetchingNextPage,
-      autoLoadFailed: query.isFetchNextPageError,
-      fetchNextPage: query.fetchNextPage,
-    }
-  })
-
-  useEffect(() => {
-    if (!sentinelMounted || !domLayoutMeasurable()) return
-    const node = sentinelRef.current
-    if (!node) return
-
-    const observer = new IntersectionObserver((entries) => {
-      const isIntersecting = entries.some((entry) => entry.isIntersecting)
-      const state = autoLoadStateRef.current
-      if (
-        shouldAutoLoadNextPage({
-          isIntersecting,
-          autoLoadAvailable: true,
-          autoLoadFailed: state.autoLoadFailed,
-          hasNextPage: state.hasNextPage,
-          isFetchingNextPage: state.isFetchingNextPage,
-        })
-      ) {
-        void state.fetchNextPage()
-      }
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [sentinelMounted])
 
   return (
     <PageContent>

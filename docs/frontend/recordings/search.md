@@ -304,7 +304,7 @@ orval が生成するのは単発の `useQuery` ラッパーなので、録画�
 - クエリキーの構成: `queryKey`
 - ページカーソルは query key に入れない: `before` / `beforeId`
 - 前方一致で一覧を invalidate する: `RecordingActions`、`invalidateQueries({ queryKey: ['/api/recordings'] })`
-- 再利用する部品: `pages/programs.tsx`、`lib/auto-load.ts`、`shouldAutoLoadNextPage`、`shouldShowLoadMoreButton`
+- 再利用する部品: `pages/programs.tsx`、`lib/use-auto-load.ts`、`useAutoLoadNextPage`、`lib/auto-load.ts`、`shouldShowLoadMoreButton`
 - 計測できない環境の判定: `lib/list-virtualization.ts`、`domLayoutMeasurable`
 - 明示して渡す件数: `pages/recordings.tsx`、`pageSize`
 

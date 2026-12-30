@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
-import { shouldAutoLoadNextPage, shouldShowLoadMoreButton } from '@/lib/auto-load'
+import { shouldShowLoadMoreButton } from '@/lib/auto-load'
 import { recordingTimelineQueryKeyPrefix, recordingsQueryKeyPrefix } from '@/lib/events'
 import { isFirstRequestPending } from '@/lib/first-request'
 import { hasLiveIngestProgress, ingestRefetchIntervalMs } from '@/lib/ingest'
@@ -51,6 +51,7 @@ import {
 } from '@/lib/recording-search'
 import { loadRecordingView, saveRecordingView } from '@/lib/recording-view'
 import { cn } from '@/lib/utils'
+import { useAutoLoadNextPage } from '@/lib/use-auto-load'
 import { useSearchShortcut } from '@/lib/use-search-shortcut'
 import { recordingsListParams, recordingsListQueryOptions } from '@/pages/recordings-list-query'
 
@@ -404,49 +405,13 @@ export function RecordingsPage() {
     selectionAnchorIdRef.current = null
     setPurgeConfirmOpen(false)
   }, [paramsKey])
-  const autoLoadStateRef = useRef({
-    hasNextPage: query.hasNextPage,
-    isFetchingNextPage: query.isFetchingNextPage,
-    autoLoadFailed,
-    fetchNextPage: query.fetchNextPage,
-  })
-  useEffect(() => {
-    autoLoadStateRef.current = {
-      hasNextPage: query.hasNextPage,
-      isFetchingNextPage: query.isFetchingNextPage,
-      autoLoadFailed,
-      fetchNextPage: query.fetchNextPage,
-    }
-  })
   const sentinelRef = useRef<HTMLDivElement>(null)
-  const sentinelMounted = !query.isPending && recordings.length > 0
-
-  useEffect(() => {
-    if (!sentinelMounted) return
-    // 計測できない環境（jsdom 等）では番兵が常時可視と判定されるおそれがあるので
-    // IntersectionObserver 自体を作らない。この環境ではボタンだけが受け皿になる
-    // （lib/list-virtualization.ts の domLayoutMeasurable）。
-    if (!domLayoutMeasurable()) return
-    const node = sentinelRef.current
-    if (!node) return
-    const observer = new IntersectionObserver((entries) => {
-      const isIntersecting = entries.some((entry) => entry.isIntersecting)
-      const state = autoLoadStateRef.current
-      if (
-        shouldAutoLoadNextPage({
-          isIntersecting,
-          autoLoadAvailable: true,
-          autoLoadFailed: state.autoLoadFailed,
-          hasNextPage: state.hasNextPage,
-          isFetchingNextPage: state.isFetchingNextPage,
-        })
-      ) {
-        void state.fetchNextPage()
-      }
-    })
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [sentinelMounted])
+  useAutoLoadNextPage({
+    sentinelRef,
+    mounted: !query.isPending && recordings.length > 0,
+    rowCount: recordings.length,
+    query,
+  })
   const showLoadMoreButton = shouldShowLoadMoreButton({
     hasNextPage: query.hasNextPage,
     autoLoadAvailable: domLayoutMeasurable(),
