@@ -74,6 +74,7 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | 多 site 番組表（`multi-site.mjs`） | [checks/programs.md](checks/programs.md) |
 | 正時をまたぐグリッド再取得（`programs-grid-hour-boundary.mjs`） | [checks/programs.md](checks/programs.md) |
 | グリッドの 2 段の取得（`programs-grid-staged-fetch.mjs`） | [checks/programs.md](checks/programs.md) |
+| 一覧の自動読み込みが止まらないこと（`auto-load-stalls.mjs`） | [checks/programs.md](checks/programs.md) |
 | 参照バッジのリンク（`badge-links.mjs`） | [checks/programs.md](checks/programs.md) |
 | シリーズ一覧の分割（`shelves-split.mjs`） | [checks/programs.md](checks/programs.md) |
 | ライブ視聴（`live.mjs`） | [checks/live.md](checks/live.md) |
@@ -116,7 +117,6 @@ cd web && E2E_URL=http://localhost:40773 node e2e/run.mjs channel-and-more-sheet
 | 横向き端末の左右セーフエリア（`safe-area-inline.mjs`） | [checks/layout.md](checks/layout.md) |
 | ライブ画面の番組境界（`live-boundary.mjs`） | [checks/live.md](checks/live.md) |
 | 番組リストの空時間窓（`programs-empty-window.mjs`） | [checks/programs.md](checks/programs.md) |
-| 一覧の自動読み込みが止まらないこと（`auto-load-stalls.mjs`） | [checks/programs.md](checks/programs.md) |
 | 検索フォームの初画面と詳細条件（`search-mobile.mjs`） | [checks/reservations-search.md](checks/reservations-search.md) |
 | 検索画面の操作位置・Enter・空の状態（`search-form-interactions.mjs`） | [checks/reservations-search.md](checks/reservations-search.md) |
 | 予約一覧の副情報がシェブロンに重ならないか（`reservations-mobile.mjs`） | [checks/reservations-search.md](checks/reservations-search.md) |
