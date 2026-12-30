@@ -352,12 +352,12 @@ class E {
     }
   }
   /** How far past the playhead the buffer reaches, in seconds. */
-  #O() {
+  #F() {
     const e = this.#B()?.end;
     return e === void 0 ? 0 : e - this.#f;
   }
   #_() {
-    const e = this.#a, t = e.flatMap((s) => s.queue).reduce((s, { data: r }) => s + r.byteLength, 0), i = !e.some((s) => s.full) && this.#h && this.#O() < this.#s.maxAheadSeconds && t < this.#s.queueHighWaterMark && e.every((s) => s.queue.length < 2);
+    const e = this.#a, t = e.flatMap((s) => s.queue).reduce((s, { data: r }) => s + r.byteLength, 0), i = !e.some((s) => s.full) && this.#h && this.#F() < this.#s.maxAheadSeconds && t < this.#s.queueHighWaterMark && e.every((s) => s.queue.length < 2);
     this.#p.set(i) && this.#s.onReadyChange?.(i);
   }
   /**
@@ -383,7 +383,7 @@ class E {
     );
   }
 }
-const S = "" + new URL("assets/worker-C6POGtpU.js", import.meta.url).href, k = S, d = 0.1, l = [
+const S = "" + new URL("assets/worker-LzGJZE8c.js", import.meta.url).href, k = S, d = 0.1, l = [
   "loadedmetadata",
   "loadeddata",
   "canplay",
@@ -622,7 +622,7 @@ class R extends EventTarget {
     this.stop();
     const t = this.#t;
     this.#f = null, this.#S(), this.#N(), this.#a = h(), this.#l = this.#a;
-    const i = this.#O(), s = new Promise((r, f) => {
+    const i = this.#F(), s = new Promise((r, f) => {
       this.#y = { resolve: r, reject: f };
     });
     return this.#k("loading"), i.postMessage({
@@ -669,7 +669,7 @@ class R extends EventTarget {
   removeEventListener(e, t, i) {
     super.removeEventListener(e, t, i);
   }
-  #O() {
+  #F() {
     if (!this.#n) {
       const e = new Worker(
         this.#e.workerUrl ?? k,
@@ -758,10 +758,10 @@ class R extends EventTarget {
           this.#k(t.blocked ? "buffer-full" : "converting");
           break;
         case "finish":
-          this.#$();
+          this.#J();
           break;
         case "completed":
-          this.#i?.encodedVideo?.finish(), this.#k("completed"), this.#s === "worker" && this.#H();
+          this.#i?.encodedVideo?.finish(), this.#k("completed"), this.#s === "worker" && this.#O();
           break;
         case "video-data":
           t.data === null ? this.#i?.encodedVideo?.reset() : this.#i?.encodedVideo?.append(t.data);
@@ -835,11 +835,11 @@ class R extends EventTarget {
   #q() {
     this.video.disableRemotePlayback || (this.video.disableRemotePlayback = !0, this.#v = !0);
   }
-  #$() {
+  #J() {
     const e = this.#t, t = this.#h;
     t && t.finish().then(
       () => {
-        e === this.#t && this.#H();
+        e === this.#t && this.#O();
       },
       (i) => {
         e === this.#t && this.#R(a(i));
@@ -861,7 +861,7 @@ class R extends EventTarget {
   #G = () => {
     if (this.#E = 0, this.#f === null || this.#o === "idle" || this.#o === "error") return;
     const e = this.video.currentTime;
-    if (this.#F(e) && !this.#r) {
+    if (this.#H(e) && !this.#r) {
       this.#p = !1;
       return;
     }
@@ -896,7 +896,7 @@ class R extends EventTarget {
   #x() {
     if (!this.#p || this.#r) return;
     const { currentTime: e } = this.video;
-    this.#F(e) && (this.#p = !1, this.video.currentTime = e);
+    this.#H(e) && (this.#p = !1, this.video.currentTime = e);
   }
   /** A seek that lands once the read's own media is in has landed for good. */
   #z = () => {
@@ -917,10 +917,10 @@ class R extends EventTarget {
   #j() {
     if (this.#E < 2 || this.#r) return;
     const { currentTime: e, seeking: t, ended: i } = this.video;
-    t || i || !this.#F(e) || (this.video.currentTime = e);
+    t || i || !this.#H(e) || (this.video.currentTime = e);
   }
   #K = (e) => {
-    this.#o !== "idle" && (this.#U(e.type, h()), e.type === "waiting" && (!this.video.seeking && this.video.played.length > 0 && this.#E++, this.#J()));
+    this.#o !== "idle" && (this.#U(e.type, h()), e.type === "waiting" && (!this.video.seeking && this.video.played.length > 0 && this.#E++, this.#Z()));
   };
   /**
    * Move the playhead over a hole in the media, where playback has stopped at
@@ -941,7 +941,7 @@ class R extends EventTarget {
    * it is the one reading available whether the `MediaSource` is here or in the
    * worker.
    */
-  #J() {
+  #Z() {
     if (this.video.seeking) return;
     const e = this.video.currentTime, t = this.video.buffered;
     let i = null;
@@ -965,7 +965,7 @@ class R extends EventTarget {
     const i = t - this.#a, s = Math.max(0, t - this.#l);
     this.#l = Math.max(this.#l, t), this.#c("timing", { name: e, sinceLoad: i, sincePrevious: s });
   }
-  #F(e) {
+  #H(e) {
     const t = this.video.buffered;
     for (let i = 0; i < t.length; i++)
       if (e >= t.start(i) && e < t.end(i))
@@ -977,7 +977,7 @@ class R extends EventTarget {
    * behind. This cannot ride on `timeupdate`: that event stops firing exactly
    * when playback stalls, which is when eviction matters most.
    */
-  #Z = () => {
+  #$ = () => {
     this.#x();
     const e = this.video.currentTime;
     this.#s === "main" ? this.#h?.setCurrentTime(e) : this.#n?.postMessage({
@@ -991,15 +991,15 @@ class R extends EventTarget {
   }
   #Y() {
     this.#d === null && (this.#d = setInterval(
-      this.#Z,
+      this.#$,
       200
     ));
   }
-  #H() {
+  #O() {
     this.#d !== null && (clearInterval(this.#d), this.#d = null);
   }
   #X() {
-    this.#H(), this.#r = !1, this.#E = 0, this.#p = !1, this.#i?.encodedVideo?.reset(), this.#S(), this.#h?.close(), this.#h = null, this.#m && URL.revokeObjectURL(this.#m), this.#m = null, this.#g?.remove(), this.#g = null, this.#v && (this.video.disableRemotePlayback = !1, this.#v = !1), this.video.removeAttribute("src"), this.video.srcObject = null, this.video.load();
+    this.#O(), this.#r = !1, this.#E = 0, this.#p = !1, this.#i?.encodedVideo?.reset(), this.#S(), this.#h?.close(), this.#h = null, this.#m && URL.revokeObjectURL(this.#m), this.#m = null, this.#g?.remove(), this.#g = null, this.#v && (this.video.disableRemotePlayback = !1, this.#v = !1), this.video.removeAttribute("src"), this.video.srcObject = null, this.video.load();
   }
   #R(e) {
     this.#X(), this.#k("error"), this.#W(e), this.#c("error", { error: e });
