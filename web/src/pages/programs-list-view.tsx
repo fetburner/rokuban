@@ -1,6 +1,6 @@
 import { useRef, type RefObject } from 'react'
 
-import { EmptyState, ErrorState, ListSkeleton, PageContent } from '@/components/page'
+import { EmptyState, ErrorState, ListLoadingMore, ListSkeleton, PageContent } from '@/components/page'
 import {
   ProgramList,
   type ProgramListHandle,
@@ -66,8 +66,17 @@ export function ProgramsListView({
   // 条件の一致集合を待つ間は、全番組を出したまま番兵を置かない。置くと、一致しない
   // 窓でも番兵が見えて次の窓を取り、空窓で手動に切り替える導線を飛ばしてしまう。
   // 一覧の取得が一致集合より先に終わる（先読みのある）ときに起きる。
+  //
+  // 一覧の代わりにエラー表示や骨組みを出している間も置かない。番兵は一覧の外側にあるので、
+  // 置くと短い画面の中で見えたままになり、EPG の終わりまで読み続ける。
   const sentinelMounted =
-    !query.isPending && !latestWindowIsEmpty && programs.length > 0 && !conditionPending
+    !query.isPending &&
+    !query.isError &&
+    !servicesPending &&
+    !servicesError &&
+    !latestWindowIsEmpty &&
+    programs.length > 0 &&
+    !conditionPending
   const autoLoadAvailable = domLayoutMeasurable()
   // 自動読み込みの失敗は `query.isFetchNextPageError` で見る。起点・上限・絞り込みは
   // queryKey に入っているので、窓が変われば別クエリになり前の窓の失敗を引き継がない
@@ -130,6 +139,9 @@ export function ProgramsListView({
           aria-hidden
           className="h-px"
         />
+      )}
+      {sentinelMounted && query.hasNextPage && !showLoadMoreButton && (
+        <ListLoadingMore loading={query.isFetching} />
       )}
 
       {showLoadMoreButton && (

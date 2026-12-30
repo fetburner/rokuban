@@ -9,7 +9,9 @@
 //   ③ 続きが描かれたのと同じフレームで末尾へスクロールしても、次の窓を読む
 //   ④ 番組表の続きの取得中に SSE の取り直しが割り込んでも、取り直した後に続きを読む
 //   ⑤ 録画一覧でも ④ と同じ
+//      （番組表・録画とも、待っている間は末尾に「読み込み中…」が見える）
 //   ⑥ 録画一覧の取り直しが失敗してエラー表示になっても、再試行の後に末尾で続きを読む
+//   ⑦ 局一覧の応答が遅いか失敗して、番組表が骨組みやエラー表示の間は、続きを読まない
 //
 // 可視判定とスクロールは jsdom で測れない。API は page.route、SSE は installServerEvents で作る。
 // 録画詳細のシリーズ棚の ④ にあたる場面は recording-detail-layout.mjs が見る。
@@ -129,9 +131,10 @@ const browser = await launchBrowser()
 
 /**
  * openList は 1 つの場面のページを開く。`requests` は一覧の要求を「何ページ目か」で記録する。
- * `intercept(pageIndex, route)` が true を返した要求には、ここでは応答しない。
+ * `intercept(pageIndex, route)` が true を返した要求には、ここでは応答しない。`services(route)` は局一覧に
+ * 応答する（既定は 1 局）。
  */
-async function openList({ path, viewport, programs = densePrograms, matches = [], intercept }) {
+async function openList({ path, viewport, programs = densePrograms, matches = [], intercept, services }) {
   const context = await browser.newContext({ viewport, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
   const page = await context.newPage()
   await page.clock.setFixedTime(new Date(nowMs))
@@ -145,7 +148,7 @@ async function openList({ path, viewport, programs = densePrograms, matches = []
   await installApiStubs(page, async ({ path: p, url, json, route }) => {
     if (p === '/api/sites') return json([SITE])
     if (p === '/api/capabilities') return json({ live: true, cmDetect: false })
-    if (p === `/api/sites/${SITE}/services`) return json([service])
+    if (p === `/api/sites/${SITE}/services`) return services === undefined ? json([service]) : services(route)
     if (p === '/api/programs/search') return json(matches)
     if (p === `/api/sites/${SITE}/programs`) {
       const startMs = Date.parse(url.searchParams.get('start') ?? '')
@@ -233,11 +236,15 @@ log('\n=== ③ 続きが描かれたのと同じフレームで末尾へスク�
 /** checkRefetchDuringNextPage は、続きの取得中に取り直しが割り込んだ場面を作る。 */
 async function checkRefetchDuringNextPage(label, { path, firstPage, topic, row }) {
   let held
+  let releaseRefetch
+  const refetchGate = new Promise((resolve) => { releaseRefetch = resolve })
+  let firstPageRequests = 0
   const { context, page, requests, emit } = await openList({
     path,
     viewport: { width: 390, height: 844 },
-    // 最初の続きだけ応答を保留する。
-    intercept: (pageIndex, route) => {
+    // 最初の続きは応答せず、最初のページの取り直しは releaseRefetch まで待たせる。
+    intercept: async (pageIndex, route) => {
+      if (pageIndex === firstPage && ++firstPageRequests === 2) await refetchGate
       if (pageIndex !== firstPage + 1 || held !== undefined) return false
       held = route
       return true
@@ -249,6 +256,16 @@ async function checkRefetchDuringNextPage(label, { path, firstPage, topic, row }
   await emit(topic)
   const refetched = await until(() => requests.filter((index) => index === firstPage).length === 2)
   if (!refetched) ng.push(`${label}: 取り直しが起きない（${requests.join(', ')}）`)
+  await scrollToEnd(page)
+  const waitingVisible = await until(() =>
+    page.getByText('読み込み中…', { exact: true }).evaluateAll((nodes) =>
+      nodes.some((node) => {
+        const { top, bottom } = node.getBoundingClientRect()
+        return top >= 0 && bottom <= window.innerHeight
+      }),
+    ), 2_000)
+  if (!waitingVisible) ng.push(`${label}: 取り直しを待つ間、末尾に「読み込み中…」が見えない`)
+  releaseRefetch()
   const resumed = await until(() => requests.filter((index) => index === firstPage + 1).length === 2)
   log(`  ${label}: 要求したページ ${requests.join(', ')}`)
   if (!resumed) ng.push(`${label}: 取り直しの後に続きを読まない（${requests.join(', ')}）`)
@@ -296,6 +313,39 @@ log('\n=== ⑥ 録画一覧がエラー表示から戻る ===')
   log(`  要求したページ ${requests.join(', ')}`)
   if (!advanced) ng.push(`⑥ エラー表示から戻った後、末尾で続きを読まない（${requests.join(', ')}）`)
   await context.close()
+}
+
+log('\n=== ⑦ 局一覧が無い間は番組表の続きを読まない ===')
+{
+  const listPath = '/programs?view=list'
+  const viewport = { width: 1280, height: 1080 }
+  let answerServices
+  const slow = await openList({
+    path: listPath,
+    viewport,
+    services: (route) => { answerServices = () => route.fulfill({ json: [service] }) },
+  })
+  if (!(await until(() => slow.requests.length > 0 && answerServices !== undefined))) ng.push('⑦ 遅い: 番組と局の一覧を要求しない')
+  await slow.page.waitForTimeout(1_000)
+  log(`  応答待ちの間に読んだ窓: ${new Set(slow.requests).size}`)
+  if (new Set(slow.requests).size !== 1) ng.push(`⑦ 遅い: 局一覧を待つ間に ${new Set(slow.requests).size} 窓を読んだ`)
+  await answerServices?.()
+  await slow.page.locator('li[data-program-id]').first().waitFor({ timeout: 15_000 })
+  await scrollToEnd(slow.page)
+  if (!(await until(() => new Set(slow.requests).size >= 2))) ng.push('⑦ 遅い: 局一覧が届いた後、末尾で続きを読まない')
+  await slow.context.close()
+
+  const failed = await openList({
+    path: listPath,
+    viewport,
+    services: (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"unavailable"}' }),
+  })
+  // 既定のリトライ（1 + 2 + 4 秒）を使い切ってエラー表示になるまで待つ。
+  await failed.page.getByRole('button', { name: '再試行' }).waitFor({ timeout: 20_000 })
+  await failed.page.waitForTimeout(500)
+  log(`  エラー表示までに読んだ窓: ${new Set(failed.requests).size}`)
+  if (new Set(failed.requests).size !== 1) ng.push(`⑦ 失敗: 局一覧が取れないのに ${new Set(failed.requests).size} 窓を読んだ`)
+  await failed.context.close()
 }
 
 await finish(ng, browser)

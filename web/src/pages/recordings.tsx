@@ -23,7 +23,7 @@ import { RecordingFilters, RecordingOrderSelect } from '@/components/recording-f
 import { RecordingRow, type RecordingRowView } from '@/components/recording-row'
 import { RecordingSeriesToggle } from '@/components/recording-series-toggle'
 import { StorageBalance } from '@/components/storage-balance'
-import { EmptyState, ErrorState, ListSkeleton, PageContent, PageHeader } from '@/components/page'
+import { EmptyState, ErrorState, ListLoadingMore, ListSkeleton, PageContent, PageHeader } from '@/components/page'
 import { useToast } from '@/components/toaster'
 import {
   AlertDialog,
@@ -408,7 +408,7 @@ export function RecordingsPage() {
   const sentinelRef = useRef<HTMLDivElement>(null)
   useAutoLoadNextPage({
     sentinelRef,
-    mounted: !query.isPending && recordings.length > 0,
+    mounted: !query.isPending && !query.isError && recordings.length > 0,
     rowCount: recordings.length,
     query,
   })
@@ -630,11 +630,8 @@ export function RecordingsPage() {
               計測できない環境では観測されず、ボタンだけが受け皿になる。 */}
           <div ref={sentinelRef} aria-hidden className="h-px" />
 
-          {query.isFetchingNextPage && (
-            // role="status" は付けない。IntersectionObserver でスクロールの
-            // たびに mount/unmount するため、role="status" だと連続スクロール
-            // 中に読み上げが繰り返される（起動時 1 回だけの他 7 箇所とは頻度が違う）
-            <p className="px-4 py-3 text-center text-xs text-muted-foreground">読み込み中…</p>
+          {query.hasNextPage && (query.isFetchingNextPage || !showLoadMoreButton) && (
+            <ListLoadingMore loading={query.isFetching} />
           )}
 
           {showLoadMoreButton && (

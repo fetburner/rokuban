@@ -169,3 +169,20 @@ export function ListSkeleton({ rows = 6 }: { rows?: number }) {
     </div>
   )
 }
+
+/**
+ * ListLoadingMore は、自動で続きを読む一覧の末尾に置く「読み込み中…」の行。続きの取得中だけでなく、
+ * 一覧の取り直しを待っている間も `loading` にする（続きはその後に読まれる。`lib/use-auto-load.ts`）。
+ *
+ * 高さは読んでいない間も取っておく。出し入れすると、末尾にいる人の画面の下に行が足され、
+ * もう一度スクロールするまで見えない。
+ *
+ * `role="status"` は付けない。スクロールのたびに文言が入れ替わり、読み上げが繰り返されるため。
+ */
+export function ListLoadingMore({ loading }: { loading: boolean }) {
+  return (
+    <p className="min-h-10 px-4 py-3 text-center text-xs text-muted-foreground">
+      {loading && '読み込み中…'}
+    </p>
+  )
+}

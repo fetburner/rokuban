@@ -58,7 +58,7 @@ export function useAutoLoadNextPage({
       autoLoadAvailable: domLayoutMeasurable(),
       autoLoadFailed: isFetchNextPageError,
       hasNextPage,
-      isFetchingNextPage: isFetching,
+      isFetching,
     })
   useEffect(() => {
     if (!armed) return

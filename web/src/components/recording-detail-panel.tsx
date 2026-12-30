@@ -1214,7 +1214,7 @@ const shelfPrefetchMargin = '210px 0px'
 /** ShelfQueryState は縁の表示とボタンが `useInfiniteQuery` の結果から使う部分。 */
 type ShelfQueryState = {
   hasNextPage: boolean
-  isFetchingNextPage: boolean
+  isFetching: boolean
   isFetchNextPageError: boolean
   fetchNextPage: () => Promise<unknown>
 }
@@ -1242,7 +1242,8 @@ function ShelfEdge({
     // 行が動き、`useShelfScroll` の補正（行の追加だけを見る）がずれる。
     // 番兵だけのときは 1px。ボタンを出すときは高さを固定しない（はみ出して隣の行に重なるため）。
     <div ref={edgeRef} data-testid={testId} className={showButton ? 'relative py-1' : 'relative h-px'}>
-      {query.isFetchingNextPage && (
+      {/* 取り直しの間も、続きはその後に読むので出す。 */}
+      {query.isFetching && (
         <p className="absolute inset-x-0 top-0 z-10 bg-background/90 py-1 text-center text-xs text-muted-foreground">読み込み中…</p>
       )}
       {showButton && (

@@ -7,7 +7,7 @@ const base = {
   autoLoadAvailable: true,
   autoLoadFailed: false,
   hasNextPage: true,
-  isFetchingNextPage: false,
+  isFetching: false,
 }
 
 describe('shouldAutoLoadNextPage', () => {
@@ -32,7 +32,7 @@ describe('shouldAutoLoadNextPage', () => {
   })
 
   it('取得中に重ねて読まない', () => {
-    expect(shouldAutoLoadNextPage({ ...base, isFetchingNextPage: true })).toBe(false)
+    expect(shouldAutoLoadNextPage({ ...base, isFetching: true })).toBe(false)
   })
 })
 
