@@ -22,6 +22,7 @@ import { ListRecordingDropStatsResponseItem, ListRecordingsResponseItem } from '
 import {
   finish,
   installApiStubs,
+  installServerEvents,
   launchBrowser,
   log,
   sseKeepAlive,
@@ -213,6 +214,8 @@ let purgeCalls = 0
 let shelfRequests = []
 // 値を入れると、棚の取得のうち、その `beforeId` をカーソルにした要求を 500 にする（自動読み込みの失敗を作る）。
 let failShelfBeforeId = null
+// 値を入れると、棚の取得のうち、その `beforeId` をカーソルにした最初の要求に応答しない（取得中のまま保つ）。
+let holdShelfBeforeId = null
 
 /** keysetPage は `GET /api/recordings` の並び順・キーセットカーソル・件数上限を行に当てる。 */
 function keysetPage(rows, params) {
@@ -258,6 +261,10 @@ async function apiHandler({ path: apiPath, url, json, route }) {
       })
       if (failShelfBeforeId !== null && url.searchParams.get('beforeId') === failShelfBeforeId) {
         return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' })
+      }
+      if (holdShelfBeforeId !== null && url.searchParams.get('beforeId') === holdShelfBeforeId) {
+        holdShelfBeforeId = null
+        return
       }
       return json(keysetPage(group.rows, url.searchParams))
     }
@@ -590,19 +597,29 @@ async function openShelfPage(id, viewport, { waitForSummary = true } = {}) {
   await context.clock.setFixedTime(new Date('2026-12-09T03:00:00.000Z'))
   const page = await context.newPage()
   await installApiStubs(page, apiHandler)
+  const emit = await installServerEvents(page)
   shelfRequests = []
   await page.goto(`${URL_BASE}/recordings/${id}`, { waitUntil: 'domcontentloaded' })
   await page.locator('[data-testid="recording-series-shelf"]').waitFor({ timeout: 15000 })
   if (waitForSummary) await page.locator('[data-testid="series-shelf-summary"]').waitFor({ timeout: 15000 })
   // 位置の決定（useLayoutEffect）と番兵の観測を済ませる。
   await page.waitForTimeout(500)
-  return { context, page }
+  return { context, page, emit }
 }
 
 const shelfIds = (page) =>
   page.evaluate(() =>
     [...document.querySelectorAll('[data-testid="series-shelf-scroll"] li a')].map((a) => Number(a.getAttribute('href').split('/').pop())),
   )
+
+async function waitUntil(condition, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs
+  while (!(await condition())) {
+    if (Date.now() > deadline) return false
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return true
+}
 
 const range = (from, to) => Array.from({ length: Math.abs(to - from) + 1 }, (_, index) => (from <= to ? from + index : from - index))
 const sameList = (left, right) => left.length === right.length && left.every((value, index) => value === right[index])
@@ -838,6 +855,24 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 720
     ng.push('shelf ボタン: 古い側の自動読み込みが失敗してもボタンが出ない')
   }
   failShelfBeforeId = null
+  await context.close()
+}
+
+// ⑥ 続きの取得中に SSE の取り直しが割り込んでも、取り直した後に続きを読む。
+{
+  const latestId = longFirstId + longCount - 1
+  const { context, page, emit } = await openShelfPage(latestId, { width: 1440, height: 900 })
+  holdShelfBeforeId = String(latestId - 15)
+  await page.evaluate(() => {
+    const scroll = document.querySelector('[data-testid="series-shelf-scroll"]')
+    scroll.scrollTop = scroll.scrollHeight
+  })
+  const held = await waitUntil(() => shelfRequests.some((request) => request.beforeId === String(latestId - 15)))
+  if (!held) ng.push('shelf 取り直し: 下端で続きを要求しない')
+  await emit('recordings')
+  const resumed = await waitUntil(async () => (await shelfIds(page)).length === 31)
+  if (!resumed) ng.push(`shelf 取り直し: 取り直しの後に続きを読まない（${(await shelfIds(page)).length} 行）`)
+  holdShelfBeforeId = null
   await context.close()
 }
 

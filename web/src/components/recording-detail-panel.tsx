@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -52,8 +52,9 @@ import {
 } from '@/lib/format'
 import { cmDetectStageMessage, isStationFixableCMStage } from '@/lib/cm-detect-stage'
 import { ingestDisplay, type IngestDisplay } from '@/lib/ingest'
-import { shouldAutoLoadNextPage, shouldShowLoadMoreButton } from '@/lib/auto-load'
+import { shouldShowLoadMoreButton } from '@/lib/auto-load'
 import { domLayoutMeasurable } from '@/lib/list-virtualization'
+import { useAutoLoadNextPage } from '@/lib/use-auto-load'
 import { lgMediaQuery, useMediaQuery } from '@/lib/use-media-query'
 import { useNow } from '@/lib/use-now'
 import { recordingDetailQueryKey, seedRecordingDetail, settleRecordingWatched } from '@/lib/recording-detail-cache'
@@ -552,8 +553,14 @@ export function RecordingDetail({
   const shelfScrollRef = useRef<HTMLDivElement>(null)
   const shelfNewerEdgeRef = useRef<HTMLDivElement>(null)
   const shelfOlderEdgeRef = useRef<HTMLDivElement>(null)
-  useShelfEdgeAutoLoad({ rootRef: shelfScrollRef, edgeRef: shelfNewerEdgeRef, active: shelfSettled, rowCount: shelfRecordings.length, query: newerQuery })
-  useShelfEdgeAutoLoad({ rootRef: shelfScrollRef, edgeRef: shelfOlderEdgeRef, active: shelfSettled, rowCount: shelfRecordings.length, query: olderQuery })
+  const shelfAutoLoad = {
+    rootRef: shelfScrollRef,
+    rootMargin: shelfPrefetchMargin,
+    mounted: shelfSettled,
+    rowCount: shelfRecordings.length,
+  }
+  useAutoLoadNextPage({ ...shelfAutoLoad, sentinelRef: shelfNewerEdgeRef, query: newerQuery })
+  useAutoLoadNextPage({ ...shelfAutoLoad, sentinelRef: shelfOlderEdgeRef, query: olderQuery })
   useShelfScroll({ rootRef: shelfScrollRef, recordingId: recording.id, settled: shelfSettled, rows: shelfRecordings })
   // 移動先の詳細を先にキャッシュへ入れてから移る（全画面を保つ。`seedRecordingDetail`）。
   const openRecording = (id: number, autoPlay = false) => {
@@ -1204,57 +1211,10 @@ type ShelfPageParam = { before: string; beforeId: number }
  */
 const shelfPrefetchMargin = '210px 0px'
 
-/**
- * useShelfEdgeAutoLoad は棚の縁の番兵が見えたら、その側の次のページを読む。
- *
- * `IntersectionObserver` の root は棚のスクロール領域で、判定は `lib/auto-load.ts` に従う
- * （失敗後はボタンだけ、計測できない環境でも観測しない）。行数が変わるたびに observer を作り直すのは、
- * 読み込み後も番兵が見えたままだと交差の変化が起きず、次のページが読まれなくなるため。
- */
-function useShelfEdgeAutoLoad(params: {
-  rootRef: RefObject<HTMLElement | null>
-  edgeRef: RefObject<HTMLElement | null>
-  active: boolean
-  rowCount: number
-  query: ShelfQueryState
-}) {
-  const { rootRef, edgeRef, active, rowCount, query } = params
-  const stateRef = useRef(query)
-  useEffect(() => {
-    stateRef.current = query
-  })
-  const mounted = active && query.hasNextPage
-  useEffect(() => {
-    if (!mounted || !domLayoutMeasurable()) return
-    const root = rootRef.current
-    const node = edgeRef.current
-    if (!root || !node) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const state = stateRef.current
-        if (
-          shouldAutoLoadNextPage({
-            isIntersecting: entries.some((entry) => entry.isIntersecting),
-            autoLoadAvailable: true,
-            autoLoadFailed: state.isFetchNextPageError,
-            hasNextPage: state.hasNextPage,
-            isFetchingNextPage: state.isFetchingNextPage,
-          })
-        ) {
-          void state.fetchNextPage()
-        }
-      },
-      { root, rootMargin: shelfPrefetchMargin },
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [mounted, rowCount, rootRef, edgeRef])
-}
-
-/** ShelfQueryState は番兵とボタンが `useInfiniteQuery` の結果から使う部分。 */
+/** ShelfQueryState は縁の表示とボタンが `useInfiniteQuery` の結果から使う部分。 */
 type ShelfQueryState = {
   hasNextPage: boolean
-  isFetchingNextPage: boolean
+  isFetching: boolean
   isFetchNextPageError: boolean
   fetchNextPage: () => Promise<unknown>
 }
@@ -1282,7 +1242,8 @@ function ShelfEdge({
     // 行が動き、`useShelfScroll` の補正（行の追加だけを見る）がずれる。
     // 番兵だけのときは 1px。ボタンを出すときは高さを固定しない（はみ出して隣の行に重なるため）。
     <div ref={edgeRef} data-testid={testId} className={showButton ? 'relative py-1' : 'relative h-px'}>
-      {query.isFetchingNextPage && (
+      {/* 取り直しの間も、続きはその後に読むので出す。 */}
+      {query.isFetching && (
         <p className="absolute inset-x-0 top-0 z-10 bg-background/90 py-1 text-center text-xs text-muted-foreground">読み込み中…</p>
       )}
       {showButton && (

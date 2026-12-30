@@ -15,6 +15,9 @@
  * 際限なく呼び続けるおそれがあるため、そもそも呼び出し側は IntersectionObserver 自体を
  * 作らない。ここでの判定はその防波堤の 2 段目にすぎない。
  *
+ * `isFetching` が true（続きの取得中か、一覧の取り直し中）なら false —— `fetchNextPage` は進行中の
+ * 取得を打ち切るので、読むと取り直しの結果が捨てられる。
+ *
  * `autoLoadFailed` が true（直近の自動読み込みが失敗した）なら false —— 失敗後は
  * ボタンでの手動再試行に落とす（呼び出し側が `autoLoadFailed` を立てる）。
  */
@@ -23,14 +26,14 @@ export function shouldAutoLoadNextPage(params: {
   autoLoadAvailable: boolean
   autoLoadFailed: boolean
   hasNextPage: boolean
-  isFetchingNextPage: boolean
+  isFetching: boolean
 }): boolean {
   return (
     params.isIntersecting &&
     params.autoLoadAvailable &&
     !params.autoLoadFailed &&
     params.hasNextPage &&
-    !params.isFetchingNextPage
+    !params.isFetching
   )
 }
 

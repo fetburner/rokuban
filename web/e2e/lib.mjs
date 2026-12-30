@@ -230,6 +230,24 @@ export function sseKeepAlive(route) {
 }
 
 /**
+ * installServerEvents は `EventSource` を差し替え、SSE の通知を好きな時点で起こせるようにする。
+ * `page.route` の応答は一度に返り切るので、開いた後の通知を送れない。`goto` より前に呼び、
+ * 返った関数にトピック名を渡すと、アプリの購読へ 1 通届く。
+ */
+export async function installServerEvents(page) {
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super()
+        window.__emitServerEvent = (topic) => this.dispatchEvent(new MessageEvent(topic, { data: '{}' }))
+      }
+      close() {}
+    }
+  })
+  return (topic) => page.evaluate((name) => window.__emitServerEvent(name), topic)
+}
+
+/**
  * removeOverflowContainment は本文の列の `overflow-x: clip`（app-shell.tsx）を外す。付けたままだと、
  * はみ出しがあっても documentElement.scrollWidth が増えず、「横にはみ出さない」判定が何も見なくなる。
  * `goto` より前に呼ぶ。`installApiStubs` は既定でこれを呼ぶので、直接使うのは自前で `page.route` する
