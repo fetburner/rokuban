@@ -937,7 +937,7 @@ jobs:
         working-directory: web
       # golangci-lint は本物の dist を読まず、go:embed の置き場は追跡済みの web/dist/.gitkeep が満たす。そのためフロントエンドのビルドは要らない。
       # 版は .tool-versions の golangci-lint を読む。Go を上げるときに同じ PR で上げる理由は .tool-versions のコメントにある。
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version-file: .tool-versions
 
