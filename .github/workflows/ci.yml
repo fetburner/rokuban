@@ -1035,7 +1035,7 @@ jobs:
       - uses: actions/checkout@v7
       # kustomize と kubeconform は .tool-versions の版を入れる（書式と未知のツール名は action が読む）。
       # 読めない行は組み込みの既定版（kubeconform は 0.7.0）に黙って落ちるので、check.sh が冒頭で版を表示する。
-      - uses: yokawasa/action-setup-kube-tools@v0.14.1
+      - uses: yokawasa/action-setup-kube-tools@v0.15.1
         with:
           setup-tools: |
             kustomize
