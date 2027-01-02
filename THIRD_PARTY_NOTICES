@@ -140,11 +140,11 @@ SOFTWARE.
 
 
 Component: github.com/aws/aws-sdk-go-v2
-Version: v1.48.2
+Version: v1.51.3
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved. / Copyright 2014-2015 Stripe, Inc.
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/@v/v1.48.2.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/@v/v1.51.3.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -356,11 +356,11 @@ Copyright 2014-2015 Stripe, Inc.
 
 
 Component: github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream
-Version: v1.7.29
+Version: v1.8.3
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/@v/v1.7.29.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/@v/v1.8.3.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -568,11 +568,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/aws/protocol/event
 
 
 Component: github.com/aws/aws-sdk-go-v2/config
-Version: v1.33.23
+Version: v1.34.4
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/config/@v/v1.33.23.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/config/@v/v1.34.4.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -780,11 +780,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/config/@v/v1.33.23
 
 
 Component: github.com/aws/aws-sdk-go-v2/credentials
-Version: v1.21.5
+Version: v1.22.4
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/credentials/@v/v1.21.5.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/credentials/@v/v1.22.4.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -992,11 +992,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/credentials/@v/v1.
 
 
 Component: github.com/aws/aws-sdk-go-v2/feature/ec2/imds
-Version: v1.20.11
+Version: v1.20.18
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/feature/ec2/imds/@v/v1.20.11.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/feature/ec2/imds/@v/v1.20.18.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -1204,11 +1204,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/feature/ec2/imds/@
 
 
 Component: github.com/aws/aws-sdk-go-v2/internal/configsources
-Version: v1.5.14
+Version: v1.5.21
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/configsources/@v/v1.5.14.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/configsources/@v/v1.5.21.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -1416,11 +1416,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/configsou
 
 
 Component: github.com/aws/aws-sdk-go-v2/internal/endpoints/v2
-Version: v2.8.14
+Version: v2.8.21
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/endpoints/v2/@v/v2.8.14.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/endpoints/v2/@v/v2.8.21.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -1628,11 +1628,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/endpoints
 
 
 Component: github.com/aws/aws-sdk-go-v2/internal/v4a
-Version: v1.5.14
+Version: v1.5.21
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/v4a/@v/v1.5.14.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/v4a/@v/v1.5.21.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -1840,11 +1840,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/internal/v4a/@v/v1
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding
-Version: v1.13.27
+Version: v1.13.33
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding/@v/v1.13.27.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding/@v/v1.13.33.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -2052,11 +2052,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/a
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/internal/checksum
-Version: v1.11.15
+Version: v1.11.22
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/checksum/@v/v1.11.15.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/checksum/@v/v1.11.22.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -2264,11 +2264,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/c
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/internal/presigned-url
-Version: v1.14.14
+Version: v1.14.21
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/presigned-url/@v/v1.14.14.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/presigned-url/@v/v1.14.21.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -2476,11 +2476,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/p
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/internal/s3shared
-Version: v1.20.14
+Version: v1.21.3
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/s3shared/@v/v1.20.14.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/s3shared/@v/v1.21.3.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -2688,11 +2688,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/internal/s
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/s3
-Version: v1.116.2
+Version: v1.119.4
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/s3/@v/v1.116.2.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/s3/@v/v1.119.4.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -2900,11 +2900,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/s3/@v/v1.1
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/signin
-Version: v1.14.2
+Version: v1.16.4
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/signin/@v/v1.14.2.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/signin/@v/v1.16.4.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -3112,11 +3112,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/signin/@v/
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/sso
-Version: v1.39.7
+Version: v1.41.4
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/sso/@v/v1.39.7.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/sso/@v/v1.41.4.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -3324,11 +3324,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/sso/@v/v1.
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/ssooidc
-Version: v1.44.7
+Version: v1.46.4
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/ssooidc/@v/v1.44.7.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/ssooidc/@v/v1.46.4.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -3536,11 +3536,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/ssooidc/@v
 
 
 Component: github.com/aws/aws-sdk-go-v2/service/sts
-Version: v1.53.2
+Version: v1.57.4
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/sts/@v/v1.53.2.zip
+Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/sts/@v/v1.57.4.zip
 
 ----- LICENSE.txt (license text) -----
 
@@ -3748,11 +3748,11 @@ Source: https://proxy.golang.org/github.com/aws/aws-sdk-go-v2/service/sts/@v/v1.
 
 
 Component: github.com/aws/smithy-go
-Version: v1.28.11
+Version: v1.33.0
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/aws/smithy-go/@v/v1.28.11.zip
+Source: https://proxy.golang.org/github.com/aws/smithy-go/@v/v1.33.0.zip
 
 ----- LICENSE (license text) -----
 
@@ -4641,11 +4641,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 Component: github.com/jackc/pgx/v5
-Version: v5.13.0
+Version: v5.14.1
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright (c) 2013-2021 Jack Christensen
 License: MIT
-Source: https://proxy.golang.org/github.com/jackc/pgx/v5/@v/v5.13.0.zip
+Source: https://proxy.golang.org/github.com/jackc/pgx/v5/@v/v5.14.1.zip
 
 ----- LICENSE (license text) -----
 Copyright (c) 2013-2021 Jack Christensen
@@ -4673,11 +4673,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 Component: github.com/jackc/puddle/v2
-Version: v2.2.3
+Version: v2.2.4
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright (c) 2018 Jack Christensen
 License: MIT
-Source: https://proxy.golang.org/github.com/jackc/puddle/v2/@v/v2.2.3.zip
+Source: https://proxy.golang.org/github.com/jackc/puddle/v2/@v/v2.2.4.zip
 
 ----- LICENSE (license text) -----
 Copyright (c) 2018 Jack Christensen
@@ -4705,11 +4705,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 Component: github.com/klauspost/compress
-Version: v1.20.4
+Version: v1.21.0
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright (c) 2012 The Go Authors. All rights reserved. / Copyright (c) 2019 Klaus Post. All rights reserved. / Copyright 2016-2017 The New York Times Company / Copyright (c) 2015 Klaus Post / Copyright (c) 2011 The Snappy-Go Authors. All rights reserved. / Copyright 2016 The filepathx Authors
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/klauspost/compress/@v/v1.20.4.zip
+Source: https://proxy.golang.org/github.com/klauspost/compress/@v/v1.21.0.zip
 
 ----- LICENSE (license text) -----
 Copyright (c) 2012 The Go Authors. All rights reserved.
@@ -5094,11 +5094,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 Component: github.com/oapi-codegen/runtime
-Version: v1.9.1
+Version: v1.10.1
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/oapi-codegen/runtime/@v/v1.9.1.zip
+Source: https://proxy.golang.org/github.com/oapi-codegen/runtime/@v/v1.10.1.zip
 
 ----- LICENSE (license text) -----
                                  Apache License
@@ -5815,11 +5815,11 @@ SoundCloud Ltd. (http://soundcloud.com/).
 
 
 Component: github.com/prometheus/common
-Version: v0.74.0
+Version: v0.75.0
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright 2015 The Prometheus Authors
 License: Apache-2.0
-Source: https://proxy.golang.org/github.com/prometheus/common/@v/v0.74.0.zip
+Source: https://proxy.golang.org/github.com/prometheus/common/@v/v0.75.0.zip
 
 ----- LICENSE (license text) -----
                                  Apache License
@@ -6317,11 +6317,11 @@ SOFTWARE.
 
 
 Component: github.com/riverqueue/river
-Version: v0.51.2
+Version: v0.51.3
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: MPL-2.0
-Source: https://proxy.golang.org/github.com/riverqueue/river/@v/v0.51.2.zip
+Source: https://proxy.golang.org/github.com/riverqueue/river/@v/v0.51.3.zip
 
 ----- LICENSE (license text) -----
 Mozilla Public License Version 2.0
@@ -6700,11 +6700,11 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 
 Component: github.com/riverqueue/river/riverdriver
-Version: v0.51.2
+Version: v0.51.3
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: MPL-2.0
-Source: https://proxy.golang.org/github.com/riverqueue/river/riverdriver/@v/v0.51.2.zip
+Source: https://proxy.golang.org/github.com/riverqueue/river/riverdriver/@v/v0.51.3.zip
 
 ----- LICENSE (license text) -----
 Mozilla Public License Version 2.0
@@ -7083,11 +7083,11 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 
 Component: github.com/riverqueue/river/riverdriver/riverpgxv5
-Version: v0.51.2
+Version: v0.51.3
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: MPL-2.0
-Source: https://proxy.golang.org/github.com/riverqueue/river/riverdriver/riverpgxv5/@v/v0.51.2.zip
+Source: https://proxy.golang.org/github.com/riverqueue/river/riverdriver/riverpgxv5/@v/v0.51.3.zip
 
 ----- LICENSE (license text) -----
 Mozilla Public License Version 2.0
@@ -7466,11 +7466,11 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 
 Component: github.com/riverqueue/river/rivershared
-Version: v0.51.2
+Version: v0.51.3
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: MPL-2.0
-Source: https://proxy.golang.org/github.com/riverqueue/river/rivershared/@v/v0.51.2.zip
+Source: https://proxy.golang.org/github.com/riverqueue/river/rivershared/@v/v0.51.3.zip
 
 ----- LICENSE (license text) -----
 Mozilla Public License Version 2.0
@@ -7849,11 +7849,11 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 
 Component: github.com/riverqueue/river/rivertype
-Version: v0.51.2
+Version: v0.51.3
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Included license/notice files below
 License: MPL-2.0
-Source: https://proxy.golang.org/github.com/riverqueue/river/rivertype/@v/v0.51.2.zip
+Source: https://proxy.golang.org/github.com/riverqueue/river/rivertype/@v/v0.51.3.zip
 
 ----- LICENSE (license text) -----
 Mozilla Public License Version 2.0
@@ -8478,11 +8478,11 @@ Source: https://proxy.golang.org/github.com/spf13/cobra/@v/v1.10.2.zip
 
 
 Component: github.com/spf13/pflag
-Version: v1.0.10
+Version: v1.1.0
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright (c) 2012 Alex Ogier. All rights reserved. / Copyright (c) 2012 The Go Authors. All rights reserved.
 License: BSD-3-Clause
-Source: https://proxy.golang.org/github.com/spf13/pflag/@v/v1.0.10.zip
+Source: https://proxy.golang.org/github.com/spf13/pflag/@v/v1.1.0.zip
 
 ----- LICENSE (license text) -----
 Copyright (c) 2012 Alex Ogier. All rights reserved.
@@ -8694,11 +8694,11 @@ THE SOFTWARE.
 
 
 Component: golang.org/x/crypto
-Version: v0.59.0
+Version: v0.61.0
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright 2009 The Go Authors.
 License: BSD-3-Clause
-Source: https://proxy.golang.org/golang.org/x/crypto/@v/v0.59.0.zip
+Source: https://proxy.golang.org/golang.org/x/crypto/@v/v0.61.0.zip
 
 ----- LICENSE (license text) -----
 Copyright 2009 The Go Authors.
@@ -8814,11 +8814,11 @@ shall terminate as of the date such litigation is filed.
 
 
 Component: golang.org/x/sys
-Version: v0.50.0
+Version: v0.51.0
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright 2009 The Go Authors.
 License: BSD-3-Clause
-Source: https://proxy.golang.org/golang.org/x/sys/@v/v0.50.0.zip
+Source: https://proxy.golang.org/golang.org/x/sys/@v/v0.51.0.zip
 
 ----- LICENSE (license text) -----
 Copyright 2009 The Go Authors.
@@ -8874,11 +8874,11 @@ shall terminate as of the date such litigation is filed.
 
 
 Component: golang.org/x/text
-Version: v0.44.0
+Version: v0.45.0
 Included in: Official Go binary built with CGO_ENABLED=0
 Copyright: Copyright 2009 The Go Authors.
 License: BSD-3-Clause
-Source: https://proxy.golang.org/golang.org/x/text/@v/v0.44.0.zip
+Source: https://proxy.golang.org/golang.org/x/text/@v/v0.45.0.zip
 
 ----- LICENSE (license text) -----
 Copyright 2009 The Go Authors.

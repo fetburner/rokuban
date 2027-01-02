@@ -11,10 +11,12 @@ go generate ./internal/api/   # openapi.yaml → 生成ハンドラ/型。生成
 go build ./...
 go test ./...
 scripts/golangci-lint.sh run   # go.mod の Go で動かす。素の golangci-lint は、手元の Go が新しいと typecheck エラーで本物の指摘を隠す
-go tool actionlint            # ワークフローを検査。run: 内の ShellCheck 検査には PATH 上の shellcheck が必要（CI では実施）
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12  # ワークフローを検査。run: 内の ShellCheck 検査には PATH 上の shellcheck が必要（CI では実施）
 npm run third-party-notices  # Go/Web 本番依存の notice を生成
 npm run third-party-notices -- --check  # 生成済み notice が最新か検査
 ```
+
+actionlint は go.mod の tool にしない。tool は本体と依存の版を共有し、oapi-codegen 側の `go.yaml.in/yaml/v4` v4.0.0 では actionlint 1.7.12 がコンパイルできないためである。版は `.github/workflows/actionlint.yml` の action が同梱する actionlint に揃える。
 
 ```bash
 cd web
