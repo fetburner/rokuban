@@ -27,7 +27,7 @@ afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
     resetTsPlayerMock()
-    // `stubViewport`（lg 以上の棚の取得を有効にする）が差した幅の判定を戻す。jsdom は matchMedia を持たない。
+    // `stubViewport`（lg 以上の棚の取得を有効にする）が差した幅の判定を戻す。テストの既定は matchMedia 無し（test/setup.ts）。
     delete (window as { matchMedia?: unknown }).matchMedia
   }
 })
@@ -426,7 +426,7 @@ export async function expandKeepOriginalEditor() {
 }
 
 /**
- * stubViewport は画面幅の判定を差し込む（jsdom は `window.matchMedia` を持たず、棚の取得が止まる）。
+ * stubViewport は画面幅の判定を差し込む（テストの既定は `window.matchMedia` 無し（test/setup.ts）で、棚の取得が止まる）。
  * `programs-page.tsx` の `stubMatchMedia` は問い合わせの中身を見ずに一律で答えるので、
  * 既定タブの判定（`max-width`）まで真になってしまう。ここでは `min-width` の問い合わせだけが
  * `large` に従い、`max-width` は逆に答える（広い画面は md 以上でも lg 以上でもある）。

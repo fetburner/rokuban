@@ -2351,9 +2351,10 @@ export const healthz = async ( options?: Parameters<typeof customInstance>[1]): 
 
 
 export const getHealthzQueryKey = () => {
-    return [
+    const queryKey = [
     `/healthz`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof healthz>>, unknown>;
     }
 
 
@@ -2372,7 +2373,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof healthz>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof healthz>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof healthz>>, TError> }
 }
 
 export type HealthzQueryResult = NonNullable<Awaited<ReturnType<typeof healthz>>>
@@ -2389,7 +2390,7 @@ export function useHealthz<TData = Awaited<ReturnType<typeof healthz>>, TError =
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof healthz>>, TError> }
 /** @summary Health check */
 export function useHealthz<TData = Awaited<ReturnType<typeof healthz>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthz>>, TError, TData>> & Pick<
@@ -2400,21 +2401,21 @@ export function useHealthz<TData = Awaited<ReturnType<typeof healthz>>, TError =
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof healthz>>, TError> }
 /** @summary Health check */
 export function useHealthz<TData = Awaited<ReturnType<typeof healthz>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthz>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof healthz>>, TError> }
 /** @summary Health check */
 export function useHealthz<TData = Awaited<ReturnType<typeof healthz>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof healthz>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof healthz>>, TError> } {
 
   const queryOptions = getHealthzQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof healthz>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2490,9 +2491,10 @@ export const readyz = async ( options?: Parameters<typeof customInstance>[1]): P
 
 
 export const getReadyzQueryKey = () => {
-    return [
+    const queryKey = [
     `/readyz`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof readyz>>, HealthResponse>;
     }
 
 
@@ -2511,7 +2513,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readyz>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof readyz>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof readyz>>, TError> }
 }
 
 export type ReadyzQueryResult = NonNullable<Awaited<ReturnType<typeof readyz>>>
@@ -2549,7 +2551,7 @@ export function useReadyz<TData = Awaited<ReturnType<typeof readyz>>, TError = H
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof readyz>>, TError> }
 /**
  * **ロードバランサ（k8s の Service）向けの readiness 専用**。DB への
  * ping が通れば 200、通らなければ 503 を返す。
@@ -2581,7 +2583,7 @@ export function useReadyz<TData = Awaited<ReturnType<typeof readyz>>, TError = H
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof readyz>>, TError> }
 /**
  * **ロードバランサ（k8s の Service）向けの readiness 専用**。DB への
  * ping が通れば 200、通らなければ 503 を返す。
@@ -2607,7 +2609,7 @@ export function useReadyz<TData = Awaited<ReturnType<typeof readyz>>, TError = H
 export function useReadyz<TData = Awaited<ReturnType<typeof readyz>>, TError = HealthResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readyz>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof readyz>>, TError> }
 /**
  * **ロードバランサ（k8s の Service）向けの readiness 専用**。DB への
  * ping が通れば 200、通らなければ 503 を返す。
@@ -2633,11 +2635,11 @@ export function useReadyz<TData = Awaited<ReturnType<typeof readyz>>, TError = H
 export function useReadyz<TData = Awaited<ReturnType<typeof readyz>>, TError = HealthResponse>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof readyz>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof readyz>>, TError> } {
 
   const queryOptions = getReadyzQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof readyz>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2687,9 +2689,10 @@ export const getVersion = async ( options?: Parameters<typeof customInstance>[1]
 
 
 export const getGetVersionQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/version`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getVersion>>, unknown>;
     }
 
 
@@ -2708,7 +2711,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getVersion>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getVersion>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getVersion>>, TError> }
 }
 
 export type GetVersionQueryResult = NonNullable<Awaited<ReturnType<typeof getVersion>>>
@@ -2725,7 +2728,7 @@ export function useGetVersion<TData = Awaited<ReturnType<typeof getVersion>>, TE
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getVersion>>, TError> }
 /** @summary Get server version */
 export function useGetVersion<TData = Awaited<ReturnType<typeof getVersion>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVersion>>, TError, TData>> & Pick<
@@ -2736,21 +2739,21 @@ export function useGetVersion<TData = Awaited<ReturnType<typeof getVersion>>, TE
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getVersion>>, TError> }
 /** @summary Get server version */
 export function useGetVersion<TData = Awaited<ReturnType<typeof getVersion>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVersion>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getVersion>>, TError> }
 /** @summary Get server version */
 export function useGetVersion<TData = Awaited<ReturnType<typeof getVersion>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getVersion>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getVersion>>, TError> } {
 
   const queryOptions = getGetVersionQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getVersion>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2814,9 +2817,10 @@ export const getCapabilities = async ( options?: Parameters<typeof customInstanc
 
 
 export const getGetCapabilitiesQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/capabilities`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getCapabilities>>, unknown>;
     }
 
 
@@ -2835,7 +2839,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCapabilities>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCapabilities>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCapabilities>>, TError> }
 }
 
 export type GetCapabilitiesQueryResult = NonNullable<Awaited<ReturnType<typeof getCapabilities>>>
@@ -2868,7 +2872,7 @@ export function useGetCapabilities<TData = Awaited<ReturnType<typeof getCapabili
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCapabilities>>, TError> }
 /**
  * **オプション機能の導線を出してよいかをフロントが判断するための公開面**
  * （issue #209）。フロントは config を読めない（api ロールは設定ファイルを
@@ -2895,7 +2899,7 @@ export function useGetCapabilities<TData = Awaited<ReturnType<typeof getCapabili
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCapabilities>>, TError> }
 /**
  * **オプション機能の導線を出してよいかをフロントが判断するための公開面**
  * （issue #209）。フロントは config を読めない（api ロールは設定ファイルを
@@ -2916,7 +2920,7 @@ export function useGetCapabilities<TData = Awaited<ReturnType<typeof getCapabili
 export function useGetCapabilities<TData = Awaited<ReturnType<typeof getCapabilities>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCapabilities>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCapabilities>>, TError> }
 /**
  * **オプション機能の導線を出してよいかをフロントが判断するための公開面**
  * （issue #209）。フロントは config を読めない（api ロールは設定ファイルを
@@ -2937,11 +2941,11 @@ export function useGetCapabilities<TData = Awaited<ReturnType<typeof getCapabili
 export function useGetCapabilities<TData = Awaited<ReturnType<typeof getCapabilities>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCapabilities>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCapabilities>>, TError> } {
 
   const queryOptions = getGetCapabilitiesQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getCapabilities>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -2998,9 +3002,10 @@ export const listSites = async ( options?: Parameters<typeof customInstance>[1])
 
 
 export const getListSitesQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/sites`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listSites>>, unknown>;
     }
 
 
@@ -3019,7 +3024,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSites>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSites>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listSites>>, TError> }
 }
 
 export type ListSitesQueryResult = NonNullable<Awaited<ReturnType<typeof listSites>>>
@@ -3045,7 +3050,7 @@ export function useListSites<TData = Awaited<ReturnType<typeof listSites>>, TErr
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listSites>>, TError> }
 /**
  * `config.mirakcs` レジストリの公開面（issue #184 M4-12）。api は
  * site に束縛されない（不変条件 1）ため、フロントが正しい `{site}` を
@@ -3065,7 +3070,7 @@ export function useListSites<TData = Awaited<ReturnType<typeof listSites>>, TErr
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listSites>>, TError> }
 /**
  * `config.mirakcs` レジストリの公開面（issue #184 M4-12）。api は
  * site に束縛されない（不変条件 1）ため、フロントが正しい `{site}` を
@@ -3079,7 +3084,7 @@ export function useListSites<TData = Awaited<ReturnType<typeof listSites>>, TErr
 export function useListSites<TData = Awaited<ReturnType<typeof listSites>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSites>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listSites>>, TError> }
 /**
  * `config.mirakcs` レジストリの公開面（issue #184 M4-12）。api は
  * site に束縛されない（不変条件 1）ため、フロントが正しい `{site}` を
@@ -3093,11 +3098,11 @@ export function useListSites<TData = Awaited<ReturnType<typeof listSites>>, TErr
 export function useListSites<TData = Awaited<ReturnType<typeof listSites>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSites>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listSites>>, TError> } {
 
   const queryOptions = getListSitesQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listSites>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3152,9 +3157,10 @@ export const listEncodeProfiles = async ( options?: Parameters<typeof customInst
 
 
 export const getListEncodeProfilesQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/encode-profiles`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listEncodeProfiles>>, unknown>;
     }
 
 
@@ -3173,7 +3179,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listEncodeProfiles>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listEncodeProfiles>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listEncodeProfiles>>, TError> }
 }
 
 export type ListEncodeProfilesQueryResult = NonNullable<Awaited<ReturnType<typeof listEncodeProfiles>>>
@@ -3197,7 +3203,7 @@ export function useListEncodeProfiles<TData = Awaited<ReturnType<typeof listEnco
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listEncodeProfiles>>, TError> }
 /**
  * `config.encode.profiles` に定義されたプロファイルの公開面。UI が
  * ルール / overrides の `encodeProfiles` を選ぶために使う（M3-6 / issue #68）。
@@ -3215,7 +3221,7 @@ export function useListEncodeProfiles<TData = Awaited<ReturnType<typeof listEnco
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listEncodeProfiles>>, TError> }
 /**
  * `config.encode.profiles` に定義されたプロファイルの公開面。UI が
  * ルール / overrides の `encodeProfiles` を選ぶために使う（M3-6 / issue #68）。
@@ -3227,7 +3233,7 @@ export function useListEncodeProfiles<TData = Awaited<ReturnType<typeof listEnco
 export function useListEncodeProfiles<TData = Awaited<ReturnType<typeof listEncodeProfiles>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEncodeProfiles>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listEncodeProfiles>>, TError> }
 /**
  * `config.encode.profiles` に定義されたプロファイルの公開面。UI が
  * ルール / overrides の `encodeProfiles` を選ぶために使う（M3-6 / issue #68）。
@@ -3239,11 +3245,11 @@ export function useListEncodeProfiles<TData = Awaited<ReturnType<typeof listEnco
 export function useListEncodeProfiles<TData = Awaited<ReturnType<typeof listEncodeProfiles>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listEncodeProfiles>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listEncodeProfiles>>, TError> } {
 
   const queryOptions = getListEncodeProfilesQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listEncodeProfiles>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3293,9 +3299,10 @@ export const listRules = async ( options?: Parameters<typeof customInstance>[1])
 
 
 export const getListRulesQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/rules`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listRules>>, unknown>;
     }
 
 
@@ -3314,7 +3321,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRules>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRules>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRules>>, TError> }
 }
 
 export type ListRulesQueryResult = NonNullable<Awaited<ReturnType<typeof listRules>>>
@@ -3331,7 +3338,7 @@ export function useListRules<TData = Awaited<ReturnType<typeof listRules>>, TErr
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRules>>, TError> }
 /** @summary List recording rules */
 export function useListRules<TData = Awaited<ReturnType<typeof listRules>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRules>>, TError, TData>> & Pick<
@@ -3342,21 +3349,21 @@ export function useListRules<TData = Awaited<ReturnType<typeof listRules>>, TErr
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRules>>, TError> }
 /** @summary List recording rules */
 export function useListRules<TData = Awaited<ReturnType<typeof listRules>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRules>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRules>>, TError> }
 /** @summary List recording rules */
 export function useListRules<TData = Awaited<ReturnType<typeof listRules>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRules>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRules>>, TError> } {
 
   const queryOptions = getListRulesQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRules>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3504,9 +3511,10 @@ export const getRule = async (id: number, options?: Parameters<typeof customInst
 
 
 export const getGetRuleQueryKey = (id: number,) => {
-    return [
+    const queryKey = [
     `/api/rules/${id}`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getRule>>, ErrorResponse>;
     }
 
 
@@ -3525,7 +3533,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRule>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRule>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRule>>, TError> }
 }
 
 export type GetRuleQueryResult = NonNullable<Awaited<ReturnType<typeof getRule>>>
@@ -3542,7 +3550,7 @@ export function useGetRule<TData = Awaited<ReturnType<typeof getRule>>, TError =
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRule>>, TError> }
 /** @summary Get a recording rule */
 export function useGetRule<TData = Awaited<ReturnType<typeof getRule>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRule>>, TError, TData>> & Pick<
@@ -3553,21 +3561,21 @@ export function useGetRule<TData = Awaited<ReturnType<typeof getRule>>, TError =
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRule>>, TError> }
 /** @summary Get a recording rule */
 export function useGetRule<TData = Awaited<ReturnType<typeof getRule>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRule>>, TError> }
 /** @summary Get a recording rule */
 export function useGetRule<TData = Awaited<ReturnType<typeof getRule>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRule>>, TError> } {
 
   const queryOptions = getGetRuleQueryOptions(id,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRule>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -3813,9 +3821,10 @@ export const listLabelRules = async ( options?: Parameters<typeof customInstance
 
 
 export const getListLabelRulesQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/label-rules`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listLabelRules>>, unknown>;
     }
 
 
@@ -3834,7 +3843,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listLabelRules>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listLabelRules>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listLabelRules>>, TError> }
 }
 
 export type ListLabelRulesQueryResult = NonNullable<Awaited<ReturnType<typeof listLabelRules>>>
@@ -3851,7 +3860,7 @@ export function useListLabelRules<TData = Awaited<ReturnType<typeof listLabelRul
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listLabelRules>>, TError> }
 /** @summary List series label rules */
 export function useListLabelRules<TData = Awaited<ReturnType<typeof listLabelRules>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listLabelRules>>, TError, TData>> & Pick<
@@ -3862,21 +3871,21 @@ export function useListLabelRules<TData = Awaited<ReturnType<typeof listLabelRul
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listLabelRules>>, TError> }
 /** @summary List series label rules */
 export function useListLabelRules<TData = Awaited<ReturnType<typeof listLabelRules>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listLabelRules>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listLabelRules>>, TError> }
 /** @summary List series label rules */
 export function useListLabelRules<TData = Awaited<ReturnType<typeof listLabelRules>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listLabelRules>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listLabelRules>>, TError> } {
 
   const queryOptions = getListLabelRulesQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listLabelRules>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4034,9 +4043,10 @@ export const getLabelRuleValueKey = async (params: GetLabelRuleValueKeyParams, o
 
 
 export const getGetLabelRuleValueKeyQueryKey = (params?: GetLabelRuleValueKeyParams,) => {
-    return [
+    const queryKey = [
     `/api/label-rule-value-key`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getLabelRuleValueKey>>, unknown>;
     }
 
 
@@ -4055,7 +4065,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError> }
 }
 
 export type GetLabelRuleValueKeyQueryResult = NonNullable<Awaited<ReturnType<typeof getLabelRuleValueKey>>>
@@ -4076,7 +4086,7 @@ export function useGetLabelRuleValueKey<TData = Awaited<ReturnType<typeof getLab
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError> }
 /**
  * 入力中の値が棚のキーとして何になるかを返す（フォームのプレビュー用）。
  * 正規化は SQL 関数 `series_key` の 1 箇所にあり、クライアントへ複製しない。
@@ -4091,7 +4101,7 @@ export function useGetLabelRuleValueKey<TData = Awaited<ReturnType<typeof getLab
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError> }
 /**
  * 入力中の値が棚のキーとして何になるかを返す（フォームのプレビュー用）。
  * 正規化は SQL 関数 `series_key` の 1 箇所にあり、クライアントへ複製しない。
@@ -4100,7 +4110,7 @@ export function useGetLabelRuleValueKey<TData = Awaited<ReturnType<typeof getLab
 export function useGetLabelRuleValueKey<TData = Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError = unknown>(
  params: GetLabelRuleValueKeyParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError> }
 /**
  * 入力中の値が棚のキーとして何になるかを返す（フォームのプレビュー用）。
  * 正規化は SQL 関数 `series_key` の 1 箇所にあり、クライアントへ複製しない。
@@ -4109,11 +4119,11 @@ export function useGetLabelRuleValueKey<TData = Awaited<ReturnType<typeof getLab
 export function useGetLabelRuleValueKey<TData = Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError = unknown>(
  params: GetLabelRuleValueKeyParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError> } {
 
   const queryOptions = getGetLabelRuleValueKeyQueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRuleValueKey>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4170,9 +4180,10 @@ export const getLabelRule = async (id: number, options?: Parameters<typeof custo
 
 
 export const getGetLabelRuleQueryKey = (id: number,) => {
-    return [
+    const queryKey = [
     `/api/label-rules/${id}`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getLabelRule>>, ErrorResponse>;
     }
 
 
@@ -4191,7 +4202,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLabelRule>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLabelRule>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRule>>, TError> }
 }
 
 export type GetLabelRuleQueryResult = NonNullable<Awaited<ReturnType<typeof getLabelRule>>>
@@ -4208,7 +4219,7 @@ export function useGetLabelRule<TData = Awaited<ReturnType<typeof getLabelRule>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRule>>, TError> }
 /** @summary Get a series label rule */
 export function useGetLabelRule<TData = Awaited<ReturnType<typeof getLabelRule>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLabelRule>>, TError, TData>> & Pick<
@@ -4219,21 +4230,21 @@ export function useGetLabelRule<TData = Awaited<ReturnType<typeof getLabelRule>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRule>>, TError> }
 /** @summary Get a series label rule */
 export function useGetLabelRule<TData = Awaited<ReturnType<typeof getLabelRule>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLabelRule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRule>>, TError> }
 /** @summary Get a series label rule */
 export function useGetLabelRule<TData = Awaited<ReturnType<typeof getLabelRule>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLabelRule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRule>>, TError> } {
 
   const queryOptions = getGetLabelRuleQueryOptions(id,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getLabelRule>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4492,9 +4503,10 @@ export const listReservations = async ( options?: Parameters<typeof customInstan
 
 
 export const getListReservationsQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/reservations`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listReservations>>, unknown>;
     }
 
 
@@ -4513,7 +4525,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservations>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservations>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservations>>, TError> }
 }
 
 export type ListReservationsQueryResult = NonNullable<Awaited<ReturnType<typeof listReservations>>>
@@ -4539,7 +4551,7 @@ export function useListReservations<TData = Awaited<ReturnType<typeof listReserv
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservations>>, TError> }
 /**
  * 導出結果の読み取り専用ビュー（issue #29）。書き込みは
  * `PUT/DELETE /api/sites/{site}/programs/{programId}/intent` と
@@ -4559,7 +4571,7 @@ export function useListReservations<TData = Awaited<ReturnType<typeof listReserv
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservations>>, TError> }
 /**
  * 導出結果の読み取り専用ビュー（issue #29）。書き込みは
  * `PUT/DELETE /api/sites/{site}/programs/{programId}/intent` と
@@ -4573,7 +4585,7 @@ export function useListReservations<TData = Awaited<ReturnType<typeof listReserv
 export function useListReservations<TData = Awaited<ReturnType<typeof listReservations>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservations>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservations>>, TError> }
 /**
  * 導出結果の読み取り専用ビュー（issue #29）。書き込みは
  * `PUT/DELETE /api/sites/{site}/programs/{programId}/intent` と
@@ -4587,11 +4599,11 @@ export function useListReservations<TData = Awaited<ReturnType<typeof listReserv
 export function useListReservations<TData = Awaited<ReturnType<typeof listReservations>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservations>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservations>>, TError> } {
 
   const queryOptions = getListReservationsQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservations>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4664,9 +4676,10 @@ export const listReservationsCompact = async (params?: ListReservationsCompactPa
 
 
 export const getListReservationsCompactQueryKey = (params?: ListReservationsCompactParams,) => {
-    return [
+    const queryKey = [
     `/api/reservations/compact`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listReservationsCompact>>, ErrorResponse>;
     }
 
 
@@ -4685,7 +4698,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationsCompact>>, TError> }
 }
 
 export type ListReservationsCompactQueryResult = NonNullable<Awaited<ReturnType<typeof listReservationsCompact>>>
@@ -4713,7 +4726,7 @@ export function useListReservationsCompact<TData = Awaited<ReturnType<typeof lis
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationsCompact>>, TError> }
 /**
  * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
  * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
@@ -4735,7 +4748,7 @@ export function useListReservationsCompact<TData = Awaited<ReturnType<typeof lis
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationsCompact>>, TError> }
 /**
  * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
  * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
@@ -4751,7 +4764,7 @@ export function useListReservationsCompact<TData = Awaited<ReturnType<typeof lis
 export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
  params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationsCompact>>, TError> }
 /**
  * 予約画面の一覧を描くのに要る項目だけを、全予約について 1 回で返す。
  * `GET /api/reservations` が返す `overrides`・`createdAt`・`updatedAt`・`channelType`・
@@ -4767,11 +4780,11 @@ export function useListReservationsCompact<TData = Awaited<ReturnType<typeof lis
 export function useListReservationsCompact<TData = Awaited<ReturnType<typeof listReservationsCompact>>, TError = ErrorResponse>(
  params?: ListReservationsCompactParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationsCompact>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationsCompact>>, TError> } {
 
   const queryOptions = getListReservationsCompactQueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationsCompact>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4831,9 +4844,10 @@ export const listReservationSchedule = async ( options?: Parameters<typeof custo
 
 
 export const getListReservationScheduleQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/reservations/schedule`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listReservationSchedule>>, unknown>;
     }
 
 
@@ -4852,7 +4866,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationSchedule>>, TError> }
 }
 
 export type ListReservationScheduleQueryResult = NonNullable<Awaited<ReturnType<typeof listReservationSchedule>>>
@@ -4881,7 +4895,7 @@ export function useListReservationSchedule<TData = Awaited<ReturnType<typeof lis
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationSchedule>>, TError> }
 /**
  * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
  * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
@@ -4904,7 +4918,7 @@ export function useListReservationSchedule<TData = Awaited<ReturnType<typeof lis
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationSchedule>>, TError> }
 /**
  * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
  * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
@@ -4921,7 +4935,7 @@ export function useListReservationSchedule<TData = Awaited<ReturnType<typeof lis
 export function useListReservationSchedule<TData = Awaited<ReturnType<typeof listReservationSchedule>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationSchedule>>, TError> }
 /**
  * ホーム・番組表・検索・ライブ・ルール・容量見込みが予約を突き合わせるのに要る項目だけを、
  * 全予約について 1 回で返す。**実効シリーズを評価しない**（分類ルールも EPG も読まない）。
@@ -4938,11 +4952,11 @@ export function useListReservationSchedule<TData = Awaited<ReturnType<typeof lis
 export function useListReservationSchedule<TData = Awaited<ReturnType<typeof listReservationSchedule>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listReservationSchedule>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationSchedule>>, TError> } {
 
   const queryOptions = getListReservationScheduleQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listReservationSchedule>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -4992,6 +5006,16 @@ export const getGetProgramReservationUrl = (site: string,
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
  * または site が設定と一致しない）。
  * @summary Get the reservation for a program, keyed by (site, programId)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const getProgramReservation = async (site: string,
     programId: number, options?: Parameters<typeof customInstance>[1]): Promise<getProgramReservationResponse> => {
@@ -5011,9 +5035,10 @@ export const getProgramReservation = async (site: string,
 
 export const getGetProgramReservationQueryKey = (site: string,
     programId: number,) => {
-    return [
+    const queryKey = [
     `/api/sites/${site}/programs/${programId}/reservation`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getProgramReservation>>, ErrorResponse>;
     }
 
 
@@ -5033,7 +5058,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: site !== null && site !== undefined && programId !== null && programId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProgramReservation>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: site !== null && site !== undefined && programId !== null && programId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProgramReservation>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramReservation>>, TError> }
 }
 
 export type GetProgramReservationQueryResult = NonNullable<Awaited<ReturnType<typeof getProgramReservation>>>
@@ -5051,6 +5076,16 @@ export type GetProgramReservationQueryError = ErrorResponse
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
  * または site が設定と一致しない）。
  * @summary Get the reservation for a program, keyed by (site, programId)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getProgramReservation>>, TError = ErrorResponse>(
  site: string,
@@ -5062,7 +5097,7 @@ export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getPr
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramReservation>>, TError> }
 /**
  * `(site, programId)` を主キーに予約を読む（issue #99）。このキーで一意に
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
@@ -5074,6 +5109,16 @@ export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getPr
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
  * または site が設定と一致しない）。
  * @summary Get the reservation for a program, keyed by (site, programId)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getProgramReservation>>, TError = ErrorResponse>(
  site: string,
@@ -5085,7 +5130,7 @@ export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getPr
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramReservation>>, TError> }
 /**
  * `(site, programId)` を主キーに予約を読む（issue #99）。このキーで一意に
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
@@ -5097,12 +5142,22 @@ export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getPr
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
  * または site が設定と一致しない）。
  * @summary Get the reservation for a program, keyed by (site, programId)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getProgramReservation>>, TError = ErrorResponse>(
  site: string,
     programId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProgramReservation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramReservation>>, TError> }
 /**
  * `(site, programId)` を主キーに予約を読む（issue #99）。このキーで一意に
  * 予約が定まる。予約行が再実体化されても、この URL・クエリキーは変わらない
@@ -5114,16 +5169,26 @@ export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getPr
  * 指定した番組に対する予約が無ければ 404（`reservations` に行が無い、
  * または site が設定と一致しない）。
  * @summary Get the reservation for a program, keyed by (site, programId)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useGetProgramReservation<TData = Awaited<ReturnType<typeof getProgramReservation>>, TError = ErrorResponse>(
  site: string,
     programId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProgramReservation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramReservation>>, TError> } {
 
   const queryOptions = getGetProgramReservationQueryOptions(site,programId,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramReservation>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5168,6 +5233,16 @@ export const getListServicesUrl = (site: string,) => {
  * サブサービスは番組を持たないため、UI は時間窓内に番組があるサービスだけを
  * 表示することが期待される（issue #17 の S3）。
  * @summary List EPG services (channels)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const listServices = async (site: string, options?: Parameters<typeof customInstance>[1]): Promise<listServicesResponse> => {
 
@@ -5185,9 +5260,10 @@ export const listServices = async (site: string, options?: Parameters<typeof cus
 
 
 export const getListServicesQueryKey = (site: string,) => {
-    return [
+    const queryKey = [
     `/api/sites/${site}/services`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listServices>>, ErrorResponse>;
     }
 
 
@@ -5206,7 +5282,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: site !== null && site !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listServices>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: site !== null && site !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listServices>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listServices>>, TError> }
 }
 
 export type ListServicesQueryResult = NonNullable<Awaited<ReturnType<typeof listServices>>>
@@ -5220,6 +5296,16 @@ export type ListServicesQueryError = ErrorResponse
  * サブサービスは番組を持たないため、UI は時間窓内に番組があるサービスだけを
  * 表示することが期待される（issue #17 の S3）。
  * @summary List EPG services (channels)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListServices<TData = Awaited<ReturnType<typeof listServices>>, TError = ErrorResponse>(
  site: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServices>>, TError, TData>> & Pick<
@@ -5230,7 +5316,7 @@ export function useListServices<TData = Awaited<ReturnType<typeof listServices>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listServices>>, TError> }
 /**
  * EPG プロジェクションのサービス一覧。channelType, remoteControlKeyId, serviceId 順。
  *
@@ -5238,6 +5324,16 @@ export function useListServices<TData = Awaited<ReturnType<typeof listServices>>
  * サブサービスは番組を持たないため、UI は時間窓内に番組があるサービスだけを
  * 表示することが期待される（issue #17 の S3）。
  * @summary List EPG services (channels)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListServices<TData = Awaited<ReturnType<typeof listServices>>, TError = ErrorResponse>(
  site: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServices>>, TError, TData>> & Pick<
@@ -5248,7 +5344,7 @@ export function useListServices<TData = Awaited<ReturnType<typeof listServices>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listServices>>, TError> }
 /**
  * EPG プロジェクションのサービス一覧。channelType, remoteControlKeyId, serviceId 順。
  *
@@ -5256,11 +5352,21 @@ export function useListServices<TData = Awaited<ReturnType<typeof listServices>>
  * サブサービスは番組を持たないため、UI は時間窓内に番組があるサービスだけを
  * 表示することが期待される（issue #17 の S3）。
  * @summary List EPG services (channels)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListServices<TData = Awaited<ReturnType<typeof listServices>>, TError = ErrorResponse>(
  site: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServices>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listServices>>, TError> }
 /**
  * EPG プロジェクションのサービス一覧。channelType, remoteControlKeyId, serviceId 順。
  *
@@ -5268,15 +5374,25 @@ export function useListServices<TData = Awaited<ReturnType<typeof listServices>>
  * サブサービスは番組を持たないため、UI は時間窓内に番組があるサービスだけを
  * 表示することが期待される（issue #17 の S3）。
  * @summary List EPG services (channels)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListServices<TData = Awaited<ReturnType<typeof listServices>>, TError = ErrorResponse>(
  site: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listServices>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listServices>>, TError> } {
 
   const queryOptions = getListServicesQueryOptions(site,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listServices>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5326,6 +5442,16 @@ export const getListTunersUrl = (site: string,) => {
  * 射影が 1 行も無いサイトは空配列を返す（「射影が 1 行も無いサイトは
  * 何も主張しない」docs/data/capacity.md §6.5）。
  * @summary List projected tuners
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const listTuners = async (site: string, options?: Parameters<typeof customInstance>[1]): Promise<listTunersResponse> => {
 
@@ -5343,9 +5469,10 @@ export const listTuners = async (site: string, options?: Parameters<typeof custo
 
 
 export const getListTunersQueryKey = (site: string,) => {
-    return [
+    const queryKey = [
     `/api/sites/${site}/tuners`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listTuners>>, ErrorResponse>;
     }
 
 
@@ -5364,7 +5491,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: site !== null && site !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listTuners>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: site !== null && site !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listTuners>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listTuners>>, TError> }
 }
 
 export type ListTunersQueryResult = NonNullable<Awaited<ReturnType<typeof listTuners>>>
@@ -5383,6 +5510,16 @@ export type ListTunersQueryError = ErrorResponse
  * 射影が 1 行も無いサイトは空配列を返す（「射影が 1 行も無いサイトは
  * 何も主張しない」docs/data/capacity.md §6.5）。
  * @summary List projected tuners
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TError = ErrorResponse>(
  site: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTuners>>, TError, TData>> & Pick<
@@ -5393,7 +5530,7 @@ export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TE
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listTuners>>, TError> }
 /**
  * `tuner_sync`（worker が周期で mirakc の `/api/tuners` を投影する使い捨て
  * プロジェクション）の行をそのまま返す。導出はしない（不変条件 9・11）。
@@ -5406,6 +5543,16 @@ export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TE
  * 射影が 1 行も無いサイトは空配列を返す（「射影が 1 行も無いサイトは
  * 何も主張しない」docs/data/capacity.md §6.5）。
  * @summary List projected tuners
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TError = ErrorResponse>(
  site: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTuners>>, TError, TData>> & Pick<
@@ -5416,7 +5563,7 @@ export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TE
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listTuners>>, TError> }
 /**
  * `tuner_sync`（worker が周期で mirakc の `/api/tuners` を投影する使い捨て
  * プロジェクション）の行をそのまま返す。導出はしない（不変条件 9・11）。
@@ -5429,11 +5576,21 @@ export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TE
  * 射影が 1 行も無いサイトは空配列を返す（「射影が 1 行も無いサイトは
  * 何も主張しない」docs/data/capacity.md §6.5）。
  * @summary List projected tuners
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TError = ErrorResponse>(
  site: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTuners>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listTuners>>, TError> }
 /**
  * `tuner_sync`（worker が周期で mirakc の `/api/tuners` を投影する使い捨て
  * プロジェクション）の行をそのまま返す。導出はしない（不変条件 9・11）。
@@ -5446,15 +5603,25 @@ export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TE
  * 射影が 1 行も無いサイトは空配列を返す（「射影が 1 行も無いサイトは
  * 何も主張しない」docs/data/capacity.md §6.5）。
  * @summary List projected tuners
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListTuners<TData = Awaited<ReturnType<typeof listTuners>>, TError = ErrorResponse>(
  site: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listTuners>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listTuners>>, TError> } {
 
   const queryOptions = getListTunersQueryOptions(site,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listTuners>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5649,6 +5816,16 @@ export const getListProgramsUrl = (site: string,
  * レスポンスは一覧向けの軽い形で、extended / video / audios は含まない。
  * それらは `GET /api/sites/{site}/programs/{programId}` で取得する。
  * @summary List EPG programs in a time window
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const listPrograms = async (site: string,
     params: ListProgramsParams, options?: Parameters<typeof customInstance>[1]): Promise<listProgramsResponse> => {
@@ -5668,9 +5845,10 @@ export const listPrograms = async (site: string,
 
 export const getListProgramsQueryKey = (site: string,
     params?: ListProgramsParams,) => {
-    return [
+    const queryKey = [
     `/api/sites/${site}/programs`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listPrograms>>, ErrorResponse>;
     }
 
 
@@ -5690,7 +5868,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: site !== null && site !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPrograms>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: site !== null && site !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listPrograms>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPrograms>>, TError> }
 }
 
 export type ListProgramsQueryResult = NonNullable<Awaited<ReturnType<typeof listPrograms>>>
@@ -5710,6 +5888,16 @@ export type ListProgramsQueryError = ErrorResponse
  * レスポンスは一覧向けの軽い形で、extended / video / audios は含まない。
  * それらは `GET /api/sites/{site}/programs/{programId}` で取得する。
  * @summary List EPG programs in a time window
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>, TError = ErrorResponse>(
  site: string,
@@ -5721,7 +5909,7 @@ export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPrograms>>, TError> }
 /**
  * 指定した時間窓に**一部でも重なる**番組を start_at 昇順で返す
  * （`start_at < end AND end_at > start`）。窓開始前に始まった放送中の番組も含む。
@@ -5735,6 +5923,16 @@ export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>
  * レスポンスは一覧向けの軽い形で、extended / video / audios は含まない。
  * それらは `GET /api/sites/{site}/programs/{programId}` で取得する。
  * @summary List EPG programs in a time window
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>, TError = ErrorResponse>(
  site: string,
@@ -5746,7 +5944,7 @@ export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPrograms>>, TError> }
 /**
  * 指定した時間窓に**一部でも重なる**番組を start_at 昇順で返す
  * （`start_at < end AND end_at > start`）。窓開始前に始まった放送中の番組も含む。
@@ -5760,12 +5958,22 @@ export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>
  * レスポンスは一覧向けの軽い形で、extended / video / audios は含まない。
  * それらは `GET /api/sites/{site}/programs/{programId}` で取得する。
  * @summary List EPG programs in a time window
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>, TError = ErrorResponse>(
  site: string,
     params: ListProgramsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPrograms>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPrograms>>, TError> }
 /**
  * 指定した時間窓に**一部でも重なる**番組を start_at 昇順で返す
  * （`start_at < end AND end_at > start`）。窓開始前に始まった放送中の番組も含む。
@@ -5779,16 +5987,26 @@ export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>
  * レスポンスは一覧向けの軽い形で、extended / video / audios は含まない。
  * それらは `GET /api/sites/{site}/programs/{programId}` で取得する。
  * @summary List EPG programs in a time window
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useListPrograms<TData = Awaited<ReturnType<typeof listPrograms>>, TError = ErrorResponse>(
  site: string,
     params: ListProgramsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listPrograms>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPrograms>>, TError> } {
 
   const queryOptions = getListProgramsQueryOptions(site,params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listPrograms>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5829,6 +6047,16 @@ export const getGetProgramUrl = (site: string,
 
 /**
  * @summary Get a single EPG program with full detail
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const getProgram = async (site: string,
     programId: number, options?: Parameters<typeof customInstance>[1]): Promise<getProgramResponse> => {
@@ -5848,9 +6076,10 @@ export const getProgram = async (site: string,
 
 export const getGetProgramQueryKey = (site: string,
     programId: number,) => {
-    return [
+    const queryKey = [
     `/api/sites/${site}/programs/${programId}`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getProgram>>, ErrorResponse>;
     }
 
 
@@ -5870,14 +6099,26 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: site !== null && site !== undefined && programId !== null && programId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProgram>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: site !== null && site !== undefined && programId !== null && programId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProgram>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgram>>, TError> }
 }
 
 export type GetProgramQueryResult = NonNullable<Awaited<ReturnType<typeof getProgram>>>
 export type GetProgramQueryError = ErrorResponse
 
 
-/** @summary Get a single EPG program with full detail */
+/**
+ * @summary Get a single EPG program with full detail
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
+ */
 export function useGetProgram<TData = Awaited<ReturnType<typeof getProgram>>, TError = ErrorResponse>(
  site: string,
     programId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProgram>>, TError, TData>> & Pick<
@@ -5888,8 +6129,20 @@ export function useGetProgram<TData = Awaited<ReturnType<typeof getProgram>>, TE
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get a single EPG program with full detail */
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgram>>, TError> }
+/**
+ * @summary Get a single EPG program with full detail
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
+ */
 export function useGetProgram<TData = Awaited<ReturnType<typeof getProgram>>, TError = ErrorResponse>(
  site: string,
     programId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProgram>>, TError, TData>> & Pick<
@@ -5900,23 +6153,47 @@ export function useGetProgram<TData = Awaited<ReturnType<typeof getProgram>>, TE
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get a single EPG program with full detail */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgram>>, TError> }
+/**
+ * @summary Get a single EPG program with full detail
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
+ */
 export function useGetProgram<TData = Awaited<ReturnType<typeof getProgram>>, TError = ErrorResponse>(
  site: string,
     programId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProgram>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary Get a single EPG program with full detail */
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgram>>, TError> }
+/**
+ * @summary Get a single EPG program with full detail
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
+ */
 export function useGetProgram<TData = Awaited<ReturnType<typeof getProgram>>, TError = ErrorResponse>(
  site: string,
     programId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProgram>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgram>>, TError> } {
 
   const queryOptions = getGetProgramQueryOptions(site,programId,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgram>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -5975,6 +6252,16 @@ export const getGetProgramOverlapsUrl = (site: string,
  *
  * 番組が EPG プロジェクションに無ければ 404。
  * @summary Count reservations overlapping this program's broadcast time
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const getProgramOverlaps = async (site: string,
     programId: number, options?: Parameters<typeof customInstance>[1]): Promise<getProgramOverlapsResponse> => {
@@ -5994,9 +6281,10 @@ export const getProgramOverlaps = async (site: string,
 
 export const getGetProgramOverlapsQueryKey = (site: string,
     programId: number,) => {
-    return [
+    const queryKey = [
     `/api/sites/${site}/programs/${programId}/overlaps`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getProgramOverlaps>>, ErrorResponse>;
     }
 
 
@@ -6016,7 +6304,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: site !== null && site !== undefined && programId !== null && programId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProgramOverlaps>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: site !== null && site !== undefined && programId !== null && programId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getProgramOverlaps>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramOverlaps>>, TError> }
 }
 
 export type GetProgramOverlapsQueryResult = NonNullable<Awaited<ReturnType<typeof getProgramOverlaps>>>
@@ -6043,6 +6331,16 @@ export type GetProgramOverlapsQueryError = ErrorResponse
  *
  * 番組が EPG プロジェクションに無ければ 404。
  * @summary Count reservations overlapping this program's broadcast time
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgramOverlaps>>, TError = ErrorResponse>(
  site: string,
@@ -6054,7 +6352,7 @@ export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgr
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramOverlaps>>, TError> }
 /**
  * 指定番組の放送時間帯（EPG プロジェクションから引く）と半開区間で重なる
  * 既存予約の件数と内訳を返す（`a.start < b.end AND b.start < a.end`。番組表は
@@ -6075,6 +6373,16 @@ export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgr
  *
  * 番組が EPG プロジェクションに無ければ 404。
  * @summary Count reservations overlapping this program's broadcast time
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgramOverlaps>>, TError = ErrorResponse>(
  site: string,
@@ -6086,7 +6394,7 @@ export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgr
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramOverlaps>>, TError> }
 /**
  * 指定番組の放送時間帯（EPG プロジェクションから引く）と半開区間で重なる
  * 既存予約の件数と内訳を返す（`a.start < b.end AND b.start < a.end`。番組表は
@@ -6107,12 +6415,22 @@ export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgr
  *
  * 番組が EPG プロジェクションに無ければ 404。
  * @summary Count reservations overlapping this program's broadcast time
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgramOverlaps>>, TError = ErrorResponse>(
  site: string,
     programId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProgramOverlaps>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramOverlaps>>, TError> }
 /**
  * 指定番組の放送時間帯（EPG プロジェクションから引く）と半開区間で重なる
  * 既存予約の件数と内訳を返す（`a.start < b.end AND b.start < a.end`。番組表は
@@ -6133,16 +6451,26 @@ export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgr
  *
  * 番組が EPG プロジェクションに無ければ 404。
  * @summary Count reservations overlapping this program's broadcast time
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export function useGetProgramOverlaps<TData = Awaited<ReturnType<typeof getProgramOverlaps>>, TError = ErrorResponse>(
  site: string,
     programId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getProgramOverlaps>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramOverlaps>>, TError> } {
 
   const queryOptions = getGetProgramOverlapsQueryOptions(site,programId,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getProgramOverlaps>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -6194,6 +6522,16 @@ export const getPutProgramIntentUrl = (site: string,
  *
  * 番組が EPG プロジェクションに無ければ 400。
  * @summary Assert record/skip intent for a program
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const putProgramIntent = async (site: string,
     programId: number,
@@ -6244,7 +6582,20 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PutProgramIntentMutationResult = NonNullable<Awaited<ReturnType<typeof putProgramIntent>>>
     export type PutProgramIntentMutationBody = ProgramIntentInput
     export type PutProgramIntentMutationError = ErrorResponse
-    export type PutProgramIntentMutationVariables = {site: string;programId: number;data: ProgramIntentInput}
+    export type PutProgramIntentMutationVariables = {
+/**
+   * mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+   * しか持たないため、この site と組にしないと資源が一意に定まらない
+   * （issue #31）。api プロセス自身は特定の site に束縛されない
+   * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+   * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+   * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+   * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+   * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+   * エンドポイントの description・レスポンス定義を参照）。存在する site の
+   * 一覧は `GET /api/sites` で取得できる。
+   */
+site: string;programId: number;data: ProgramIntentInput}
 
     /**
  * ユーザー意図（`program_intents`）を `(site, programId)` を自身のキーとして
@@ -6305,6 +6656,16 @@ export const getDeleteProgramIntentUrl = (site: string,
  * こちらは「何も主張しない」状態に戻す操作で、`program_overrides` には
  * 一切触れない（別表・別軸。issue #29）。冪等（行が無くても 204）。
  * @summary Clear intent for a program (defer to the rule)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const deleteProgramIntent = async (site: string,
     programId: number, options?: Parameters<typeof customInstance>[1]): Promise<deleteProgramIntentResponse> => {
@@ -6354,7 +6715,20 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteProgramIntentMutationResult = NonNullable<Awaited<ReturnType<typeof deleteProgramIntent>>>
 
     export type DeleteProgramIntentMutationError = ErrorResponse
-    export type DeleteProgramIntentMutationVariables = {site: string;programId: number}
+    export type DeleteProgramIntentMutationVariables = {
+/**
+   * mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+   * しか持たないため、この site と組にしないと資源が一意に定まらない
+   * （issue #31）。api プロセス自身は特定の site に束縛されない
+   * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+   * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+   * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+   * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+   * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+   * エンドポイントの description・レスポンス定義を参照）。存在する site の
+   * 一覧は `GET /api/sites` で取得できる。
+   */
+site: string;programId: number}
 
     /**
  * `program_intents` の行を削除するだけ（意見なし。純粋にルール由来へ戻す）。
@@ -6420,6 +6794,16 @@ export const getPatchProgramOverridesUrl = (site: string,
  * `(site, programId)` を自身のキーとして `program_overrides` を書く
  * （issue #29）。導出行（`reservations`）の有無には依存しない。
  * @summary Update per-program overrides
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const patchProgramOverrides = async (site: string,
     programId: number,
@@ -6470,7 +6854,20 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PatchProgramOverridesMutationResult = NonNullable<Awaited<ReturnType<typeof patchProgramOverrides>>>
     export type PatchProgramOverridesMutationBody = ProgramOverridesInput
     export type PatchProgramOverridesMutationError = ErrorResponse
-    export type PatchProgramOverridesMutationVariables = {site: string;programId: number;data: ProgramOverridesInput}
+    export type PatchProgramOverridesMutationVariables = {
+/**
+   * mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+   * しか持たないため、この site と組にしないと資源が一意に定まらない
+   * （issue #31）。api プロセス自身は特定の site に束縛されない
+   * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+   * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+   * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+   * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+   * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+   * エンドポイントの description・レスポンス定義を参照）。存在する site の
+   * 一覧は `GET /api/sites` で取得できる。
+   */
+site: string;programId: number;data: ProgramOverridesInput}
 
     /**
  * 値を書いたフィールドはそのフィールドの override を設定する。`reset`
@@ -6535,6 +6932,16 @@ export const getDeleteProgramOverridesUrl = (site: string,
  * `program_intents` 側）は触らない（別表・別軸。docs/recording.md §4.2
  * 「overrides は program_intents とは別の表に置く」）。冪等（行が無くても 204）。
  * @summary Reset all overrides for a program (revert to rule)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
  */
 export const deleteProgramOverrides = async (site: string,
     programId: number, options?: Parameters<typeof customInstance>[1]): Promise<deleteProgramOverridesResponse> => {
@@ -6584,7 +6991,20 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteProgramOverridesMutationResult = NonNullable<Awaited<ReturnType<typeof deleteProgramOverrides>>>
 
     export type DeleteProgramOverridesMutationError = ErrorResponse
-    export type DeleteProgramOverridesMutationVariables = {site: string;programId: number}
+    export type DeleteProgramOverridesMutationVariables = {
+/**
+   * mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+   * しか持たないため、この site と組にしないと資源が一意に定まらない
+   * （issue #31）。api プロセス自身は特定の site に束縛されない
+   * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+   * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+   * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+   * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+   * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+   * エンドポイントの description・レスポンス定義を参照）。存在する site の
+   * 一覧は `GET /api/sites` で取得できる。
+   */
+site: string;programId: number}
 
     /**
  * `program_overrides` の行を削除するだけ。`action`（record/skip。
@@ -6712,9 +7132,10 @@ export const listRecordings = async (params?: ListRecordingsParams, options?: Pa
 
 
 export const getListRecordingsQueryKey = (params?: ListRecordingsParams,) => {
-    return [
+    const queryKey = [
     `/api/recordings`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listRecordings>>, ErrorResponse>;
     }
 
 
@@ -6733,7 +7154,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordings>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordings>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordings>>, TError> }
 }
 
 export type ListRecordingsQueryResult = NonNullable<Awaited<ReturnType<typeof listRecordings>>>
@@ -6800,7 +7221,7 @@ export function useListRecordings<TData = Awaited<ReturnType<typeof listRecordin
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordings>>, TError> }
 /**
  * 録画履歴。既定は program_start_at 降順（`order=asc` で昇順）。ドロップ統計は
  * PID 別の合計のみを含む。PID 別の内訳は `GET /api/recordings/{id}/drop-stats`
@@ -6861,7 +7282,7 @@ export function useListRecordings<TData = Awaited<ReturnType<typeof listRecordin
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordings>>, TError> }
 /**
  * 録画履歴。既定は program_start_at 降順（`order=asc` で昇順）。ドロップ統計は
  * PID 別の合計のみを含む。PID 別の内訳は `GET /api/recordings/{id}/drop-stats`
@@ -6916,7 +7337,7 @@ export function useListRecordings<TData = Awaited<ReturnType<typeof listRecordin
 export function useListRecordings<TData = Awaited<ReturnType<typeof listRecordings>>, TError = ErrorResponse>(
  params?: ListRecordingsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordings>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordings>>, TError> }
 /**
  * 録画履歴。既定は program_start_at 降順（`order=asc` で昇順）。ドロップ統計は
  * PID 別の合計のみを含む。PID 別の内訳は `GET /api/recordings/{id}/drop-stats`
@@ -6971,11 +7392,11 @@ export function useListRecordings<TData = Awaited<ReturnType<typeof listRecordin
 export function useListRecordings<TData = Awaited<ReturnType<typeof listRecordings>>, TError = ErrorResponse>(
  params?: ListRecordingsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordings>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordings>>, TError> } {
 
   const queryOptions = getListRecordingsQueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordings>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7092,9 +7513,10 @@ export const listRecordingShelves = async (params?: ListRecordingShelvesParams, 
 
 
 export const getListRecordingShelvesQueryKey = (params?: ListRecordingShelvesParams,) => {
-    return [
+    const queryKey = [
     `/api/recording-shelves`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listRecordingShelves>>, ErrorResponse>;
     }
 
 
@@ -7113,7 +7535,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingShelves>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingShelves>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingShelves>>, TError> }
 }
 
 export type ListRecordingShelvesQueryResult = NonNullable<Awaited<ReturnType<typeof listRecordingShelves>>>
@@ -7177,7 +7599,7 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingShelves>>, TError> }
 /**
  * 実効シリーズ（分類ルールが当たればその値、当たらなければ自動キー）ごとの
  * 棚。1 要素 = 1 棚で、`value` は棚のキー（画面はこれをシリーズ名として
@@ -7235,7 +7657,7 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingShelves>>, TError> }
 /**
  * 実効シリーズ（分類ルールが当たればその値、当たらなければ自動キー）ごとの
  * 棚。1 要素 = 1 棚で、`value` は棚のキー（画面はこれをシリーズ名として
@@ -7287,7 +7709,7 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(
  params?: ListRecordingShelvesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingShelves>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingShelves>>, TError> }
 /**
  * 実効シリーズ（分類ルールが当たればその値、当たらなければ自動キー）ごとの
  * 棚。1 要素 = 1 棚で、`value` は棚のキー（画面はこれをシリーズ名として
@@ -7339,11 +7761,11 @@ export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRe
 export function useListRecordingShelves<TData = Awaited<ReturnType<typeof listRecordingShelves>>, TError = ErrorResponse>(
  params?: ListRecordingShelvesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingShelves>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingShelves>>, TError> } {
 
   const queryOptions = getListRecordingShelvesQueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingShelves>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7398,9 +7820,10 @@ export const listContinueWatching = async ( options?: Parameters<typeof customIn
 
 
 export const getListContinueWatchingQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/recordings/continue-watching`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listContinueWatching>>, unknown>;
     }
 
 
@@ -7419,7 +7842,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listContinueWatching>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listContinueWatching>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listContinueWatching>>, TError> }
 }
 
 export type ListContinueWatchingQueryResult = NonNullable<Awaited<ReturnType<typeof listContinueWatching>>>
@@ -7443,7 +7866,7 @@ export function useListContinueWatching<TData = Awaited<ReturnType<typeof listCo
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listContinueWatching>>, TError> }
 /**
  * 再生位置があり、録画中または完了で supersede されていない録画を、
  * 位置の更新時刻の降順で返す。ごみ箱・purge 済みの録画は含めない。
@@ -7461,7 +7884,7 @@ export function useListContinueWatching<TData = Awaited<ReturnType<typeof listCo
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listContinueWatching>>, TError> }
 /**
  * 再生位置があり、録画中または完了で supersede されていない録画を、
  * 位置の更新時刻の降順で返す。ごみ箱・purge 済みの録画は含めない。
@@ -7473,7 +7896,7 @@ export function useListContinueWatching<TData = Awaited<ReturnType<typeof listCo
 export function useListContinueWatching<TData = Awaited<ReturnType<typeof listContinueWatching>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listContinueWatching>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listContinueWatching>>, TError> }
 /**
  * 再生位置があり、録画中または完了で supersede されていない録画を、
  * 位置の更新時刻の降順で返す。ごみ箱・purge 済みの録画は含めない。
@@ -7485,11 +7908,11 @@ export function useListContinueWatching<TData = Awaited<ReturnType<typeof listCo
 export function useListContinueWatching<TData = Awaited<ReturnType<typeof listContinueWatching>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listContinueWatching>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listContinueWatching>>, TError> } {
 
   const queryOptions = getListContinueWatchingQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listContinueWatching>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7562,9 +7985,10 @@ export const listRecordingTimeline = async (params: ListRecordingTimelineParams,
 
 
 export const getListRecordingTimelineQueryKey = (params?: ListRecordingTimelineParams,) => {
-    return [
+    const queryKey = [
     `/api/recordings/timeline`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listRecordingTimeline>>, ErrorResponse>;
     }
 
 
@@ -7583,7 +8007,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingTimeline>>, TError> }
 }
 
 export type ListRecordingTimelineQueryResult = NonNullable<Awaited<ReturnType<typeof listRecordingTimeline>>>
@@ -7611,7 +8035,7 @@ export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listR
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingTimeline>>, TError> }
 /**
  * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
  * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
@@ -7633,7 +8057,7 @@ export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listR
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingTimeline>>, TError> }
 /**
  * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
  * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
@@ -7649,7 +8073,7 @@ export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listR
 export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listRecordingTimeline>>, TError = ErrorResponse>(
  params: ListRecordingTimelineParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingTimeline>>, TError> }
 /**
  * ホームの時間軸に置く録画の項目だけを、`status` ごとに返す。`GET /api/recordings` の
  * 契約は変えない。項目は `Recording` の部分集合で、同じ録画なら値も同じになる。
@@ -7665,11 +8089,11 @@ export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listR
 export function useListRecordingTimeline<TData = Awaited<ReturnType<typeof listRecordingTimeline>>, TError = ErrorResponse>(
  params: ListRecordingTimelineParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingTimeline>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingTimeline>>, TError> } {
 
   const queryOptions = getListRecordingTimelineQueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingTimeline>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -7744,9 +8168,10 @@ export const getRecording = async (id: number, options?: Parameters<typeof custo
 
 
 export const getGetRecordingQueryKey = (id: number,) => {
-    return [
+    const queryKey = [
     `/api/recordings/${id}`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getRecording>>, ErrorResponse>;
     }
 
 
@@ -7765,7 +8190,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRecording>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRecording>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecording>>, TError> }
 }
 
 export type GetRecordingQueryResult = NonNullable<Awaited<ReturnType<typeof getRecording>>>
@@ -7802,7 +8227,7 @@ export function useGetRecording<TData = Awaited<ReturnType<typeof getRecording>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecording>>, TError> }
 /**
  * 一覧要素（`GET /api/recordings` の各要素）と同形。単体ページ・skip 理由や
  * 予約からの導線が着地する先。
@@ -7833,7 +8258,7 @@ export function useGetRecording<TData = Awaited<ReturnType<typeof getRecording>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecording>>, TError> }
 /**
  * 一覧要素（`GET /api/recordings` の各要素）と同形。単体ページ・skip 理由や
  * 予約からの導線が着地する先。
@@ -7858,7 +8283,7 @@ export function useGetRecording<TData = Awaited<ReturnType<typeof getRecording>>
 export function useGetRecording<TData = Awaited<ReturnType<typeof getRecording>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecording>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecording>>, TError> }
 /**
  * 一覧要素（`GET /api/recordings` の各要素）と同形。単体ページ・skip 理由や
  * 予約からの導線が着地する先。
@@ -7883,11 +8308,11 @@ export function useGetRecording<TData = Awaited<ReturnType<typeof getRecording>>
 export function useGetRecording<TData = Awaited<ReturnType<typeof getRecording>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecording>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecording>>, TError> } {
 
   const queryOptions = getGetRecordingQueryOptions(id,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecording>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -8448,9 +8873,10 @@ export const listRecordingUpcoming = async (id: number, options?: Parameters<typ
 
 
 export const getListRecordingUpcomingQueryKey = (id: number,) => {
-    return [
+    const queryKey = [
     `/api/recordings/${id}/upcoming`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listRecordingUpcoming>>, unknown>;
     }
 
 
@@ -8469,7 +8895,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingUpcoming>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingUpcoming>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingUpcoming>>, TError> }
 }
 
 export type ListRecordingUpcomingQueryResult = NonNullable<Awaited<ReturnType<typeof listRecordingUpcoming>>>
@@ -8506,7 +8932,7 @@ export function useListRecordingUpcoming<TData = Awaited<ReturnType<typeof listR
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingUpcoming>>, TError> }
 /**
  * 番組ハブの「次回」。起点の録画の**実効シリーズ**と同じ実効シリーズを持ち、
  * まだ始まっていない（`start_at > now()`）EPG の番組を放送順に返す。
@@ -8537,7 +8963,7 @@ export function useListRecordingUpcoming<TData = Awaited<ReturnType<typeof listR
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingUpcoming>>, TError> }
 /**
  * 番組ハブの「次回」。起点の録画の**実効シリーズ**と同じ実効シリーズを持ち、
  * まだ始まっていない（`start_at > now()`）EPG の番組を放送順に返す。
@@ -8562,7 +8988,7 @@ export function useListRecordingUpcoming<TData = Awaited<ReturnType<typeof listR
 export function useListRecordingUpcoming<TData = Awaited<ReturnType<typeof listRecordingUpcoming>>, TError = unknown>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingUpcoming>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingUpcoming>>, TError> }
 /**
  * 番組ハブの「次回」。起点の録画の**実効シリーズ**と同じ実効シリーズを持ち、
  * まだ始まっていない（`start_at > now()`）EPG の番組を放送順に返す。
@@ -8587,11 +9013,11 @@ export function useListRecordingUpcoming<TData = Awaited<ReturnType<typeof listR
 export function useListRecordingUpcoming<TData = Awaited<ReturnType<typeof listRecordingUpcoming>>, TError = unknown>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingUpcoming>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingUpcoming>>, TError> } {
 
   const queryOptions = getListRecordingUpcomingQueryOptions(id,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingUpcoming>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -9535,9 +9961,10 @@ export const getRecordingChapters = async (id: number, options?: Parameters<type
 
 
 export const getGetRecordingChaptersQueryKey = (id: number,) => {
-    return [
+    const queryKey = [
     `/api/recordings/${id}/chapters`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getRecordingChapters>>, ErrorResponse>;
     }
 
 
@@ -9556,7 +9983,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRecordingChapters>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRecordingChapters>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapters>>, TError> }
 }
 
 export type GetRecordingChaptersQueryResult = NonNullable<Awaited<ReturnType<typeof getRecordingChapters>>>
@@ -9595,7 +10022,7 @@ export function useGetRecordingChapters<TData = Awaited<ReturnType<typeof getRec
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapters>>, TError> }
 /**
  * この録画の有効なタイムラインのうち、CM とユーザーが置いた区間だけを返す。
  * **隙間の本編は返さない。** DB が持つ長さは EPG 上の番組長
@@ -9628,7 +10055,7 @@ export function useGetRecordingChapters<TData = Awaited<ReturnType<typeof getRec
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapters>>, TError> }
 /**
  * この録画の有効なタイムラインのうち、CM とユーザーが置いた区間だけを返す。
  * **隙間の本編は返さない。** DB が持つ長さは EPG 上の番組長
@@ -9655,7 +10082,7 @@ export function useGetRecordingChapters<TData = Awaited<ReturnType<typeof getRec
 export function useGetRecordingChapters<TData = Awaited<ReturnType<typeof getRecordingChapters>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecordingChapters>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapters>>, TError> }
 /**
  * この録画の有効なタイムラインのうち、CM とユーザーが置いた区間だけを返す。
  * **隙間の本編は返さない。** DB が持つ長さは EPG 上の番組長
@@ -9682,11 +10109,11 @@ export function useGetRecordingChapters<TData = Awaited<ReturnType<typeof getRec
 export function useGetRecordingChapters<TData = Awaited<ReturnType<typeof getRecordingChapters>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecordingChapters>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapters>>, TError> } {
 
   const queryOptions = getGetRecordingChaptersQueryOptions(id,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapters>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -9748,9 +10175,10 @@ export const getRecordingChapterReview = async (id: number, options?: Parameters
 
 
 export const getGetRecordingChapterReviewQueryKey = (id: number,) => {
-    return [
+    const queryKey = [
     `/api/recordings/${id}/chapter-review`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getRecordingChapterReview>>, ErrorResponse>;
     }
 
 
@@ -9769,7 +10197,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRecordingChapterReview>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRecordingChapterReview>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapterReview>>, TError> }
 }
 
 export type GetRecordingChapterReviewQueryResult = NonNullable<Awaited<ReturnType<typeof getRecordingChapterReview>>>
@@ -9793,7 +10221,7 @@ export function useGetRecordingChapterReview<TData = Awaited<ReturnType<typeof g
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapterReview>>, TError> }
 /**
  * 編集画面だけが使う検出レビュー材料を返す。通常再生でも毎回読む
  * `/chapters` の応答を重くしないため、専用の読み取り口に分ける。
@@ -9811,7 +10239,7 @@ export function useGetRecordingChapterReview<TData = Awaited<ReturnType<typeof g
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapterReview>>, TError> }
 /**
  * 編集画面だけが使う検出レビュー材料を返す。通常再生でも毎回読む
  * `/chapters` の応答を重くしないため、専用の読み取り口に分ける。
@@ -9823,7 +10251,7 @@ export function useGetRecordingChapterReview<TData = Awaited<ReturnType<typeof g
 export function useGetRecordingChapterReview<TData = Awaited<ReturnType<typeof getRecordingChapterReview>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecordingChapterReview>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapterReview>>, TError> }
 /**
  * 編集画面だけが使う検出レビュー材料を返す。通常再生でも毎回読む
  * `/chapters` の応答を重くしないため、専用の読み取り口に分ける。
@@ -9835,11 +10263,11 @@ export function useGetRecordingChapterReview<TData = Awaited<ReturnType<typeof g
 export function useGetRecordingChapterReview<TData = Awaited<ReturnType<typeof getRecordingChapterReview>>, TError = ErrorResponse>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRecordingChapterReview>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapterReview>>, TError> } {
 
   const queryOptions = getGetRecordingChapterReviewQueryOptions(id,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getRecordingChapterReview>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -10158,9 +10586,10 @@ export const listCMLogos = async ( options?: Parameters<typeof customInstance>[1
 
 
 export const getListCMLogosQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/cm-logos`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listCMLogos>>, unknown>;
     }
 
 
@@ -10179,7 +10608,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCMLogos>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCMLogos>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCMLogos>>, TError> }
 }
 
 export type ListCMLogosQueryResult = NonNullable<Awaited<ReturnType<typeof listCMLogos>>>
@@ -10196,7 +10625,7 @@ export function useListCMLogos<TData = Awaited<ReturnType<typeof listCMLogos>>, 
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCMLogos>>, TError> }
 /** @summary List learned CM logos and station detection failures */
 export function useListCMLogos<TData = Awaited<ReturnType<typeof listCMLogos>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCMLogos>>, TError, TData>> & Pick<
@@ -10207,21 +10636,21 @@ export function useListCMLogos<TData = Awaited<ReturnType<typeof listCMLogos>>, 
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCMLogos>>, TError> }
 /** @summary List learned CM logos and station detection failures */
 export function useListCMLogos<TData = Awaited<ReturnType<typeof listCMLogos>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCMLogos>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCMLogos>>, TError> }
 /** @summary List learned CM logos and station detection failures */
 export function useListCMLogos<TData = Awaited<ReturnType<typeof listCMLogos>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCMLogos>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCMLogos>>, TError> } {
 
   const queryOptions = getListCMLogosQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCMLogos>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -10728,9 +11157,10 @@ export const listRecordingDropStats = async (id: number, options?: Parameters<ty
 
 
 export const getListRecordingDropStatsQueryKey = (id: number,) => {
-    return [
+    const queryKey = [
     `/api/recordings/${id}/drop-stats`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listRecordingDropStats>>, unknown>;
     }
 
 
@@ -10749,7 +11179,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingDropStats>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listRecordingDropStats>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingDropStats>>, TError> }
 }
 
 export type ListRecordingDropStatsQueryResult = NonNullable<Awaited<ReturnType<typeof listRecordingDropStats>>>
@@ -10774,7 +11204,7 @@ export function useListRecordingDropStats<TData = Awaited<ReturnType<typeof list
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingDropStats>>, TError> }
 /**
  * 原本 TS の計測記録が保存サイズと一致するときだけ PID 行を返す
  * （`Recording.dropSummary` と同じ判定）。未計測や、in-place 更新後の再計測待ちは
@@ -10793,7 +11223,7 @@ export function useListRecordingDropStats<TData = Awaited<ReturnType<typeof list
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingDropStats>>, TError> }
 /**
  * 原本 TS の計測記録が保存サイズと一致するときだけ PID 行を返す
  * （`Recording.dropSummary` と同じ判定）。未計測や、in-place 更新後の再計測待ちは
@@ -10806,7 +11236,7 @@ export function useListRecordingDropStats<TData = Awaited<ReturnType<typeof list
 export function useListRecordingDropStats<TData = Awaited<ReturnType<typeof listRecordingDropStats>>, TError = unknown>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingDropStats>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingDropStats>>, TError> }
 /**
  * 原本 TS の計測記録が保存サイズと一致するときだけ PID 行を返す
  * （`Recording.dropSummary` と同じ判定）。未計測や、in-place 更新後の再計測待ちは
@@ -10819,11 +11249,11 @@ export function useListRecordingDropStats<TData = Awaited<ReturnType<typeof list
 export function useListRecordingDropStats<TData = Awaited<ReturnType<typeof listRecordingDropStats>>, TError = unknown>(
  id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listRecordingDropStats>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingDropStats>>, TError> } {
 
   const queryOptions = getListRecordingDropStatsQueryOptions(id,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listRecordingDropStats>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -10911,9 +11341,10 @@ export const listCapacityOverages = async (params: ListCapacityOveragesParams, o
 
 
 export const getListCapacityOveragesQueryKey = (params?: ListCapacityOveragesParams,) => {
-    return [
+    const queryKey = [
     `/api/capacity/overages`, ...(params ? [params] : [])
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listCapacityOverages>>, ErrorResponse>;
     }
 
 
@@ -10932,7 +11363,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCapacityOverages>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCapacityOverages>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCapacityOverages>>, TError> }
 }
 
 export type ListCapacityOveragesQueryResult = NonNullable<Awaited<ReturnType<typeof listCapacityOverages>>>
@@ -10975,7 +11406,7 @@ export function useListCapacityOverages<TData = Awaited<ReturnType<typeof listCa
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCapacityOverages>>, TError> }
 /**
  * チューナーが不足している**区間**を結合済みで返す（M2-10、issue #21 /
  * docs/data.md §6.5）。
@@ -11012,7 +11443,7 @@ export function useListCapacityOverages<TData = Awaited<ReturnType<typeof listCa
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCapacityOverages>>, TError> }
 /**
  * チューナーが不足している**区間**を結合済みで返す（M2-10、issue #21 /
  * docs/data.md §6.5）。
@@ -11043,7 +11474,7 @@ export function useListCapacityOverages<TData = Awaited<ReturnType<typeof listCa
 export function useListCapacityOverages<TData = Awaited<ReturnType<typeof listCapacityOverages>>, TError = ErrorResponse>(
  params: ListCapacityOveragesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCapacityOverages>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCapacityOverages>>, TError> }
 /**
  * チューナーが不足している**区間**を結合済みで返す（M2-10、issue #21 /
  * docs/data.md §6.5）。
@@ -11074,11 +11505,11 @@ export function useListCapacityOverages<TData = Awaited<ReturnType<typeof listCa
 export function useListCapacityOverages<TData = Awaited<ReturnType<typeof listCapacityOverages>>, TError = ErrorResponse>(
  params: ListCapacityOveragesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCapacityOverages>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCapacityOverages>>, TError> } {
 
   const queryOptions = getListCapacityOveragesQueryOptions(params,options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCapacityOverages>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -11272,9 +11703,10 @@ export const getEncodeQueue = async ( options?: Parameters<typeof customInstance
 
 
 export const getGetEncodeQueueQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/encode-queue`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getEncodeQueue>>, unknown>;
     }
 
 
@@ -11293,7 +11725,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getEncodeQueue>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getEncodeQueue>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getEncodeQueue>>, TError> }
 }
 
 export type GetEncodeQueueQueryResult = NonNullable<Awaited<ReturnType<typeof getEncodeQueue>>>
@@ -11324,7 +11756,7 @@ export function useGetEncodeQueue<TData = Awaited<ReturnType<typeof getEncodeQue
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getEncodeQueue>>, TError> }
 /**
  * 現在の desired（録画の処理方針）で、active な encoded がまだ無い
  * プロファイルと、明示的な作り直し要求が残っているプロファイル（録画 ×
@@ -11349,7 +11781,7 @@ export function useGetEncodeQueue<TData = Awaited<ReturnType<typeof getEncodeQue
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getEncodeQueue>>, TError> }
 /**
  * 現在の desired（録画の処理方針）で、active な encoded がまだ無い
  * プロファイルと、明示的な作り直し要求が残っているプロファイル（録画 ×
@@ -11368,7 +11800,7 @@ export function useGetEncodeQueue<TData = Awaited<ReturnType<typeof getEncodeQue
 export function useGetEncodeQueue<TData = Awaited<ReturnType<typeof getEncodeQueue>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEncodeQueue>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getEncodeQueue>>, TError> }
 /**
  * 現在の desired（録画の処理方針）で、active な encoded がまだ無い
  * プロファイルと、明示的な作り直し要求が残っているプロファイル（録画 ×
@@ -11387,11 +11819,11 @@ export function useGetEncodeQueue<TData = Awaited<ReturnType<typeof getEncodeQue
 export function useGetEncodeQueue<TData = Awaited<ReturnType<typeof getEncodeQueue>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getEncodeQueue>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getEncodeQueue>>, TError> } {
 
   const queryOptions = getGetEncodeQueueQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getEncodeQueue>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -11455,9 +11887,10 @@ export const getStorage = async ( options?: Parameters<typeof customInstance>[1]
 
 
 export const getGetStorageQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/storage`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof getStorage>>, unknown>;
     }
 
 
@@ -11476,7 +11909,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getStorage>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getStorage>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getStorage>>, TError> }
 }
 
 export type GetStorageQueryResult = NonNullable<Awaited<ReturnType<typeof getStorage>>>
@@ -11509,7 +11942,7 @@ export function useGetStorage<TData = Awaited<ReturnType<typeof getStorage>>, TE
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getStorage>>, TError> }
 /**
  * 置き場ごとの root（`storage.stores.<name>.root`、無ければ `storage.media_dir`）と
  * `storage.scratch_dir`（ローカルスクラッチ）の容量観測（issue #238 M7-5）。api ロールはファイルシステムに依存しない
@@ -11536,7 +11969,7 @@ export function useGetStorage<TData = Awaited<ReturnType<typeof getStorage>>, TE
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getStorage>>, TError> }
 /**
  * 置き場ごとの root（`storage.stores.<name>.root`、無ければ `storage.media_dir`）と
  * `storage.scratch_dir`（ローカルスクラッチ）の容量観測（issue #238 M7-5）。api ロールはファイルシステムに依存しない
@@ -11557,7 +11990,7 @@ export function useGetStorage<TData = Awaited<ReturnType<typeof getStorage>>, TE
 export function useGetStorage<TData = Awaited<ReturnType<typeof getStorage>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStorage>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getStorage>>, TError> }
 /**
  * 置き場ごとの root（`storage.stores.<name>.root`、無ければ `storage.media_dir`）と
  * `storage.scratch_dir`（ローカルスクラッチ）の容量観測（issue #238 M7-5）。api ロールはファイルシステムに依存しない
@@ -11578,11 +12011,11 @@ export function useGetStorage<TData = Awaited<ReturnType<typeof getStorage>>, TE
 export function useGetStorage<TData = Awaited<ReturnType<typeof getStorage>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getStorage>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getStorage>>, TError> } {
 
   const queryOptions = getGetStorageQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof getStorage>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -11640,9 +12073,10 @@ export const listCircuitBreakers = async ( options?: Parameters<typeof customIns
 
 
 export const getListCircuitBreakersQueryKey = () => {
-    return [
+    const queryKey = [
     `/api/breakers`
     ] as const;
+    return queryKey as DataTag<typeof queryKey, Awaited<ReturnType<typeof listCircuitBreakers>>, unknown>;
     }
 
 
@@ -11661,7 +12095,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCircuitBreakers>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCircuitBreakers>>, TError, TData> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCircuitBreakers>>, TError> }
 }
 
 export type ListCircuitBreakersQueryResult = NonNullable<Awaited<ReturnType<typeof listCircuitBreakers>>>
@@ -11688,7 +12122,7 @@ export function useListCircuitBreakers<TData = Awaited<ReturnType<typeof listCir
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCircuitBreakers>>, TError> }
 /**
  * 大量削除サーキットブレーカー（docs/recording.md §3.2）の発動状態。
  * 行の存在が発動中を表すため、発動していないブレーカーは結果に現れない。
@@ -11709,7 +12143,7 @@ export function useListCircuitBreakers<TData = Awaited<ReturnType<typeof listCir
         > , 'initialData'
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCircuitBreakers>>, TError> }
 /**
  * 大量削除サーキットブレーカー（docs/recording.md §3.2）の発動状態。
  * 行の存在が発動中を表すため、発動していないブレーカーは結果に現れない。
@@ -11724,7 +12158,7 @@ export function useListCircuitBreakers<TData = Awaited<ReturnType<typeof listCir
 export function useListCircuitBreakers<TData = Awaited<ReturnType<typeof listCircuitBreakers>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCircuitBreakers>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCircuitBreakers>>, TError> }
 /**
  * 大量削除サーキットブレーカー（docs/recording.md §3.2）の発動状態。
  * 行の存在が発動中を表すため、発動していないブレーカーは結果に現れない。
@@ -11739,11 +12173,11 @@ export function useListCircuitBreakers<TData = Awaited<ReturnType<typeof listCir
 export function useListCircuitBreakers<TData = Awaited<ReturnType<typeof listCircuitBreakers>>, TError = unknown>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCircuitBreakers>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCircuitBreakers>>, TError> } {
 
   const queryOptions = getListCircuitBreakersQueryOptions(options)
 
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, Awaited<ReturnType<typeof listCircuitBreakers>>, TError> };
 
   return withQueryKey(query, queryOptions.queryKey);
 }
@@ -11792,6 +12226,19 @@ export const getResumeCircuitBreakerUrl = (site: string,
  * パスでその行を指定する。運用者の操作は「確認したので再開する」であり、
  * 行の削除は実装詳細なので DELETE にはしない。置き場の範囲を持つ名前には使えない。
  * @summary Resume a site-scoped circuit breaker (manual acknowledgement)
+ * @param site mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+ * しか持たないため、この site と組にしないと資源が一意に定まらない
+ * （issue #31）。api プロセス自身は特定の site に束縛されない
+ * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+ * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+ * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+ * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+ * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+ * エンドポイントの description・レスポンス定義を参照）。存在する site の
+ * 一覧は `GET /api/sites` で取得できる。
+ * @param name site の範囲を持つブレーカー識別子（`ruler_deletes` /
+ * `reconcile_total_loss`）。未知の値、および置き場の範囲を持つ名前
+ * （`delete_reconcile`）は 400。
  */
 export const resumeCircuitBreaker = async (site: string,
     name: string, options?: Parameters<typeof customInstance>[1]): Promise<resumeCircuitBreakerResponse> => {
@@ -11841,7 +12288,26 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ResumeCircuitBreakerMutationResult = NonNullable<Awaited<ReturnType<typeof resumeCircuitBreaker>>>
 
     export type ResumeCircuitBreakerMutationError = ErrorResponse
-    export type ResumeCircuitBreakerMutationVariables = {site: string;name: string}
+    export type ResumeCircuitBreakerMutationVariables = {
+/**
+   * mirakc インスタンスのサイト名。programId はインスタンス単位のスコープ
+   * しか持たないため、この site と組にしないと資源が一意に定まらない
+   * （issue #31）。api プロセス自身は特定の site に束縛されない
+   * （不変条件 1: mirakc にもファイルシステムにも依存しない）ので、権威は
+   * 「`config.mirakcs` レジストリに存在するか」であり、1 プロセスが
+   * レジストリの全 site を処理できる（issue #184 M4-12）。レジストリに無い
+   * site のエラーコードはエンドポイントの HTTP メソッドで決まる —— GET 系は
+   * 404、POST/PUT/PATCH/DELETE 系は 400（他の入力検証と同じ扱い。詳細は各
+   * エンドポイントの description・レスポンス定義を参照）。存在する site の
+   * 一覧は `GET /api/sites` で取得できる。
+   */
+site: string;
+/**
+   * site の範囲を持つブレーカー識別子（`ruler_deletes` /
+   * `reconcile_total_loss`）。未知の値、および置き場の範囲を持つ名前
+   * （`delete_reconcile`）は 400。
+   */
+name: string}
 
     /**
  * 手動確認後の再開。発動中の行が表す資源のキーは `(site, name)` なので、
@@ -11899,6 +12365,10 @@ export const getResumeStoreCircuitBreakerUrl = (store: string,
  * DELETE にはしない。store は `config.storage.stores` に定義された名前で
  * 検証し、置き場の実体は参照しない。
  * @summary Resume a store-scoped circuit breaker (manual acknowledgement)
+ * @param store 置き場の名前。`config.storage.stores` のキー。`GET /api/breakers` の
+ * `store` フィールドと一致する。
+ * @param name 置き場の範囲を持つブレーカー識別子（現在は `delete_reconcile`）。
+ * 未知の値、および site の範囲を持つ名前は 400。
  */
 export const resumeStoreCircuitBreaker = async (store: string,
     name: string, options?: Parameters<typeof customInstance>[1]): Promise<resumeStoreCircuitBreakerResponse> => {
@@ -11948,7 +12418,17 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ResumeStoreCircuitBreakerMutationResult = NonNullable<Awaited<ReturnType<typeof resumeStoreCircuitBreaker>>>
 
     export type ResumeStoreCircuitBreakerMutationError = ErrorResponse
-    export type ResumeStoreCircuitBreakerMutationVariables = {store: string;name: string}
+    export type ResumeStoreCircuitBreakerMutationVariables = {
+/**
+   * 置き場の名前。`config.storage.stores` のキー。`GET /api/breakers` の
+   * `store` フィールドと一致する。
+   */
+store: string;
+/**
+   * 置き場の範囲を持つブレーカー識別子（現在は `delete_reconcile`）。
+   * 未知の値、および site の範囲を持つ名前は 400。
+   */
+name: string}
 
     /**
  * 手動確認後の再開。`store` と `name` で発動中の行を 1 件指定する。

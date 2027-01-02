@@ -823,7 +823,7 @@ describe('RecordingsPage 複数選択と一括操作', () => {
     const { queryClient } = await renderPage()
     await screen.findByText('ライブラリの録画')
     const timelineKey = getListRecordingTimelineQueryKey({ status: 'finished', limit: 200 })
-    queryClient.setQueryData(timelineKey, [])
+    queryClient.setQueryData<unknown>(timelineKey, [])
     expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(false)
 
     await user.click(screen.getByRole('button', { name: '選択' }))
@@ -1247,7 +1247,7 @@ describe('RecordingsPage 検索条件', () => {
     })
     expect(await screen.findByText('ルールで録る録画')).toBeInTheDocument()
     expect(screen.queryByText('手動で録る録画')).not.toBeInTheDocument()
-    // md 未満（jsdom は matchMedia を持たない）はシート = モーダルなので、閉じてからチップを読む。
+    // md 未満（テストの既定は matchMedia 無し）はシート = モーダルなので、閉じてからチップを読む。
     await user.keyboard('{Escape}')
     expect(await screen.findByRole('button', { name: 'ルール: ニュース録画ルール' })).toBeInTheDocument()
   })

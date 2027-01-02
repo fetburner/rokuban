@@ -9054,11 +9054,11 @@ shall terminate as of the date such litigation is filed.
 
 
 Component: @babel/runtime
-Version: 8.1.2
+Version: 8.1.8
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2014-present Sebastian McKenzie and other contributors
 License: MIT
-Source: https://registry.npmjs.org/@babel/runtime/-/runtime-8.1.2.tgz
+Source: https://registry.npmjs.org/@babel/runtime/-/runtime-8.1.8.tgz
 Upstream: https://github.com/babel/babel
 
 ----- LICENSE (license text) -----
@@ -9087,11 +9087,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 Component: @base-ui/react
-Version: 1.9.0
+Version: 1.10.0
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2019 Material-UI SAS
 License: MIT
-Source: https://registry.npmjs.org/@base-ui/react/-/react-1.9.0.tgz
+Source: https://registry.npmjs.org/@base-ui/react/-/react-1.10.0.tgz
 Upstream: https://github.com/mui/base-ui
 
 ----- LICENSE (license text) -----
@@ -9119,11 +9119,11 @@ SOFTWARE.
 
 
 Component: @base-ui/utils
-Version: 0.5.0
+Version: 0.6.0
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2019 Material-UI SAS
 License: MIT
-Source: https://registry.npmjs.org/@base-ui/utils/-/utils-0.5.0.tgz
+Source: https://registry.npmjs.org/@base-ui/utils/-/utils-0.6.0.tgz
 Upstream: https://github.com/mui/base-ui
 
 ----- LICENSE (license text) -----
@@ -9151,11 +9151,11 @@ SOFTWARE.
 
 
 Component: @floating-ui/core
-Version: 1.8.0
+Version: 1.8.1
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Floating UI contributors
 License: MIT
-Source: https://registry.npmjs.org/@floating-ui/core/-/core-1.8.0.tgz
+Source: https://registry.npmjs.org/@floating-ui/core/-/core-1.8.1.tgz
 Upstream: https://github.com/floating-ui/floating-ui
 
 ----- LICENSE (license text) -----
@@ -9182,11 +9182,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 Component: @floating-ui/dom
-Version: 1.8.0
+Version: 1.8.1
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Floating UI contributors
 License: MIT
-Source: https://registry.npmjs.org/@floating-ui/dom/-/dom-1.8.0.tgz
+Source: https://registry.npmjs.org/@floating-ui/dom/-/dom-1.8.1.tgz
 Upstream: https://github.com/floating-ui/floating-ui
 
 ----- LICENSE (license text) -----
@@ -9213,11 +9213,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 Component: @floating-ui/react-dom
-Version: 2.1.9
+Version: 2.1.10
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Floating UI contributors
 License: MIT
-Source: https://registry.npmjs.org/@floating-ui/react-dom/-/react-dom-2.1.9.tgz
+Source: https://registry.npmjs.org/@floating-ui/react-dom/-/react-dom-2.1.10.tgz
 Upstream: https://github.com/floating-ui/floating-ui
 
 ----- LICENSE (license text) -----
@@ -9244,11 +9244,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 Component: @floating-ui/utils
-Version: 0.2.12
+Version: 0.2.13
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Floating UI contributors
 License: MIT
-Source: https://registry.npmjs.org/@floating-ui/utils/-/utils-0.2.12.tgz
+Source: https://registry.npmjs.org/@floating-ui/utils/-/utils-0.2.13.tgz
 Upstream: https://github.com/floating-ui/floating-ui
 
 ----- LICENSE (license text) -----
@@ -9547,11 +9547,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 Component: @tanstack/history
-Version: 1.162.5
+Version: 1.162.6
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/history/-/history-1.162.5.tgz
+Source: https://registry.npmjs.org/@tanstack/history/-/history-1.162.6.tgz
 Upstream: https://github.com/TanStack/router
 
 ----- LICENSE (license text) -----
@@ -9579,11 +9579,11 @@ SOFTWARE.
 
 
 Component: @tanstack/query-core
-Version: 5.108.4
+Version: 5.109.0
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/query-core/-/query-core-5.108.4.tgz
+Source: https://registry.npmjs.org/@tanstack/query-core/-/query-core-5.109.0.tgz
 Upstream: https://github.com/TanStack/query
 
 ----- LICENSE (license text) -----
@@ -9611,11 +9611,11 @@ SOFTWARE.
 
 
 Component: @tanstack/react-query
-Version: 5.108.4
+Version: 5.109.0
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/react-query/-/react-query-5.108.4.tgz
+Source: https://registry.npmjs.org/@tanstack/react-query/-/react-query-5.109.0.tgz
 Upstream: https://github.com/TanStack/query
 
 ----- LICENSE (license text) -----
@@ -9643,11 +9643,11 @@ SOFTWARE.
 
 
 Component: @tanstack/react-router
-Version: 1.170.46
+Version: 1.172.1
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/react-router/-/react-router-1.170.46.tgz
+Source: https://registry.npmjs.org/@tanstack/react-router/-/react-router-1.172.1.tgz
 Upstream: https://github.com/TanStack/router
 
 ----- LICENSE (license text) -----
@@ -9675,11 +9675,11 @@ SOFTWARE.
 
 
 Component: @tanstack/react-store
-Version: 0.11.2
+Version: 0.11.4
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021 Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/react-store/-/react-store-0.11.2.tgz
+Source: https://registry.npmjs.org/@tanstack/react-store/-/react-store-0.11.4.tgz
 Upstream: https://github.com/TanStack/store
 
 ----- LICENSE (license text) -----
@@ -9707,11 +9707,11 @@ SOFTWARE.
 
 
 Component: @tanstack/react-virtual
-Version: 3.14.28
+Version: 3.15.5
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.28.tgz
+Source: https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.15.5.tgz
 Upstream: https://github.com/TanStack/virtual
 
 ----- LICENSE (license text) -----
@@ -9739,11 +9739,11 @@ SOFTWARE.
 
 
 Component: @tanstack/router-core
-Version: 1.171.39
+Version: 1.173.1
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/router-core/-/router-core-1.171.39.tgz
+Source: https://registry.npmjs.org/@tanstack/router-core/-/router-core-1.173.1.tgz
 Upstream: https://github.com/TanStack/router
 
 ----- LICENSE (license text) -----
@@ -9771,11 +9771,11 @@ SOFTWARE.
 
 
 Component: @tanstack/store
-Version: 0.11.2
+Version: 0.11.3
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021 Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/store/-/store-0.11.2.tgz
+Source: https://registry.npmjs.org/@tanstack/store/-/store-0.11.3.tgz
 Upstream: https://github.com/TanStack/store
 
 ----- LICENSE (license text) -----
@@ -9803,11 +9803,11 @@ SOFTWARE.
 
 
 Component: @tanstack/virtual-core
-Version: 3.19.13
+Version: 3.22.3
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021-present Tanner Linsley
 License: MIT
-Source: https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.13.tgz
+Source: https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.22.3.tgz
 Upstream: https://github.com/TanStack/virtual
 
 ----- LICENSE (license text) -----
@@ -9835,11 +9835,11 @@ SOFTWARE.
 
 
 Component: aribb24.js
-Version: 2.0.36
+Version: 2.0.37
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021 もにょ～ん
 License: MIT
-Source: https://registry.npmjs.org/aribb24.js/-/aribb24.js-2.0.36.tgz
+Source: https://registry.npmjs.org/aribb24.js/-/aribb24.js-2.0.37.tgz
 Upstream: https://github.com/monyone/aribb24.js
 
 ----- LICENSE (license text) -----
@@ -10127,11 +10127,11 @@ SOFTWARE.
 
 
 Component: isbot
-Version: 5.2.3
+Version: 5.2.11
 Included in: Production Web dependency bundled in web/dist
 Copyright: Included license/notice files below
 License: Unlicense
-Source: https://registry.npmjs.org/isbot/-/isbot-5.2.3.tgz
+Source: https://registry.npmjs.org/isbot/-/isbot-5.2.11.tgz
 Upstream: https://github.com/omrilotan/isbot
 
 ----- LICENSE (license text) -----
@@ -10164,11 +10164,11 @@ For more information, please refer to <http://unlicense.org/>
 
 
 Component: lucide-react
-Version: 1.83.0
+Version: 1.96.0
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2026 Lucide Icons and Contributors / Copyright (c) 2013-present Cole Bemis
 License: ISC
-Source: https://registry.npmjs.org/lucide-react/-/lucide-react-1.83.0.tgz
+Source: https://registry.npmjs.org/lucide-react/-/lucide-react-1.96.0.tgz
 Upstream: https://github.com/lucide-icons/lucide
 
 ----- LICENSE (license text) -----
@@ -10282,11 +10282,11 @@ SOFTWARE.
 
 
 Component: reselect
-Version: 5.3.0
+Version: 5.4.0
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2015-2018 Reselect Contributors
 License: MIT
-Source: https://registry.npmjs.org/reselect/-/reselect-5.3.0.tgz
+Source: https://registry.npmjs.org/reselect/-/reselect-5.4.0.tgz
 Upstream: https://github.com/reduxjs/reselect
 
 ----- LICENSE (license text) -----
@@ -10346,11 +10346,11 @@ SOFTWARE.
 
 
 Component: seroval
-Version: 1.8.2
+Version: 1.9.13
 Included in: Production Web dependency bundled in web/dist
 Copyright: MIT License Copyright (c) 2025 Alexis Munsayac <alexis.munsayac@gmail.com>
 License: MIT
-Source: https://registry.npmjs.org/seroval/-/seroval-1.8.2.tgz
+Source: https://registry.npmjs.org/seroval/-/seroval-1.9.13.tgz
 Upstream: https://github.com/lxsmnsyc/seroval
 
 ----- LICENSE (license text) -----
@@ -10364,11 +10364,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 Component: seroval-plugins
-Version: 1.8.0
+Version: 1.9.4
 Included in: Production Web dependency bundled in web/dist
 Copyright: MIT License Copyright (c) 2025 Alexis Munsayac <alexis.munsayac@gmail.com>
 License: MIT
-Source: https://registry.npmjs.org/seroval-plugins/-/seroval-plugins-1.8.0.tgz
+Source: https://registry.npmjs.org/seroval-plugins/-/seroval-plugins-1.9.4.tgz
 Upstream: https://github.com/lxsmnsyc/seroval
 
 ----- LICENSE (license text) -----
@@ -10382,11 +10382,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 Component: tailwind-merge
-Version: 3.7.1
+Version: 3.7.3
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2021 Dany Castillo
 License: MIT
-Source: https://registry.npmjs.org/tailwind-merge/-/tailwind-merge-3.7.1.tgz
+Source: https://registry.npmjs.org/tailwind-merge/-/tailwind-merge-3.7.3.tgz
 Upstream: https://github.com/dcastil/tailwind-merge
 
 ----- LICENSE.md (license text) -----
@@ -10414,11 +10414,11 @@ SOFTWARE.
 
 
 Component: tw-animate-css
-Version: 1.4.0
+Version: 1.5.0
 Included in: Production Web dependency bundled in web/dist
 Copyright: Copyright (c) 2025 Wombosvideo
 License: MIT
-Source: https://registry.npmjs.org/tw-animate-css/-/tw-animate-css-1.4.0.tgz
+Source: https://registry.npmjs.org/tw-animate-css/-/tw-animate-css-1.5.0.tgz
 Upstream: https://github.com/Wombosvideo/tw-animate-css
 
 ----- LICENSE (license text) -----

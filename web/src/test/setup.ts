@@ -47,6 +47,15 @@ HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
   return Promise.resolve()
 }
 
+// jsdom 31.1.0 で window.matchMedia と pointer capture が入った。テストは matchMedia の無い環境
+// （useMediaQuery は false、録画詳細の既定タブはデスクトップ扱い）を既定に書かれている。また jsdom の
+// setPointerCapture / releasePointerCapture は pointerId が 1（マウス）以外だと例外を投げる。
+// どちらも消して 31.0 までと同じ環境にする。matchMedia が要るテストは自分で差し込む。
+Reflect.deleteProperty(window, 'matchMedia')
+for (const name of ['setPointerCapture', 'releasePointerCapture', 'hasPointerCapture']) {
+  Reflect.deleteProperty(Element.prototype, name)
+}
+
 // vitest config で test.globals を有効にしていないため、
 // @testing-library/react の自動クリーンアップ検出（グローバル afterEach の有無）
 // が働かない。前のテストの DOM がそのまま残ると screen クエリが複数要素に

@@ -252,6 +252,7 @@ export const ProgramList = forwardRef<
   // `programs` を閉じている）。
   // 実ブラウザのスクロール判定は web/e2e/checks.mjs で行う。virtualizer は render
   // 中に初期オプションを受け取る API なので、測定値 ref の読み取りは意図的。
+  // oxlint-disable-next-line react/incompatible-library -- React Compiler は使っていない。virtualizer は render ごとに読み直す
   const virtualizer = useWindowVirtualizer({
     count: programs.length,
     estimateSize: () => estimatedRowHeightPx,
