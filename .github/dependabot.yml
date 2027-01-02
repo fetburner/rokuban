@@ -25,6 +25,12 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    ignore:
+      # reviewdog/action-actionlint は v1.75.0 から、同梱する actionlint の取得元が本家の
+      # rhysd/actionlint から kjanat/actionlint に変わった。
+      # 本家の版に揃えるため、.github/workflows/actionlint.yml で v1.74.0 に固定し、
+      # 自動更新しない。
+      - dependency-name: reviewdog/action-actionlint
     groups:
       minor-patch:
         update-types:
