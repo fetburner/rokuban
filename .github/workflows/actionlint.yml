@@ -16,8 +16,8 @@ jobs:
       - uses: actions/checkout@v7
       # v1.74.0 は upstream の actionlint 1.7.12 を同梱する最後の版。
       # v1.75.0 から同梱元が kjanat/actionlint に変わったため、SHA で固定する。
-      # 更新時は同梱の actionlint と go.mod の actionlint の版を揃える。
-      - uses: reviewdog/action-actionlint@d45c560fb3782db3d1dfa463ee1922f9ece3efa5 # v1.85.3
+      # 更新時は、同梱の actionlint と CLAUDE.md のコマンドが使う actionlint の版を揃える。
+      - uses: reviewdog/action-actionlint@8b682e1e7e512151d73a6b9449cbff173846226e # v1.74.0
         with:
           reporter: github-annotations
           filter_mode: nofilter
