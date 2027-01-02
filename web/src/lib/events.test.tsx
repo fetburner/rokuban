@@ -333,8 +333,8 @@ describe('useServerEvents', () => {
     })
     // 新鮮なデータとしてキャッシュに置く（staleTime: Infinity なので放置では stale にならない）
     queryClient.setQueryData(['/api/reservations'], [])
-    queryClient.setQueryData(reservationsCompactKey, [])
-    queryClient.setQueryData(reservationScheduleKey, [])
+    queryClient.setQueryData<unknown>(reservationsCompactKey, [])
+    queryClient.setQueryData<unknown>(reservationScheduleKey, [])
     queryClient.setQueryData(['/api/capacity/overages', { start: 'a', end: 'b' }], [])
     queryClient.setQueryData(programListKey, [])
     queryClient.setQueryData(['/api/recordings'], [])
@@ -372,7 +372,7 @@ describe('useServerEvents', () => {
     queryClient.setQueryData(key, { queued: 2, running: 1, awaitingReview: 0 })
     queryClient.setQueryData(cmLogosKey, [])
     queryClient.setQueryData(programListKey, [])
-    queryClient.setQueryData(recordingTimelineKey, [])
+    queryClient.setQueryData<unknown>(recordingTimelineKey, [])
     renderSubscriber(queryClient)
 
     expect(isStale(queryClient, key)).toBe(false)
@@ -573,7 +573,7 @@ describe('useServerEvents', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     })
-    queryClient.setQueryData(storageKey, [])
+    queryClient.setQueryData<unknown>(storageKey, [])
     renderSubscriber(queryClient)
 
     expect(isStale(queryClient, storageKey)).toBe(false)

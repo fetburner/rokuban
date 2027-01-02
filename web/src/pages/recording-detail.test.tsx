@@ -973,7 +973,7 @@ describe('RecordingDetailPage', () => {
 
     const { queryClient } = await renderAt('/recordings/3')
     const timelineKey = getListRecordingTimelineQueryKey({ status: 'finished', limit: 200 })
-    queryClient.setQueryData(timelineKey, [])
+    queryClient.setQueryData<unknown>(timelineKey, [])
     expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(false)
 
     await openRecordingMenu()
@@ -1284,7 +1284,7 @@ describe('RecordingDetailPage 削除・復元のトースト (issue #297)', () =
 
     const { queryClient } = await renderAt('/recordings/3')
     const timelineKey = getListRecordingTimelineQueryKey({ status: 'finished', limit: 200 })
-    queryClient.setQueryData(timelineKey, [])
+    queryClient.setQueryData<unknown>(timelineKey, [])
     expect(queryClient.getQueryState(timelineKey)?.isInvalidated).toBe(false)
 
     await user.click(await screen.findByRole('button', { name: '復元' }))
@@ -1927,7 +1927,7 @@ describe('RecordingDetailPage シリーズの導線と終端カードの移動 (
 
     await user.click(await screen.findByTestId('next-episode-link'))
     expect(await screen.findByRole('heading', { name: '作品X 第4話' })).toBeInTheDocument()
-    // 既定のタブ（デスクトップは「版」）。jsdom の matchMedia は無いのでデスクトップ扱い。
+    // 既定のタブ（デスクトップは「版」）。テストの既定は matchMedia 無しなのでデスクトップ扱い。
     expect(screen.getByRole('tab', { name: '版' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: '記録' })).toHaveAttribute('aria-selected', 'false')
     expect(screen.getByTestId('recording-description')).toHaveAttribute('aria-expanded', 'false')
@@ -2307,7 +2307,7 @@ describe('RecordingDetailPage 自動チャプターの確認 (#1066)', () => {
     const { fetchMock } = createFakeServer({ recording: recordingWithEncodedAsset(), chapters })
     const { queryClient } = await renderAt('/recordings/3')
     const encodeQueueKey = getGetEncodeQueueQueryKey()
-    queryClient.setQueryData(encodeQueueKey, { queued: 0, running: 0, awaitingReview: 1 })
+    queryClient.setQueryData<unknown>(encodeQueueKey, { queued: 0, running: 0, awaitingReview: 1 })
     await enterEditing(user)
 
     const confirmButton = await screen.findByRole('button', { name: 'このまま確認' })

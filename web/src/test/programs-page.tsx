@@ -274,8 +274,8 @@ export function searchRoute(
 }
 
 /**
- * stubMatchMedia は画面幅の判定を差し込む。jsdom は `window.matchMedia` を
- * 実装していないため、既定（未定義）ではグリッドが出ない側に倒れる。
+ * stubMatchMedia は画面幅の判定を差し込む。テスト環境は `window.matchMedia` を
+ * 外している（test/setup.ts）ため、既定（未定義）ではグリッドが出ない側に倒れる。
  *
  * 返り値の `set` で幅の変化（ウィンドウのリサイズ）を再現できる。番組表を選んだ
  * あとに幅が狭くなる経路は UI からは作れないが、実際には起きる。
