@@ -130,15 +130,15 @@ orval で型付きフックまで生成物にできる。例えば録画一覧�
 
 ### 4. フォントは英数字と和文で 2 書体を使い分ける（Geist は廃止しない）
 
-英数字は Geist、和文は Noto Sans JP の 2 書体を使い、Geist は廃止しない。Geist は日本語グリフを持たないので、単独指定のままでは和文が指定していないシステムフォールバックで描画される。数字の等幅は Geist が担う。この形は実ブラウザの実測で裏付けてある。
+英数字は Geist、和文は Noto Sans JP の 2 書体を使い、Geist は廃止しない。Geist はかなと漢字の字形を持たないので、単独指定のままでは和文が指定していないシステムフォールバックで描画される。数字の等幅は Geist が担う。この形は実ブラウザの実測で裏付けてある。
 
 #### 書体の足し方
 
 Geist を廃止せず、サンセリフ指定の先頭に残したまま Noto Sans JP を足す。フォールバックは文字単位で解決されるので、指定を 1 回変えるだけで英数字と和文の両方に適用される。
 
-この UI は本文のほぼ全部が和文だが、Geist は日本語グリフを持たない。ファビコンは既に Noto Sans JP Black で、書体は既に意匠の一部になっている（[branding.md](branding.md)）。
+この UI は本文のほぼ全部が和文だが、Geist はかなと漢字の字形を持たない。ファビコンは既に Noto Sans JP Black で、書体は既に意匠の一部になっている（[branding.md](branding.md)）。
 
-並びの権威は CSS のサンセリフ指定にある。フォールバックの解決は文字単位で、要素単位ではない。1 つのテキストノードの中でも、グリフを持つ最初のフォントが文字ごとに選ばれる。そのため、英数字と和文の使い分けをコンポーネント側の条件分岐で書く必要は無く、指定を 1 回変えるだけで両方に適用される。和文のシステムフォント（ヒラギノ / 游ゴシック / メイリオ）は、Noto Sans JP のダウンロード中とダウンロード失敗時の保険である。
+並びの権威は CSS のサンセリフ指定にある。フォールバックの解決は文字単位で、要素単位ではない。1 つのテキストノードの中でも、グリフを持つ最初のフォントが文字ごとに選ばれる。そのため、英数字と和文の使い分けをコンポーネント側の条件分岐で書く必要は無く、指定を 1 回変えるだけで両方に適用される。Geist が字を持つ記号（①〜⑨、〜、→、● など）は、和文の中でも Geist の字形になる。和文のシステムフォント（ヒラギノ / 游ゴシック / メイリオ）は、Noto Sans JP のダウンロード中とダウンロード失敗時の保険である。
 
 <details><summary>根拠</summary>
 
@@ -224,7 +224,7 @@ macOS で測ると、差し替えで行を動かしていたのは和文では�
 
 回線を絞ると、遅らせなくても Geist は約 4 秒後に届き、0.019 動いていた。代わりの書体の幅は、太さ 400 と 700 では英字と数字とも Geist との差が 0.1% 以内である。Arial に中間の太さが無いので、500 は 2.1% 狭く、600 は 2.1% 広い。数字は Arial の 1.09〜1.15 倍に拡大するので、Geist が届くまでは英字より少し大きく見える。
 
-代わりの書体が受け持つ字は、@fontsource-variable/geist の latin の unicode-range のうち、Geist が字を持つ符号位置だけにする。Geist に字が無い ―（U+2015）や ‼（U+203C）などを範囲に入れると、Geist が届いた後も次の候補の Arial が先に描き、欧文の字形になる。範囲から外した字は次の候補の Noto Sans JP／ヒラギノの字形で描かれる。
+代わりの書体が受け持つ字は、@fontsource-variable/geist の latin の unicode-range の内側で、Geist が字を持つ符号位置だけにする。Geist に字が無い ―（U+2015）や ‼（U+203C）などを範囲に入れると、Geist が届いた後も次の候補の Arial が先に描き、欧文の字形になる。範囲に入れない字は、Geist に無ければ次の候補の Noto Sans JP／ヒラギノの字形で描かれる。Geist の latin 以外の面（geist-extra）にある ①〜⑨、〜、→、● なども範囲の外である。これらは Geist の面が届くと描く書体が替わり、幅が変わりうる。
 
 測ったのは macOS（ヒラギノ）だけで、Windows（游ゴシックとメイリオ）は測っていない。英数字の代わりの書体は Arial なので Windows でも同じ計量になるが、和文の差し替えで動く量は未測定である。Arial の無い端末（Android など）では代わりの書体が外れ、今までどおりの見た目になる。
 
@@ -235,12 +235,12 @@ Safari（iOS の全ブラウザを含む WebKit）での CLS は未測定であ�
 - 確保の実装: `web/src/components/recording-row.tsx` の `recording-row-metadata`
 - 判定: `web/e2e/recording-row-font-stability.mjs`
 - 英数字の代わりの書体: `web/src/index.css` の `Geist Fallback`。並び・受け持つ字の範囲・縦の計量は `web/tests/font-tokens.test.ts` が見る。範囲については Geist の latin の内側にあること、期待の一覧と一致すること、Geist に無い ―（U+2015）などを含まないことを確かめる
-- 表の CLS は範囲を絞る前の CSS で測った値で、測り直していない。計測した `/recordings` では外した字が描かれないので、値は変わらないと見ている。`web/src` と `web/e2e/design-fixtures.mjs` を符号位置で走査し、外した字が無いことを確かめた。例外は `web/src/index.css` のコメントと、Geist が描く † を含む `toaster.test.tsx` だけである
+- 表の CLS は Geist 5 と Noto Sans JP 5 の値である。範囲を絞る前の CSS で測ったもので、測り直していない。計測した `/recordings` では外した字が描かれないので、値は変わらないと見ている。`web/src` と `web/e2e/design-fixtures.mjs` を符号位置で走査し、外した字が無いことを確かめた。例外は `web/src/index.css` のコメントと、Geist が描く † を含む `toaster.test.tsx` だけである
 - Safari が縦の上書きに未対応なこと: [WebKit Bug 219735](https://bugs.webkit.org/show_bug.cgi?id=219735)（未解決）
 - CLS の計測: `web/e2e/performance/font-fallback.mjs`。GitHub Actions の Lighthouse benchmark で `font-fallback` を選ぶ
 - 計測の手順: [lighthouse.md](../runbook/lighthouse.md)「webfont の遅延時の CLS を macOS で測る」
 - 測った環境: GitHub Actions の macos-15、Chrome、390×844、遅延 3 秒。絞る条件は RTT 150 ms・下り 1.6 Mbps・CPU 4 倍
-- 計量の実測（100px、tabular-nums）: 英字の見本は Geist 2,074、Arial 1,996、代わりの書体 2,075。数字の見本は Geist 1,953、Arial 1,829、代わりの書体 1,953
+- 計量の実測（100px、tabular-nums）: 英字の見本は Geist 2,074、Arial 1,996、代わりの書体 2,075。数字の見本は Geist 1,953、Arial 1,829、代わりの書体 1,953。数字の見本の Geist の値は Geist 5 で測ったものである。Geist 6 では見本の 〜 が Geist の字形になり、約 15px 狭くなる（1,938）。数字そのものの幅は変わらない
 - 縦の計量: Geist は ascent 100.5%、descent 29.5%、line-gap 0。代わりの書体はこれを size-adjust で割った値を持つ
 - 確保しない幅: Tailwind の `md` 以上（`md:min-h-0`）
 - 確保しないときの行の高さ: 412px の実ブラウザで 69px から 89px に変わる（同じ判定の変異で測った）

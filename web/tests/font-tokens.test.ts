@@ -20,7 +20,7 @@ import { requireValue } from '../src/test/require-value.ts'
  *   1. Noto Sans JP を import しているか（自前配布。CDN 参照ではない）。import は
  *      描画を止めるメイン CSS ではなく fonts-ja.css に置き、最初のデータの描画の後に読む
  *   2. `--font-sans` が Geist → Noto Sans JP → 和文システムフォントの順で並んでいるか
- *      （Geist は日本語グリフを持たないので、和文はフォールバックで Noto Sans JP に
+ *      （Geist はかなと漢字の字形を持たないので、和文はフォールバックで Noto Sans JP に
  *      渡る。順序を間違えると和文だけでなく英数字まで Noto に落ちる）
  *   3. `tabular-nums` を `html` に一度だけ当てているか（全域適用）
  *   4. コンポーネント側に `tabular-nums` の個別指定が残っていないか
@@ -198,12 +198,12 @@ describe('Geist の到着前の代わりの書体（Geist Fallback）', () => {
     for (const face of fallbackFaces) expect(face.src).toMatch(/^local\([^)]*\)(, local\([^)]*\))*$/)
   })
 
-  it('太さの区分ごとに、面どうしの範囲が重ならず、合わせた範囲が Geist が字を持つ符号位置（制御文字と数字を含む）になる', () => {
-    // 期待の集合はリテラル。Geist の latin（5.3.1）のうち Geist が字を持つ符号位置に、Geist の cmap に無い
-    // 制御文字（U+0000-001F・U+007F-009F）と、別の面が受け持つ数字（U+0030-0039）を足したもの。
+  it('太さの区分ごとに、面どうしの範囲が重ならず、合わせた範囲が期待の一覧と一致する', () => {
+    // 期待の集合はリテラル。Geist 6 の latin の面が字を持つ符号位置から、結合記号の U+0300-0303・U+0309・
+    // U+0323 とベトナム語の合成字を除いたもの（数字 U+0030-0039 は別の面が受け持つ）。
     // 範囲を広げると Geist に無い字（― ‼ など）が Noto Sans JP ではなく Arial で描かれる
     const expected = [
-      ...range(0x0000, 0x002f), ...range(0x003a, 0x00ac), ...range(0x00ae, 0x00ff),
+      ...range(0x0020, 0x002f), ...range(0x003a, 0x007e), ...range(0x00a0, 0x00ac), ...range(0x00ae, 0x00ff),
       0x0131, ...range(0x0152, 0x0153), 0x02bc, 0x02c6, 0x02da, 0x02dc, 0x0304, 0x0308,
       ...range(0x2013, 0x2014), ...range(0x2018, 0x201a), ...range(0x201c, 0x201e), 0x2022, 0x2026,
       ...range(0x2032, 0x2033), ...range(0x2039, 0x203a), 0x2044,
@@ -235,10 +235,10 @@ describe('Geist の到着前の代わりの書体（Geist Fallback）', () => {
     }
   })
 
-  it('Geist に字が無く Arial にある字（― ‼ ‰ など）は、どの面の範囲にも入らない', () => {
+  it('Geist に字が無く Arial にある字（― ‼ など）は、どの面の範囲にも入らない', () => {
     // これらは Noto Sans JP／ヒラギノの全角の字形で描かれる。Arial が先に描くと欧文の字形になる
-    // U+2010 ‐ / U+2015 ― / U+2017 ‗ / U+2025 ‥ / U+2030 ‰ / U+203C ‼ / U+203E ‾
-    const notInGeist = [0x2010, 0x2015, 0x2017, 0x2025, 0x2030, 0x203c, 0x203e]
+    // U+2010 ‐ / U+2015 ― / U+2017 ‗ / U+2025 ‥ / U+203C ‼ / U+203E ‾
+    const notInGeist = [0x2010, 0x2015, 0x2017, 0x2025, 0x203c, 0x203e]
     for (const face of fallbackFaces) {
       const points = codePoints(requireValue(face['unicode-range']))
       for (const point of notInGeist) expect(points.has(point)).toBe(false)
